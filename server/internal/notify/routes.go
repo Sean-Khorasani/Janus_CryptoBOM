@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/janus-cbom/janus/server/internal/netguard"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
@@ -37,7 +38,7 @@ type RouteStore interface {
 }
 
 func defaultHTTPClient() *http.Client {
-	return &http.Client{Timeout: 10 * time.Second}
+	return netguard.NewSafeClient(10 * time.Second)
 }
 
 // NextRetryDelay returns an exponential backoff with up to 25% jitter for the

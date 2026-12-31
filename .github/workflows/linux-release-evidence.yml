@@ -128,6 +128,13 @@ jobs:
             "signing=Sigstore keyless OIDC" \
             "workflow=${GITHUB_WORKFLOW}" \
             "ref=${GITHUB_REF}" > release/SIGNING_STATUS.txt
+      - name: Attest build provenance for release artifacts
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/evidence/*.spdx.json
       - name: Record unsigned release-candidate status
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: |

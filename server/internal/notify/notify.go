@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/janus-cbom/janus/server/internal/netguard"
 )
 
 // Alert is a single human-facing notification about a critical cryptographic finding.
@@ -78,7 +80,7 @@ type Dispatcher struct {
 // httpClient and smtpSend are injectable for testing; pass nil to use the defaults.
 func New(cfg Config, httpClient *http.Client, smtpSend SMTPSendFunc) (*Dispatcher, error) {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 10 * time.Second}
+		httpClient = netguard.NewSafeClient(10 * time.Second)
 	}
 	if smtpSend == nil {
 		smtpSend = defaultSMTPSend

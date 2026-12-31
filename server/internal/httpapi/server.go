@@ -21,6 +21,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/hsm"
 	"github.com/janus-cbom/janus/server/internal/llm"
 	"github.com/janus-cbom/janus/server/internal/metrics"
+	"github.com/janus-cbom/janus/server/internal/netguard"
 	"github.com/janus-cbom/janus/server/internal/orchestrator"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/sandbox"
@@ -1816,12 +1817,7 @@ func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
-	client := &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := netguard.NewNoRedirectSafeClient(timeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		writeError(w, err)
@@ -1881,7 +1877,7 @@ func (a *API) llmTestConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Header.Set("Authorization", "Bearer "+a.cfg.LLM.APIKey())
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := netguard.NewSafeClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		writeJSON(w, http.StatusOK, testResult{OK: false, Error: err.Error()})

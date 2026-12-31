@@ -2,14 +2,14 @@ package config
 
 import (
 	"fmt"
-	"net"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/janus-cbom/janus/server/internal/netguard"
 )
 
 // Default configuration values, used when neither an environment variable nor the
@@ -93,47 +93,10 @@ func validateLLMBaseURL(rawURL string) error {
 	if rawURL == "" {
 		return fmt.Errorf("JANUS_LLM_BASE_URL must not be empty")
 	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return fmt.Errorf("JANUS_LLM_BASE_URL is not a valid URL: %w", err)
+	if err := netguard.ValidateURL(rawURL); err != nil {
+		return fmt.Errorf("JANUS_LLM_BASE_URL: %w", err)
 	}
-
-	host := u.Hostname()
-	lowerHost := strings.ToLower(host)
-
-	// Block known metadata endpoints by name
-	metadataHosts := []string{
-		"metadata.google.internal",
-		"169.254.169.254",
-		"fd00:ec2::254",
-	}
-	for _, blocked := range metadataHosts {
-		if lowerHost == blocked {
-			return fmt.Errorf("JANUS_LLM_BASE_URL: metadata endpoint %q is not allowed", host)
-		}
-	}
-
-	isLocalhost := lowerHost == "localhost" || strings.HasPrefix(host, "127.")
-
-	if u.Scheme == "https" {
-		// For HTTPS, additionally block private/loopback/link-local IPs (except localhost 127.x)
-		ip := net.ParseIP(host)
-		if ip != nil && !isLocalhost {
-			if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-				return fmt.Errorf("JANUS_LLM_BASE_URL: private/link-local IP %q is not allowed; use a public HTTPS endpoint", host)
-			}
-		}
-		return nil
-	}
-
-	if u.Scheme == "http" {
-		if isLocalhost {
-			return nil
-		}
-		return fmt.Errorf("JANUS_LLM_BASE_URL: http scheme is only allowed for localhost; use https for remote providers")
-	}
-
-	return fmt.Errorf("JANUS_LLM_BASE_URL: unsupported scheme %q; use https", u.Scheme)
+	return nil
 }
 
 type Config struct {

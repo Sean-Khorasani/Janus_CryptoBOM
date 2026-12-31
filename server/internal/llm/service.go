@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/janus-cbom/janus/server/internal/config"
+	"github.com/janus-cbom/janus/server/internal/netguard"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
@@ -60,7 +61,7 @@ func NewService(s store.Store, cfg config.Config) *Service {
 		store:   s,
 		cfg:     cfg,
 		mode:    mode,
-		client:  &http.Client{Timeout: timeout},
+		client:  netguard.NewSafeClient(timeout),
 		limiter: newRateLimiter(cfg.LLM.MaxRequestsPerMinute, time.Minute),
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/janus-cbom/janus/server/internal/metrics"
+	"github.com/janus-cbom/janus/server/internal/netguard"
 	"github.com/janus-cbom/janus/server/internal/notify"
 	"github.com/janus-cbom/janus/server/internal/orchestrator"
 	"github.com/janus-cbom/janus/server/internal/pb"
@@ -441,7 +442,7 @@ func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload, tenant strin
 		return
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := netguard.NewSafeClient(10 * time.Second)
 
 	for _, wh := range webhooks {
 		if !wh.Active {
