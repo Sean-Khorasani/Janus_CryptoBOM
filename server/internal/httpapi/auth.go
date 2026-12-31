@@ -197,7 +197,7 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 
 			// /api/health, login, metrics and the ticket-authenticated WebSocket
 			// endpoint are the only unauthenticated routes.
-			if r.URL.Path == "/api/health" || r.URL.Path == "/api/auth/login" || r.URL.Path == "/metrics" || r.URL.Path == "/api/ws" {
+			if r.URL.Path == "/api/health" || r.URL.Path == "/api/livez" || r.URL.Path == "/api/readyz" || r.URL.Path == "/api/auth/login" || r.URL.Path == "/metrics" || r.URL.Path == "/api/ws" {
 				next.ServeHTTP(w, r)
 				return
 			}

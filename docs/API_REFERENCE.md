@@ -39,7 +39,7 @@ The **Role** column below is the *enforced* minimum (`RequireRole`):
 - *(blank)* — any authenticated user.
 - `op/admin` — `operator` or `admin`.
 - `admin` — admin only.
-- `public` — no auth (`/api/health`, `/api/auth/login`, `/metrics`). `/metrics` additionally requires `Authorization: Bearer <JANUS_METRICS_TOKEN>` when that env var is set.
+- `public` - no auth (`/api/health`, `/api/livez`, `/api/readyz`, `/api/auth/login`, `/metrics`). `/metrics` additionally requires `Authorization: Bearer <JANUS_METRICS_TOKEN>` when that env var is set.
 - `agent` — per-agent HMAC token, not a JWT (see below).
 
 > **Note:** state-changing admin routes — policy authoring/activation, fleet config &

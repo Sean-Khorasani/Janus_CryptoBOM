@@ -116,6 +116,38 @@ func TestAuthMiddlewareProtectsAgentHeartbeatAndDiagnostics(t *testing.T) {
 	}
 }
 
+func TestLiveAndReadyzEndpoints(t *testing.T) {
+	api := newTestAPI(&handlerMockStore{})
+	req := httptest.NewRequest(http.MethodGet, "/api/livez", nil)
+	rr := httptest.NewRecorder()
+	api.livez(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("livez = %d", rr.Code)
+	}
+	mock := &handlerMockStore{pingErr: errDBDown}
+	api = newTestAPI(mock)
+	rr = httptest.NewRecorder()
+	api.readyz(rr, httptest.NewRequest(http.MethodGet, "/api/readyz", nil))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("readyz with DB down = %d, want 503", rr.Code)
+	}
+	if strings.Contains(rr.Body.String(), "connection refused") {
+		t.Fatalf("readyz leaked DB error: %s", rr.Body.String())
+	}
+}
+
+func TestPanicRecoveryReturnsSanitized500(t *testing.T) {
+	h := panicRecovery(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom-secret") }))
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/x", nil))
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rr.Code)
+	}
+	if strings.Contains(rr.Body.String(), "boom-secret") {
+		t.Fatalf("panic detail leaked: %s", rr.Body.String())
+	}
+}
+
 func TestSecurityHeadersApplied(t *testing.T) {
 	handler := securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

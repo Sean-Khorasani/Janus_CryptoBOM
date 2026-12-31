@@ -93,6 +93,10 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", api.health)
+	// Separate liveness (process up) and readiness (DB reachable, not draining)
+	// probes for orchestrators that do not want DB checks on liveness.
+	mux.HandleFunc("/api/livez", api.livez)
+	mux.HandleFunc("/api/readyz", api.readyz)
 	// Throttle the credential endpoints per client IP to blunt brute force (HTTP-01).
 	mux.Handle("/api/auth/login", RateLimit(authRateLimitPerMinute, LoginHandler(jwtSecret, cfg.DisableAuth, cfg.Credentials, store)))
 	// Authenticated user changes their own password (AUTH-002).
@@ -236,7 +240,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// correlationMiddleware is outermost so every layer (logger, handlers, writeError)
 	// shares one request ID (OPS-004). The limiter sits inside the logger so 429s are still
 	// logged with a correlation ID.
-	return correlationMiddleware(requestLogger(cors(cfg.CORSOrigin, securityHeaders(root)))), api
+	return correlationMiddleware(requestLogger(cors(cfg.CORSOrigin, panicRecovery(securityHeaders(root))))), api
 }
 
 // drainGuard rejects new requests with 503 while the server is draining during
@@ -284,6 +288,14 @@ func spaHandler(root string) http.Handler {
 	})
 }
 
+func (a *API) livez(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "api_version": version.APIVersion})
+}
+
+func (a *API) readyz(w http.ResponseWriter, r *http.Request) {
+	a.health(w, r)
+}
+
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	// During graceful shutdown report "draining" with 503 so orchestrators
 	// (Kubernetes readiness probes, load balancers) stop sending new traffic
@@ -298,6 +310,23 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "db": "connected", "api_version": version.APIVersion})
+}
+
+// panicRecovery converts a handler panic into a sanitized 500 so one bad request
+// cannot crash the process, while logging the panic with its correlation id.
+func panicRecovery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.Error("panic recovered", "panic", fmt.Sprint(rec), "path", r.URL.Path, "correlation_id", w.Header().Get(CorrelationHeader))
+				writeJSON(w, http.StatusInternalServerError, map[string]string{
+					"error":          "internal server error",
+					"correlation_id": w.Header().Get(CorrelationHeader),
+				})
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 // securityHeaders adds browser defense-in-depth headers to every response.
