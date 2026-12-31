@@ -726,7 +726,7 @@ observability:
 ### 13.1 Logging
 
 - **Server:** JSON via `log/slog`; level `JANUS_LOG_LEVEL`.
-- **Agent:** plain-text operational logs on stderr (structured JSON/tracing is planned; `RUST_LOG` is reserved for the upcoming logger).
+- **Agent:** structured JSON operational logs on stderr, level via `RUST_LOG` (`error|warn|info|debug|trace`, default `info`).
 - **SIEM:** `GET /api/export/siem` streams JSON-lines; webhook dispatch has a circuit breaker (3 retries, 5-failure → 60 s cooldown); audit export at `GET /api/export/audit?format=csv`.
 
 ### 13.2 Real-time & metrics

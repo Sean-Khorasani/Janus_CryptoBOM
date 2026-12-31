@@ -1,7 +1,7 @@
 # Janus CryptoBOM — Troubleshooting Runbook (DOC-004)
 
 Common failures, what they mean, and how to fix them. Errors are grouped by component.
-Most server messages are structured JSON (`log/slog`); the agent writes plain-text operational logs to stderr (set `RUST_LOG=debug` for verbose output where wired). Every server HTTP response carries an `X-Correlation-ID` —
+Most server messages are structured JSON (`log/slog`); the agent writes structured JSON operational logs to stderr (set `RUST_LOG=debug` for more detail). Every server HTTP response carries an `X-Correlation-ID` —
 quote it when reporting an issue; it appears in the server logs for the same request.
 
 ---

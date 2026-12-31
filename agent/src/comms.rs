@@ -333,12 +333,12 @@ pub async fn sync_once(
     // Emit the telemetry IDs so an upload can be correlated with the server-side
     // "telemetry received" log and the DB audit trail (OPS-004).
     if !payload_ids.is_empty() {
-        eprintln!(
+        crate::logging::info(format!(
             "telemetry uploaded: host_uuid={} count={} telemetry_ids=[{}]",
             reg.host_uuid,
             payload_ids.len(),
             payload_ids.join(",")
-        );
+        ));
     }
 
     Ok(SyncSummary {

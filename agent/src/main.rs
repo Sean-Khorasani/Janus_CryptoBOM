@@ -5,6 +5,7 @@ mod config;
 mod discovery;
 pub mod evidence;
 mod host;
+mod logging;
 mod mutation;
 mod policy;
 mod proto;
@@ -96,6 +97,7 @@ async fn main() -> Result<()> {
         }
     }
     let args = Args::parse();
+    logging::init();
 
     if let Some(Commands::Check {
         path,
@@ -115,17 +117,17 @@ async fn main() -> Result<()> {
         if let Some(git_ref) = &changed_since {
             match changed_files_since(&path, git_ref) {
                 Some(files) => {
-                    eprintln!(
+                    logging::info(format!(
                         "--changed-since {}: scanning {} changed file(s)",
                         git_ref,
                         files.len()
-                    );
+                    ));
                     cfg.scan_roots = files;
                 }
-                None => eprintln!(
+                None => logging::warn(format!(
                     "--changed-since {}: git unavailable; scanning full path",
                     git_ref
-                ),
+                )),
             }
         }
 
@@ -146,7 +148,7 @@ async fn main() -> Result<()> {
                 components.extend(result.components);
                 evidence.extend(result.evidence);
             }
-            Err(e) => eprintln!("Binary scan skipped: {e}"),
+            Err(e) => logging::warn(format!("Binary scan skipped: {e}")),
         }
 
         // Dependency manifest analysis
@@ -155,7 +157,7 @@ async fn main() -> Result<()> {
                 components.extend(result.components);
                 evidence.extend(result.evidence);
             }
-            Err(e) => eprintln!("Dependency scan skipped: {e}"),
+            Err(e) => logging::warn(format!("Dependency scan skipped: {e}")),
         }
 
         let finished = discovery::now_fn();
@@ -332,13 +334,13 @@ async fn main() -> Result<()> {
         match comms::sync_once(&cfg, &db, &reg, &active).await {
             Ok(summary) => {
                 scan_requested = summary.scan_requested;
-                eprintln!(
+                logging::info(format!(
                     "sync complete: registered={} uploaded={} commands={}",
                     summary.registered, summary.uploaded, summary.commands
-                );
+                ));
             }
             Err(err) => {
-                eprintln!("sync deferred: {err:#}");
+                logging::warn(format!("sync deferred: {err:#}"));
             }
         }
         discovery::status::set_phase("Idle");

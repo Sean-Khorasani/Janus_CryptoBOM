@@ -144,7 +144,7 @@ The per-platform support matrix — including which discovery modules require el
 
 ## Observability & Real-Time Updates
 
-The server emits structured JSON logs (`log/slog`, level via `JANUS_LOG_LEVEL`) and the agent logs operational messages to stderr (`RUST_LOG` controls verbosity, with structured JSON logging planned). Operational signals include a Prometheus `/metrics` endpoint (asset/finding/migration gauges, optionally bearer-token protected), a JSON-lines SIEM export at `/api/export/siem`, agent HTTP heartbeats every 5 seconds (scan progress, CPU, memory, phase) with stalled-agent detection, and a dashboard WebSocket at `/api/ws` that streams `telemetry_update`, `finding_status`, `migration_enqueued` / `migration_status`, and `policy_switched` events.
+The server emits structured JSON logs (`log/slog`, level via `JANUS_LOG_LEVEL`) and the agent emits structured JSON operational logs to stderr (`RUST_LOG` controls `error|warn|info|debug|trace`). Operational signals include a Prometheus `/metrics` endpoint (asset/finding/migration gauges, optionally bearer-token protected), a JSON-lines SIEM export at `/api/export/siem`, agent HTTP heartbeats every 5 seconds (scan progress, CPU, memory, phase) with stalled-agent detection, and a dashboard WebSocket at `/api/ws` that streams `telemetry_update`, `finding_status`, `migration_enqueued` / `migration_status`, and `policy_switched` events.
 
 Metrics, dashboards, log fields, and routine maintenance (retention, VACUUM, backups) are detailed in [`docs/GUIDE.md`](docs/GUIDE.md) §13 *Observability & maintenance*.
 
