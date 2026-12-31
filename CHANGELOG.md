@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes to Janus CryptoBOM are documented here. The canonical release
+version lives in `VERSION.env`.
+
+## Unreleased
+
+### Added
+
+- Apache-2.0 `LICENSE`/`NOTICE`, contributor/community/governance documentation,
+  issue/PR templates, CODEOWNERS and Dependabot configuration.
+- `GET /api/agent/config` and `GET /api/agent/scan-command` handlers (agent remote
+  configuration and immediate dashboard rescan control).
+- File-backed secrets: `JANUS_<ROLE>_PASSWORD_FILE`,
+  `JANUS_<ROLE>_PASSWORD_HASH_FILE`, `JANUS_DATABASE_URL_FILE`.
+- Security headers (CSP, nosniff, frame-ancestors, referrer/permissions policy,
+  HSTS on TLS) for API and dashboard responses.
+- PostgreSQL-backed migration-command delivery queue for multi-replica HA and
+  cross-replica WebSocket event fan-out via PostgreSQL NOTIFY.
+- Hourly retention purge worker; audit logs are kept append-only.
+
+### Changed
+
+- Finding triage statuses are canonical across API/UI (`open`, `accepted_risk`,
+  `false_positive`, `remediated`); triage requires operator/admin and records the
+  actor from the JWT. UI no longer persists statuses in localStorage.
+- Agent heartbeat and diagnostics upload require host-bound agent authentication;
+  heartbeat/diagnostics validate `host_uuid` and unknown hosts return 404.
+- Per-agent identities are bound to enrolled `host_uuid` values in HTTP and gRPC;
+  `agent enroll` now requires `--host-uuid`.
+- Agent command execution rejects wrong-host and replayed commands (persistent
+  ledger); agent requests send authentication headers on heartbeat/diagnostics.
+- Raw `/api/llm/proxy` requires operator/admin, an enabled LLM capability mode,
+  bounded responses, and disables redirect following.
+- Plaintext gRPC on non-loopback binds is refused unless
+  `JANUS_ALLOW_INSECURE_GRPC=true` is explicitly set for local development.
+- Webhook secrets are masked on GET; audit-log listing/export is admin-only;
+  finding child/detail routes enforce tenant ownership.
+- Helm chart requires real credentials/secrets, wires HSM mode/slot variables
+  correctly, supports existing secrets, and includes optional PDB/NetworkPolicy;
+  server image builds with cgo-enabled PKCS#11 support and canonical version
+  ldflags.
+- PR CI pins Go 1.25.x / Rust 1.96.0 and runs formatting, vet/race, clippy, UI
+  build, docs/claims checks and proto drift; release workflow injects the correct
+  version package ldflags.
+
+### Fixed
+
+- Dashboard asset pagination clamp (`AssetsPaginated` previously capped requests
+  to 50), asset filter/sort query handling with `X-Total-Count`.
+- Readiness score excludes triaged findings from open critical/high counts.
+- `JANUS_AGENT_STALL_SECONDS` is now honored instead of hardcoded five-minute
+  thresholds.
+- Password-change session revocation propagates across replicas via shared store
+  refresh.
+- `janus-server --version` / `--help` work without runtime secrets; `janus-agent
+  --version` added.
+- Detection: side-channel EarlyExit-Compare restricted to crypto context and test
+  paths skipped, reducing false positives.
+
+## 0.14.0
+
+Initial public baseline (see repository history for the full feature set).

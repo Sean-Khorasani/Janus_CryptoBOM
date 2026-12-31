@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "ci"]
+  - package-ecosystem: gomod
+    directory: /server
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "server"]
+  - package-ecosystem: cargo
+    directory: /agent
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "agent"]
+  - package-ecosystem: npm
+    directory: /ui
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "ui"]
+  - package-ecosystem: docker
+    directory: /server
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "docker"]

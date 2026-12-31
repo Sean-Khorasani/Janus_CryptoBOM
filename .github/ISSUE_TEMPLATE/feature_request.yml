@@ -1,0 +1,34 @@
+- name: Feature request
+  description: Suggest a capability, usability improvement, or integration
+  title: "feat: "
+  labels: ["enhancement"]
+  body:
+    - type: textarea
+      id: problem
+      attributes:
+        label: Problem / use case
+        description: Who is affected (operator, SOC, admin, auditor, etc.) and why?
+      validations:
+        required: true
+    - type: textarea
+      id: proposal
+      attributes:
+        label: Proposed solution
+      validations:
+        required: true
+    - type: textarea
+      id: alternatives
+      attributes:
+        label: Alternatives considered
+    - type: dropdown
+      id: area
+      attributes:
+        label: Area
+        options:
+          - Server / API
+          - Agent / discovery
+          - Dashboard / UX
+          - Security / identity / tenancy
+          - Deployment / packaging
+          - Integrations / automation
+          - Documentation

@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use Janus CryptoBOM in your research or products, please cite it."
+title: "Janus CryptoBOM: Enterprise Post-Quantum Cryptographic Posture Management & Migration Suite"
+type: software
+license: Apache-2.0
+repository-code: "https://github.com/Sean-Khorasani/Janus_CryptoBOM"
+url: "https://github.com/Sean-Khorasani/Janus_CryptoBOM"
+version: 0.14.0
+date-released: "2026-12-31"
+authors:
+  - family-names: "Khorasani"
+    given-names: "Sean"
+keywords:
+  - post-quantum cryptography
+  - CBOM
+  - CycloneDX
+  - PQC migration
+  - cryptographic posture management

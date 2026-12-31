@@ -1,0 +1,60 @@
+- name: Bug report
+  description: Report a reproducible defect in Janus CryptoBOM
+  title: "bug: "
+  labels: ["bug"]
+  body:
+    - type: markdown
+      attributes:
+        value: |
+          Do not include secrets, signing keys, tokens, private keys, or vulnerability details in this public form. Security issues go through [SECURITY.md](https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/SECURITY.md).
+    - type: input
+      id: version
+      attributes:
+        label: Version / commit
+        description: Output of `janus-server --version` / `janus-agent --version` or the release tag
+      validations:
+        required: true
+    - type: dropdown
+      id: component
+      attributes:
+        label: Component
+        options:
+          - Server (Go)
+          - Agent (Rust)
+          - Dashboard (UI)
+          - Packaging / deployment
+          - Documentation
+    - type: input
+      id: platform
+      attributes:
+        label: Platform
+        placeholder: "Ubuntu 24.04 x86_64 / Windows 11 x86_64"
+      validations:
+        required: true
+    - type: textarea
+      id: what
+      attributes:
+        label: What happened?
+        description: Expected vs actual behavior and logs (redact secrets)
+      validations:
+        required: true
+    - type: textarea
+      id: repro
+      attributes:
+        label: Steps to reproduce
+        render: shell
+      validations:
+        required: true
+    - type: textarea
+      id: context
+      attributes:
+        label: Additional context
+    - type: checkboxes
+      id: checks
+      attributes:
+        label: Checks
+        options:
+          - label: I searched existing issues and documentation first
+            required: true
+          - label: I removed secrets/credentials from logs and configs
+            required: true

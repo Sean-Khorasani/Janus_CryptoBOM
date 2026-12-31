@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Sean-Khorasani/Janus_CryptoBOM/security/advisories/new
+    about: Report suspected vulnerabilities privately; do not open a public issue.
+  - name: Documentation and quickstart
+    url: https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/QUICKSTART.md
+    about: Setup, deployment, and troubleshooting guides.
