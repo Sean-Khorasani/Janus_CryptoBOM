@@ -176,6 +176,8 @@ The full maturity table with per-feature caveats and graduation criteria is in [
 | [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) | Full HTTP/WS API catalog with examples |
 | [`docs/openapi.yaml`](docs/openapi.yaml) | Machine-readable OpenAPI 3.0 spec (Swagger UI / Postman / codegen) |
 | [`docs/PLUGIN_GUIDE.md`](docs/PLUGIN_GUIDE.md) | Writing, configuring, and testing agent discovery plugins |
+| [`docs/ENTERPRISE.md`](docs/ENTERPRISE.md) | Multi-department reference architecture, RBAC baseline, SOC/HA/DR and compliance deployment guidance |
+| [`docs/RUNBOOKS.md`](docs/RUNBOOKS.md) | Operational alert and incident runbooks |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Runbook — common startup/auth/agent/migration/HSM/build errors and fixes |
 | [`SECURITY.md`](SECURITY.md) | Security policy, supported versions, vulnerability reporting |
 | [`SUPPORT.md`](SUPPORT.md) | Support tiers and deprecation policy |
