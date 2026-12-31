@@ -46,6 +46,9 @@ Copy-Item -Force (Join-Path $portable "run-agent.ps1") (Join-Path $stage "run.ps
 Copy-Item -Force (Join-Path $portable "janus-agent.toml.template") (Join-Path $stage "janus-agent.toml.template")
 Copy-Item -Force (Join-Path $portable "janus-agent.windows.env.example") (Join-Path $stage "janus.env")
 Copy-Item -Force (Join-Path $portable "README-agent.md") (Join-Path $stage "README.md")
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "scripts") | Out-Null
+Copy-Item -Force (Join-Path $Root "scripts\install-agent-windows-service.ps1") (Join-Path $stage "scripts\install-agent-windows-service.ps1")
+Copy-Item -Force (Join-Path $Root "scripts\uninstall-agent-windows-service.ps1") (Join-Path $stage "scripts\uninstall-agent-windows-service.ps1")
 Copy-Item -Force (Join-Path $Root "VERSION.env") (Join-Path $stage "VERSION.env")
 
 # Zip it (top-level dir included, matching the Linux bundles).

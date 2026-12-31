@@ -164,10 +164,19 @@ production hardening (`JANUS_REQUIRE_TLS`/`JANUS_REQUIRE_MTLS`, retention, mTLS)
 sudo ./scripts/install-agent-linux.sh        # uninstall: scripts/uninstall-agent-linux.sh
 ```
 ```powershell
-# Windows service
-.\scripts\install-agent-windows-service.ps1 -AgentExe "D:\janus\bin\janus-agent.exe" `
-  -ConfigPath "D:\janus\agent\janus-agent.example.toml" -Start
+# Windows service (native SCM mode; elevated PowerShell)
+New-Item -ItemType Directory -Force "$env:ProgramData\JanusAgent\config" | Out-Null
+Copy-Item .\janus-agent.toml "$env:ProgramData\JanusAgent\config\janus-agent.toml"
+.\scripts\install-agent-windows-service.ps1 `
+  -AgentExe "$env:ProgramFiles\Janus CryptoBOM\Agent\janus-agent.exe" -Start
+# Upgrade: re-run with the new binary; uninstall: scripts\uninstall-agent-windows-service.ps1 [-RemoveData]
 ```
+
+The Windows service installer uses the agent's native SCM dispatcher, configures
+restart-on-failure recovery, writes rotated JSON logs to
+`%ProgramData%\JanusAgent\logs\agent.log`, and ACL-locks config/state under
+`%ProgramData%\JanusAgent` for a least-privilege `LocalService` account (pass
+`-ServiceCredential` for a custom account).
 
 Or run the native packages: `apt install ./janus-agent_*.deb` / `rpm -i janus-agent-*.rpm`
 (they install `/usr/bin/janus-agent`, a config, and a passive systemd unit). Edit the

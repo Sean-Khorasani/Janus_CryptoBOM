@@ -165,11 +165,33 @@ WantedBy=multi-user.target
 
 ### 3.4 Windows service
 
+The agent is a native Windows service (`--service` registers with the SCM, reports
+`RUNNING`/`STOP_PENDING`/`STOPPED`, and shuts down gracefully on STOP), so no
+external wrapper is required. Run an elevated PowerShell session to install or
+upgrade:
+
 ```powershell
+# Prepare config and state; state paths should point under ProgramData, e.g.
+# cache_path = "C:\\ProgramData\\JanusAgent\\state\\agent.db"
+# host_uuid_path = "C:\\ProgramData\\JanusAgent\\state\\host-id"
+New-Item -ItemType Directory -Force "$env:ProgramData\JanusAgent\config" | Out-Null
+Copy-Item .\janus-agent.toml "$env:ProgramData\JanusAgent\config\janus-agent.toml"
+
 .\scripts\install-agent-windows-service.ps1 `
-  -AgentExe "D:\janus\bin\janus-agent.exe" `
-  -ConfigPath "D:\janus\agent\janus-agent.example.toml" -Start
+  -AgentExe "$env:ProgramFiles\Janus CryptoBOM\Agent\janus-agent.exe" -Start
 ```
+
+Defaults: config `%ProgramData%\JanusAgent\config\janus-agent.toml`, JSON log
+`%ProgramData%\JanusAgent\logs\agent.log` (rotates at 10 MiB to `agent.log.1`),
+state `%ProgramData%\JanusAgent\state`, and account `NT AUTHORITY\LocalService`.
+Pass `-ServiceAccount <account> -ServiceCredential (Get-Credential)` for a custom
+service account. The installer restricts `%ProgramData%\JanusAgent` to
+SYSTEM/Administrators, grants the service account read-only access to the config
+and modify access only on logs/state, configures delayed automatic start, sets
+restart recovery actions (5s/15s/60s; counter reset after 24h), and recreates the
+service on re-run to upgrade the binary. Uninstall with
+`.\scripts\uninstall-agent-windows-service.ps1` (add `-RemoveData` to delete config,
+logs and state). `janus-agent --version` works without loading config.
 
 ---
 

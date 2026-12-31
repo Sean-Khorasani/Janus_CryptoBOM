@@ -24,6 +24,32 @@ notepad janus.env                   # set JANUS_COMMAND_SIGNING_KEY + endpoints
 .\run.ps1
 ```
 
+### Install as a native Windows service
+
+The agent implements the Service Control Manager dispatcher natively
+(`--service`); no wrapper is needed. From an elevated PowerShell session, render
+the config once (or edit `janus-agent.toml`), then install. Use **absolute** state
+paths in the TOML when running as a service (for example
+`cache_path = "C:\\ProgramData\\JanusAgent\\state\\agent.db"`,
+`host_uuid_path = "C:\\ProgramData\\JanusAgent\\state\\host-id"`):
+
+```powershell
+.\scripts\install-agent-windows-service.ps1 `
+  -AgentExe .\bin\janus-agent.exe `
+  -ConfigPath .\janus-agent.toml `
+  -StateDir "$env:ProgramData\JanusAgent\state" -Start
+```
+
+Without overrides the installer expects the binary under
+`%ProgramFiles%\Janus CryptoBOM\Agent` and config under
+`%ProgramData%\JanusAgent\config`. It restricts `%ProgramData%\JanusAgent` ACLs,
+runs as `NT AUTHORITY\LocalService` by default (pass `-ServiceAccount` +
+`-ServiceCredential` for a custom account), configures delayed automatic start
+and restart-on-failure recovery, and writes rotated JSON logs to
+`%ProgramData%\JanusAgent\logs\agent.log`. Re-run the installer to upgrade the
+binary in place; remove with `.\scripts\uninstall-agent-windows-service.ps1`
+(add `-RemoveData` to also delete config, logs and state).
+
 ## How configuration works
 
 `run.sh` / `run.ps1` read **janus.env** and, on first run, render

@@ -11,6 +11,7 @@ mod policy;
 mod proto;
 mod report;
 mod revocation;
+mod service;
 mod storage;
 mod version;
 
@@ -20,17 +21,25 @@ use config::AgentConfig;
 use proto::CbomTelemetryPayload;
 use std::time::Duration;
 
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(name = "janus-agent")]
-struct Args {
+pub struct Args {
     #[arg(long, default_value = "janus-agent.toml")]
-    config: String,
+    pub config: String,
 
     #[arg(long)]
-    once: bool,
+    pub once: bool,
+
+    /// Run under the Windows Service Control Manager (used by install-agent-windows-service.ps1)
+    #[arg(long)]
+    pub service: bool,
+
+    /// Also write JSON logs to this file with size-based rotation (10 MiB, one .1 backup)
+    #[arg(long)]
+    pub log_file: Option<String>,
 
     #[command(subcommand)]
-    command: Option<Commands>,
+    pub command: Option<Commands>,
 }
 
 #[derive(clap::Subcommand, Debug, Clone)]
@@ -98,11 +107,16 @@ async fn main() -> Result<()> {
     }
     let args = Args::parse();
     logging::init();
+    logging::init_file(args.log_file.as_deref());
+
+    if args.service {
+        return service::run_service(args);
+    }
 
     if let Some(Commands::Check {
         path,
         changed_since,
-    }) = args.command
+    }) = args.command.clone()
     {
         let mut cfg = if std::path::Path::new(&args.config).exists() {
             AgentConfig::load(&args.config).context("load config")?
@@ -200,6 +214,12 @@ async fn main() -> Result<()> {
         }
     }
 
+    run_agent(&args).await
+}
+
+/// Run the agent daemon loop until `--once` completes, a stop is requested via
+/// the Windows service control manager, or an unrecoverable error occurs.
+pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     let mut cfg = AgentConfig::load(&args.config).context("load config")?;
     let db = storage::OfflineStore::open(&cfg.cache_path).context("open offline cache")?;
     db.ensure_schema().context("ensure offline cache schema")?;
@@ -230,6 +250,10 @@ async fn main() -> Result<()> {
     .await;
 
     loop {
+        if service::shutdown_requested() {
+            logging::info("shutdown requested; stopping agent loop");
+            break;
+        }
         if let Ok(remote) = comms::fetch_agent_config(
             &cfg.http_endpoint(),
             &reg.host_uuid,
@@ -363,9 +387,14 @@ async fn main() -> Result<()> {
             continue;
         }
         let mut waited = 0;
+        let mut stop = false;
         while waited < cfg.scan_interval_seconds {
             tokio::time::sleep(Duration::from_secs(5)).await;
             waited += 5;
+            if service::shutdown_requested() {
+                stop = true;
+                break;
+            }
             if comms::poll_scan_command(
                 &cfg.http_endpoint(),
                 &reg.host_uuid,
@@ -379,6 +408,10 @@ async fn main() -> Result<()> {
             {
                 break;
             }
+        }
+        if stop {
+            let _ = hb_shutdown_tx.send(true);
+            break;
         }
     }
 

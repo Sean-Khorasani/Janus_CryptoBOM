@@ -1291,6 +1291,7 @@ mod tests {
         assert!(second.error_vector.contains("already executed"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn linux_adapter_validation_failures_restore_original_configs() {
         for service in ["nginx", "apache", "ssh"] {
