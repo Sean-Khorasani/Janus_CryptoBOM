@@ -50,7 +50,7 @@ CARGO_VERSION="$(cargo --version | awk '{print $2}')"
 NODE_VERSION="$(node --version | sed 's/^v//')"
 NPM_VERSION="$(npm --version)"
 
-require_minimum_version "Go" "$GO_VERSION" "1.25"
+require_minimum_version "Go" "$GO_VERSION" "1.26"
 require_minimum_version "Rust" "$RUST_VERSION" "1.96.0"
 require_minimum_version "Cargo" "$CARGO_VERSION" "1.96.0"
 require_minimum_version "Node.js" "$NODE_VERSION" "22.0.0"

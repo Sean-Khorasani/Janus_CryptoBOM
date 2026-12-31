@@ -18,6 +18,9 @@ version lives in `VERSION.env`.
 - PostgreSQL-backed migration-command delivery queue for multi-replica HA and
   cross-replica WebSocket event fan-out via PostgreSQL NOTIFY.
 - Hourly retention purge worker; audit logs are kept append-only.
+- Local user directory (schema 48) with tenant-scoped admin CRUD, bcrypt login
+  lockout (5 failed attempts / 15 min), login audit entries, TOTP MFA
+  enroll/verify/disable, and scoped SHA-256-hashed `jn_` API tokens.
 
 ### Changed
 
@@ -40,7 +43,7 @@ version lives in `VERSION.env`.
   correctly, supports existing secrets, and includes optional PDB/NetworkPolicy;
   server image builds with cgo-enabled PKCS#11 support and canonical version
   ldflags.
-- PR CI pins Go 1.25.x / Rust 1.96.0 and runs formatting, vet/race, clippy, UI
+- PR CI pins Go 1.26.x / Rust 1.96.0 and runs formatting, vet/race, clippy, UI
   build, docs/claims checks and proto drift; release workflow injects the correct
   version package ldflags.
 
@@ -53,6 +56,14 @@ version lives in `VERSION.env`.
   thresholds.
 - Password-change session revocation propagates across replicas via shared store
   refresh.
+- Server toolchain is pinned to Go 1.26.12 with updated dependencies
+  (`pgx` v5.14.1, `grpc` v1.86.0, `x/crypto` v0.62.0, `x/net` v0.65.0,
+  `x/text` v0.45.0, `x/sys` v0.51.0, `circl` v1.6.5, `pkcs11` v1.1.2),
+  clearing reachable `govulncheck` findings.
+- OpenSSF Scorecard runs from a checksum-verified release binary and uploads JSON
+  results instead of pulling a container image; script execute bits, container
+  build context, hosted Linux L0 membership, and the Windows service test binary
+  ACL/install path are corrected for CI.
 - `janus-server --version` / `--help` work without runtime secrets; `janus-agent
   --version` added.
 - Detection: side-channel EarlyExit-Compare restricted to crypto context and test
