@@ -52,6 +52,7 @@ fn emit(level: u8, name: &str, message: &str) {
     eprintln!("{line}");
 }
 
+#[allow(dead_code)]
 pub fn error(message: impl AsRef<str>) {
     emit(ERROR, "error", message.as_ref());
 }
@@ -64,6 +65,7 @@ pub fn info(message: impl AsRef<str>) {
     emit(INFO, "info", message.as_ref());
 }
 
+#[allow(dead_code)]
 pub fn debug(message: impl AsRef<str>) {
     emit(DEBUG, "debug", message.as_ref());
 }
