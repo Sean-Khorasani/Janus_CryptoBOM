@@ -24,6 +24,10 @@ type findingStatusMockStore struct {
 	audits    []*store.AuditLog
 }
 
+func (m *findingStatusMockStore) FindingTenant(_ context.Context, _ string) (string, error) {
+	return "acme", nil
+}
+
 func (m *findingStatusMockStore) UpdateFindingStatus(_ context.Context, findingID, status, updatedBy string) error {
 	m.findingID, m.status, m.actor = findingID, status, updatedBy
 	return nil

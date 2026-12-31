@@ -7,6 +7,21 @@ import (
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
+// findingAllowed enforces tenant ownership of a finding for a caller in a tenant.
+// An empty tenant (single-tenant/default auth-disabled mode) is allowed through.
+func (a *API) findingAllowed(w http.ResponseWriter, r *http.Request, findingID string) bool {
+	tenant := TenantFromContext(r.Context())
+	if tenant == "" {
+		return true
+	}
+	owner, err := a.store.FindingTenant(r.Context(), findingID)
+	if err != nil || (owner != "" && owner != tenant) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "finding not found"})
+		return false
+	}
+	return true
+}
+
 // findingsDispatch routes /api/findings/{id}/timeline to findingTimeline and
 // all other /api/findings/ paths to findingStatus.
 // Registered as: mux.HandleFunc("/api/findings/", api.findingsDispatch)
@@ -43,6 +58,9 @@ func (a *API) findingTimeline(w http.ResponseWriter, r *http.Request) {
 	findingID := strings.TrimSuffix(trimmed, "/timeline")
 	if findingID == "" {
 		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !a.findingAllowed(w, r, findingID) {
 		return
 	}
 

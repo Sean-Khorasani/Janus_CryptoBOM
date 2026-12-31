@@ -25,6 +25,9 @@ func (a *API) findingComments(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	if !a.findingAllowed(w, r, id) {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		comments, err := a.store.ListFindingComments(r.Context(), id)
@@ -73,6 +76,9 @@ func (a *API) findingAssign(w http.ResponseWriter, r *http.Request) {
 	id := findingIDFromPath(r.URL.Path, "assign")
 	if id == "" {
 		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !a.findingAllowed(w, r, id) {
 		return
 	}
 	if r.Method == http.MethodGet {

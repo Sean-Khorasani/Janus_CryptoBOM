@@ -135,7 +135,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/fleet/config", api.fleetConfig)
 	mux.HandleFunc("/api/fleet/profiles", api.fleetProfiles)
 	mux.HandleFunc("/api/fleet/profiles/mapping", api.fleetProfileMapping)
-	mux.HandleFunc("/api/audit-logs", api.auditLogs)
+	mux.Handle("/api/audit-logs", RequireRole([]string{"admin"})(http.HandlerFunc(api.auditLogs)))
 	// Tamper-evident audit-log verification is admin-only (FEAT-AUDIT-TAMPER).
 	mux.Handle("/api/audit-logs/verify", RequireRole([]string{"admin"})(http.HandlerFunc(api.auditVerify)))
 	mux.HandleFunc("/api/agent/diagnostics", api.agentDiagnostics)
@@ -182,7 +182,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/lab/simulate", api.pqcLabSimulate)
 	mux.HandleFunc("/api/sla/metrics", api.slaMetrics)
 	mux.HandleFunc("/api/agent/upgrade", api.agentUpgradeInfo)
-	mux.HandleFunc("/api/export/audit", api.exportAuditLog)
+	mux.Handle("/api/export/audit", RequireRole([]string{"admin"})(http.HandlerFunc(api.exportAuditLog)))
 	// F1 — PQC Migration Simulator
 	mux.HandleFunc("/api/sandbox/simulate", api.sandboxSimulate)
 	// F7 — Statistical Confidence Analysis
@@ -436,6 +436,9 @@ func (a *API) findingStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	findingID := parts[0]
+	if !a.findingAllowed(w, r, findingID) {
+		return
+	}
 	var body struct {
 		Status string `json:"status"`
 	}

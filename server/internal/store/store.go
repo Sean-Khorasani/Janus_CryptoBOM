@@ -43,6 +43,7 @@ type Store interface {
 	AssetsPaginated(context.Context, FleetQueryParams) ([]Asset, int64, error)
 	AgentByID(context.Context, string) (*Asset, error)
 	AssetTenant(context.Context, string) (string, error)
+	FindingTenant(ctx context.Context, findingID string) (string, error)
 	ScanRuns(context.Context, ScanQueryParams) ([]ScanRun, int64, error)
 	ConnectionHistory(context.Context, string, QueryParams) ([]ConnectionSession, int64, error)
 	ReportFindings(context.Context, string, QueryParams) ([]Finding, int64, error)
@@ -2358,6 +2359,17 @@ FROM scan_components`+where+` ORDER BY scan_finished DESC LIMIT `+lp+` OFFSET `+
 	var total int64
 	_ = p.pool.QueryRow(ctx, `SELECT count(*) FROM scan_components`+where, countArgs...).Scan(&total)
 	return components, total, rows.Err()
+}
+
+// FindingTenant returns the tenant that owns a finding (via its asset), or
+// pgx.ErrNoRows when the finding does not exist. Used to gate child/LLM/status routes.
+func (p *Postgres) FindingTenant(ctx context.Context, findingID string) (string, error) {
+	var tenant string
+	err := p.pool.QueryRow(ctx, `SELECT COALESCE(a.tenant_id,'default') FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE cf.finding_id=$1`, findingID).Scan(&tenant)
+	if err != nil {
+		return "", err
+	}
+	return tenant, nil
 }
 
 func (p *Postgres) UpdateFindingStatus(ctx context.Context, findingID, status, updatedBy string) error {

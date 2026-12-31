@@ -36,6 +36,9 @@ func (m *handlerMockStore) Findings(_ context.Context, _ int, _ string) ([]store
 func (m *handlerMockStore) AssetTenant(_ context.Context, _ string) (string, error) {
 	return "", nil
 }
+func (m *handlerMockStore) FindingTenant(_ context.Context, _ string) (string, error) {
+	return "default", nil
+}
 func (m *handlerMockStore) Components(_ context.Context, _ int, _ string) ([]store.Component, error) {
 	return m.components, nil
 }
