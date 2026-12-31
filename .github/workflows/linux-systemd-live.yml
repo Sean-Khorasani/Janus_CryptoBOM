@@ -2,9 +2,9 @@ name: Linux Live systemd Lifecycle
 
 on:
   # Manual / on-demand only. A live systemd service lifecycle can't run on
-  # GitHub-hosted runners (no systemd as PID 1); run it via "Run workflow" or a
-  # self-hosted Linux runner. workflow_call is kept so the Linux Gate can invoke
-  # it when that gate is dispatched manually.
+  # GitHub-hosted runners (no systemd as PID 1); run it via "Run workflow" on a
+  # self-hosted Linux runner or a disposable systemd host. workflow_call is kept
+  # so self-hosted gates can compose it.
   workflow_call:
   workflow_dispatch:
 

@@ -151,9 +151,9 @@ jobs:
       - name: Verify reproducible deb/rpm build and install/upgrade/purge lifecycle
         run: bash scripts/ci/verify-linux-native-packages.sh agent/target/release/janus-agent
 
-  systemd-live:
-    name: Live systemd / ubuntu-24.04-x86_64 / supported
-    uses: ./.github/workflows/linux-systemd-live.yml
+  # Live systemd lifecycle runs via the separate Linux Live systemd Lifecycle
+  # workflow on a disposable systemd host/self-hosted runner (GitHub-hosted
+  # runners cannot run the PID 1 systemd guard).
 
   containers-compose:
     name: Containers and compose / ubuntu-24.04-x86_64 / supported
@@ -383,7 +383,6 @@ jobs:
       - package-systemd
       - native-packages
       - discovery
-      - systemd-live
       - containers-compose
       - browser
       - helm
@@ -397,7 +396,6 @@ jobs:
           NATIVE_PACKAGES_RESULT: ${{ needs.native-packages.result }}
           PACKAGE_SYSTEMD_RESULT: ${{ needs.package-systemd.result }}
           DISCOVERY_RESULT: ${{ needs.discovery.result }}
-          SYSTEMD_LIVE_RESULT: ${{ needs.systemd-live.result }}
           CONTAINERS_COMPOSE_RESULT: ${{ needs.containers-compose.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
           HELM_RESULT: ${{ needs.helm.result }}
@@ -412,7 +410,6 @@ jobs:
             NATIVE_PACKAGES \
             PACKAGE_SYSTEMD \
             DISCOVERY \
-            SYSTEMD_LIVE \
             CONTAINERS_COMPOSE \
             BROWSER \
             HELM \

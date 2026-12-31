@@ -440,7 +440,10 @@ metadata, payload modes and an isolated Ubuntu install→upgrade→remove→purg
 `SHA256SUMS`, validates bundled scripts and CLI/log behavior
 (`scripts/ci/verify-windows-portable.ps1`), and runs an elevated native service
 install→start→log→upgrade→stop→uninstall lifecycle
-(`scripts/ci/verify-windows-service.ps1`).
+(`scripts/ci/verify-windows-service.ps1`). The live systemd install/start/upgrade/
+uninstall/purge lifecycle requires a disposable systemd host and is run separately
+via the `Linux Live systemd Lifecycle` workflow on a self-hosted runner; hosted
+`Linux Gate L0` covers the staged package and static unit checks.
 
 The required Linux CI gate is `Linux Gate L0`. Pinned toolchains: Go 1.25.x,
 Rust 1.96.0 (+ rustfmt, clippy), Node.js 22.x, protobuf 3.21.x, PostgreSQL 16.x.
