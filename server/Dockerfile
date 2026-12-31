@@ -13,7 +13,8 @@ RUN apk add --no-cache build-base
 COPY VERSION.env ./
 COPY server/go.mod server/go.sum ./
 RUN go mod download
-COPY server/ ./cmd ./internal
+COPY server/cmd ./cmd
+COPY server/internal ./internal
 RUN set -a && . ./VERSION.env && set +a && \
     CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
     go build -trimpath \
