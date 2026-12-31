@@ -22,7 +22,7 @@ RUN set -a && . ./VERSION.env && set +a && \
       -o /bin/janus-server ./cmd/janus-server
 
 # ── Stage 3: Final image ───────────────────────────────────────────────────────
-FROM alpine:3.22
+FROM alpine:3.25
 LABEL org.opencontainers.image.source="https://github.com/Sean-Khorasani/Janus_CryptoBOM"
 LABEL org.opencontainers.image.description="Janus CryptoBOM server — post-quantum cryptographic posture management"
 
