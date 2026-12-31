@@ -171,6 +171,7 @@ func initPKIOpenSSL(opts PKIInitOptions, algorithm string) (*PKIBundle, error) {
 		"req", "-x509", "-new", "-key", caKey, "-out", caCrt, "-days", caDays, "-subj", caSubj,
 		"-addext", "basicConstraints=critical,CA:TRUE",
 		"-addext", "keyUsage=critical,keyCertSign,cRLSign",
+		"-addext", "subjectKeyIdentifier=hash",
 	}
 	if out, err := exec.Command("openssl", caArgs...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("pki: openssl req -x509 (CA) failed: %w: %s", err, strings.TrimSpace(string(out)))
@@ -187,7 +188,7 @@ func initPKIOpenSSL(opts PKIInitOptions, algorithm string) (*PKIBundle, error) {
 	// Leaf extensions (SAN + serverAuth EKU) go through an extfile so they land on the
 	// signed certificate rather than the CSR.
 	extPath := p("server.ext")
-	ext := "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n"
+	ext := "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n"
 	if san := opensslSAN(opts.DNSNames, opts.IPAddresses); san != "" {
 		ext += "subjectAltName=" + san + "\n"
 	}
