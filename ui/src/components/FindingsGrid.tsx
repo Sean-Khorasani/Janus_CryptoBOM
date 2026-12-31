@@ -520,9 +520,9 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
 
           <span className="mx-1 h-4 w-px bg-[#dfe5dc] dark:bg-[#2a3a30]" aria-hidden="true" />
           <span className="text-[#697469] dark:text-[#8fa991]">Apply to selected:</span>
-          <button type="button" onClick={() => void bulkSetStatus("accepted")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">Accept risk</button>
+          <button type="button" onClick={() => void bulkSetStatus("accepted_risk")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">Accept risk</button>
           <button type="button" onClick={() => void bulkSetStatus("remediated")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">Mark remediated</button>
-          <button type="button" onClick={() => void bulkSetStatus("false-positive")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">False positive</button>
+          <button type="button" onClick={() => void bulkSetStatus("false_positive")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">False positive</button>
           {bulkMsg && <span className="text-[#4d594f] dark:text-[#8fa991]" role="status">{bulkMsg}</span>}
 
           {canAnalyze && (
@@ -592,11 +592,11 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             {paginatedFindings.map((finding) => {
               const status = statuses[finding.finding_id];
               let rowClass = "border-b border-[#edf1ea] hover:bg-[#edf1ea]/40 cursor-pointer transition-colors dark:border-[#2a3a30] dark:hover:bg-[#22302a]/40";
-              if (status === "accepted") {
+              if (status === "accepted_risk") {
                 rowClass += " opacity-50 muted accepted";
               } else if (status === "remediated") {
                 rowClass += " opacity-50 muted remediated";
-              } else if (status === "false-positive") {
+              } else if (status === "false_positive") {
                 rowClass += " opacity-50 muted false-positive";
               }
 
@@ -629,8 +629,8 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                       <span className="font-medium dark:text-[#e8ede9]">{finding.title}</span>
                       <UsageContextBadge description={finding.description} />
                       {verdicts[finding.finding_id] && <VerdictBadge v={verdicts[finding.finding_id]} />}
-                      {status === "accepted" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">Accepted</span>}
-                      {status === "false-positive" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">False Positive</span>}
+                      {status === "accepted_risk" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">Accepted</span>}
+                      {status === "false_positive" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">False Positive</span>}
                       {status === "remediated" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">Remediated</span>}
                     </div>
                     <div className="max-w-[420px] truncate text-xs text-[#697469] dark:text-[#8fa991]">{finding.description}</div>
@@ -806,7 +806,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                 <div className="flex gap-2">
                   <button
                     onClick={() => {
-                      updateStatus(currentSelected.finding_id, "accepted");
+                      updateStatus(currentSelected.finding_id, "accepted_risk");
                       setSelected(null);
                     }}
                     data-action="accept-risk"
@@ -818,7 +818,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                   </button>
                   <button
                     onClick={() => {
-                      updateStatus(currentSelected.finding_id, "false-positive");
+                      updateStatus(currentSelected.finding_id, "false_positive");
                       setSelected(null);
                     }}
                     data-action="false-positive"

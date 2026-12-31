@@ -11,6 +11,8 @@ export type Overview = {
   critical_findings: number;
   high_findings: number;
   open_migrations: number;
+  readiness_score?: number;
+  readiness_breakdown?: Record<string, number>;
   algorithm_histogram: Record<string, number>;
   stalled_agents?: number;
 };
@@ -283,6 +285,7 @@ export function useApi(enabled = true) {
   }, [enabled, live]);
 
   const score = useMemo(() => {
+    if (typeof overview.readiness_score === "number") return overview.readiness_score;
     const penalty =
       overview.critical_findings * 18 +
       overview.high_findings * 8 +
@@ -368,7 +371,7 @@ export function useApi(enabled = true) {
     const res = await authedFetch(`/api/findings/${findingId}/status`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status, updated_by: localStorage.getItem("janus_user") || "admin" })
+      body: JSON.stringify({ status })
     });
     if (!res.ok) throw new Error(await errorMessage(res));
     return await res.json();

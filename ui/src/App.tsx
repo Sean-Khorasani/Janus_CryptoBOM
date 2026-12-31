@@ -16,46 +16,7 @@ import { SkipLink } from "./a11y/SkipLink";
 import { useI18n } from "./i18n";
 import { useToast } from "./hooks/useToast";
 import { authChangedEvent, hasSession } from "./auth";
-
-const findingStatusesStorageKey = "janus_finding_statuses";
-const lifecycleStatuses = new Set(["accepted", "false-positive", "remediated"]);
-
-function readPersistedFindingStatuses(): Record<string, string> {
-  const statuses: Record<string, string> = {};
-
-  try {
-    const value = localStorage.getItem(findingStatusesStorageKey);
-    if (value) {
-      const parsed: unknown = JSON.parse(value);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        Object.entries(parsed).forEach(([findingId, status]) => {
-          if (findingId.length > 0 && typeof status === "string" && lifecycleStatuses.has(status)) {
-            statuses[findingId] = status;
-          }
-        });
-      }
-    }
-  } catch {
-    // Continue with legacy per-finding entries when the aggregate value is invalid.
-  }
-
-  for (let index = 0; index < localStorage.length; index += 1) {
-    const findingId = localStorage.key(index);
-    if (!findingId || findingId === findingStatusesStorageKey || statuses[findingId]) continue;
-
-    const status = localStorage.getItem(findingId);
-    if (status && lifecycleStatuses.has(status)) statuses[findingId] = status;
-  }
-
-  return statuses;
-}
-
-function persistFindingStatuses(statuses: Record<string, string>) {
-  localStorage.setItem(findingStatusesStorageKey, JSON.stringify(statuses));
-  Object.entries(statuses).forEach(([findingId, status]) => {
-    localStorage.setItem(findingId, status);
-  });
-}
+import { isTriagedStatus, normalizeFindingStatus } from "./findingStatus";
 
 function TabButton({ active, onClick, icon, label, id }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; id: string }) {
   return (
@@ -115,39 +76,31 @@ function App() {
     };
   }, []);
 
-  const [statuses, setStatuses] = useState<Record<string, string>>(readPersistedFindingStatuses);
+  // Server-authoritative lifecycle state: derive from findings, keep an optimistic
+  // in-memory overlay while a triage request is in flight, and roll back on error.
+  const [statuses, setStatuses] = useState<Record<string, string>>({});
 
-  // Server lifecycle state takes precedence when present; persisted state keeps the
-  // dashboard useful while a status write or later refresh is unavailable.
   useEffect(() => {
     const serverStatuses: Record<string, string> = {};
     findings.forEach(f => {
-      if (f.status && lifecycleStatuses.has(f.status)) {
-        serverStatuses[f.finding_id] = f.status;
-      }
+      serverStatuses[f.finding_id] = normalizeFindingStatus(f.status);
     });
-    setStatuses(prev => {
-      const merged = { ...prev, ...serverStatuses };
-      persistFindingStatuses(merged);
-      return merged;
-    });
+    setStatuses(serverStatuses);
   }, [findings]);
 
   const updateStatus = async (findingId: string, status: string) => {
-    if (!lifecycleStatuses.has(status)) return;
+    if (!isTriagedStatus(status)) return;
+    const canonical = normalizeFindingStatus(status);
+    const previous = statuses[findingId] || "open";
 
-    setStatuses(prev => {
-      const updated = { ...prev, [findingId]: status };
-      persistFindingStatuses(updated);
-      return updated;
-    });
+    setStatuses(prev => ({ ...prev, [findingId]: canonical }));
 
     try {
-      await updateFindingStatus(findingId, status);
-      notify(`Finding marked ${status.replace("-", " ")}.`, "success");
+      await updateFindingStatus(findingId, canonical);
+      notify(`Finding marked ${canonical.replace("_", " ")}.`, "success");
     } catch {
-      // The persisted optimistic state remains available for retry/reconciliation.
-      notify("Couldn't save the status change to the server; it will retry.", "error");
+      setStatuses(prev => (prev[findingId] === canonical ? { ...prev, [findingId]: previous } : prev));
+      notify("Couldn't save the status change to the server.", "error");
     }
   };
 
@@ -162,19 +115,9 @@ function App() {
     localStorage.setItem("darkMode", theme === "dark" ? "true" : "false");
   }, [theme]);
 
-  // Triage-aware safety score (B2/rec 3): penalise only OPEN findings — those not
-  // marked remediated / false-positive / accepted — so the score moves as the
-  // backlog is worked. Falls back to the server-aggregate score before findings load.
-  const effectiveScore = useMemo(() => {
-    if (findings.length === 0) return score;
-    const triaged = new Set(["remediated", "false-positive", "accepted"]);
-    const open = findings.filter(f => !triaged.has(statuses[f.finding_id] || f.status || ""));
-    const crit = open.filter(f => f.severity >= 5).length;
-    const high = open.filter(f => f.severity === 4).length;
-    const other = open.length - crit - high;
-    const penalty = crit * 18 + high * 8 + other * 2;
-    return Math.max(0, Math.min(100, 100 - penalty));
-  }, [findings, statuses, score]);
+  // Safety Score is server-authoritative (Overview computes it from open findings with a
+  // lifecycle-aware formula and publishes readiness_breakdown for explainability).
+  const effectiveScore = score;
 
   const tabs = [
     { id: "overview" as const, label: t("nav.overview"), icon: <Gauge size={16} /> },

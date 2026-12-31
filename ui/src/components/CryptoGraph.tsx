@@ -155,7 +155,8 @@ export function CryptoGraph({ assets, components, findings, statuses, onSelectio
         (f) =>
           (f.host_uuid === asset.host_uuid || f.asset_ref === asset.hostname || f.host_uuid === "h1" || f.asset_ref === "host-1") &&
           statuses[f.finding_id] !== "remediated" &&
-          statuses[f.finding_id] !== "false-positive"
+          statuses[f.finding_id] !== "false_positive" &&
+          statuses[f.finding_id] !== "accepted_risk"
       );
     } else if (node.type === "component") {
       const comp = node.data as ComponentRecord;
@@ -164,7 +165,8 @@ export function CryptoGraph({ assets, components, findings, statuses, onSelectio
           f.host_uuid === comp.host_uuid &&
           comp.algorithms?.includes(f.algorithm) &&
           statuses[f.finding_id] !== "remediated" &&
-          statuses[f.finding_id] !== "false-positive"
+          statuses[f.finding_id] !== "false_positive" &&
+          statuses[f.finding_id] !== "accepted_risk"
       );
     } else if (node.type === "algorithm") {
       const algoName = node.data as string;
@@ -172,7 +174,8 @@ export function CryptoGraph({ assets, components, findings, statuses, onSelectio
         (f) =>
           f.algorithm === algoName &&
           statuses[f.finding_id] !== "remediated" &&
-          statuses[f.finding_id] !== "false-positive"
+          statuses[f.finding_id] !== "false_positive" &&
+          statuses[f.finding_id] !== "accepted_risk"
       );
     }
 

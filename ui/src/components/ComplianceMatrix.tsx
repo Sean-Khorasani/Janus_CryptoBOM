@@ -20,7 +20,7 @@ export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatri
     if (categoryFindings.length === 0) return "pass";
     const openFindings = categoryFindings.filter((f) => {
       const s = statuses[f.finding_id];
-      return s !== "remediated" && s !== "false-positive";
+      return s !== "remediated" && s !== "false_positive" && s !== "accepted_risk";
     });
     return openFindings.length === 0 ? "pass" : "fail";
   };

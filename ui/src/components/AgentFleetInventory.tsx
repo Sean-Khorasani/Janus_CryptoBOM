@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Search, X, Download } from "lucide-react";
 import type { Asset, Finding, ScanRun } from "../hooks/useApi";
+import { useWebSocket } from "../hooks/useWebSocket";
 import { openAuthenticatedResource } from "../authenticatedResource";
 
 type Connection = {
@@ -72,17 +73,13 @@ export function AgentFleetInventory() {
     window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
   }, [query, requestedAgent, selected]);
 
-  useEffect(() => {
-    const token = localStorage.getItem("janus_token") || "";
-    const socket = new WebSocket(`${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/api/ws?access_token=${encodeURIComponent(token)}`);
-    socket.onmessage = event => {
-      try {
-        const message = JSON.parse(event.data);
-        if (["agent_progress", "agent_registered", "telemetry_update"].includes(message.type)) setReload(value => value + 1);
-      } catch {}
-    };
-    return () => socket.close();
-  }, []);
+  // Live fleet refresh through the shared ticket-authenticated WebSocket hook
+  // (never place the session JWT in the URL).
+  useWebSocket((message) => {
+    if (["agent_progress", "agent_registered", "telemetry_update"].includes(message.type)) {
+      setReload(value => value + 1);
+    }
+  }, true);
 
   useEffect(() => {
     const hostUUID = requestedAgent;

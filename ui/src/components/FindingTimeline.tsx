@@ -30,8 +30,8 @@ function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
     open: "bg-[#fef3c7] text-[#78350f] dark:bg-[#2d2010] dark:text-[#fbbf24]",
     remediated: "bg-[#d4ebd0] text-[#0e6b4a] dark:bg-[#0f2a1a] dark:text-[#4ade80]",
-    accepted: "bg-[#e0e7ff] text-[#3730a3] dark:bg-[#1e1a3a] dark:text-[#a78bfa]",
-    "false-positive": "bg-[#f1f5f9] text-[#475569] dark:bg-[#1e293b] dark:text-[#94a3b8]",
+    accepted_risk: "bg-[#e0e7ff] text-[#3730a3] dark:bg-[#1e1a3a] dark:text-[#a78bfa]",
+    false_positive: "bg-[#f1f5f9] text-[#475569] dark:bg-[#1e293b] dark:text-[#94a3b8]",
     reopened: "bg-[#fee2e2] text-[#991b1b] dark:bg-[#2a1010] dark:text-[#f87171]",
   };
   const cls = map[status] ?? "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]";

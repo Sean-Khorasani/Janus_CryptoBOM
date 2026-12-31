@@ -41,7 +41,7 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
                   const total = assetFindings.length;
                   const remediated = assetFindings.filter(f => {
                     const s = statuses[f.finding_id];
-                    return s === "remediated" || s === "false-positive";
+                    return s === "remediated" || s === "false_positive";
                   }).length;
                   return (
                     <tr key={asset.host_uuid} className="border-b border-[#edf1ea] dark:border-[#2a3a30]">

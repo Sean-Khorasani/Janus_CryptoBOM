@@ -134,7 +134,7 @@ export function OverviewView({ overview, score, findings, components, assets, st
     const counts: Record<string, number> = {};
     for (const finding of findings) {
       const status = statuses[finding.finding_id];
-      if (status === "remediated" || status === "false-positive") {
+      if (status === "remediated" || status === "false_positive" || status === "accepted_risk") {
         continue;
       }
       const rawAlg = finding.algorithm ? finding.algorithm.trim() : "";
@@ -296,7 +296,7 @@ export function OverviewView({ overview, score, findings, components, assets, st
             <div className="flex max-h-72 flex-wrap gap-4 overflow-y-auto pr-1">
               {assets.length === 0 ? (
                 <span className="remediation-progress text-sm font-medium text-[#4d594f] dark:text-[#6b7e6f]" data-testid="remediation-progress">
-                  {findings.filter(f => statuses[f.finding_id] === "remediated" || statuses[f.finding_id] === "false-positive").length}/{findings.length} findings remediated
+                  {findings.filter(f => statuses[f.finding_id] === "remediated" || statuses[f.finding_id] === "false_positive").length}/{findings.length} findings remediated
                 </span>
               ) : (
                 (() => {
@@ -308,7 +308,7 @@ export function OverviewView({ overview, score, findings, components, assets, st
                     const total = assetFindings.length;
                     const remediated = assetFindings.filter(f => {
                       const s = statuses[f.finding_id];
-                      return s === "remediated" || s === "false-positive";
+                      return s === "remediated" || s === "false_positive";
                     }).length;
                     return (
                       <div key={asset.host_uuid} className="rounded border border-[#edf1ea] p-3 bg-[#f7f8f5] flex-1 min-w-[200px] dark:border-[#2a3a30] dark:bg-[#0d1210]">
