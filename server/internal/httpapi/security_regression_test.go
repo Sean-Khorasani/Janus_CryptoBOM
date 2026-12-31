@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +74,41 @@ func TestFindingStatusDerivesActorFromSession(t *testing.T) {
 	}
 	if body["updated_by"] != "alice" {
 		t.Fatalf("updated_by = %q, want alice (forged body must be ignored)", body["updated_by"])
+	}
+}
+
+func TestAuthMiddlewareProtectsAgentHeartbeatAndDiagnostics(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	handler := AuthMiddleware(secret, secret, false, nil, nil)(next)
+	host := "host-1"
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(host))
+	token := hex.EncodeToString(mac.Sum(nil))
+
+	for _, path := range []string{"/api/agent/heartbeat", "/api/agent/diagnostics"} {
+		req := httptest.NewRequest(http.MethodPost, path+"?host_uuid="+host, strings.NewReader(`{"host_uuid":"host-1"}`))
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("%s without token status = %d, want 401", path, rr.Code)
+		}
+
+		req = httptest.NewRequest(http.MethodPost, path+"?host_uuid="+host, strings.NewReader(`{"host_uuid":"host-1"}`))
+		req.Header.Set("X-Janus-Agent-Token", token)
+		rr = httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s with valid token status = %d, want 200", path, rr.Code)
+		}
+	}
+	// GET diagnostics remains a dashboard (JWT) route, so agent token must not pass it.
+	req := httptest.NewRequest(http.MethodGet, "/api/agent/diagnostics?host_uuid="+host, nil)
+	req.Header.Set("X-Janus-Agent-Token", token)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("GET diagnostics with agent token status = %d, want 401", rr.Code)
 	}
 }
 

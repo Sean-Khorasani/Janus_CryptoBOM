@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"log/slog"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/janus-cbom/janus/server/internal/certmanager"
 	"github.com/janus-cbom/janus/server/internal/config"
@@ -91,6 +94,59 @@ func main() {
 	}
 	orch := orchestrator.New(cfg.CommandSigningKey)
 	wsHub := ws.New()
+	// Cross-replica real-time fan-out: publish locally originated hub events via
+	// PostgreSQL NOTIFY and replay events from other replicas to local clients.
+	instanceID := uuid.NewString()
+	eventCh := make(chan store.EventMessage, 256)
+	wsHub.SetPublisher(func(tenant, typ string, data any) {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			slog.Warn("marshal websocket event", "type", typ, "error", err)
+			return
+		}
+		select {
+		case eventCh <- store.EventMessage{Tenant: tenant, Type: typ, Data: raw}:
+		default:
+			slog.Warn("event bus queue full; dropping cross-replica event", "type", typ)
+		}
+	})
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg := <-eventCh:
+				notifyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				err := pg.NotifyEvent(notifyCtx, instanceID, msg.Tenant, msg.Type, msg.Data)
+				cancel()
+				if err != nil {
+					slog.Warn("publish cross-replica event", "type", msg.Type, "error", err)
+				}
+			}
+		}
+	}()
+	go func() {
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			err := pg.ListenEvents(ctx, func(msg store.EventMessage) {
+				if msg.Origin == instanceID {
+					return
+				}
+				wsHub.ApplyRemote(msg.Tenant, msg.Type, msg.Data)
+			})
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Warn("event bus listener disconnected; retrying", "error", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
 	grpcSvc := grpcserver.New(pg, engine, orch, wsHub)
 
 	// Operator notification channels (OPS-003). Optional; enabled only when configured.

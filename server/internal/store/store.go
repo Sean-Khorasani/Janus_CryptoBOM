@@ -34,6 +34,9 @@ type Store interface {
 	UpsertAgent(context.Context, *pb.AgentRegistration, string, string) error
 	InsertTelemetry(context.Context, *pb.CbomTelemetryPayload) error
 	InsertMigrationCommand(context.Context, *pb.MigrationCommand) error
+	DrainMigrationCommands(context.Context, string) ([]*pb.MigrationCommand, error)
+	MarkMigrationCommandDelivered(context.Context, string) error
+	RequeueMigrationCommands(context.Context, string) error
 	UpdateMigrationStatus(context.Context, *pb.MigrationStatusReport) error
 	Overview(context.Context, string) (*Overview, error)
 	Assets(context.Context, string) ([]Asset, error)
@@ -131,6 +134,7 @@ type CertHealth struct {
 type Postgres struct {
 	pool         *pgxpool.Pool
 	stallSeconds int
+	databaseURL  string
 }
 
 type Overview struct {
@@ -540,7 +544,7 @@ func NewPostgres(ctx context.Context, cfg PostgresConfig) (*Postgres, error) {
 	if stallSeconds <= 0 {
 		stallSeconds = 300
 	}
-	return &Postgres{pool: pool, stallSeconds: stallSeconds}, nil
+	return &Postgres{pool: pool, stallSeconds: stallSeconds, databaseURL: cfg.DatabaseURL}, nil
 }
 
 func (p *Postgres) Close() {
@@ -1118,6 +1122,13 @@ CREATE TABLE IF NOT EXISTS ws_tickets (
 );
 CREATE INDEX IF NOT EXISTS idx_ws_tickets_expires ON ws_tickets(expires_at);
 `},
+	{41, "Durable migration command delivery queue (HA)", `
+ALTER TABLE migration_transactions ADD COLUMN IF NOT EXISTS command_payload JSONB;
+ALTER TABLE migration_transactions ADD COLUMN IF NOT EXISTS delivery_status TEXT NOT NULL DEFAULT 'delivered';
+ALTER TABLE migration_transactions ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
+ALTER TABLE migration_transactions ALTER COLUMN delivery_status SET DEFAULT 'queued';
+CREATE INDEX IF NOT EXISTS idx_migration_delivery ON migration_transactions(host_uuid, delivery_status, issued_at) WHERE delivery_status = 'queued';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -1430,11 +1441,16 @@ ON CONFLICT (cert_id) DO UPDATE SET
 }
 
 func (p *Postgres) InsertMigrationCommand(ctx context.Context, cmd *pb.MigrationCommand) error {
-	_, err := p.pool.Exec(ctx, `
+	raw, err := json.Marshal(cmd)
+	if err != nil {
+		return err
+	}
+	_, err = p.pool.Exec(ctx, `
 INSERT INTO migration_transactions (
   command_id, host_uuid, target_service, migration_profile, target_kem,
-  target_signature, config_path, state, dry_run, issued_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), now())
+  target_signature, config_path, state, dry_run, issued_at, updated_at,
+  command_payload, delivery_status
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), now(), $11::jsonb, 'queued')
 ON CONFLICT (command_id) DO NOTHING`,
 		cmd.CommandId,
 		cmd.HostUuid,
@@ -1446,7 +1462,58 @@ ON CONFLICT (command_id) DO NOTHING`,
 		pb.MigrationStatePending,
 		cmd.DryRun,
 		cmd.IssuedAtUnix,
+		string(raw),
 	)
+	return err
+}
+
+// DrainMigrationCommands atomically claims queued migration commands for a host so any
+// replica can deliver them after failover/restart. Claimed rows are moved to
+// 'delivering'; callers mark them delivered after a successful stream send or requeue
+// them if the stream fails.
+func (p *Postgres) DrainMigrationCommands(ctx context.Context, hostUUID string) ([]*pb.MigrationCommand, error) {
+	rows, err := p.pool.Query(ctx, `
+WITH picked AS (
+  SELECT command_id FROM migration_transactions
+  WHERE host_uuid=$1 AND delivery_status='queued' AND command_payload IS NOT NULL
+  ORDER BY issued_at
+  FOR UPDATE SKIP LOCKED
+  LIMIT 50
+)
+UPDATE migration_transactions mt
+SET delivery_status='delivering', delivered_at=now()
+FROM picked
+WHERE mt.command_id = picked.command_id
+RETURNING mt.command_id, mt.command_payload`, hostUUID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var commands []*pb.MigrationCommand
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		var command pb.MigrationCommand
+		if err := json.Unmarshal(raw, &command); err != nil {
+			return nil, err
+		}
+		commands = append(commands, &command)
+	}
+	return commands, rows.Err()
+}
+
+func (p *Postgres) MarkMigrationCommandDelivered(ctx context.Context, commandID string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE migration_transactions SET delivery_status='delivered', delivered_at=COALESCE(delivered_at,now()) WHERE command_id=$1`, commandID)
+	return err
+}
+
+// RequeueMigrationCommands returns unacknowledged claims to the queue when a delivery
+// stream fails before the agent receives them.
+func (p *Postgres) RequeueMigrationCommands(ctx context.Context, hostUUID string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE migration_transactions SET delivery_status='queued' WHERE host_uuid=$1 AND delivery_status='delivering'`, hostUUID)
 	return err
 }
 

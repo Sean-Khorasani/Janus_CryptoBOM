@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,11 +24,20 @@ import (
 // the current single-control-plane posture (documented in GUIDE.md §5 / ARCHITECTURE
 // §9.2) and bounded by the JWT TTL.
 type revocationCache struct {
-	mu sync.RWMutex
-	m  map[string]int64
+	mu      sync.RWMutex
+	m       map[string]int64
+	fetched map[string]time.Time
+	loader  func(context.Context, string) (time.Time, bool)
+	ttl     time.Duration
 }
 
-func newRevocationCache() *revocationCache { return &revocationCache{m: map[string]int64{}} }
+func newRevocationCache() *revocationCache {
+	return &revocationCache{
+		m:       map[string]int64{},
+		fetched: map[string]time.Time{},
+		ttl:     2 * time.Second,
+	}
+}
 
 // before returns the unix cutoff for a user (0 if none): tokens with iat < cutoff
 // are invalid.
@@ -37,10 +47,40 @@ func (c *revocationCache) before(username string) int64 {
 	return c.m[username]
 }
 
+// beforeCtx returns the cutoff and refreshes it from the shared database when the
+// local cache entry is stale, propagating password changes across replicas.
+func (c *revocationCache) beforeCtx(ctx context.Context, username string) int64 {
+	c.mu.RLock()
+	cutoff := c.m[username]
+	last := c.fetched[username]
+	loader := c.loader
+	ttl := c.ttl
+	c.mu.RUnlock()
+	if loader == nil || (ttl > 0 && !last.IsZero() && time.Since(last) < ttl) {
+		return cutoff
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	updated, ok := loader(lookupCtx, username)
+	now := time.Now()
+	c.mu.Lock()
+	c.fetched[username] = now
+	if ok {
+		u := updated.Unix()
+		if u > c.m[username] {
+			c.m[username] = u
+		}
+		cutoff = c.m[username]
+	}
+	c.mu.Unlock()
+	return cutoff
+}
+
 func (c *revocationCache) set(username string, cutoffUnix int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m[username] = cutoffUnix
+	c.fetched[username] = time.Now()
 }
 
 func (c *revocationCache) seedFromTimes(in map[string]time.Time) {
@@ -48,6 +88,7 @@ func (c *revocationCache) seedFromTimes(in map[string]time.Time) {
 	defer c.mu.Unlock()
 	for u, t := range in {
 		c.m[u] = t.Unix()
+		c.fetched[u] = time.Now()
 	}
 }
 

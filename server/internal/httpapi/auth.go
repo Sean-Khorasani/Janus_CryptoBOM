@@ -156,7 +156,7 @@ func VerifyToken(tokenStr string, secret []byte) (string, string, string, int64,
 // tokens with `agentSecret` (the command-signing key). Keeping them distinct (AUTH-03)
 // means a leaked session secret cannot mint valid agent tokens, and vice-versa; they may
 // be the same value when JANUS_JWT_SECRET is unset.
-func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revokedBefore func(string) int64, agentVerify func(*http.Request) bool) func(http.Handler) http.Handler {
+func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revokedBefore func(context.Context, string) int64, agentVerify func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if disableAuth {
@@ -168,7 +168,15 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 				return
 			}
 
-			if r.URL.Path == "/api/agent/config" || r.URL.Path == "/api/agent/scan-command" {
+			agentPath := r.URL.Path == "/api/agent/config" || r.URL.Path == "/api/agent/scan-command" ||
+				r.URL.Path == "/api/agent/heartbeat" ||
+				(r.URL.Path == "/api/agent/diagnostics" && r.Method == http.MethodPost)
+			if agentPath {
+				hostUUID := r.URL.Query().Get("host_uuid")
+				if hostUUID == "" {
+					http.Error(w, "host_uuid is required", http.StatusBadRequest)
+					return
+				}
 				if agentVerify != nil {
 					// Per-agent mode (WP-029 P1): verify the per-agent HMAC request token.
 					if !agentVerify(r) {
@@ -179,11 +187,7 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 					return
 				}
 				// Shared mode (legacy): HMAC(command signing key, host_uuid).
-				hostUUID := r.URL.Query().Get("host_uuid")
-				mac := hmac.New(sha256.New, agentSecret)
-				_, _ = mac.Write([]byte(hostUUID))
-				expected := fmt.Sprintf("%x", mac.Sum(nil))
-				if hostUUID == "" || !hmac.Equal([]byte(expected), []byte(r.Header.Get("X-Janus-Agent-Token"))) {
+				if !verifySharedAgentToken(agentSecret, hostUUID, r.Header.Get("X-Janus-Agent-Token")) {
 					http.Error(w, "invalid agent authentication", http.StatusUnauthorized)
 					return
 				}
@@ -191,11 +195,9 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 				return
 			}
 
-			// Heartbeat remains public for compatibility with older agents.
-			// CSR generation (AUTH-003) is operator/admin-only — removed from the public allowlist.
-			// /api/ws bypasses JWT here because it is authorized by a single-use
-			// ticket validated in serveWS (SEC: keeps the session JWT out of the URL).
-			if r.URL.Path == "/api/agent/heartbeat" || r.URL.Path == "/api/health" || r.URL.Path == "/api/auth/login" || r.URL.Path == "/metrics" || r.URL.Path == "/api/ws" {
+			// /api/health, login, metrics and the ticket-authenticated WebSocket
+			// endpoint are the only unauthenticated routes.
+			if r.URL.Path == "/api/health" || r.URL.Path == "/api/auth/login" || r.URL.Path == "/metrics" || r.URL.Path == "/api/ws" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -219,7 +221,7 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 			}
 
 			if revokedBefore != nil {
-				if cutoff := revokedBefore(username); cutoff > 0 && iat < cutoff {
+				if cutoff := revokedBefore(r.Context(), username); cutoff > 0 && iat < cutoff {
 					http.Error(w, "unauthorized: session invalidated by a password change, please log in again", http.StatusUnauthorized)
 					return
 				}
@@ -231,6 +233,18 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// verifySharedAgentToken validates the legacy shared-mode token HMAC(commandKey, host_uuid)
+// in constant time.
+func verifySharedAgentToken(agentSecret []byte, hostUUID, presented string) bool {
+	if hostUUID == "" || presented == "" {
+		return false
+	}
+	mac := hmac.New(sha256.New, agentSecret)
+	_, _ = mac.Write([]byte(hostUUID))
+	expected := fmt.Sprintf("%x", mac.Sum(nil))
+	return hmac.Equal([]byte(expected), []byte(presented))
 }
 
 // verifyAgentRequest authenticates a per-agent request (WP-029 P1): it checks the
@@ -255,6 +269,13 @@ func (a *API) verifyAgentRequest(r *http.Request) bool {
 	if cred.KeyMode != "derived" && cred.KeyMode != "" {
 		// 'stored'-key mode is not enforced by this build's verifier yet.
 		return false
+	}
+	// Bind the credential to the host_uuid it claims to act for. Agent requests carry
+	// ?host_uuid= and enrollment records the binding on the credential.
+	if hostUUID := r.URL.Query().Get("host_uuid"); hostUUID != "" {
+		if cred.HostUUID == "" || cred.HostUUID != hostUUID {
+			return false
+		}
 	}
 	key, err := agentauth.DeriveKey(a.cfg.AgentKeyMaster, agentID)
 	if err != nil {

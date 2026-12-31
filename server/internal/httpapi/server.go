@@ -84,6 +84,13 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	if seed, err := store.ListCredentialOverrides(context.Background()); err == nil {
 		api.revoked.seedFromTimes(seed)
 	}
+	api.revoked.loader = func(ctx context.Context, username string) (time.Time, bool) {
+		_, updated, ok, err := store.GetCredentialOverride(ctx, username)
+		if err != nil || !ok {
+			return time.Time{}, false
+		}
+		return updated, true
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", api.health)
 	// Throttle the credential endpoints per client IP to blunt brute force (HTTP-01).
@@ -196,7 +203,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	if cfg.AgentAuthMode == "per-agent" {
 		agentVerify = api.verifyAgentRequest
 	}
-	authWrapper := AuthMiddleware(jwtSecret, cfg.CommandSigningKey, disableAuth, api.revoked.before, agentVerify)
+	authWrapper := AuthMiddleware(jwtSecret, cfg.CommandSigningKey, disableAuth, api.revoked.beforeCtx, agentVerify)
 	// inner is the application stack; the auth-credential endpoints keep their own stricter
 	// 20/min limiter (wired on the mux above).
 	var inner http.Handler = drainGuard(api, authWrapper(bodyLimit(mux)))
@@ -605,7 +612,6 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 	}
 	activeProfile := a.engine.GetActiveProfile()
 	cmd := a.orch.BuildCommand(req.HostUUID, req.TargetService, req.MigrationProfile, req.ConfigPath, req.PatchUnifiedDiff, hash, req.DryRun, activeProfile.PreferredKEM, activeProfile.PreferredSignature)
-	a.orch.Enqueue(cmd)
 	if err := a.store.InsertMigrationCommand(r.Context(), cmd); err != nil {
 		writeError(w, err)
 		return
@@ -1238,6 +1244,15 @@ func (a *API) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host_uuid is required"})
 		return
 	}
+	queryHost := r.URL.Query().Get("host_uuid")
+	if queryHost == "" || queryHost != body.HostUUID {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host_uuid must match authenticated agent"})
+		return
+	}
+	if _, err := a.store.AssetTenant(r.Context(), body.HostUUID); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+		return
+	}
 	if err := a.store.UpdateAgentHeartbeat(r.Context(), &body); err != nil {
 		writeError(w, err)
 		return
@@ -1338,6 +1353,13 @@ func (a *API) agentDiagnostics(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host_uuid is required"})
 			return
 		}
+		if tenant := TenantFromContext(r.Context()); tenant != "" {
+			owner, err := a.store.AssetTenant(r.Context(), hostUUID)
+			if err != nil || (owner != "" && owner != tenant) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+				return
+			}
+		}
 		logs, err := a.store.GetAgentDiagnostics(r.Context(), hostUUID)
 		if err != nil {
 			writeError(w, err)
@@ -1358,6 +1380,18 @@ func (a *API) agentDiagnostics(w http.ResponseWriter, r *http.Request) {
 		if body.HostUUID == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host_uuid is required"})
 			return
+		}
+		if queryHost := r.URL.Query().Get("host_uuid"); queryHost == "" || queryHost != body.HostUUID {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host_uuid must match authenticated agent"})
+			return
+		}
+		if _, err := a.store.AssetTenant(r.Context(), body.HostUUID); err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+			return
+		}
+		const maxDiagnosticsBytes = 64 << 10
+		if len(body.Logs) > maxDiagnosticsBytes {
+			body.Logs = body.Logs[:maxDiagnosticsBytes]
 		}
 		if err := a.store.UpdateAgentDiagnostics(r.Context(), body.HostUUID, body.Logs); err != nil {
 			writeError(w, err)

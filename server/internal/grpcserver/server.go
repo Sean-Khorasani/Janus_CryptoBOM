@@ -238,11 +238,16 @@ func (s *Server) StreamTelemetry(stream pb.JanusTelemetry_StreamTelemetryServer)
 			"critical":    hasCriticalFindings(payload),
 		})
 
-		for _, cmd := range s.orch.Drain(hostUUID) {
-			if err := s.store.InsertMigrationCommand(stream.Context(), cmd); err != nil {
+		migrationCommands, err := s.store.DrainMigrationCommands(stream.Context(), hostUUID)
+		if err != nil {
+			return err
+		}
+		for _, cmd := range migrationCommands {
+			if err := stream.Send(cmd); err != nil {
+				_ = s.store.RequeueMigrationCommands(stream.Context(), hostUUID)
 				return err
 			}
-			if err := stream.Send(cmd); err != nil {
+			if err := s.store.MarkMigrationCommandDelivered(stream.Context(), cmd.CommandId); err != nil {
 				return err
 			}
 		}

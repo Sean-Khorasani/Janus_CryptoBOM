@@ -59,12 +59,24 @@ func (w *wsConn) close() {
 	w.conn.Close()
 }
 
+// Publisher forwards an event to other replicas (cross-replica fan-out).
+type Publisher func(tenant, typ string, data any)
+
 // Hub manages connected WebSocket clients and broadcasts events.
 type Hub struct {
 	mu         sync.RWMutex
 	clients    map[*wsConn]struct{}
 	register   chan *wsConn
 	unregister chan *wsConn
+	publisher  Publisher
+}
+
+// SetPublisher configures the cross-replica publisher invoked for locally originated
+// events. Remote replays use ApplyRemote and never re-publish.
+func (h *Hub) SetPublisher(p Publisher) {
+	h.mu.Lock()
+	h.publisher = p
+	h.mu.Unlock()
 }
 
 // New creates a new WebSocket hub with background client management.
@@ -78,8 +90,19 @@ func New() *Hub {
 	return h
 }
 
-// Broadcast sends an event to every connected client. Non-blocking — slow clients are skipped.
+// Broadcast sends an event to every local connected client and publishes it to other
+// replicas so clients connected anywhere in the pool receive it.
 func (h *Hub) Broadcast(typ string, data any) {
+	h.broadcastLocal("", typ, data)
+	h.mu.RLock()
+	pub := h.publisher
+	h.mu.RUnlock()
+	if pub != nil {
+		pub("", typ, data)
+	}
+}
+
+func (h *Hub) writeToClients(tenant, typ string, data any) {
 	event := Event{
 		Type:      typ,
 		Timestamp: time.Now(),
@@ -95,37 +118,38 @@ func (h *Hub) Broadcast(typ string, data any) {
 	defer h.mu.RUnlock()
 
 	for conn := range h.clients {
-		if err := conn.writeText(payload); err != nil {
-			slog.Debug("websocket write failed, client will be removed", "error", err)
-		}
-	}
-}
-
-// BroadcastTenant sends an event only to connected clients in the given tenant (WP-020).
-// Used for events that pertain to a specific host/finding/migration so a client never sees
-// another tenant's real-time activity. An empty tenant falls back to a fleet-wide Broadcast
-// (single-tenant default deployments, where every client is the default tenant).
-func (h *Hub) BroadcastTenant(tenant, typ string, data any) {
-	if tenant == "" {
-		h.Broadcast(typ, data)
-		return
-	}
-	event := Event{Type: typ, Timestamp: time.Now(), Data: data}
-	payload, err := json.Marshal(event)
-	if err != nil {
-		slog.Error("failed to marshal websocket event", "type", typ, "error", err)
-		return
-	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for conn := range h.clients {
-		if conn.tenant != "" && conn.tenant != tenant {
+		if tenant != "" && conn.tenant != "" && conn.tenant != tenant {
 			continue
 		}
 		if err := conn.writeText(payload); err != nil {
 			slog.Debug("websocket write failed, client will be removed", "error", err)
 		}
 	}
+}
+
+func (h *Hub) broadcastLocal(tenant, typ string, data any) {
+	h.writeToClients(tenant, typ, data)
+}
+
+// BroadcastTenant sends an event to local clients in the given tenant (WP-020) and
+// publishes it for other replicas. An empty tenant falls back to fleet-wide Broadcast.
+func (h *Hub) BroadcastTenant(tenant, typ string, data any) {
+	if tenant == "" {
+		h.Broadcast(typ, data)
+		return
+	}
+	h.broadcastLocal(tenant, typ, data)
+	h.mu.RLock()
+	pub := h.publisher
+	h.mu.RUnlock()
+	if pub != nil {
+		pub(tenant, typ, data)
+	}
+}
+
+// ApplyRemote delivers an event received from another replica to local clients only.
+func (h *Hub) ApplyRemote(tenant, typ string, data any) {
+	h.broadcastLocal(tenant, typ, data)
 }
 
 // ClientCount returns the number of currently connected WebSocket clients.

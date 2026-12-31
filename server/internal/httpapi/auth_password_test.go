@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -36,6 +37,33 @@ func TestRevocationCache(t *testing.T) {
 	}
 }
 
+// A stale local entry refreshes from the shared store, propagating a password change
+// made on another replica without restarting this replica.
+func TestRevocationCacheRefreshesFromSharedStore(t *testing.T) {
+	c := newRevocationCache()
+	c.ttl = 0
+	future := time.Now().Add(time.Hour)
+	called := 0
+	c.loader = func(_ context.Context, username string) (time.Time, bool) {
+		called++
+		if username == "admin" {
+			return future, true
+		}
+		return time.Time{}, false
+	}
+	if got := c.beforeCtx(context.Background(), "admin"); got != future.Unix() {
+		t.Fatalf("cutoff = %d, want %d", got, future.Unix())
+	}
+	// A locally observed cutoff is never lowered by an older loader value.
+	c.set("admin", future.Unix()+100)
+	if got := c.beforeCtx(context.Background(), "admin"); got != future.Unix()+100 {
+		t.Fatalf("local cutoff lowered to %d", got)
+	}
+	if called == 0 {
+		t.Fatal("loader was not called")
+	}
+}
+
 // AuthMiddleware rejects a token whose iat predates the user's revocation cutoff
 // (i.e. a password change since the token was issued), and admits one issued after.
 func TestAuthMiddlewareSessionRevocation(t *testing.T) {
@@ -49,7 +77,7 @@ func TestAuthMiddlewareSessionRevocation(t *testing.T) {
 	}
 	cache.set("admin", time.Now().Add(1*time.Hour).Unix())
 
-	handler := AuthMiddleware(secret, secret, false, cache.before, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := AuthMiddleware(secret, secret, false, cache.beforeCtx, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
@@ -63,7 +91,7 @@ func TestAuthMiddlewareSessionRevocation(t *testing.T) {
 
 	// No cutoff for the user -> the same token is accepted.
 	cache2 := newRevocationCache()
-	handler2 := AuthMiddleware(secret, secret, false, cache2.before, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler2 := AuthMiddleware(secret, secret, false, cache2.beforeCtx, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	w2 := httptest.NewRecorder()

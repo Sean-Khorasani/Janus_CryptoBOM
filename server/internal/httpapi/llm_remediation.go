@@ -181,7 +181,6 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 	hash, _ := a.store.GetLatestConfigHash(ctx, f.HostUUID, configPath)
 	ap := a.engine.GetActiveProfile()
 	cmd := a.orch.BuildCommand(f.HostUUID, service, profile, configPath, s.CandidatePatch, hash, dryRun, ap.PreferredKEM, ap.PreferredSignature)
-	a.orch.Enqueue(cmd)
 	if err := a.store.InsertMigrationCommand(ctx, cmd); err != nil {
 		slog.Error("llm remediation: persist migration command", "error", err, "suggestion_id", s.SuggestionID)
 		return nil, http.StatusInternalServerError, "internal server error"
