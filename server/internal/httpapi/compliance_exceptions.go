@@ -77,7 +77,7 @@ func (a *API) complianceExceptions(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "COMPLIANCE_EXCEPTION_REQUEST",
 			Details:  "exception_id=" + exc.ExceptionID + " rule_id=" + exc.RuleID + " asset_ref=" + exc.AssetRef + " tenant=" + tenant,
@@ -139,7 +139,7 @@ func (a *API) complianceExceptionByID(w http.ResponseWriter, r *http.Request) {
 		if username == "" {
 			username = "operator"
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "COMPLIANCE_EXCEPTION_REVOKE",
 			Details:  "exception_id=" + id + " tenant=" + tenant,
@@ -194,7 +194,7 @@ func (a *API) decideComplianceException(w http.ResponseWriter, r *http.Request, 
 		action = "COMPLIANCE_EXCEPTION_APPROVE"
 		status = "active"
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   action,
 		Details:  "exception_id=" + id + " tenant=" + tenant + " requested_by=" + exc.RequestedBy,

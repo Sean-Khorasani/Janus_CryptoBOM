@@ -81,6 +81,7 @@ type Store interface {
 	GetAgentProfileMappingsForTenant(ctx context.Context, tenantID string) ([]AgentProfileMapping, error)
 	MapAgentToProfileForTenant(ctx context.Context, tenantID, hostUUID, profileID string) error
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
+	ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error)
 	InsertAuditLog(ctx context.Context, al *AuditLog) error
 	VerifyAuditChain(ctx context.Context) (*AuditChainResult, error)
 	GetAgentCredential(ctx context.Context, agentID string) (*AgentCredential, error)
@@ -1382,6 +1383,10 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_api_tokens_tenant ON api_tokens(tenant_id, revoked_at);
 CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
+`},
+	{49, "Tenant-scoped audit log queries", `
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_audit_logs_tenant_seq ON audit_logs(tenant_id, seq DESC);
 `},
 }
 
@@ -2929,6 +2934,7 @@ type AuditLog struct {
 	Username  string    `json:"username"`
 	Action    string    `json:"action"`
 	Details   string    `json:"details"`
+	TenantID  string    `json:"tenant_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	PrevHash  string    `json:"prev_hash,omitempty"`
 	EntryHash string    `json:"entry_hash,omitempty"`
@@ -3189,18 +3195,48 @@ func (p *Postgres) InsertAuditLog(ctx context.Context, al *AuditLog) (err error)
 	}
 	createdAt := time.Now().UTC().Truncate(time.Microsecond)
 	entryHash := auditEntryHash(prev, al.LogID, al.Username, al.Action, al.Details, createdAt)
+	tenantID := al.TenantID
+	if tenantID == "" {
+		tenantID = "default"
+	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO audit_logs (log_id, username, action, details, created_at, prev_hash, entry_hash) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		al.LogID, al.Username, al.Action, al.Details, createdAt, prev, entryHash); err != nil {
+		`INSERT INTO audit_logs (log_id, username, action, details, tenant_id, created_at, prev_hash, entry_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		al.LogID, al.Username, al.Action, al.Details, tenantID, createdAt, prev, entryHash); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	al.CreatedAt = createdAt
+	al.TenantID = tenantID
 	al.PrevHash = prev
 	al.EntryHash = entryHash
 	return nil
+}
+
+// ListAuditLogsByTenant returns the newest audit entries scoped to one tenant.
+func (p *Postgres) ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := p.pool.Query(ctx, `SELECT log_id, username, action, details, tenant_id, created_at, prev_hash, entry_hash
+FROM audit_logs WHERE tenant_id=$1 ORDER BY seq DESC LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var logs []AuditLog
+	for rows.Next() {
+		var al AuditLog
+		if err := rows.Scan(&al.LogID, &al.Username, &al.Action, &al.Details, &al.TenantID, &al.CreatedAt, &al.PrevHash, &al.EntryHash); err != nil {
+			return nil, err
+		}
+		logs = append(logs, al)
+	}
+	return logs, rows.Err()
 }
 
 // VerifyAuditChain walks the hash-chained audit entries in append order and confirms

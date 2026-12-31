@@ -381,7 +381,7 @@ type LoginResponse struct {
 	Role  string `json:"role"`
 }
 
-func loginAudit(st store.Store, r *http.Request, username string, success bool, reason string) {
+func loginAudit(st store.Store, r *http.Request, username, tenant string, success bool, reason string) {
 	if st == nil || username == "" {
 		return
 	}
@@ -393,8 +393,8 @@ func loginAudit(st store.Store, r *http.Request, username string, success bool, 
 	if success {
 		action = "LOGIN_SUCCESS"
 	}
-	_ = st.InsertAuditLog(r.Context(), &store.AuditLog{
-		Username: username, Action: action, Details: "ip=" + host + " reason=" + reason,
+	insertAuditFor(r.Context(), st, &store.AuditLog{
+		Username: username, TenantID: tenant, Action: action, Details: "ip=" + host + " reason=" + reason,
 	})
 }
 
@@ -438,8 +438,12 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 			}
 			if local != nil {
 				now := time.Now()
+				localTenant := local.TenantID
+				if localTenant == "" {
+					localTenant = config.DefaultTenant
+				}
 				if local.Status != "active" {
-					loginAudit(st, r, req.Username, false, "account_"+local.Status)
+					loginAudit(st, r, req.Username, localTenant, false, "account_"+local.Status)
 					metrics.ObserveAuthFailure("login_failed")
 					http.Error(w, "invalid username or password", http.StatusUnauthorized)
 					return
@@ -450,7 +454,7 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 						wait = 1
 					}
 					w.Header().Set("Retry-After", strconv.Itoa(wait))
-					loginAudit(st, r, req.Username, false, "locked")
+					loginAudit(st, r, req.Username, localTenant, false, "locked")
 					metrics.ObserveAuthFailure("login_failed")
 					http.Error(w, "account temporarily locked due to failed login attempts", http.StatusTooManyRequests)
 					return
@@ -464,7 +468,7 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 							w.Header().Set("Retry-After", strconv.Itoa(wait))
 						}
 					}
-					loginAudit(st, r, req.Username, false, reason)
+					loginAudit(st, r, req.Username, localTenant, false, reason)
 					metrics.ObserveAuthFailure("login_failed")
 					http.Error(w, "invalid username or password", http.StatusUnauthorized)
 					return
@@ -472,14 +476,14 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 				if local.MFAEnabled {
 					if !totp.Verify(local.MFASecret, req.TOTPCode, now, 1) {
 						_, _ = st.RecordLoginFailure(r.Context(), local.Username, 5, 15*time.Minute)
-						loginAudit(st, r, req.Username, false, "invalid_totp")
+						loginAudit(st, r, req.Username, localTenant, false, "invalid_totp")
 						metrics.ObserveAuthFailure("login_failed")
 						http.Error(w, "invalid or missing multi-factor authentication code", http.StatusUnauthorized)
 						return
 					}
 				}
 				_ = st.RecordLoginSuccess(r.Context(), local.Username)
-				loginAudit(st, r, req.Username, true, "local_user")
+				loginAudit(st, r, req.Username, localTenant, true, "local_user")
 				role = local.Role
 				tenant = local.TenantID
 				if tenant == "" {
@@ -496,8 +500,10 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 						break
 					}
 				}
+				envTenant := ""
 				hash := dummyBcryptHash
 				if matched != nil {
+					envTenant = matched.TenantID
 					hash = matched.Hash
 					// A runtime password change persists a new hash that supersedes the
 					// env-configured one (AUTH-002).
@@ -508,12 +514,12 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 					}
 				}
 				if err := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)); err != nil || matched == nil {
-					loginAudit(st, r, req.Username, false, "bad_password")
+					loginAudit(st, r, req.Username, envTenant, false, "bad_password")
 					metrics.ObserveAuthFailure("login_failed")
 					http.Error(w, "invalid username or password", http.StatusUnauthorized)
 					return
 				}
-				loginAudit(st, r, req.Username, true, "env_user")
+				loginAudit(st, r, req.Username, envTenant, true, "env_user")
 				role = matched.Role
 				if matched.TenantID != "" {
 					tenant = matched.TenantID

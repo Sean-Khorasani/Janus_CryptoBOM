@@ -696,7 +696,7 @@ paths:
   /api/audit-logs:
     get:
       tags: [Admin & governance]
-      summary: Operator audit trail (hash-chained)
+      summary: Operator audit trail (hash-chained, tenant-scoped; admin)
       responses: { '200': { description: Audit logs } }
   /api/audit-logs/verify:
     get:
@@ -868,7 +868,7 @@ paths:
   /api/export/audit:
     get:
       tags: [Exports]
-      summary: Audit log export
+      summary: Tenant-scoped audit log export (admin)
       parameters: [ { name: format, in: query, schema: { type: string, enum: [csv] } } ]
       responses: { '200': { description: Export } }
 

@@ -125,7 +125,7 @@ func (a *API) findingAssign(w http.ResponseWriter, r *http.Request) {
 	if actor == "" {
 		actor = "operator"
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: actor, Action: "FINDING_ASSIGN",
 		Details: "finding_id=" + id + " assigned_to=" + body.AssignedTo + " due=" + body.DueDate,
 	})

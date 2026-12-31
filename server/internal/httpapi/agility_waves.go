@@ -163,7 +163,7 @@ func (a *API) wavePlans(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "WAVE_PLAN_CREATE",
 			Details:  "plan_id=" + plan.PlanID + " name=" + plan.Name,
@@ -225,7 +225,7 @@ func (a *API) wavePlanByID(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "WAVE_PLAN_STATUS",
 			Details:  "plan_id=" + planID + " status=" + body.Status,
@@ -236,7 +236,7 @@ func (a *API) wavePlanByID(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "WAVE_PLAN_DELETE",
 			Details:  "plan_id=" + planID,

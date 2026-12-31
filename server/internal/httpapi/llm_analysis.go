@@ -110,7 +110,7 @@ func (a *API) respondWithAnalysis(w http.ResponseWriter, r *http.Request, svc *l
 			writeError(w, err)
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "LLM_SUGGEST_REMEDIATION",
 			Details:  "finding_id=" + findingID + " job_id=" + jobID + " validation=" + suggestion.ValidationStatus,
@@ -127,7 +127,7 @@ func (a *API) respondWithAnalysis(w http.ResponseWriter, r *http.Request, svc *l
 		writeError(w, err)
 		return
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "LLM_ANALYZE",
 		Details:  "finding_id=" + findingID + " job_id=" + jobID + " verdict=" + verdict.Verdict,
@@ -277,7 +277,7 @@ func (a *API) reviewVerdict(w http.ResponseWriter, r *http.Request, verdictID st
 		writeError(w, err)
 		return
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: reviewer,
 		Action:   "LLM_VERDICT_REVIEW",
 		Details:  fmt.Sprintf("verdict %s %s", verdictID, body.Decision),

@@ -101,7 +101,7 @@ func (a *API) reviewSuggestion(w http.ResponseWriter, r *http.Request, suggestio
 		writeError(w, err)
 		return
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: reviewer,
 		Action:   "LLM_SUGGESTION_REVIEW",
 		Details:  fmt.Sprintf("suggestion %s %s", suggestionID, body.Decision),
@@ -204,7 +204,7 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 		return nil, http.StatusInternalServerError, "internal server error"
 	}
 
-	_ = a.store.InsertAuditLog(ctx, &store.AuditLog{
+	insertAuditFor(ctx, a.store, &store.AuditLog{
 		Username: actor,
 		Action:   "LLM_APPLY_REMEDIATION",
 		Details: fmt.Sprintf("mode=%s suggestion=%s finding=%s host=%s command=%s dry_run=%t target=%s",

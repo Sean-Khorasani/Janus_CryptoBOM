@@ -74,7 +74,7 @@ func (a *API) agentEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: tok.CreatedBy,
 		Action:   "AGENT_ENROLLED",
 		Details:  fmt.Sprintf("agent_id=%s host_uuid=%s tenant=%s token_id=%s", agentID, hostUUID, tok.TenantID, tok.TokenID),

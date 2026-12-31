@@ -94,7 +94,7 @@ func (a *API) bulkUpdateFindings(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: actor,
 		Action:   "FINDINGS_BULK_UPDATE",
 		Details:  fmt.Sprintf("updated=%d failed=%d", updated, failed),

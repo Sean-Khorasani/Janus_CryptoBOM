@@ -89,8 +89,9 @@ or a tenant-scoped one-time enrollment token), which stamps the tenant onto the 
 first registration. Tenant-scoped reads and child routes include assets, findings,
 finding comments/assignment/timeline/status, agents, reports, migrations, SLA metrics,
 LLM jobs/verdicts/provenance/suggestions/batches, SIEM webhooks, notification routes,
-compliance exceptions and evidence bundles, fleet config/profiles/mappings, and
-retention policies; cross-tenant IDs return 404. Tenant-scoped config endpoints:
+compliance exceptions and evidence bundles, fleet config/profiles/mappings,
+retention policies, and audit-log listing/export; cross-tenant IDs return 404.
+Tenant-scoped config endpoints:
 `/api/fleet/config`, `/api/fleet/profiles`, `/api/fleet/profiles/mapping`, `/api/retention`.
 
 ## Conventions
@@ -255,8 +256,8 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET | `/api/notifications/deliveries` | - | Recent tenant delivery attempts (`status`, `attempts`, `last_error`, `next_attempt_at`) |
 | POST | `/api/notifications/test` | op/admin | Send a synthetic critical alert through a tenant route and record the attempt |
 | GET/POST | `/api/retention` | - / op/admin | tenant-scoped retention policy + manual tenant-only purge |
-| GET | `/api/audit-logs` | — | operator audit trail (each entry hash-chained) |
-| GET | `/api/audit-logs/verify` | admin | verify the audit-log hash chain → `{valid, entries_checked, broken_at_log_id?, reason?}` |
+| GET | `/api/audit-logs` | admin | tenant-scoped operator audit trail (newest 100, each entry hash-chained) |
+| GET | `/api/audit-logs/verify` | admin | verify the global audit-log hash chain → `{valid, entries_checked, broken_at_log_id?, reason?}` |
 | GET/POST | `/api/tenants` | admin | list / create tenants (WP-020); `id` slug-validated `^[a-z0-9][a-z0-9_-]{0,62}$`, audit-logged |
 | POST | `/api/admin/release-check` | admin | release-evidence gate check |
 | GET/POST | `/api/admin/users` | admin | list / create-or-update local users in caller tenant (`password_hash`/`mfa_secret` never returned; password reset invalidates sessions; last active admin cannot be demoted/deactivated) |
@@ -271,7 +272,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET | `/api/export/sarif` | — | SARIF v2.1.0 |
 | GET | `/api/export/csv` | — | findings CSV |
 | GET | `/api/export/siem` | — | JSON-lines SIEM stream |
-| GET | `/api/export/audit?format=csv` | — | audit log export |
+| GET | `/api/export/audit?format=csv` | admin | tenant-scoped audit log export (JSON by default, `format=csv` supported) |
 
 ## Agent ingest
 

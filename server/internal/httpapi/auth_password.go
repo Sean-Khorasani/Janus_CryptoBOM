@@ -211,7 +211,7 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request) {
 
 	// Invalidate this user's existing sessions: tokens with iat < updated are rejected.
 	a.revoked.set(username, updated.Unix())
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "PASSWORD_CHANGE",
 		Details:  "password changed; prior sessions invalidated",

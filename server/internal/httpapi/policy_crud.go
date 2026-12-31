@@ -89,7 +89,7 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: actor, Action: "UPDATE_POLICY_PROFILE", Details: "version=" + version})
+		a.insertAudit(r, &store.AuditLog{Username: actor, Action: "UPDATE_POLICY_PROFILE", Details: "version=" + version})
 		a.wsHub.Broadcast("policy_switched", map[string]string{"version": version, "action": "updated"})
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "profile": p})
 
@@ -103,7 +103,7 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = os.Remove(fmt.Sprintf("policies/%s.yaml", safe))
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: actor, Action: "DELETE_POLICY_PROFILE", Details: "version=" + version})
+		a.insertAudit(r, &store.AuditLog{Username: actor, Action: "DELETE_POLICY_PROFILE", Details: "version=" + version})
 		a.wsHub.Broadcast("policy_switched", map[string]string{"version": version, "action": "deleted"})
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "version": version})
 
@@ -143,7 +143,7 @@ func (a *API) importPolicy(w http.ResponseWriter, r *http.Request) {
 	if actor == "" {
 		actor = "operator"
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: actor, Action: "IMPORT_POLICY_PROFILE", Details: "version=" + p.Version})
+	a.insertAudit(r, &store.AuditLog{Username: actor, Action: "IMPORT_POLICY_PROFILE", Details: "version=" + p.Version})
 	a.wsHub.Broadcast("policy_switched", map[string]string{"version": p.Version, "action": "imported"})
 	writeJSON(w, http.StatusCreated, map[string]any{"status": "ok", "profile": p})
 }

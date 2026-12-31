@@ -167,7 +167,7 @@ func (a *API) agentConfig(w http.ResponseWriter, r *http.Request, hostUUID strin
 			writeError(w, err)
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username, Action: "AGENT_CONFIG_UPDATE", Details: "host_uuid=" + hostUUID,
 		})
 		writeJSON(w, http.StatusOK, stored)
@@ -183,7 +183,7 @@ func (a *API) agentConfig(w http.ResponseWriter, r *http.Request, hostUUID strin
 			writeError(w, err)
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username, Action: "AGENT_CONFIG_ROLLBACK", Details: "host_uuid=" + hostUUID,
 		})
 		writeJSON(w, http.StatusOK, map[string]any{"host_uuid": hostUUID, "configured": false, "message": "Server config cleared; agent reverts to local config on next poll"})
@@ -242,7 +242,7 @@ func (a *API) agentEnqueueCommand(w http.ResponseWriter, r *http.Request, hostUU
 		return
 	}
 	username, _ := r.Context().Value(UserContextKey).(string)
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username, Action: "AGENT_SCAN_CONTROL", Details: "host_uuid=" + hostUUID + " command=" + req.Command + " command_id=" + commandID,
 	})
 	writeJSON(w, http.StatusAccepted, map[string]string{

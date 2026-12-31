@@ -502,7 +502,7 @@ func (a *API) findingStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: actor,
 		Action:   "FINDING_STATUS_UPDATE",
 		Details:  "finding_id=" + findingID + " status=" + body.Status,
@@ -636,7 +636,7 @@ func (a *API) createCSR(w http.ResponseWriter, r *http.Request) {
 	}
 	// AUTH-003: certificate issuance is operator-controlled — record the actor.
 	username, _ := r.Context().Value(UserContextKey).(string)
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "CSR_GENERATE",
 		Details:  "common_name=" + req.CommonName + " target_signature=" + bundle.Profile.TargetSignature,
@@ -692,7 +692,7 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 	if username == "" {
 		username = "admin"
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "ENQUEUE_MIGRATION",
 		Details:  fmt.Sprintf("Service: %s, Profile: %s, Config: %s, DryRun: %t, CommandId: %s", req.TargetService, req.MigrationProfile, req.ConfigPath, req.DryRun, cmd.CommandId),
@@ -1436,7 +1436,7 @@ func (a *API) fleetConfig(w http.ResponseWriter, r *http.Request) {
 		if username == "" {
 			username = "admin"
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "UPDATE_FLEET_CONFIG",
 			Details:  fmt.Sprintf("tenant=%s Excluded dirs: %s, Min key size: %d, Schedule: %s", tenant, fc.ExcludeDirs, fc.MinKeySize, fc.ScanSchedule),
@@ -1452,7 +1452,7 @@ func (a *API) auditLogs(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	logs, err := a.store.GetAuditLogs(r.Context())
+	logs, err := a.store.ListAuditLogsByTenant(r.Context(), TenantFromContext(r.Context()), 100)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1610,7 +1610,7 @@ func (a *API) createPolicy(w http.ResponseWriter, r *http.Request) {
 	if username == "" {
 		username = "admin"
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "CREATE_POLICY_PROFILE",
 		Details:  fmt.Sprintf("Created policy version %s", p.Version),
@@ -1669,7 +1669,7 @@ func (a *API) webhooks(w http.ResponseWriter, r *http.Request) {
 		if username == "" {
 			username = "admin"
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "ADD_WEBHOOK",
 			Details:  fmt.Sprintf("Added webhook URL: %s", wh.URL),
@@ -1696,7 +1696,7 @@ func (a *API) webhooks(w http.ResponseWriter, r *http.Request) {
 		if username == "" {
 			username = "admin"
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "DELETE_WEBHOOK",
 			Details:  fmt.Sprintf("Deleted webhook ID: %s", webhookID),
@@ -1756,7 +1756,7 @@ func (a *API) retention(w http.ResponseWriter, r *http.Request) {
 		if username == "" {
 			username = "admin"
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "UPDATE_RETENTION_POLICY",
 			Details:  fmt.Sprintf("tenant=%s Updated retention to %d days. Triggered purge: %t (purged=%d)", tenant, req.RetentionDays, req.TriggerPurge, purged),
@@ -1854,7 +1854,7 @@ func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 	if actor == "" {
 		actor = "operator"
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: actor, Action: "LLM_PROXY", Details: "status=" + fmt.Sprint(resp.StatusCode) + " response_bytes=" + fmt.Sprint(len(body)),
 	})
 

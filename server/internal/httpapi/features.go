@@ -403,7 +403,7 @@ func (a *API) exportAuditLog(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	logs, err := a.store.GetAuditLogs(r.Context())
+	logs, err := a.store.ListAuditLogsByTenant(r.Context(), TenantFromContext(r.Context()), 100)
 	if err != nil {
 		writeError(w, err)
 		return

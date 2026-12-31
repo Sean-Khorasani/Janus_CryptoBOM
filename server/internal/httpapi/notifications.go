@@ -82,7 +82,7 @@ func (a *API) notificationRoutes(w http.ResponseWriter, r *http.Request, tenant 
 			writeError(w, err)
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username, Action: "NOTIFICATION_ROUTE_CREATE",
 			Details: fmt.Sprintf("route_id=%s tenant=%s channel=%s name=%s", route.RouteID, tenant, route.Channel, route.Name),
 		})
@@ -140,7 +140,7 @@ func (a *API) notificationRouteByID(w http.ResponseWriter, r *http.Request, tena
 			return
 		}
 		username, _ := r.Context().Value(UserContextKey).(string)
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username, Action: "NOTIFICATION_ROUTE_UPDATE",
 			Details: fmt.Sprintf("route_id=%s tenant=%s channel=%s enabled=%t", routeID, tenant, incoming.Channel, incoming.Enabled),
 		})
@@ -154,7 +154,7 @@ func (a *API) notificationRouteByID(w http.ResponseWriter, r *http.Request, tena
 			return
 		}
 		username, _ := r.Context().Value(UserContextKey).(string)
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username, Action: "NOTIFICATION_ROUTE_DELETE",
 			Details: fmt.Sprintf("route_id=%s tenant=%s", routeID, tenant),
 		})
@@ -219,7 +219,7 @@ func (a *API) notificationTest(w http.ResponseWriter, r *http.Request, tenant st
 	}
 	delivery, sendErr := notify.DispatchToRoute(r.Context(), a.store, *route, alert, nil, nil)
 	username, _ := r.Context().Value(UserContextKey).(string)
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username, Action: "NOTIFICATION_ROUTE_TEST",
 		Details: fmt.Sprintf("route_id=%s tenant=%s success=%t", route.RouteID, tenant, sendErr == nil),
 	})

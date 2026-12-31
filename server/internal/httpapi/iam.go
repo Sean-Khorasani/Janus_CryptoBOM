@@ -162,7 +162,7 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
 			}
 			a.revoked.set(user.Username, updated.Unix())
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username, Action: action,
 			Details: "user=" + user.Username + " role=" + user.Role + " tenant=" + tenant + " status=" + user.Status,
 		})
@@ -221,7 +221,7 @@ func (a *API) adminUserByUsername(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: actor, Action: "IAM_USER_DELETE", Details: "user=" + username + " tenant=" + tenant})
+	a.insertAudit(r, &store.AuditLog{Username: actor, Action: "IAM_USER_DELETE", Details: "user=" + username + " tenant=" + tenant})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "username": username})
 }
 
@@ -285,7 +285,7 @@ func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: actor, Action: "IAM_API_TOKEN_CREATE",
 			Details: "token_id=" + tok.TokenID + " name=" + tok.Name + " role=" + tok.Role + " tenant=" + tenant + " prefix=" + tok.Prefix,
 		})
@@ -310,7 +310,7 @@ func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		actor, _ := r.Context().Value(UserContextKey).(string)
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: actor, Action: "IAM_API_TOKEN_REVOKE", Details: "token_id=" + tokenID + " tenant=" + tenant})
+		a.insertAudit(r, &store.AuditLog{Username: actor, Action: "IAM_API_TOKEN_REVOKE", Details: "token_id=" + tokenID + " tenant=" + tenant})
 		writeJSON(w, http.StatusOK, map[string]string{"status": "revoked", "token_id": tokenID})
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -402,7 +402,7 @@ func (a *API) mfaVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: u.Username, Action: "MFA_ENABLED", Details: "method=totp"})
+	a.insertAudit(r, &store.AuditLog{Username: u.Username, Action: "MFA_ENABLED", Details: "method=totp"})
 	writeJSON(w, http.StatusOK, map[string]any{"mfa_enabled": true})
 }
 
@@ -433,6 +433,6 @@ func (a *API) mfaDisable(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: u.Username, Action: "MFA_DISABLED", Details: "method=totp"})
+	a.insertAudit(r, &store.AuditLog{Username: u.Username, Action: "MFA_DISABLED", Details: "method=totp"})
 	writeJSON(w, http.StatusOK, map[string]any{"mfa_enabled": false})
 }

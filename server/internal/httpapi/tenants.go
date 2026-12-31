@@ -50,7 +50,7 @@ func (a *API) tenants(w http.ResponseWriter, r *http.Request) {
 		if username == "" {
 			username = "admin"
 		}
-		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		a.insertAudit(r, &store.AuditLog{
 			Username: username,
 			Action:   "TENANT_CREATE",
 			Details:  "tenant_id=" + t.TenantID + " name=" + t.Name,

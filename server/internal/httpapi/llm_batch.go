@@ -132,7 +132,7 @@ func (a *API) llmAnalyzeBatch(w http.ResponseWriter, r *http.Request) {
 	bs.Queued = len(units)
 	llmBatches.Store(bs.BatchID, bs)
 
-	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "LLM_ANALYZE_BATCH",
 		Details:  "batch_id=" + bs.BatchID + " jobs=" + intStr(int64(bs.Total)) + " skipped=" + intStr(int64(bs.Skipped)),
