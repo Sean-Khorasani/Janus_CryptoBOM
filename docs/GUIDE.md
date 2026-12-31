@@ -382,11 +382,11 @@ authenticated user:
 | Probe the LLM provider (`/api/llm/test-connection`); release-evidence check; tenant administration; audit verification | admin |
 | Everything else - view dashboards/exports, run dry-run simulations | any authenticated user |
 
-> **Remaining hardening:** policy authoring/activation and LLM provider
-> configuration remain process-global (SIEM webhooks, notification routes, fleet
-> config/profiles, retention policies, and audit-log listing/export are
-> tenant-scoped; the hash-chain verification endpoint remains a global admin check).
-> Scope who may authenticate accordingly until those items are completed.
+> **Remaining hardening:** LLM provider configuration remains process-global
+> (SIEM webhooks, notification routes, fleet config/profiles, retention policies,
+> audit-log listing/export, and policy profiles/activation are tenant-scoped;
+> the hash-chain verification endpoint remains a global admin check).
+> Scope who may authenticate accordingly until LLM settings are implemented.
 
 **Passwords, local users & sessions.** Logins start from env-configured bcrypt hashes
 (`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users` and `DELETE /api/admin/users/{username}` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`. An authenticated user can change their own password

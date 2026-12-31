@@ -65,8 +65,12 @@ func NewSimulator(store store.Store, orch *orchestrator.Orchestrator, engine *po
 
 // SimulateMigration generates a migration simulation result without executing the migration.
 func (s *Simulator) SimulateMigration(hostUUID, targetService, algorithm, configPath string, dryRun bool) (*SimulationResult, error) {
-	profile := s.engine.GetActiveProfile()
+	return s.SimulateMigrationWithProfile(hostUUID, targetService, algorithm, configPath, dryRun, s.engine.GetActiveProfile())
+}
 
+// SimulateMigrationWithProfile runs the simulation against an explicit policy
+// profile, allowing API handlers to pass a tenant-scoped active profile.
+func (s *Simulator) SimulateMigrationWithProfile(hostUUID, targetService, algorithm, configPath string, dryRun bool, profile policy.Profile) (*SimulationResult, error) {
 	// Read current config hash from store (uses background context for simplicity)
 	ctx := context.Background()
 	_, err := s.store.GetLatestConfigHash(ctx, hostUUID, configPath)

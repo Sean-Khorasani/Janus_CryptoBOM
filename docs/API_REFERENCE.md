@@ -90,8 +90,8 @@ first registration. Tenant-scoped reads and child routes include assets, finding
 finding comments/assignment/timeline/status, agents, reports, migrations, SLA metrics,
 LLM jobs/verdicts/provenance/suggestions/batches, SIEM webhooks, notification routes,
 compliance exceptions and evidence bundles, fleet config/profiles/mappings,
-retention policies, and audit-log listing/export; cross-tenant IDs return 404.
-Tenant-scoped config endpoints:
+retention policies, audit-log listing/export, and policy profile/activation/audit
+records; cross-tenant IDs return 404. Tenant-scoped config endpoints:
 `/api/fleet/config`, `/api/fleet/profiles`, `/api/fleet/profiles/mapping`, `/api/retention`.
 
 ## Conventions
@@ -166,11 +166,12 @@ curl -X PUT http://localhost:8080/api/findings/$ID/status \
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/api/policies` | — | `{active, available:[PolicyProfile]}` |
-| POST | `/api/policies/active` | — | `{version}` → switch active profile (WS `policy_switched`) |
-| POST | `/api/policies/create` | — | create a profile (version sanitized to `[A-Za-z0-9._-]`) |
-| PUT/DELETE | `/api/policies/{version}` | op/admin | update / delete a profile (UX-006) |
-| POST | `/api/policies/import` | op/admin | import a profile (UX-006) |
+| GET | `/api/policies` | - | tenant effective active version + available profiles (built-ins plus tenant-local overrides) |
+| POST | `/api/policies/active` | op/admin | `{version}` → activate profile for caller tenant only (WS tenant `policy_switched`, audit-logged) |
+| POST | `/api/policies/create` | op/admin | create a tenant-local profile (version sanitized to `[A-Za-z0-9._-]`) |
+| PUT/DELETE | `/api/policies/{version}` | op/admin (DELETE admin) | upsert / delete a tenant override; active and built-in-only profiles cannot be deleted |
+| POST | `/api/policies/import` | op/admin | import a tenant-local YAML profile |
+| GET | `/api/policies/{version}/export` | op/admin | export caller tenant's override (falling back to the built-in profile) as YAML |
 | GET | `/api/policy/rules`, `/api/policy/rules/{id}` | — | versioned compliance control pack (with a tamper-evident `attestation`, WP-017) |
 | GET | `/api/compliance/exceptions` | op/admin | list tenant compliance exceptions (pending/active/rejected/revoked/expired) |
 | POST | `/api/compliance/exceptions` | op/admin | request an exception (`rule_id`, `reason`, optional `asset_ref`, `ttl_hours`); stored as `pending` and audited |

@@ -162,7 +162,7 @@ func (s *Server) RegisterAgent(ctx context.Context, reg *pb.AgentRegistration) (
 		HostUuid:      reg.HostUuid,
 		Accepted:      true,
 		ControllerId:  "janus-controller",
-		PolicyVersion: s.policy.ProfileVersion(),
+		PolicyVersion: s.activePolicyVersionForTenant(ctx, tenant),
 		EnabledCapabilities: []string{
 			"cbom-intake",
 			"pqc-policy-assessment",
@@ -221,12 +221,11 @@ func (s *Server) StreamTelemetry(stream pb.JanusTelemetry_StreamTelemetryServer)
 			return status.Error(codes.PermissionDenied, "agent credential is not authorized for host_uuid")
 		}
 		hostUUID = payload.HostUuid
-		config, _ := s.store.GetAgentScanConfig(stream.Context(), payload.HostUuid)
-		if config != nil && config.PolicyVersion != "" {
-			s.policy.AssessWithVersion(payload, config.PolicyVersion)
-		} else {
-			s.policy.Assess(payload)
+		hostTenantID := s.hostTenant(stream.Context(), payload.HostUuid)
+		if hostTenantID == "" {
+			hostTenantID = s.resolveAgentTenant(stream.Context())
 		}
+		s.assessForTenant(stream.Context(), payload, hostTenantID)
 		if err := s.store.InsertTelemetry(stream.Context(), payload); err != nil {
 			return err
 		}
@@ -239,7 +238,6 @@ func (s *Server) StreamTelemetry(stream pb.JanusTelemetry_StreamTelemetryServer)
 				break
 			}
 		}
-		hostTenantID := s.hostTenant(stream.Context(), payload.HostUuid)
 		if hasCritical {
 			s.webhookWg.Add(1)
 			go func() {
@@ -424,7 +422,7 @@ func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload, tenant strin
 	}
 
 	// Collect critical findings and build one SIEM event per finding.
-	prof := s.policy.GetActiveProfile()
+	prof := s.activeProfileForTenant(context.Background(), tenant)
 	var events [][]byte
 	for _, f := range payload.Findings {
 		if f.Severity < 5 {

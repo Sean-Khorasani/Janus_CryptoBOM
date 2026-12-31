@@ -36,7 +36,7 @@ func (a *API) complianceReport(w http.ResponseWriter, r *http.Request) {
 	assets, _ := a.store.Assets(r.Context(), TenantFromContext(r.Context()))
 	findings, _ := a.store.Findings(r.Context(), 500, TenantFromContext(r.Context()))
 	exceptions, _ := a.store.ListComplianceExceptionsTenant(r.Context(), TenantFromContext(r.Context()))
-	profile := a.engine.GetActiveProfile()
+	profile := a.activeProfileForTenant(r.Context())
 
 	// Apply active compliance exceptions to the live report: suppressed findings stay
 	// in the inventory/triage workflow but do not count as compliance failures.
@@ -165,7 +165,7 @@ func (a *API) pqcLabSimulate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profile := a.engine.GetActiveProfile()
+	profile := a.activeProfileForTenant(r.Context())
 	replacement := profile.PreferredKEM
 	algUpper := strings.ToUpper(req.Algorithm)
 	if strings.Contains(algUpper, "RSA") || strings.Contains(algUpper, "ECDSA") || strings.Contains(algUpper, "DSA") {

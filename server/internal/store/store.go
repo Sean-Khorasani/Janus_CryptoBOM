@@ -101,6 +101,12 @@ type Store interface {
 	ListAPITokens(ctx context.Context, tenantID string) ([]APIToken, error)
 	RevokeAPIToken(ctx context.Context, tokenID, tenantID string) (bool, error)
 	TouchAPIToken(ctx context.Context, tokenID string) error
+	GetTenantPolicyState(ctx context.Context, tenantID string) (*TenantPolicyState, error)
+	SetTenantPolicyState(ctx context.Context, tenantID, activeVersion, updatedBy string) error
+	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
+	GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error)
+	UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error
+	DeleteTenantPolicyProfile(ctx context.Context, tenantID, version string) error
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
 	RevokeAgentEnrollmentToken(ctx context.Context, tokenID string) error
@@ -1387,6 +1393,22 @@ CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
 	{49, "Tenant-scoped audit log queries", `
 ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
 CREATE INDEX IF NOT EXISTS idx_audit_logs_tenant_seq ON audit_logs(tenant_id, seq DESC);
+`},
+	{50, "Tenant-scoped policy profiles and activation", `
+CREATE TABLE IF NOT EXISTS tenant_policy_profiles (
+  tenant_id    TEXT NOT NULL,
+  version      TEXT NOT NULL,
+  profile_json TEXT NOT NULL,
+  updated_by   TEXT NOT NULL DEFAULT '',
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, version)
+);
+CREATE TABLE IF NOT EXISTS tenant_policy_state (
+  tenant_id      TEXT PRIMARY KEY,
+  active_version TEXT NOT NULL,
+  updated_by     TEXT NOT NULL DEFAULT '',
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `},
 }
 
@@ -3035,6 +3057,24 @@ type APIToken struct {
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 }
 
+// TenantPolicyProfile is a tenant-local policy profile override. Version names
+// are scoped by tenant so two tenants can evolve the same version independently.
+type TenantPolicyProfile struct {
+	TenantID    string    `json:"tenant_id"`
+	Version     string    `json:"version"`
+	ProfileJSON string    `json:"-"`
+	UpdatedBy   string    `json:"updated_by,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// TenantPolicyState records the active policy profile version for a tenant.
+type TenantPolicyState struct {
+	TenantID      string    `json:"tenant_id"`
+	ActiveVersion string    `json:"active_version"`
+	UpdatedBy     string    `json:"updated_by,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
 // ComplianceException is an operator-approved, time-bounded exception that excludes a rule
 // (optionally scoped to one asset) from compliance failure until it expires or is revoked
 // (WP-017). It never deletes findings — it only marks them excepted in compliance scoring.
@@ -3542,6 +3582,83 @@ func (p *Postgres) RevokeAPIToken(ctx context.Context, tokenID, tenantID string)
 
 func (p *Postgres) TouchAPIToken(ctx context.Context, tokenID string) error {
 	_, err := p.pool.Exec(ctx, `UPDATE api_tokens SET last_used_at=now() WHERE token_id=$1`, tokenID)
+	return err
+}
+
+// GetTenantPolicyState returns the tenant's active policy binding (pgx.ErrNoRows if unset).
+func (p *Postgres) GetTenantPolicyState(ctx context.Context, tenantID string) (*TenantPolicyState, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var s TenantPolicyState
+	err := p.pool.QueryRow(ctx, `SELECT tenant_id, active_version, updated_by, updated_at FROM tenant_policy_state WHERE tenant_id=$1`, tenantID).
+		Scan(&s.TenantID, &s.ActiveVersion, &s.UpdatedBy, &s.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (p *Postgres) SetTenantPolicyState(ctx context.Context, tenantID, activeVersion, updatedBy string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `INSERT INTO tenant_policy_state (tenant_id, active_version, updated_by, updated_at)
+VALUES ($1, $2, $3, now())
+ON CONFLICT (tenant_id) DO UPDATE SET active_version=EXCLUDED.active_version, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+		tenantID, activeVersion, updatedBy)
+	return err
+}
+
+func (p *Postgres) ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT tenant_id, version, profile_json, updated_by, updated_at FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TenantPolicyProfile{}
+	for rows.Next() {
+		var tp TenantPolicyProfile
+		if err := rows.Scan(&tp.TenantID, &tp.Version, &tp.ProfileJSON, &tp.UpdatedBy, &tp.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, tp)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var tp TenantPolicyProfile
+	err := p.pool.QueryRow(ctx, `SELECT tenant_id, version, profile_json, updated_by, updated_at FROM tenant_policy_profiles WHERE tenant_id=$1 AND version=$2`, tenantID, version).
+		Scan(&tp.TenantID, &tp.Version, &tp.ProfileJSON, &tp.UpdatedBy, &tp.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &tp, nil
+}
+
+func (p *Postgres) UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `INSERT INTO tenant_policy_profiles (tenant_id, version, profile_json, updated_by, updated_at)
+VALUES ($1, $2, $3, $4, now())
+ON CONFLICT (tenant_id, version) DO UPDATE SET profile_json=EXCLUDED.profile_json, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+		tenantID, version, profileJSON, updatedBy)
+	return err
+}
+
+func (p *Postgres) DeleteTenantPolicyProfile(ctx context.Context, tenantID, version string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1 AND version=$2`, tenantID, version)
 	return err
 }
 

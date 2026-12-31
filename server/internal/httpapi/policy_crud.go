@@ -2,33 +2,21 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
 	"gopkg.in/yaml.v3"
 )
 
-// UX-006: policy update / delete / export / import. Create already exists
-// (createPolicy). These handlers write to the policies/ directory and update
-// the in-memory engine so changes take effect immediately, and broadcast
-// policy_switched so the dashboard refreshes.
-
-// writePolicyFile persists a profile as canonical YAML under policies/.
-func writePolicyFile(safeVersion string, p policy.Profile) error {
-	data, err := yaml.Marshal(p)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll("policies", 0700); err != nil {
-		return err
-	}
-	return os.WriteFile(fmt.Sprintf("policies/%s.yaml", safeVersion), data, 0600)
-}
+// UX-006: tenant-scoped policy update / delete / export / import. Tenant profiles
+// live in the shared store (schema 50) so mutations affect only the caller's tenant;
+// process-wide built-in/file profiles remain available as read-only fallbacks.
 
 func policyVersionValid(version string) bool {
 	if version == "" || strings.Contains(version, "..") {
@@ -49,10 +37,8 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	safe := sanitizePolicyFilename(strings.ToLower(version))
-	actor, _ := r.Context().Value(UserContextKey).(string)
-	if actor == "" {
-		actor = "operator"
-	}
+	tenant := TenantFromContext(r.Context())
+	actor := auditActor(r)
 
 	// GET /api/policies/{version}/export → YAML download.
 	if len(parts) == 2 && parts[1] == "export" {
@@ -60,7 +46,7 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		p, ok := a.engine.GetProfile(version)
+		p, ok := a.tenantPolicyProfile(r.Context(), tenant, version)
 		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "policy not found"})
 			return
@@ -77,43 +63,58 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch r.Method {
-	case http.MethodPut: // update existing profile
+	case http.MethodPut: // create/update a tenant-local profile override
 		var p policy.Profile
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
 		p.Version = version // path is authoritative
-		a.engine.AddProfile(p)
-		if err := writePolicyFile(safe, p); err != nil {
+		if err := saveTenantPolicyProfile(r.Context(), a.store, tenant, p, actor); err != nil {
 			writeError(w, err)
 			return
 		}
 		a.insertAudit(r, &store.AuditLog{Username: actor, Action: "UPDATE_POLICY_PROFILE", Details: "version=" + version})
-		a.wsHub.Broadcast("policy_switched", map[string]string{"version": version, "action": "updated"})
-		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "profile": p})
+		a.wsHub.BroadcastTenant(tenant, "policy_switched", map[string]string{"version": version, "action": "updated"})
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "profile": p, "tenant": tenant})
 
 	case http.MethodDelete: // admin only
 		if role, _ := r.Context().Value(RoleContextKey).(string); role != "admin" {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "deleting a policy requires admin role"})
 			return
 		}
-		if err := a.engine.RemoveProfile(version); err != nil {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		_, err := a.store.GetTenantPolicyProfile(r.Context(), tenant, version)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				if _, builtIn := a.engine.GetProfile(version); builtIn {
+					writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "built-in policy profiles cannot be deleted; update it to create a tenant override"})
+				} else {
+					writeJSON(w, http.StatusNotFound, map[string]string{"error": "policy not found"})
+				}
+				return
+			}
+			writeError(w, err)
 			return
 		}
-		_ = os.Remove(fmt.Sprintf("policies/%s.yaml", safe))
+		if a.policyProfileActiveVersion(r.Context(), tenant) == version {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "cannot delete the active policy profile; activate another profile first"})
+			return
+		}
+		if err := a.store.DeleteTenantPolicyProfile(r.Context(), tenant, version); err != nil {
+			writeError(w, err)
+			return
+		}
 		a.insertAudit(r, &store.AuditLog{Username: actor, Action: "DELETE_POLICY_PROFILE", Details: "version=" + version})
-		a.wsHub.Broadcast("policy_switched", map[string]string{"version": version, "action": "deleted"})
-		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "version": version})
+		a.wsHub.BroadcastTenant(tenant, "policy_switched", map[string]string{"version": version, "action": "deleted"})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "version": version, "tenant": tenant})
 
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
-// importPolicy handles POST /api/policies/import — accepts a YAML profile,
-// validates it, saves it as a new/updated version, and loads it into the engine.
+// importPolicy handles POST /api/policies/import - accepts a YAML profile,
+// validates it, and saves it as a tenant-scoped override.
 func (a *API) importPolicy(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -133,17 +134,13 @@ func (a *API) importPolicy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "policy 'version' is required and must contain only [a-z0-9._-]"})
 		return
 	}
-	safe := sanitizePolicyFilename(strings.ToLower(p.Version))
-	a.engine.AddProfile(p)
-	if err := writePolicyFile(safe, p); err != nil {
+	tenant := TenantFromContext(r.Context())
+	actor := auditActor(r)
+	if err := saveTenantPolicyProfile(r.Context(), a.store, tenant, p, actor); err != nil {
 		writeError(w, err)
 		return
 	}
-	actor, _ := r.Context().Value(UserContextKey).(string)
-	if actor == "" {
-		actor = "operator"
-	}
 	a.insertAudit(r, &store.AuditLog{Username: actor, Action: "IMPORT_POLICY_PROFILE", Details: "version=" + p.Version})
-	a.wsHub.Broadcast("policy_switched", map[string]string{"version": p.Version, "action": "imported"})
-	writeJSON(w, http.StatusCreated, map[string]any{"status": "ok", "profile": p})
+	a.wsHub.BroadcastTenant(tenant, "policy_switched", map[string]string{"version": p.Version, "action": "imported"})
+	writeJSON(w, http.StatusCreated, map[string]any{"status": "ok", "profile": p, "tenant": tenant})
 }

@@ -167,6 +167,12 @@ func (e *Engine) AssessWithVersion(payload *pb.CbomTelemetryPayload, version str
 	e.assessWithProfile(payload, profile)
 }
 
+// AssessWithProfile runs policy assessment using an explicit profile. Callers use
+// this when a tenant-scoped profile override is resolved from the shared store.
+func (e *Engine) AssessWithProfile(payload *pb.CbomTelemetryPayload, profile Profile) {
+	e.assessWithProfile(payload, profile)
+}
+
 func (e *Engine) assessWithProfile(payload *pb.CbomTelemetryPayload, profile Profile) {
 	for _, component := range payload.Components {
 		for _, alg := range component.Algorithms {

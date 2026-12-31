@@ -193,7 +193,7 @@ func (a *API) complianceEvidence(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	profile := a.engine.GetActiveProfile()
+	profile := a.activeProfileForTenant(r.Context())
 	frameworks := buildComplianceFrameworks(overview, findings, exceptions, time.Now())
 	auditValid := false
 	auditChecked := 0

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/janus-cbom/janus/server/internal/config"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
@@ -94,6 +95,22 @@ func (m *handlerMockStore) CreateTenant(_ context.Context, _ *store.Tenant) erro
 func (m *handlerMockStore) ListTenants(_ context.Context) ([]store.Tenant, error)       { return nil, nil }
 func (m *handlerMockStore) ListCredentialOverrides(_ context.Context) (map[string]time.Time, error) {
 	return map[string]time.Time{}, nil
+}
+func (m *handlerMockStore) GetTenantPolicyState(_ context.Context, _ string) (*store.TenantPolicyState, error) {
+	return nil, pgx.ErrNoRows
+}
+func (m *handlerMockStore) SetTenantPolicyState(_ context.Context, _, _, _ string) error { return nil }
+func (m *handlerMockStore) ListTenantPolicyProfiles(_ context.Context, _ string) ([]store.TenantPolicyProfile, error) {
+	return nil, nil
+}
+func (m *handlerMockStore) GetTenantPolicyProfile(_ context.Context, _, _ string) (*store.TenantPolicyProfile, error) {
+	return nil, pgx.ErrNoRows
+}
+func (m *handlerMockStore) UpsertTenantPolicyProfile(_ context.Context, _, _, _, _ string) error {
+	return nil
+}
+func (m *handlerMockStore) DeleteTenantPolicyProfile(_ context.Context, _, _ string) error {
+	return nil
 }
 
 func newTestAPI(mock *handlerMockStore) *API {

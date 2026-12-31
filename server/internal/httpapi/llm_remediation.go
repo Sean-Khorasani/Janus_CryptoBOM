@@ -197,7 +197,7 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 
 	// Drift checksum is best-effort: a first-time apply may have no prior hash.
 	hash, _ := a.store.GetLatestConfigHash(ctx, f.HostUUID, configPath)
-	ap := a.engine.GetActiveProfile()
+	ap := a.activeProfileForTenant(ctx)
 	cmd := a.orch.BuildCommand(f.HostUUID, service, profile, configPath, s.CandidatePatch, hash, dryRun, ap.PreferredKEM, ap.PreferredSignature)
 	if err := a.store.InsertMigrationCommand(ctx, cmd); err != nil {
 		slog.Error("llm remediation: persist migration command", "error", err, "suggestion_id", s.SuggestionID)

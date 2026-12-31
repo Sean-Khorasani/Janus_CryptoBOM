@@ -58,6 +58,11 @@ version lives in `VERSION.env`.
   refresh.
 - Audit-log listing and JSON/CSV export are tenant-scoped (schema 49); entries
   carry the caller tenant and login audit records use the resolved account tenant.
+- Policy profiles, activation and audit history are tenant-scoped (schema 50):
+  tenant overrides shadow built-ins only for that tenant, activation changes
+  identity/SIEM/compliance profiling only for the caller tenant, and telemetry
+  assessment resolves the tenant active profile (or per-agent policy version)
+  without sharing overrides across tenants.
 - Server toolchain is pinned to Go 1.26.12 with updated dependencies
   (`pgx` v5.14.1, `grpc` v1.86.0, `x/crypto` v0.62.0, `x/net` v0.65.0,
   `x/text` v0.45.0, `x/sys` v0.51.0, `circl` v1.6.5, `pkcs11` v1.1.2),

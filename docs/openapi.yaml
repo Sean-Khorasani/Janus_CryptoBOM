@@ -362,7 +362,7 @@ paths:
   /api/policies:
     get:
       tags: [Policies & compliance]
-      summary: Active + available policy profiles
+      summary: Tenant active + available policy profiles (built-ins plus tenant-local overrides)
       responses:
         '200':
           description: Profiles
@@ -378,34 +378,41 @@ paths:
   /api/policies/active:
     post:
       tags: [Policies & compliance]
-      summary: Switch active policy profile (broadcasts WS policy_switched)
+      summary: Activate a policy profile for the caller's tenant (broadcasts tenant WS policy_switched)
       requestBody:
         required: true
         content:
           application/json:
             schema: { type: object, required: [version], properties: { version: { type: string } } }
-      responses: { '200': { description: Switched } }
+      responses:
+        '200': { description: Activated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/policies/create:
     post:
       tags: [Policies & compliance]
-      summary: Create a policy profile (version sanitized to [A-Za-z0-9._-])
-      responses: { '201': { description: Created }, '400': { $ref: '#/components/responses/BadRequest' } }
+      summary: Create a tenant-local policy profile (operator/admin; version sanitized to [A-Za-z0-9._-])
+      responses: { '200': { description: Created }, '400': { $ref: '#/components/responses/BadRequest' }, '403': { $ref: '#/components/responses/Forbidden' } }
   /api/policies/{version}:
     put:
       tags: [Policies & compliance]
-      summary: Update a policy profile (operator/admin)
+      summary: Create/update a tenant-local policy profile override (operator/admin)
       parameters: [ { name: version, in: path, required: true, schema: { type: string } } ]
-      responses: { '200': { description: Updated }, '403': { $ref: '#/components/responses/Forbidden' } }
+      responses: { '200': { description: Updated }, '400': { $ref: '#/components/responses/BadRequest' }, '403': { $ref: '#/components/responses/Forbidden' } }
     delete:
       tags: [Policies & compliance]
-      summary: Delete a policy profile (admin)
+      summary: Delete a tenant-local policy profile override (admin; active and built-in-only profiles rejected)
       parameters: [ { name: version, in: path, required: true, schema: { type: string } } ]
-      responses: { '204': { description: Deleted }, '403': { $ref: '#/components/responses/Forbidden' } }
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Policy not found }
+        '422': { description: Built-in or active profile cannot be deleted }
   /api/policies/import:
     post:
       tags: [Policies & compliance]
-      summary: Import a policy profile (operator/admin)
-      responses: { '200': { description: Imported }, '403': { $ref: '#/components/responses/Forbidden' } }
+      summary: Import a tenant-local policy profile from YAML (operator/admin)
+      responses: { '201': { description: Imported }, '400': { $ref: '#/components/responses/BadRequest' }, '403': { $ref: '#/components/responses/Forbidden' } }
   /api/policy/rules:
     get:
       tags: [Policies & compliance]

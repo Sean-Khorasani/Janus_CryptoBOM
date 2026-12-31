@@ -44,7 +44,7 @@ func (a *API) agilityExercise(w http.ResponseWriter, r *http.Request) {
 	// ?targets=a,b,c; otherwise they come from the active policy profile.
 	targets := parseTargets(r.URL.Query().Get("targets"))
 	if len(targets) == 0 && a.engine != nil {
-		prof := a.engine.GetActiveProfile()
+		prof := a.activeProfileForTenant(r.Context())
 		if prof.PreferredKEM != "" {
 			targets = append(targets, prof.PreferredKEM)
 		}

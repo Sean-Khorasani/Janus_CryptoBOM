@@ -681,7 +681,7 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	activeProfile := a.engine.GetActiveProfile()
+	activeProfile := a.activeProfileForTenant(r.Context())
 	cmd := a.orch.BuildCommand(req.HostUUID, req.TargetService, req.MigrationProfile, req.ConfigPath, req.PatchUnifiedDiff, hash, req.DryRun, activeProfile.PreferredKEM, activeProfile.PreferredSignature)
 	if err := a.store.InsertMigrationCommand(r.Context(), cmd); err != nil {
 		writeError(w, err)
@@ -1136,9 +1136,10 @@ func (a *API) policies(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	tenant := TenantFromContext(r.Context())
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"active":    a.engine.ProfileVersion(),
-		"available": a.engine.AvailableProfiles(),
+		"active":    a.policyProfileActiveVersion(r.Context(), tenant),
+		"available": a.availableProfilesForTenant(r.Context(), tenant),
 	})
 }
 
@@ -1157,14 +1158,19 @@ func (a *API) activePolicy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if err := a.engine.SetActiveProfile(req.Version); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	tenant := TenantFromContext(r.Context())
+	if _, ok := a.tenantPolicyProfile(r.Context(), tenant, req.Version); !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "profile not found"})
 		return
 	}
-	a.wsHub.Broadcast("policy_switched", map[string]string{
-		"active": a.engine.ProfileVersion(),
-	})
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "active": a.engine.ProfileVersion()})
+	actor := auditActor(r)
+	if err := a.store.SetTenantPolicyState(r.Context(), tenant, req.Version, actor); err != nil {
+		writeError(w, err)
+		return
+	}
+	a.insertAudit(r, &store.AuditLog{Username: actor, Action: "ACTIVATE_POLICY_PROFILE", Details: "version=" + req.Version})
+	a.wsHub.BroadcastTenant(tenant, "policy_switched", map[string]string{"active": req.Version})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "active": req.Version})
 }
 
 // cors echoes Access-Control-Allow-Origin only for an explicit allowlist: the
@@ -1576,6 +1582,7 @@ func (a *API) createPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	tenant := TenantFromContext(r.Context())
 	p := policy.Profile{
 		Version:                req.Version,
 		MinimumRSAKeyBits:      req.MinimumRSAKeyBits,
@@ -1586,37 +1593,19 @@ func (a *API) createPolicy(w http.ResponseWriter, r *http.Request) {
 		PreferredSignature:     req.PreferredSignature,
 		MinimumConfidence:      req.MinimumConfidence,
 	}
-
-	a.engine.AddProfile(p)
-
-	filename := fmt.Sprintf("policies/%s.yaml", safeVersion)
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("version: \"%s\"\n", p.Version))
-	sb.WriteString(fmt.Sprintf("minimum_rsa_key_bits: %d\n", p.MinimumRSAKeyBits))
-	sb.WriteString(fmt.Sprintf("minimum_dh_safe_prime_bits: %d\n", p.MinimumDHSafePrimeBits))
-	sb.WriteString(fmt.Sprintf("require_tls_13: %t\n", p.RequireTLS13))
-	sb.WriteString(fmt.Sprintf("require_hybrid_pq_tls_13: %t\n", p.RequireHybridPQTLS13))
-	sb.WriteString(fmt.Sprintf("preferred_kem: \"%s\"\n", p.PreferredKEM))
-	sb.WriteString(fmt.Sprintf("preferred_signature: \"%s\"\n", p.PreferredSignature))
-	sb.WriteString(fmt.Sprintf("minimum_confidence: %.2f\n", p.MinimumConfidence))
-
-	_ = os.MkdirAll("policies", 0700)
-	if err := os.WriteFile(filename, []byte(sb.String()), 0600); err != nil {
+	username := auditActor(r)
+	if err := saveTenantPolicyProfile(r.Context(), a.store, tenant, p, username); err != nil {
 		writeError(w, err)
 		return
-	}
-
-	username, _ := r.Context().Value(UserContextKey).(string)
-	if username == "" {
-		username = "admin"
 	}
 	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "CREATE_POLICY_PROFILE",
 		Details:  fmt.Sprintf("Created policy version %s", p.Version),
 	})
+	a.wsHub.BroadcastTenant(tenant, "policy_switched", map[string]string{"version": p.Version, "action": "created"})
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "profile": p})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "profile": p, "tenant": tenant})
 }
 
 func (a *API) webhooks(w http.ResponseWriter, r *http.Request) {
@@ -2094,7 +2083,7 @@ func (a *API) sandboxSimulate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host_uuid and algorithm are required"})
 		return
 	}
-	result, err := a.simulator.SimulateMigration(req.HostUUID, req.TargetService, req.Algorithm, req.ConfigPath, req.DryRun)
+	result, err := a.simulator.SimulateMigrationWithProfile(req.HostUUID, req.TargetService, req.Algorithm, req.ConfigPath, req.DryRun, a.activeProfileForTenant(r.Context()))
 	if err != nil {
 		writeError(w, err)
 		return
