@@ -100,7 +100,7 @@ Dual-binary crate: `janus-agent` (CLI daemon) and `janus_interceptor` (cdylib).
 | `discovery/plugin.rs` | External plugins with cgroups v2 / Job Object resource limits |
 | `discovery/sidechannel.rs` | Static timing/constant-time side-channel pattern detection |
 | `discovery/cbom.rs` | CycloneDX v1.6 renderer — standards `cryptoProperties` (one cryptographic-asset component per algorithm: primitive, parameter set, NIST PQ level) + RFC 3339 timestamps |
-| `comms.rs` | gRPC telemetry + 5s HTTP heartbeat with `watch::channel` shutdown |
+| `comms.rs` | gRPC telemetry + adaptive HTTP heartbeat (default 30s idle / 1s scanning; `JANUS_HEARTBEAT_IDLE_SECONDS`/`JANUS_HEARTBEAT_ACTIVE_SECONDS`) with `watch::channel` shutdown and a separate 3s scan-control poll loop |
 | `mutation.rs` | Active migration engine: HMAC verify, atomic rollback, regex registry parsing |
 | `storage.rs` | SQLite queue: DPAPI (Win) / AES-256-GCM (Linux), scan-state diffing, periodic VACUUM |
 | `policy.rs` | Offline assessment for the `check` subcommand only |
@@ -126,7 +126,11 @@ Key types: `CbomTelemetryPayload`, `MigrationCommand` (HMAC-signed), `CryptoFind
 **Communication flow:** register → collect telemetry (all scan stages) → enqueue to
 encrypted SQLite → open `StreamTelemetry` → for each command: verify HMAC → backup →
 apply patch → validate → reload → TLS verify → rollback on failure → report status.
-HTTP heartbeats every 5 s carry scan progress, CPU/memory, phase, and diagnostics;
+HTTP heartbeats use an adaptive cadence (30s idle, 1s while scanning; adjustable via
+`JANUS_HEARTBEAT_IDLE_SECONDS`/`JANUS_HEARTBEAT_ACTIVE_SECONDS`) and carry scan progress,
+CPU/memory, phase, and diagnostics; the server rate-limits heartbeats per host (120/min,
+explicit 429 + Retry-After beyond that) and coalesces unchanged progress rows. Scan-control
+commands are polled independently every 3s so operators still get prompt control.
 fleet-config exclusions are fetched dynamically; the server broadcasts updates to
 WebSocket clients.
 

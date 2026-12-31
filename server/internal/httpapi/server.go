@@ -134,7 +134,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Versioned compliance control pack (WP-017)
 	mux.HandleFunc("/api/policy/rules", api.complianceRules)
 	mux.HandleFunc("/api/policy/rules/", api.complianceRuleByID)
-	mux.HandleFunc("/api/agent/heartbeat", api.agentHeartbeat)
+	mux.Handle("/api/agent/heartbeat", HostRateLimit(120, http.HandlerFunc(api.agentHeartbeat)))
 	mux.HandleFunc("/api/agent/config", api.agentRemoteConfig)
 	mux.HandleFunc("/api/agent/config-ack", api.agentConfigAck)
 	mux.HandleFunc("/api/agent/scan-command", api.agentScanCommand)

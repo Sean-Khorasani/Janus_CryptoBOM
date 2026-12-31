@@ -420,6 +420,55 @@ func (a *API) exportAuditLog(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 // Rate Limiting Middleware (F26)
 // ---------------------------------------------------------------------------
+// HostRateLimit applies a per-host_uuid sliding-minute limit to authenticated
+// agent endpoints so one misbehaving/looping agent cannot exhaust the shared DB
+// budget (JT-025). Over-limit requests receive explicit 429 + Retry-After
+// (backpressure) rather than silent loss; other hosts are unaffected.
+func HostRateLimit(maxPerMinute int, next http.Handler) http.Handler {
+	if maxPerMinute <= 0 {
+		return next
+	}
+	type hostWindow struct {
+		count   int
+		resetAt time.Time
+	}
+	var mu sync.Mutex
+	hosts := make(map[string]*hostWindow)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimSpace(r.URL.Query().Get("host_uuid"))
+		if key == "" {
+			host := r.RemoteAddr
+			if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+				host = h
+			}
+			key = "ip:" + host
+		}
+		mu.Lock()
+		now := time.Now()
+		if len(hosts) > 8192 {
+			for k, v := range hosts {
+				if now.After(v.resetAt) {
+					delete(hosts, k)
+				}
+			}
+		}
+		hw, ok := hosts[key]
+		if !ok || now.After(hw.resetAt) {
+			hw = &hostWindow{resetAt: now.Add(time.Minute)}
+			hosts[key] = hw
+		}
+		hw.count++
+		current := hw.count
+		mu.Unlock()
+		if current > maxPerMinute {
+			w.Header().Set("Retry-After", "30")
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "agent rate limit exceeded", "retry_after": "30"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func RateLimit(maxPerMinute int, next http.Handler) http.Handler {
 	type clientWindow struct {
 		count   int

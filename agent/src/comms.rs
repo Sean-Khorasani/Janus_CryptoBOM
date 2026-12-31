@@ -686,6 +686,16 @@ pub async fn sync_once(
     })
 }
 
+/// Adaptive heartbeat cadence: slower when idle, faster while scanning. Values
+/// are clamped to [5s, 1h] idle and [1s, 60s] active.
+pub fn heartbeat_interval(phase: &str, idle_secs: u64, active_secs: u64) -> std::time::Duration {
+    if phase.eq_ignore_ascii_case("Idle") {
+        std::time::Duration::from_secs(idle_secs.clamp(5, 3600))
+    } else {
+        std::time::Duration::from_secs(active_secs.clamp(1, 60))
+    }
+}
+
 pub async fn start_heartbeat_loop(
     http_endpoint: String,
     host_uuid: String,
@@ -698,9 +708,16 @@ pub async fn start_heartbeat_loop(
     tokio::spawn(async move {
         use crate::discovery::status::SharedScanState;
         use std::sync::atomic::Ordering;
-        use std::time::Duration;
         use sysinfo::{ProcessesToUpdate, System};
 
+        let idle_secs = std::env::var("JANUS_HEARTBEAT_IDLE_SECONDS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(30);
+        let active_secs = std::env::var("JANUS_HEARTBEAT_ACTIVE_SECONDS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(1);
         let mut sys = System::new_all();
         let pid_opt = sysinfo::get_current_pid().ok();
 
@@ -799,12 +816,10 @@ pub async fn start_heartbeat_loop(
                 }
             }
 
-            // Check shutdown more frequently (every 1s) for responsive --once termination
-            let heartbeat_delay = if phase == "Idle" {
-                Duration::from_secs(5)
-            } else {
-                Duration::from_secs(1)
-            };
+            // Adaptive heartbeat cadence (JT-025): idle fleets report infrequently while a
+            // scanning agent reports progress every second. Values are clamped to safe
+            // bounds, and scan-control commands still poll on their own faster loop.
+            let heartbeat_delay = heartbeat_interval(&phase, idle_secs, active_secs);
             tokio::select! {
                 _ = tokio::time::sleep(heartbeat_delay) => {},
                 _ = shutdown_rx.changed() => {
@@ -1048,5 +1063,34 @@ mod remote_config_tests {
         let outcome = apply_control_command(&unsupported).expect("agent command");
         assert!(!outcome.success);
         assert!(outcome.output.contains("unsupported"));
+    }
+}
+
+#[cfg(test)]
+mod heartbeat_tests {
+    use super::heartbeat_interval;
+    use std::time::Duration;
+
+    #[test]
+    fn adaptive_heartbeat_is_slower_idle_and_bounded() {
+        assert_eq!(heartbeat_interval("Idle", 30, 1), Duration::from_secs(30));
+        assert_eq!(
+            heartbeat_interval("Static Source Analysis", 30, 1),
+            Duration::from_secs(1)
+        );
+        // Clamps protect against misconfiguration extremes.
+        assert_eq!(heartbeat_interval("Idle", 1, 1), Duration::from_secs(5));
+        assert_eq!(
+            heartbeat_interval("Idle", 99999, 1),
+            Duration::from_secs(3600)
+        );
+        assert_eq!(
+            heartbeat_interval("Scanning", 30, 0),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            heartbeat_interval("Scanning", 30, 999),
+            Duration::from_secs(60)
+        );
     }
 }
