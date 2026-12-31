@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+
+	"github.com/janus-cbom/janus/server/internal/version"
 )
 
 // runCLIIfRequested turns `janus-server <subcommand> ...` into an admin CLI for the bits
@@ -23,6 +25,20 @@ func runCLIIfRequested() bool {
 		return false
 	}
 	switch os.Args[1] {
+	case "--version", "-version", "version":
+		fmt.Printf("janus-server %s\n", version.Full())
+		return true
+	case "--help", "-h", "help":
+		fmt.Fprintln(os.Stdout, `Usage:
+  janus-server [--version|--help]
+  janus-server gen-hmac-key
+  janus-server hsm <info|keygen|list|pubkey|rm> ...
+  janus-server agent <enroll|revoke|disable|activate|list> ...
+  janus-server pki <init|command-ca|...> ...
+
+Start the server with no subcommand. Configuration is read from the environment
+and optional JANUS_CONFIG_FILE (see server/janus-server.env.example).`)
+		return true
 	case "gen-hmac-key":
 		genHMACKey()
 		return true

@@ -87,6 +87,14 @@ fn changed_files_since(scan_path: &str, git_ref: &str) -> Option<Vec<String>> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Handle --version before config loading so operators can identify a build
+    // without a signing key or a valid janus-agent.toml.
+    if let Some(arg) = std::env::args().nth(1) {
+        if arg == "--version" || arg == "-V" {
+            println!("janus-agent {}", version::full());
+            return Ok(());
+        }
+    }
     let args = Args::parse();
 
     if let Some(Commands::Check {
