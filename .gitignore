@@ -70,4 +70,4 @@ release-evidence/
 *.sqlite3-journal
 remediation*.patch
 
-!.dockerignore
+!/.dockerignore
