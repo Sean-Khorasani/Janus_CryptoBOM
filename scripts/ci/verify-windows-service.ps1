@@ -48,26 +48,32 @@ try {
   & icacls.exe $scanDir /grant:r "*S-1-5-19:(OI)(CI)(RX)" | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail "icacls failed to grant the service account read access to $scanDir" }
   Set-Content -Path (Join-Path $scanDir "main.go") -Value "package main`nfunc main() {}"
+  # TOML basic strings require escaped backslashes; escape the complete paths
+  # (including filename suffixes) so no single backslash remains.
+  $scanRootToml = $scanDir.Replace('\', '\\')
+  $cachePathToml = (Join-Path $stateDir "agent.sqlite3").Replace('\', '\\')
+  $hostIdPathToml = (Join-Path $stateDir "host-id").Replace('\', '\\')
+  $backupDirToml = (Join-Path $stateDir "backups").Replace('\', '\\')
   $configBody = @"
 controller_endpoint = "http://127.0.0.1:29443"
 http_controller_endpoint = "http://127.0.0.1:28081"
 execution_mode = "passive"
-cache_path = "$($stateDir.Replace('\','\\'))\agent.sqlite3"
-host_uuid_path = "$($stateDir.Replace('\','\\'))\host-id"
+cache_path = "$cachePathToml"
+host_uuid_path = "$hostIdPathToml"
 report_path = ""
 sarif_path = ""
 scan_interval_seconds = 900
 max_file_bytes = 2097152
 max_binary_bytes = 16777216
 command_signing_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-scan_roots = ["$($scanDir.Replace('\','\\'))"]
+scan_roots = ["$scanRootToml"]
 exclude_dirs = [".git", "node_modules", "target"]
 network_targets = []
 
 [active]
 allowed_services = []
 allowed_config_roots = []
-backup_dir = "$($stateDir.Replace('\','\\'))\backups"
+backup_dir = "$backupDirToml"
 "@
   Set-Content -Path $config -Value $configBody -Encoding UTF8
 
