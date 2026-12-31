@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -3039,7 +3040,13 @@ func auditEntryHash(prev, logID, username, action, details string, createdAt tim
 // InsertAuditLog appends a tamper-evident, hash-chained audit entry. Each row stores
 // prev_hash (the previous entry's hash) and entry_hash (its own), so editing,
 // deleting, inserting, or reordering any row is detectable via VerifyAuditChain.
-func (p *Postgres) InsertAuditLog(ctx context.Context, al *AuditLog) error {
+func (p *Postgres) InsertAuditLog(ctx context.Context, al *AuditLog) (err error) {
+	defer func() {
+		if err != nil {
+			metrics.ObserveAuditFailure()
+			slog.Error("audit log append failed", "action", al.Action, "error", err)
+		}
+	}()
 	if al.LogID == "" {
 		al.LogID = uuid.NewString()
 	}

@@ -89,3 +89,10 @@ groups:
         annotations:
           summary: "LLM token usage above 500k/hour; review provider budget"
           runbook: "docs/RUNBOOKS.md#llm-runaway-cost"
+      - alert: JanusAuditWriteFailures
+        expr: increase(janus_audit_write_errors_total[15m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Audit-log appends failed; compliance evidence may be incomplete"
+          runbook: "docs/RUNBOOKS.md#audit-chain-integrity"

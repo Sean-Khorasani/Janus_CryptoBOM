@@ -57,3 +57,12 @@ func TestMigrationAndAuthFailureMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditFailureMetric(t *testing.T) {
+	ObserveAuditFailure()
+	var sb strings.Builder
+	WriteProcessMetrics(&sb)
+	if !strings.Contains(sb.String(), `janus_audit_write_errors_total{kind="append"} 1`) {
+		t.Fatalf("audit failure metric missing:\n%s", sb.String())
+	}
+}

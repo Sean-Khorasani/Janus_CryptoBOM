@@ -37,6 +37,7 @@ var (
 	migrationDurCount = map[string]uint64{}
 	migrationTotal    = map[string]uint64{}
 	authFailures      = map[string]uint64{}
+	auditFailures     = map[string]uint64{}
 )
 
 // ObserveHTTP records one served HTTP request: bumps the request counter and the
@@ -94,6 +95,14 @@ func ObserveMigration(state string, seconds float64) {
 func ObserveAuthFailure(reason string) {
 	mu.Lock()
 	authFailures[reason]++
+	mu.Unlock()
+}
+
+// ObserveAuditFailure counts a failed audit-log append (hash chain/lock or DB
+// error) so compliance evidence gaps alert operators instead of failing silently.
+func ObserveAuditFailure() {
+	mu.Lock()
+	auditFailures["append"]++
 	mu.Unlock()
 }
 
@@ -199,5 +208,11 @@ func WriteProcessMetrics(w io.Writer) {
 	sort.Strings(akeys)
 	for _, reason := range akeys {
 		fmt.Fprintf(w, "janus_auth_failures_total{reason=\"%s\"} %d\n", escapeLabel(reason), authFailures[reason])
+	}
+
+	fmt.Fprint(w, "\n# HELP janus_audit_write_errors_total Failed audit-log append attempts.\n")
+	fmt.Fprint(w, "# TYPE janus_audit_write_errors_total counter\n")
+	for kind, count := range auditFailures {
+		fmt.Fprintf(w, "janus_audit_write_errors_total{kind=\"%s\"} %d\n", escapeLabel(kind), count)
 	}
 }

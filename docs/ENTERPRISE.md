@@ -113,7 +113,9 @@ target numbers.
 ## 7. Compliance and audit mapping
 
 - **Audit evidence:** audit logs are hash-chained and verifiable via
-  `GET /api/audit-logs/verify` (admin); export with `/api/export/audit?format=csv`.
+  `GET /api/audit-logs/verify` (admin); failed appends increment
+  `janus_audit_write_errors_total` and trigger the `JanusAuditWriteFailures` alert
+  with structured error logging; export with `/api/export/audit?format=csv`.
 - **Policy profiles:** NIST PQC 2026.1 and CNSA 2.0 profiles are built in; custom
   profiles are supported via the Policy Studio/API. Framework mapping packs
   (NIST PQC, CNSA 2.0, SP 800-57, ISO 27001, SOC 2) and tenant evidence bundles
