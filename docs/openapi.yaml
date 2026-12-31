@@ -859,6 +859,87 @@ paths:
         '101': { description: Switching Protocols }
         '401': { description: Invalid or expired ticket }
 
+  /api/livez:
+    get:
+      tags: [Observability]
+      summary: Liveness probe (process up; unauthenticated)
+      security: []
+      responses: { '200': { description: Alive } }
+  /api/readyz:
+    get:
+      tags: [Observability]
+      summary: Readiness probe (DB reachable and not draining; unauthenticated)
+      security: []
+      responses: { '200': { description: Ready }, '503': { description: Not ready/draining } }
+  /api/agent/diagnostics:
+    post:
+      tags: [Agent ingest]
+      summary: Upload agent diagnostics buffer (host-bound agent auth + ?host_uuid=)
+      security: [ { agentAuth: [] } ]
+      parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Stored }, '401': { $ref: '#/components/responses/Unauthorized' } }
+    get:
+      tags: [Agent ingest]
+      summary: Read tenant-scoped agent diagnostics buffer
+      responses: { '200': { description: Diagnostics }, '404': { $ref: '#/components/responses/NotFound' } }
+  /api/fleet/profiles:
+    get:
+      tags: [Fleet & inventory]
+      summary: List fleet configuration profiles
+      responses: { '200': { description: Profiles } }
+    post:
+      tags: [Fleet & inventory]
+      summary: Create/update fleet configuration profile (operator/admin)
+      responses: { '200': { description: Saved }, '403': { $ref: '#/components/responses/Forbidden' } }
+    delete:
+      tags: [Fleet & inventory]
+      summary: Delete a fleet configuration profile (operator/admin)
+      responses: { '200': { description: Deleted }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/fleet/profiles/mapping:
+    get:
+      tags: [Fleet & inventory]
+      summary: List agent-to-profile mappings
+      responses: { '200': { description: Mappings } }
+    post:
+      tags: [Fleet & inventory]
+      summary: Map an agent to a configuration profile (operator/admin)
+      responses: { '200': { description: Mapped }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/report/compliance:
+    get:
+      tags: [Policies & compliance]
+      summary: HTML compliance report applying active exception waivers
+      responses: { '200': { description: HTML report } }
+  /api/policy/rules/{id}:
+    get:
+      tags: [Policies & compliance]
+      summary: Read one versioned compliance control rule with attestation
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Rule }, '404': { $ref: '#/components/responses/NotFound' } }
+  /api/llm/batches/{id}:
+    get:
+      tags: [LLM]
+      summary: LLM analysis batch progress summary
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Batch status } }
+  /api/llm/provenance/{finding_id}:
+    get:
+      tags: [LLM]
+      summary: LLM call provenance records for a finding
+      parameters: [ { name: finding_id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Provenance records } }
+  /api/llm/suggestions/{finding_id}:
+    get:
+      tags: [LLM]
+      summary: Latest LLM remediation suggestion for a finding (review/apply subroutes also exist)
+      parameters: [ { name: finding_id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Suggestion } }
+  /api/llm/verdicts/{verdict_id}/review:
+    post:
+      tags: [LLM]
+      summary: Human approve/reject of an LLM verdict (operator/admin; audited)
+      parameters: [ { name: verdict_id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Reviewed }, '403': { $ref: '#/components/responses/Forbidden' } }
+
 components:
   securitySchemes:
     bearerAuth:

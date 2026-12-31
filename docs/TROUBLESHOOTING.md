@@ -93,6 +93,7 @@ The agent refuses any command it cannot verify — by design. Causes:
 | Windows-only clippy lints in `interceptor.rs` | `#[cfg(windows)]` FFI code | Expected on Windows clippy; the Linux gate doesn't compile it |
 | `make proto-check` fails | Generated bindings drift from `proto/janus.proto` | Regenerate the Go/Rust bindings and recommit |
 | `verify-claims.py` fails | Docs claim something unsupported | Reconcile the doc with the maturity framework (`docs/GUIDE.md` §9) |
+| `verify-openapi-routes.py` fails | A route in `server/internal/httpapi/server.go` is absent from `docs/openapi.yaml` (or vice versa) | Update OpenAPI paths to match the registered handler prefix/route |
 | Windows build: go/cargo "not found" | Toolchains live under `.tools/`, not PATH | Use `msbuild JanusCryptoBOM.msbuild.proj /t:Build` (bootstraps them) |
 
 ---

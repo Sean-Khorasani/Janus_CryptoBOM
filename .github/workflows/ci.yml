@@ -122,5 +122,7 @@ jobs:
           python3 -m pip install --quiet pyyaml
       - name: Verify public docs and version consistency
         run: python3 scripts/verify-claims.py
+      - name: Verify route literals match OpenAPI paths
+        run: python3 scripts/verify-openapi-routes.py
       - name: Verify protobuf bindings match proto/janus.proto
         run: bash scripts/proto/verify.sh

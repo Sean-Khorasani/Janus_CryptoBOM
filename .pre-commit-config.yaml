@@ -19,6 +19,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^(README|SECURITY|SUPPORT|VERSION\.env|docs/).*$
+      - id: openapi-routes
+        name: verify OpenAPI route parity
+        entry: python3 scripts/verify-openapi-routes.py
+        language: system
+        pass_filenames: false
+        files: ^(server/internal/httpapi/server\.go|docs/openapi\.yaml)$
       - id: secret-scan
         name: gitleaks
         entry: gitleaks protect --staged --redact
