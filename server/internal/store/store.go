@@ -3020,13 +3020,25 @@ ON CONFLICT (policy_key) DO UPDATE SET
 
 func (p *Postgres) PurgeOldTelemetry(ctx context.Context, days int) (int64, error) {
 	cutoff := time.Now().AddDate(0, 0, -days)
+	// Audit logs are append-only evidence: never delete them with telemetry (doing
+	// so breaks VerifyAuditChain). Findings cascade from telemetry deletion.
 	tag, err := p.pool.Exec(ctx, `DELETE FROM telemetry_payloads WHERE received_at < $1`, cutoff)
 	if err != nil {
 		return 0, err
 	}
-	_, _ = p.pool.Exec(ctx, `DELETE FROM crypto_findings WHERE updated_at < $1`, cutoff)
-	_, _ = p.pool.Exec(ctx, `DELETE FROM audit_logs WHERE created_at < $1`, cutoff)
+	_, _ = p.pool.Exec(ctx, `DELETE FROM agent_progress_events WHERE recorded_at < $1`, cutoff)
+	_, _ = p.pool.Exec(ctx, `DELETE FROM agent_diagnostics WHERE updated_at < $1`, cutoff)
 	return tag.RowsAffected(), nil
+}
+
+// RunRetentionPurge executes the configured retention policy when auto_purge is enabled.
+// Idempotent across replicas (deletes are bounded by timestamp) and safe to run on a timer.
+func (p *Postgres) RunRetentionPurge(ctx context.Context) (int64, error) {
+	rp, err := p.GetRetentionPolicy(ctx)
+	if err != nil || rp == nil || !rp.AutoPurge || rp.RetentionDays <= 0 {
+		return 0, nil
+	}
+	return p.PurgeOldTelemetry(ctx, rp.RetentionDays)
 }
 
 type ConfigProfile struct {

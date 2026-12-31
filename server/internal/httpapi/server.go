@@ -212,6 +212,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	if cfg.APIRateLimitPerMin > 0 {
 		inner = RateLimit(cfg.APIRateLimitPerMin, inner)
 	}
+	// Security headers applied to every response (API, SPA and errors).
+	inner = securityHeaders(inner)
 	// Optional built-in dashboard hosting: when JANUS_UI_DIR points at a built
 	// ui/dist bundle, serve it with SPA history fallback for non-API GET requests.
 	// Mounted outside the API auth/rate-limit stack so static assets are public
@@ -234,7 +236,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// correlationMiddleware is outermost so every layer (logger, handlers, writeError)
 	// shares one request ID (OPS-004). The limiter sits inside the logger so 429s are still
 	// logged with a correlation ID.
-	return correlationMiddleware(requestLogger(cors(cfg.CORSOrigin, root))), api
+	return correlationMiddleware(requestLogger(cors(cfg.CORSOrigin, securityHeaders(root)))), api
 }
 
 // drainGuard rejects new requests with 503 while the server is draining during
@@ -291,10 +293,28 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.store.Ping(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "error": err.Error()})
+		slog.Error("health check failed", "error", err, "correlation_id", w.Header().Get(CorrelationHeader))
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "db": "connected", "api_version": version.APIVersion})
+}
+
+// securityHeaders adds browser defense-in-depth headers to every response.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (a *API) overview(w http.ResponseWriter, r *http.Request) {
@@ -1499,6 +1519,13 @@ func (a *API) webhooks(w http.ResponseWriter, r *http.Request) {
 		}
 		if list == nil {
 			list = []store.Webhook{} // return [] not null so clients can map/.length safely
+		}
+		// Never expose webhook signing secrets after creation; callers only need
+		// presence to rotate/update values.
+		for i := range list {
+			if list[i].SecretToken != "" {
+				list[i].SecretToken = maskedSecret
+			}
 		}
 		writeJSON(w, http.StatusOK, list)
 		return

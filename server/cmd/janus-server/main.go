@@ -185,6 +185,30 @@ func main() {
 			PermitWithoutStream: true,
 		}),
 	}
+	// Background retention worker: runs hourly when auto_purge is enabled. Deletes are
+	// bounded/idempotent so concurrent replicas cannot corrupt state; audit logs are kept.
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				purgeCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+				if n, err := pg.RunRetentionPurge(purgeCtx); err != nil {
+					slog.Warn("retention purge failed", "error", err)
+				} else if n > 0 {
+					slog.Info("retention purge completed", "deleted_telemetry_payloads", n)
+				}
+				cancel()
+			}
+		}
+	}()
+
+	// Validate explicit TLS requirements before serving. The legacy local-development
+	// warning remains for operator clarity, but production deployments should set
+	// JANUS_REQUIRE_TLS=true + cert/key and JANUS_REQUIRE_MTLS=true + client CA.
 	// AUTH-01: fail fast if a production profile requires TLS / mTLS but it is not
 	// configured, rather than silently serving plaintext or unauthenticated agents.
 	if cfg.RequireTLS && (cfg.TLSCertFile == "" || cfg.TLSKeyFile == "") {

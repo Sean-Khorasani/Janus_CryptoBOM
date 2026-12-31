@@ -112,6 +112,18 @@ func TestAuthMiddlewareProtectsAgentHeartbeatAndDiagnostics(t *testing.T) {
 	}
 }
 
+func TestSecurityHeadersApplied(t *testing.T) {
+	handler := securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	for _, h := range []string{"Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy"} {
+		if rr.Header().Get(h) == "" {
+			t.Errorf("missing %s header", h)
+		}
+	}
+}
+
 func TestLLMProxyDisabledByCapabilityMode(t *testing.T) {
 	mock := &handlerMockStore{}
 	api := &API{store: mock, cfg: config.Config{LLM: config.LLMConfig{
