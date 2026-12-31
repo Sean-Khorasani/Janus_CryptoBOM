@@ -212,13 +212,16 @@ async fn main() -> Result<()> {
     }
 
     let reg = host::registration(&cfg).context("build registration")?;
-    let active = mutation::MutationEngine::new(cfg.clone());
+    let active = mutation::MutationEngine::new(cfg.clone()).with_command_ledger(db.clone());
 
     // Heartbeat loop with cancellation support for --once mode
     let (hb_shutdown_tx, hb_shutdown_rx) = tokio::sync::watch::channel(false);
     comms::start_heartbeat_loop(
         cfg.http_endpoint(),
         reg.host_uuid.clone(),
+        cfg.command_signing_key.clone(),
+        cfg.agent_id.clone(),
+        cfg.agent_key.clone(),
         cfg.tls_ca_cert.clone(),
         hb_shutdown_rx,
     )
@@ -283,6 +286,9 @@ async fn main() -> Result<()> {
         let _ = comms::publish_scan_state(
             &cfg.http_endpoint(),
             &reg.host_uuid,
+            &cfg.command_signing_key,
+            cfg.agent_id.as_deref(),
+            cfg.agent_key.as_deref(),
             cfg.tls_ca_cert.as_deref(),
         )
         .await;
@@ -301,6 +307,9 @@ async fn main() -> Result<()> {
         let _ = comms::publish_scan_state(
             &cfg.http_endpoint(),
             &reg.host_uuid,
+            &cfg.command_signing_key,
+            cfg.agent_id.as_deref(),
+            cfg.agent_key.as_deref(),
             cfg.tls_ca_cert.as_deref(),
         )
         .await;
@@ -336,6 +345,9 @@ async fn main() -> Result<()> {
         let _ = comms::publish_scan_state(
             &cfg.http_endpoint(),
             &reg.host_uuid,
+            &cfg.command_signing_key,
+            cfg.agent_id.as_deref(),
+            cfg.agent_key.as_deref(),
             cfg.tls_ca_cert.as_deref(),
         )
         .await;

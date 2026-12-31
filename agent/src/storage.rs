@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS scan_state (
   content_sha256 TEXT NOT NULL,
   last_scanned_unix INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS executed_commands (
+  command_id TEXT PRIMARY KEY,
+  outcome TEXT NOT NULL,
+  executed_at_unix INTEGER NOT NULL
+);
 "#,
         )?;
         Ok(())
@@ -235,6 +240,28 @@ CREATE TABLE IF NOT EXISTS scan_state (
         conn.execute(
             "INSERT INTO sync_audit (event_type, detail, created_at_unix) VALUES (?1, ?2, ?3)",
             params![event_type, detail, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Returns true when this command id was already processed by a prior delivery.
+    pub fn command_already_executed(&self, command_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let exists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM executed_commands WHERE command_id = ?1",
+            params![command_id],
+            |row| row.get(0),
+        )?;
+        Ok(exists > 0)
+    }
+
+    /// Records a processed command id so replayed deliveries are rejected.
+    pub fn mark_command_executed(&self, command_id: &str, outcome: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT INTO executed_commands (command_id, outcome, executed_at_unix) VALUES (?1, ?2, ?3)
+             ON CONFLICT(command_id) DO UPDATE SET outcome = excluded.outcome, executed_at_unix = excluded.executed_at_unix",
+            params![command_id, outcome, now()],
         )?;
         Ok(())
     }
@@ -472,6 +499,22 @@ mod tests {
     // protect/unprotect are only exercised by the non-Windows round-trip test.
     #[cfg(not(target_os = "windows"))]
     use super::{protect, unprotect};
+
+    #[test]
+    fn executed_command_ledger_rejects_replays() {
+        let path = std::env::temp_dir().join(format!(
+            "janus-storage-ledger-{}-{}.db",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let store = OfflineStore::open(path.to_str().expect("temporary path is UTF-8"))
+            .expect("open temporary store");
+        store.ensure_schema().expect("ensure schema");
+        assert!(!store.command_already_executed("cmd-1").unwrap());
+        store.mark_command_executed("cmd-1", "succeeded").unwrap();
+        assert!(store.command_already_executed("cmd-1").unwrap());
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn maintenance_completes_and_records_vacuum() {

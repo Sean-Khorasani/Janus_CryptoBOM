@@ -352,6 +352,9 @@ pub async fn sync_once(
 pub async fn start_heartbeat_loop(
     http_endpoint: String,
     host_uuid: String,
+    signing_key: String,
+    agent_id: Option<String>,
+    agent_key: Option<String>,
     ca_cert: Option<String>,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -407,8 +410,16 @@ pub async fn start_heartbeat_loop(
             });
 
             if let Ok(payload) = serde_json::to_string(&body) {
-                if let Err(error) =
-                    post_heartbeat(&http_endpoint, &payload, ca_cert.as_deref()).await
+                if let Err(error) = post_heartbeat(
+                    &http_endpoint,
+                    &host_uuid,
+                    &payload,
+                    &signing_key,
+                    agent_id.as_deref(),
+                    agent_key.as_deref(),
+                    ca_cert.as_deref(),
+                )
+                .await
                 {
                     crate::discovery::status::log_event(&format!(
                         "Heartbeat delivery failed: {}",
@@ -424,8 +435,16 @@ pub async fn start_heartbeat_loop(
             };
 
             if !diag_logs.is_empty() {
-                match post_diagnostics(&http_endpoint, &host_uuid, &diag_logs, ca_cert.as_deref())
-                    .await
+                match post_diagnostics(
+                    &http_endpoint,
+                    &host_uuid,
+                    &diag_logs,
+                    &signing_key,
+                    agent_id.as_deref(),
+                    agent_key.as_deref(),
+                    ca_cert.as_deref(),
+                )
+                .await
                 {
                     Ok(_) => {
                         // Clear buffer after successful delivery to prevent retransmission
@@ -461,7 +480,14 @@ pub async fn start_heartbeat_loop(
     });
 }
 
-pub async fn publish_scan_state(addr: &str, host_uuid: &str, ca_cert: Option<&str>) -> Result<()> {
+pub async fn publish_scan_state(
+    addr: &str,
+    host_uuid: &str,
+    signing_key: &str,
+    agent_id: Option<&str>,
+    agent_key: Option<&str>,
+    ca_cert: Option<&str>,
+) -> Result<()> {
     use crate::discovery::status::SharedScanState;
     use std::sync::atomic::Ordering;
 
@@ -477,16 +503,57 @@ pub async fn publish_scan_state(addr: &str, host_uuid: &str, ca_cert: Option<&st
         "files_skipped": state.files_skipped.load(Ordering::SeqCst),
         "metrics_present": false
     });
-    post_heartbeat(addr, &body.to_string(), ca_cert).await
+    post_heartbeat(
+        addr,
+        host_uuid,
+        &body.to_string(),
+        signing_key,
+        agent_id,
+        agent_key,
+        ca_cert,
+    )
+    .await
 }
 
-async fn post_heartbeat(addr: &str, body: &str, ca_cert: Option<&str>) -> anyhow::Result<()> {
-    http_client(ca_cert)
-        .post(format!(
-            "{}/api/agent/heartbeat",
-            addr.trim_end_matches('/')
-        ))
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
+fn with_agent_http_auth(
+    req: reqwest::RequestBuilder,
+    host_uuid: &str,
+    signing_key: &str,
+    agent_id: Option<&str>,
+    agent_key: Option<&str>,
+    method: &str,
+    path: &str,
+) -> Result<reqwest::RequestBuilder> {
+    let token = agent_token(host_uuid, signing_key)?;
+    let req = req
+        .query(&[("host_uuid", host_uuid)])
+        .header("X-Janus-Agent-Token", token);
+    Ok(with_per_agent_auth(req, agent_id, agent_key, method, path))
+}
+
+async fn post_heartbeat(
+    addr: &str,
+    host_uuid: &str,
+    body: &str,
+    signing_key: &str,
+    agent_id: Option<&str>,
+    agent_key: Option<&str>,
+    ca_cert: Option<&str>,
+) -> anyhow::Result<()> {
+    let req = http_client(ca_cert).post(format!(
+        "{}/api/agent/heartbeat",
+        addr.trim_end_matches('/')
+    ));
+    let req = with_agent_http_auth(
+        req,
+        host_uuid,
+        signing_key,
+        agent_id,
+        agent_key,
+        "POST",
+        "/api/agent/heartbeat",
+    )?;
+    req.header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body.to_owned())
         .timeout(std::time::Duration::from_secs(3))
         .send()
@@ -499,6 +566,9 @@ async fn post_diagnostics(
     addr: &str,
     host_uuid: &str,
     logs: &str,
+    signing_key: &str,
+    agent_id: Option<&str>,
+    agent_key: Option<&str>,
     ca_cert: Option<&str>,
 ) -> anyhow::Result<()> {
     // reqwest (not a hand-rolled raw TCP request) so the diagnostics channel honors the
@@ -508,12 +578,20 @@ async fn post_diagnostics(
         "logs": logs
     })
     .to_string();
-    http_client(ca_cert)
-        .post(format!(
-            "{}/api/agent/diagnostics",
-            addr.trim_end_matches('/')
-        ))
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
+    let req = http_client(ca_cert).post(format!(
+        "{}/api/agent/diagnostics",
+        addr.trim_end_matches('/')
+    ));
+    let req = with_agent_http_auth(
+        req,
+        host_uuid,
+        signing_key,
+        agent_id,
+        agent_key,
+        "POST",
+        "/api/agent/diagnostics",
+    )?;
+    req.header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(payload)
         .timeout(std::time::Duration::from_secs(3))
         .send()

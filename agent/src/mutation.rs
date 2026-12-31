@@ -22,6 +22,7 @@ use tokio::process::Command;
 pub struct MutationEngine {
     cfg: AgentConfig,
     adapter_command_dir: Option<PathBuf>,
+    ledger: Option<crate::storage::OfflineStore>,
 }
 
 impl MutationEngine {
@@ -29,12 +30,32 @@ impl MutationEngine {
         Self {
             cfg,
             adapter_command_dir: None,
+            ledger: None,
         }
     }
 
+    pub fn with_command_ledger(mut self, ledger: crate::storage::OfflineStore) -> Self {
+        self.ledger = Some(ledger);
+        self
+    }
+
     pub async fn execute(&self, cmd: MigrationCommand) -> MigrationStatusReport {
+        if let Some(ledger) = &self.ledger {
+            if ledger
+                .command_already_executed(&cmd.command_id)
+                .unwrap_or(false)
+            {
+                return report(
+                    &cmd,
+                    MigrationState::Failed,
+                    false,
+                    "command id was already executed (replay rejected)",
+                    "",
+                );
+            }
+        }
         let result = self.execute_inner(&cmd).await;
-        match result {
+        let rep = match result {
             Ok(output) => {
                 let mut rep = report(&cmd, MigrationState::Succeeded, true, "", &output);
                 if !cmd.dry_run {
@@ -43,12 +64,30 @@ impl MutationEngine {
                 rep
             }
             Err(err) => report(&cmd, MigrationState::Failed, false, &format!("{err:#}"), ""),
+        };
+        if let Some(ledger) = &self.ledger {
+            let outcome = if rep.success { "succeeded" } else { "failed" };
+            let _ = ledger.mark_command_executed(&cmd.command_id, outcome);
         }
+        rep
     }
 
     async fn execute_inner(&self, cmd: &MigrationCommand) -> Result<String> {
         if self.cfg.passive() {
             anyhow::bail!("agent is in passive mode; active mutation is disabled");
+        }
+        if cmd.host_uuid.is_empty() {
+            anyhow::bail!("migration command has no host_uuid");
+        }
+        if let Ok(local) = fs::read_to_string(&self.cfg.host_uuid_path) {
+            let local = local.trim();
+            if !local.is_empty() && local != cmd.host_uuid {
+                anyhow::bail!(
+                    "migration command host_uuid mismatch: command targets {}, this agent is {}",
+                    cmd.host_uuid,
+                    local
+                );
+            }
         }
         if !self.verify(cmd) {
             anyhow::bail!("migration command signature verification failed");
@@ -1087,9 +1126,12 @@ mod tests {
     }
 
     fn active_engine(dir: &TestDir, service: &str) -> MutationEngine {
+        let host_file = dir.0.join("host-id");
+        fs::write(&host_file, "test-host").expect("write test host id");
         let cfg = AgentConfig {
             execution_mode: "active".to_string(),
             command_signing_key: "test-signing-key-long-enough".to_string(),
+            host_uuid_path: host_file.display().to_string(),
             // Existing tests use placeholder issued_at_unix; disable the replay window
             // here and exercise it explicitly in command_too_old_* tests.
             max_command_age_seconds: 0,
@@ -1214,6 +1256,41 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[tokio::test]
+    async fn wrong_host_command_is_rejected_before_mutation() {
+        let dir = TestDir::new();
+        let config = dir.0.join("service.conf");
+        fs::write(&config, ORIGINAL).expect("write original config");
+        let engine = active_engine(&dir, "nginx");
+        fs::write(dir.0.join("host-id"), "other-host").expect("overwrite host id");
+        let cmd = signed_command(&engine, "nginx", &config);
+
+        let report = engine.execute(cmd).await;
+
+        assert_eq!(report.state, MigrationState::Failed as i32);
+        assert!(report.error_vector.contains("host_uuid mismatch"));
+        assert_eq!(fs::read_to_string(config).expect("read config"), ORIGINAL);
+    }
+
+    #[tokio::test]
+    async fn replayed_command_is_rejected_by_ledger() {
+        let dir = TestDir::new();
+        let config = dir.0.join("service.conf");
+        fs::write(&config, ORIGINAL).expect("write original config");
+        let db_path = dir.0.join("ledger.sqlite3");
+        let store = crate::storage::OfflineStore::open(&db_path.display().to_string())
+            .expect("open ledger store");
+        store.ensure_schema().expect("ensure ledger schema");
+        let engine = active_engine(&dir, "nginx").with_command_ledger(store);
+        let cmd = signed_command(&engine, "nginx", &config);
+
+        let first = engine.execute(cmd.clone()).await;
+        assert_eq!(first.state, MigrationState::Failed as i32); // no adapter in test dir
+        let second = engine.execute(cmd).await;
+        assert_eq!(second.state, MigrationState::Failed as i32);
+        assert!(second.error_vector.contains("already executed"));
+    }
+
     #[tokio::test]
     async fn linux_adapter_validation_failures_restore_original_configs() {
         for service in ["nginx", "apache", "ssh"] {
