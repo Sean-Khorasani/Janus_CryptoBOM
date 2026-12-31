@@ -130,7 +130,7 @@ if ($existing) {
 }
 
 $binPath = "`"$AgentExe`" --service --config `"$ConfigPath`" --log-file `"$LogFile`""
-& sc.exe create $ServiceName binPath= $binPath start= delayed-auto DisplayName= "`"$DisplayName`"" | Out-Null
+& sc.exe create $ServiceName binPath= $binPath start= delayed-auto DisplayName= $DisplayName | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "sc.exe create failed for $ServiceName" }
 & sc.exe description $ServiceName "Janus CryptoBOM endpoint agent for Windows cryptographic posture and PQC migration telemetry." | Out-Null
 
@@ -154,13 +154,18 @@ if ($LASTEXITCODE -ne 0) { throw "sc.exe failure recovery configuration failed" 
 & sc.exe failureflag $ServiceName 1 | Out-Null
 
 if ($Start) {
-  Start-Service -Name $ServiceName
   try {
+    Start-Service -Name $ServiceName -ErrorAction Stop
     (Get-Service -Name $ServiceName).WaitForStatus("Running", [TimeSpan]::FromSeconds(30))
   } catch {
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     $status = if ($svc) { $svc.Status } else { "missing" }
-    throw "Service $ServiceName did not reach Running within 30s (status=$status). Verify $effectiveAccount can read/execute '$AgentExe' and read '$ConfigPath', and can write '$LogDir' and '$StateDir'. $($_.Exception.Message)"
+    $logTail = ""
+    if (Test-Path -LiteralPath $LogFile) {
+      $logTail = (Get-Content -LiteralPath $LogFile -Tail 10 -ErrorAction SilentlyContinue) -join " | "
+    }
+    $query = (& sc.exe queryex $ServiceName 2>&1 | Out-String).Trim()
+    throw "Service $ServiceName did not start (status=$status). Verify $effectiveAccount can read/execute '$AgentExe' and read '$ConfigPath', and can write '$LogDir' and '$StateDir'. Log tail: $logTail. SCM: $query. $($_.Exception.Message)"
   }
 }
 

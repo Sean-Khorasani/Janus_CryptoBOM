@@ -465,7 +465,7 @@ uninstall/purge lifecycle requires a disposable systemd host and is run separate
 via the `Linux Live systemd Lifecycle` workflow on a self-hosted runner; hosted
 `Linux Gate L0` covers the staged package and static unit checks.
 
-The required Linux CI gate is `Linux Gate L0`. Pinned toolchains: Go 1.26.x,
+The required Linux CI gate is `Linux Gate L0`. Pinned toolchains: Go 1.26.12,
 Rust 1.96.0 (+ rustfmt, clippy), Node.js 22.x, protobuf 3.21.x, PostgreSQL 16.x.
 
 **Linux privilege profiles.** The packaged base service is the supported passive

@@ -80,6 +80,10 @@ version lives in `VERSION.env`.
   `libsqlite3-sys` 0.41, `rustls` 0.23.49, updated quinn/h2/serde_json/url), so
   `cargo audit` reports no vulnerabilities; scanner TLS clients use an explicit
   ring provider with `builder_with_provider`.
+- UI production/dev dependencies are refreshed for `npm audit` (0 vulnerabilities),
+  CI installs Go 1.26.12 explicitly (matching the module toolchain) so stdlib
+  fixes are present, and the Windows service installer reports SCM status plus
+  service log tail when startup fails.
 - OpenSSF Scorecard runs from a checksum-verified release binary and uploads JSON
   results instead of pulling a container image; script execute bits, container
   build context, hosted Linux L0 membership, and the Windows service test binary

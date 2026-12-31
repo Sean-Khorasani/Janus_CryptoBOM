@@ -10,7 +10,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Requirements:
 
-- Go 1.26.x (server)
+- Go 1.26.12 (server)
 - Rust 1.96.0 with `clippy` and `rustfmt` (agent)
 - Node.js 22.x and npm (dashboard)
 - PostgreSQL 16 for integration work (unit tests are hermetic)
