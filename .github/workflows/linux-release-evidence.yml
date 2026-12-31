@@ -143,7 +143,7 @@ jobs:
             "reason=manual workflow_dispatch runs are release-candidate evidence only" \
             "ref=${GITHUB_REF}" > release/SIGNING_STATUS.txt
       - name: Upload release evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-release-evidence-${{ github.run_id }}-${{ github.sha }}
           path: |
