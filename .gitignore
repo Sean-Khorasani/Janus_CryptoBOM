@@ -69,3 +69,5 @@ release-evidence/
 /ui/dist/
 *.sqlite3-journal
 remediation*.patch
+
+!.dockerignore
