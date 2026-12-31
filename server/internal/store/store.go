@@ -129,7 +129,8 @@ type CertHealth struct {
 }
 
 type Postgres struct {
-	pool *pgxpool.Pool
+	pool         *pgxpool.Pool
+	stallSeconds int
 }
 
 type Overview struct {
@@ -354,6 +355,7 @@ type PostgresConfig struct {
 	MinConns        int
 	MaxConnLifetime time.Duration
 	MaxConnIdleTime time.Duration
+	StallSeconds    int
 }
 
 type LLMAnalysisJob struct {
@@ -534,7 +536,11 @@ func NewPostgres(ctx context.Context, cfg PostgresConfig) (*Postgres, error) {
 		pool.Close()
 		return nil, err
 	}
-	return &Postgres{pool: pool}, nil
+	stallSeconds := cfg.StallSeconds
+	if stallSeconds <= 0 {
+		stallSeconds = 300
+	}
+	return &Postgres{pool: pool, stallSeconds: stallSeconds}, nil
 }
 
 func (p *Postgres) Close() {
@@ -1547,19 +1553,19 @@ func (p *Postgres) Overview(ctx context.Context, tenantID string) (*Overview, er
 		return nil, err
 	}
 	critArgs := append(append([]any(nil), args...), pb.RiskSeverityCritical)
-	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE severity = $`+fmt.Sprint(len(critArgs))+hostIn, critArgs...).Scan(&out.CriticalFindings); err != nil {
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE severity = $`+fmt.Sprint(len(critArgs))+` AND COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn, critArgs...).Scan(&out.CriticalFindings); err != nil {
 		return nil, err
 	}
 	highArgs := append(append([]any(nil), args...), pb.RiskSeverityHigh)
-	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE severity = $`+fmt.Sprint(len(highArgs))+hostIn, highArgs...).Scan(&out.HighFindings); err != nil {
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE severity = $`+fmt.Sprint(len(highArgs))+` AND COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn, highArgs...).Scan(&out.HighFindings); err != nil {
 		return nil, err
 	}
 	migArgs := append(append([]any(nil), args...), pb.MigrationStateSucceeded, pb.MigrationStateFailed)
 	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM migration_transactions WHERE state NOT IN ($`+fmt.Sprint(len(migArgs)-1)+`, $`+fmt.Sprint(len(migArgs))+`)`+hostIn, migArgs...).Scan(&out.OpenMigrations); err != nil {
 		return nil, err
 	}
-	// Count stalled agents (last_seen > 5 minutes ago)
-	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM assets WHERE managed_agent AND last_seen < now() - interval '5 minutes'`+assetAnd, args...).Scan(&out.StalledAgents); err != nil {
+	// Count stalled agents using the configured staleness threshold.
+	if err := p.pool.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM assets WHERE managed_agent AND last_seen < now() - interval '%d seconds'`, p.stallSeconds)+assetAnd, args...).Scan(&out.StalledAgents); err != nil {
 		out.StalledAgents = 0
 	}
 
@@ -1585,7 +1591,7 @@ func (p *Postgres) Overview(ctx context.Context, tenantID string) (*Overview, er
 	out.ReadinessBreakdown["remediation_bonus"] = remediationBonus
 	out.ReadinessBreakdown["total_score"] = out.ReadinessScore
 
-	rows, err := p.pool.Query(ctx, `SELECT algorithm, count(*) FROM crypto_findings WHERE 1=1`+hostIn+` GROUP BY algorithm ORDER BY count(*) DESC LIMIT 12`, args...)
+	rows, err := p.pool.Query(ctx, `SELECT algorithm, count(*) FROM crypto_findings WHERE COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+` GROUP BY algorithm ORDER BY count(*) DESC LIMIT 12`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1606,18 +1612,18 @@ func (p *Postgres) Assets(ctx context.Context, tenantID string) ([]Asset, error)
 	return assets, err
 }
 
-const assetSelect = `
+func (p *Postgres) assetSelect() string {
+	selectSQL := `
 SELECT a.host_uuid, a.hostname, a.os_name, a.os_version, a.arch, a.execution_mode,
        a.last_seen,
        -- scan_progress / current_scan_path are LIVE values only meaningful while an
        -- agent is connected and scanning. A disconnected agent freezes at its last
-       -- heartbeat (e.g. 100% from a finished scan, or 0% if never scanned), which the
-       -- UI would otherwise render as misleading "current work". Report them as zeroed
-       -- for offline agents so the inventory is honest at the source.
-       CASE WHEN a.last_seen < now() - interval '5 minutes' THEN 0 ELSE a.scan_progress END,
-       CASE WHEN a.last_seen < now() - interval '5 minutes' THEN '' ELSE a.current_scan_path END,
+       -- heartbeat, which the UI would otherwise render as misleading "current work".
+       -- Report them as zeroed for offline agents so the inventory is honest.
+       CASE WHEN a.last_seen < now() - __STALL_INTERVAL__ THEN 0 ELSE a.scan_progress END,
+       CASE WHEN a.last_seen < now() - __STALL_INTERVAL__ THEN '' ELSE a.current_scan_path END,
        a.cpu_usage, a.mem_usage,
-       CASE WHEN a.last_seen < now() - interval '5 minutes' THEN 'offline' ELSE a.status END,
+       CASE WHEN a.last_seen < now() - __STALL_INTERVAL__ THEN 'offline' ELSE a.status END,
        a.total_files_scanned, a.files_skipped, a.agent_version, a.observed_ip, a.dns_name,
        a.first_registered_at, a.last_registered_at,
        COALESCE(sr.scan_id,''), sr.scan_finished, COALESCE(sr.max_severity,0),
@@ -1627,6 +1633,8 @@ LEFT JOIN LATERAL (
   SELECT scan_id, scan_finished, max_severity FROM scan_runs
   WHERE host_uuid=a.host_uuid ORDER BY scan_finished DESC LIMIT 1
 ) sr ON true`
+	return strings.ReplaceAll(selectSQL, "__STALL_INTERVAL__", fmt.Sprintf("interval '%d seconds'", p.stallSeconds))
+}
 
 func scanAsset(rows pgx.Rows) ([]Asset, error) {
 	var assets []Asset
@@ -1647,14 +1655,16 @@ func scanAsset(rows pgx.Rows) ([]Asset, error) {
 }
 
 func (p *Postgres) AssetsPaginated(ctx context.Context, params FleetQueryParams) ([]Asset, int64, error) {
-	if params.Limit <= 0 || params.Limit > 500 {
+	if params.Limit <= 0 {
 		params.Limit = 50
+	}
+	if params.Limit > 5000 {
+		params.Limit = 5000
 	}
 	if params.Offset < 0 {
 		params.Offset = 0
 	}
-	allowedSort := map[string]string{
-		"hostname": "a.hostname", "os_name": "a.os_name", "os_version": "a.os_version",
+	allowedSort := map[string]string{"hostname": "a.hostname", "os_name": "a.os_name", "os_version": "a.os_version",
 		"agent_version": "a.agent_version", "observed_ip": "a.observed_ip", "status": "a.status",
 		"last_seen": "a.last_seen", "scan_progress": "a.scan_progress",
 		"last_scan_severity": "COALESCE(sr.max_severity,0)", "open_findings": "open_findings",
@@ -1687,13 +1697,14 @@ func (p *Postgres) AssetsPaginated(ctx context.Context, params FleetQueryParams)
 		// computed from staleness and never stored; a scanning agent's stored status
 		// is a phase name ("Static Source Analysis", "Uploading results"), never the
 		// literal "Scanning". Only "Idle" matched before.
+		interval := fmt.Sprintf("interval '%d seconds'", p.stallSeconds)
 		switch strings.ToLower(params.Status) {
 		case "offline":
-			where += " AND a.last_seen < now() - interval '5 minutes'"
+			where += " AND a.last_seen < now() - " + interval
 		case "idle":
-			where += " AND a.last_seen >= now() - interval '5 minutes' AND a.status = 'Idle'"
+			where += " AND a.last_seen >= now() - " + interval + " AND a.status = 'Idle'"
 		case "scanning":
-			where += " AND a.last_seen >= now() - interval '5 minutes' AND a.status NOT IN ('Idle', 'offline', '')"
+			where += " AND a.last_seen >= now() - " + interval + " AND a.status NOT IN ('Idle', 'offline', '')"
 		default:
 			add(" AND a.status=", params.Status)
 		}
@@ -1713,7 +1724,7 @@ func (p *Postgres) AssetsPaginated(ctx context.Context, params FleetQueryParams)
 	countArgs := append([]any(nil), args...)
 	args = append(args, params.Limit, params.Offset)
 	limitPlaceholder, offsetPlaceholder := "$"+fmt.Sprint(len(args)-1), "$"+fmt.Sprint(len(args))
-	rows, err := p.pool.Query(ctx, assetSelect+where+" ORDER BY "+sortCol+" "+order+", a.host_uuid ASC LIMIT "+limitPlaceholder+" OFFSET "+offsetPlaceholder, args...)
+	rows, err := p.pool.Query(ctx, p.assetSelect()+where+" ORDER BY "+sortCol+" "+order+", a.host_uuid ASC LIMIT "+limitPlaceholder+" OFFSET "+offsetPlaceholder, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1723,14 +1734,14 @@ func (p *Postgres) AssetsPaginated(ctx context.Context, params FleetQueryParams)
 		return nil, 0, err
 	}
 	var total int64
-	if err := p.pool.QueryRow(ctx, "SELECT count(*) FROM ("+assetSelect+where+") fleet", countArgs...).Scan(&total); err != nil {
+	if err := p.pool.QueryRow(ctx, "SELECT count(*) FROM ("+p.assetSelect()+where+") fleet", countArgs...).Scan(&total); err != nil {
 		total = int64(len(assets))
 	}
 	return assets, total, nil
 }
 
 func (p *Postgres) AgentByID(ctx context.Context, hostUUID string) (*Asset, error) {
-	rows, err := p.pool.Query(ctx, assetSelect+" WHERE a.managed_agent AND a.host_uuid=$1", hostUUID)
+	rows, err := p.pool.Query(ctx, p.assetSelect()+" WHERE a.managed_agent AND a.host_uuid=$1", hostUUID)
 	if err != nil {
 		return nil, err
 	}

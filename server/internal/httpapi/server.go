@@ -135,7 +135,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/webhooks", api.webhooks)
 	mux.HandleFunc("/api/retention", api.retention)
 	mux.HandleFunc("/api/export/siem", api.exportSIEM)
-	mux.HandleFunc("/api/llm/proxy", api.llmProxy)
+	mux.Handle("/api/llm/proxy", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.llmProxy)))
 	mux.Handle("/api/llm/test-connection", RequireRole([]string{"admin"})(http.HandlerFunc(api.llmTestConnection)))
 	// LLM analysis pipeline (LLM-08/09/10/11/16)
 	mux.Handle("/api/llm/analyze", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.llmAnalyze)))
@@ -302,15 +302,43 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 func (a *API) assets(w http.ResponseWriter, r *http.Request) {
 	// Row-level tenant scoping (WP-020): a login only sees assets in its own tenant.
 	// The default tenant (and auth-disabled dev mode) sees all pre-tenancy data.
-	params := store.FleetQueryParams{
-		QueryParams: store.QueryParams{Limit: 5000, Sort: "last_seen", Order: "desc"},
-		TenantID:    TenantFromContext(r.Context()),
+	q := r.URL.Query()
+	limit := intParam(r, "limit", 500)
+	if limit < 1 {
+		limit = 50
 	}
-	out, _, err := a.store.AssetsPaginated(r.Context(), params)
+	if limit > 5000 {
+		limit = 5000
+	}
+	params := store.FleetQueryParams{
+		QueryParams: store.QueryParams{
+			Limit:    limit,
+			Offset:   intParam(r, "offset", 0),
+			Sort:     q.Get("sort"),
+			Order:    q.Get("order"),
+			Search:   q.Get("search"),
+			TenantID: TenantFromContext(r.Context()),
+		},
+		Status:   q.Get("status"),
+		OSName:   q.Get("os_name"),
+		Severity: intParam(r, "severity", 0),
+	}
+	if raw := q.Get("date_from"); raw != "" {
+		if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+			params.DateFrom = &ts
+		}
+	}
+	if raw := q.Get("date_to"); raw != "" {
+		if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+			params.DateTo = &ts
+		}
+	}
+	out, total, err := a.store.AssetsPaginated(r.Context(), params)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
+	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -377,25 +405,36 @@ func (a *API) findingStatus(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	if !requireWriteRole(w, r) {
+		return
+	}
 	findingID := parts[0]
 	var body struct {
-		Status    string `json:"status"`
-		UpdatedBy string `json:"updated_by"`
+		Status string `json:"status"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, err)
 		return
 	}
-	if err := a.store.UpdateFindingStatus(r.Context(), findingID, body.Status, body.UpdatedBy); err != nil {
+	actor, _ := r.Context().Value(UserContextKey).(string)
+	if actor == "" {
+		actor = "operator"
+	}
+	if err := a.store.UpdateFindingStatus(r.Context(), findingID, body.Status, actor); err != nil {
 		writeError(w, err)
 		return
 	}
+	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		Username: actor,
+		Action:   "FINDING_STATUS_UPDATE",
+		Details:  "finding_id=" + findingID + " status=" + body.Status,
+	})
 	a.wsHub.BroadcastTenant(TenantFromContext(r.Context()), "finding_status", map[string]string{
 		"finding_id": findingID,
 		"status":     body.Status,
-		"updated_by": body.UpdatedBy,
+		"updated_by": actor,
 	})
-	writeJSON(w, http.StatusOK, map[string]string{"finding_id": findingID, "status": body.Status})
+	writeJSON(w, http.StatusOK, map[string]string{"finding_id": findingID, "status": body.Status, "updated_by": actor})
 }
 
 func (a *API) migrations(w http.ResponseWriter, r *http.Request) {
@@ -1594,14 +1633,22 @@ func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if a.cfg.LLM.APIKey() == "" {
-		http.Error(w, `{"error":{"message":"LLM provider not configured. Set JANUS_LLM_API_KEY_FILE or JANUS_LLM_API_KEY_ENV on the server."}}`, http.StatusServiceUnavailable)
+	// Raw passthrough is an operator-only escape hatch: it bypasses the normal
+	// analysis/remediation service (provenance, schema validation, budgets), so
+	// it must be closed unless an LLM capability mode is explicitly enabled.
+	mode := a.cfg.LLM.CapabilityMode
+	if mode == "" || mode == "disabled" || a.cfg.LLM.BaseURL == "" || a.cfg.LLM.APIKey() == "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "LLM capability is disabled. Set JANUS_LLM_CAPABILITY_MODE, JANUS_LLM_BASE_URL and JANUS_LLM_API_KEY_FILE to enable.",
+		})
 		return
 	}
+	const maxLLMProxyResponse = 4 << 20 // 4 MiB response bound
+	r.Body = http.MaxBytesReader(w, r.Body, maxLLMProxyResponse)
 
 	// Forward request to the validated LLM provider base URL (SSRF-safe: set at startup via env, not from DB)
 	targetURL := a.cfg.LLM.BaseURL + "/chat/completions"
-	req, err := http.NewRequest(http.MethodPost, targetURL, r.Body)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, r.Body)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1613,7 +1660,12 @@ func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		writeError(w, err)
@@ -1621,16 +1673,27 @@ func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLLMProxyResponse+1))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
+	if len(body) > maxLLMProxyResponse {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "LLM provider response too large"})
+		return
+	}
+	actor, _ := r.Context().Value(UserContextKey).(string)
+	if actor == "" {
+		actor = "operator"
+	}
+	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		Username: actor, Action: "LLM_PROXY", Details: "status=" + fmt.Sprint(resp.StatusCode) + " response_bytes=" + fmt.Sprint(len(body)),
+	})
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
 	w.WriteHeader(resp.StatusCode)
-	w.Write(body)
+	_, _ = w.Write(body)
 }
 
 func (a *API) llmTestConnection(w http.ResponseWriter, r *http.Request) {

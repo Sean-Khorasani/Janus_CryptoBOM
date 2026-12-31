@@ -71,6 +71,7 @@ func main() {
 		MinConns:        cfg.DBMinConns,
 		MaxConnLifetime: cfg.DBMaxConnLifetime,
 		MaxConnIdleTime: cfg.DBMaxConnIdleTime,
+		StallSeconds:    cfg.AgentStallSeconds,
 	})
 	if err != nil {
 		slog.Error("connect postgres", "error", err)
