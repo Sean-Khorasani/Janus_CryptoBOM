@@ -46,7 +46,7 @@ Janus supports both NIST PQC 2026.1 and CNSA 2.0 compliance profiles, with CNSA-
 ## The Janus Value Proposition
 
 1. **Post-Quantum Cryptographic Posture Management (PQC-PM)**: Complete visibility across codebases, compiled binaries, OS trust stores, network protocol suites, and process memory footprints.
-2. **Context-Aware Semantic Intent Analysis**: AST-based semantic analysis distinguishes active cryptographic protection from legacy verification-only paths, reducing SOC alert fatigue. Optional LLM-powered intent classification provides higher confidence.
+2. **Context-Aware Semantic Intent Analysis**: Source and configuration analysis combines lexical pattern matching with structural config parsing and intent heuristics to separate active cryptographic use from verification-only/test paths, reducing SOC alert fatigue (full AST/dataflow analysis is on the roadmap). Optional LLM-powered intent classification provides advisory higher-confidence annotations.
 
    > **Experimental (not production-ready):** LLM intent classification requires a separately configured OpenAI-compatible provider (`JANUS_LLM_BASE_URL`, with the API key supplied via `JANUS_LLM_API_KEY_ENV` or `JANUS_LLM_API_KEY_FILE`). When no provider is configured the agent falls back to offline heuristics only. LLM-generated results are proposals requiring human review and must not be used as the sole basis for production remediation decisions. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §8 *LLM capability & safety contract*.
 3. **Automated Sandboxed Migration**: Signed, atomic migration directives with automated backup, validation, reload, TLS verification, and rollback.
@@ -109,7 +109,7 @@ Janus CryptoBOM is divided into four main layers connected via a single protobuf
 
 - **React SPA Dashboard (`ui/`)**: TypeScript SPA using React, Tailwind CSS, and CSS custom properties for light/dark theming. Provides real-time posture monitoring via WebSocket, policy configuration, migration orchestration, fleet management, and advanced settings.
 - **Go Server (`server/` and `cmd/janus-server/`)**: Control plane managing agent registration, CBOM telemetry aggregation over gRPC, policy evaluation against PostgreSQL, migration command queuing with HMAC-signed directives, REST API with JWT authentication, WebSocket hub for real-time updates, structured logging via `log/slog`, and SIEM webhook dispatch with circuit breaker and retry logic.
-- **Rust Endpoint Agent (`agent/`)**: High-performance daemon running on Windows, Linux, and macOS. Executes scheduled passive scans (source, binary, dependency, runtime memory, Windows registry, plugin), generates CycloneDX v1.6 CBOM outputs, enforces resource limits on plugins via cgroups/Job objects, and executes signed active mutation instructions with atomic rollback.
+- **Rust Endpoint Agent (`agent/`)**: High-performance daemon running on Windows and Linux. Executes scheduled passive scans (source, binary, dependency, runtime memory, Windows registry, plugin), generates CycloneDX v1.6 CBOM outputs, enforces resource limits on plugins via cgroups/Job objects, and executes signed active mutation instructions with atomic rollback.
 - **Protobuf Contracts (`proto/janus.proto`)**: Canonical definitions of the bidirectional streaming gRPC protocol linking agents to the server, with cryptographically signed directives for secure control transactions.
 
 A per-package breakdown of the server (`config`, `store`, `grpcserver`, `httpapi`, `policy`, `orchestrator`, `certmanager`, `ws`, …) and a module-by-module map of the agent (`discovery/*`, `comms`, `mutation`, `storage`, `interceptor`, …) are maintained in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §1 *System architecture*, alongside the agent–server protocol (§2) and data model (§3).
@@ -120,7 +120,7 @@ A per-package breakdown of the server (`config`, `store`, `grpcserver`, `httpapi
 
 Janus ships three supported deployment paths — **Docker Compose**, **portable bundles** (copy-and-run, no toolchain), and **native/local install** (build from source) — plus a server-less **CI gate** that runs the agent's `check` subcommand against a codebase. The control plane needs a PostgreSQL database and a `JANUS_COMMAND_SIGNING_KEY` (32-byte hex, no default — generate with `janus-server gen-hmac-key`, no external tools); the agent runs passive-only until explicitly switched to active mode.
 
-Pick a path and follow it end to end in [`docs/QUICKSTART.md`](docs/QUICKSTART.md) — §0 *Prerequisites*, §A *Docker Compose*, §B *Portable bundles*, §C *Native / local install*, *Serving the dashboard*, and *Use Janus in CI*. For production deployment topologies, installation playbooks, and the complete settings/environment-variable reference, see [`docs/GUIDE.md`](docs/GUIDE.md) §2–§4. Building from source (MSBuild on Windows, `make` on Linux/macOS) is covered in [`docs/QUICKSTART.md`](docs/QUICKSTART.md) §C *Native / local install*.
+Pick a path and follow it end to end in [`docs/QUICKSTART.md`](docs/QUICKSTART.md) — §0 *Prerequisites*, §A *Docker Compose*, §B *Portable bundles*, §C *Native / local install*, *Serving the dashboard*, and *Use Janus in CI*. For production deployment topologies, installation playbooks, and the complete settings/environment-variable reference, see [`docs/GUIDE.md`](docs/GUIDE.md) §2–§4. Building from source (MSBuild on Windows, `make` on Linux) is covered in [`docs/QUICKSTART.md`](docs/QUICKSTART.md) §C *Native / local install*.
 
 The server can serve the dashboard itself when `JANUS_UI_DIR` points at the built `ui/dist` bundle (the Docker image and portable launcher enable this by default); leave it unset to serve API/gRPC only. For a production front door with TLS/HSM termination, SPA hosting, a multi-replica API/WebSocket pool and failover checks, see the Arremon integration example: [`examples/janus/`](https://github.com/Sean-Khorasani/Arremon/tree/main/examples/janus).
 
@@ -136,7 +136,7 @@ The full control list, trust boundaries, and adversary assumptions are documente
 
 ## Platform Support
 
-Janus runs on Windows, Linux, and macOS, with the deepest integrations on Windows — certificate stores (`certutil` / PowerShell), CNG and CryptoAPI (CAPI) provider mapping, HTTP.sys SSL binding sweeps (`netsh http show sslcert`), Schannel registry enforcement, DPAPI secret shielding, and process-memory private-key detection via `ReadProcessMemory`. On Linux, memory scanning uses `/proc/PID/maps` + `/proc/PID/mem`, encryption keys derive from machine identity, and plugins are constrained with cgroups v2.
+Janus runs on Windows and Linux, with the deepest integrations on Windows - certificate stores (`certutil` / PowerShell), CNG and CryptoAPI (CAPI) provider mapping, HTTP.sys SSL binding sweeps (`netsh http show sslcert`), Schannel registry enforcement, DPAPI secret shielding, and process-memory private-key detection via `ReadProcessMemory`. On Linux, memory scanning uses `/proc/PID/maps` + `/proc/PID/mem`, encryption keys derive from machine identity, and plugins are constrained with cgroups v2. macOS is not a supported release target.
 
 The per-platform support matrix — including which discovery modules require elevation and which are Windows-only — is in [`docs/GUIDE.md`](docs/GUIDE.md) §6 *Platform support*.
 
@@ -144,7 +144,7 @@ The per-platform support matrix — including which discovery modules require el
 
 ## Observability & Real-Time Updates
 
-The server emits structured JSON logs (`log/slog`, level via `JANUS_LOG_LEVEL`) and the agent logs via the `tracing` crate (`RUST_LOG`). Operational signals include a Prometheus `/metrics` endpoint (asset/finding/migration gauges, optionally bearer-token protected), a JSON-lines SIEM export at `/api/export/siem`, agent HTTP heartbeats every 5 seconds (scan progress, CPU, memory, phase) with stalled-agent detection, and a dashboard WebSocket at `/api/ws` that streams `telemetry_update`, `finding_status`, `migration_enqueued` / `migration_status`, and `policy_switched` events.
+The server emits structured JSON logs (`log/slog`, level via `JANUS_LOG_LEVEL`) and the agent logs operational messages to stderr (`RUST_LOG` controls verbosity, with structured JSON logging planned). Operational signals include a Prometheus `/metrics` endpoint (asset/finding/migration gauges, optionally bearer-token protected), a JSON-lines SIEM export at `/api/export/siem`, agent HTTP heartbeats every 5 seconds (scan progress, CPU, memory, phase) with stalled-agent detection, and a dashboard WebSocket at `/api/ws` that streams `telemetry_update`, `finding_status`, `migration_enqueued` / `migration_status`, and `policy_switched` events.
 
 Metrics, dashboards, log fields, and routine maintenance (retention, VACUUM, backups) are detailed in [`docs/GUIDE.md`](docs/GUIDE.md) §13 *Observability & maintenance*.
 

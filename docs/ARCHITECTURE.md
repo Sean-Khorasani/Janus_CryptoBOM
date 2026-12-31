@@ -30,7 +30,7 @@ see **[QUICKSTART.md](QUICKSTART.md)**.
 ```
 +----------------------------------------------------------------------------------+
 |                                  React SPA (ui/)                                 |
-|  Dark mode · i18n (en/fa/zh/es) · WCAG 2.1 AA · WebSocket real-time              |
+|  Dark mode · accessibility scaffolding · English-only UI · WebSocket real-time              |
 +----------------------------------------------------------------------------------+
                                          |
                                          | HTTPS REST + WebSocket
@@ -44,7 +44,7 @@ see **[QUICKSTART.md](QUICKSTART.md)**.
                      v                                           v
 +----------------------------------------+   +-------------------------------------+
 |      PostgreSQL Database (store/)       |   |     Rust Endpoint Agent (agent/)    |
-|  Versioned migrations · Connection pool |   |  reqwest HTTP · tracing · dpapi     |
+|  Versioned migrations · Connection pool |   |  reqwest HTTP · stderr logs · dpapi     |
 +----------------------------------------+   |  Side-channel / FHE detection       |
                                              |  Runtime TLS interception (opt-in)  |
                                              +-------------------------------------+
@@ -78,7 +78,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 
 - **Vite + React + TypeScript** — type-safe component architecture.
 - **Tailwind CSS** — utility-first styling with `dark:` variant (`[data-theme='dark']`).
-- **i18n** — English, Persian, Chinese, Spanish via React context.
+- **i18n** — localization scaffolding exists but the UI is currently locked to English while translation/RTL work is completed.
 - **a11y** — FocusTrap, SkipLink, A11yAnnouncer, keyboard navigation (WCAG 2.1 AA).
 - **Real-time** — `useWebSocket` hook on `/api/ws`, 10s polling fallback.
 - Nine tabs: Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis.
@@ -189,8 +189,10 @@ WebSocket connection is tagged with the tenant from its single-use ticket and on
 its tenant's events (a tenant-less connection receives all, preserving single-tenant deploys).
 An agent's tenant is fixed at enrollment (`janus-server agent enroll --tenant <id>`) and
 stamped onto the asset on first registration only. The `default` tenant is transparent, so
-existing single-tenant deployments are unaffected. **Not yet:** HA/failover for a
-multi-replica control plane.
+existing single-tenant deployments are unaffected. Multi-replica deployments share single-use WebSocket tickets, migration-command delivery state,
+password-change revocation checks and cross-replica WebSocket fan-out (PostgreSQL NOTIFY).
+**Not yet:** tenant-scoped global configuration (policies, webhooks, retention, notifications),
+tenant-scoped audit-log queries, and verified multi-region failover.
 
 ---
 
@@ -215,14 +217,14 @@ per-agent HMAC token.
 | GET | `/api/assets`, `/api/agents/{id}` | — | Agent inventory + detail |
 | GET | `/api/components` | — | Paginated CBOM catalog (`?limit=&offset=&search=&sort=`, `X-Total-Count`) |
 | GET | `/api/findings`, `/api/findings/{id}/timeline` | — | Paginated findings + occurrence timeline |
-| PUT | `/api/findings/{id}/status` | — | Update finding status (WS broadcast) |
+| PUT | `/api/findings/{id}/status` | op/admin | Update finding status; actor from JWT; canonical values open/accepted_risk/false_positive/remediated |
 | GET | `/api/hosts/{id}/findings` | — | Findings from a host's latest scan |
 | GET | `/api/migrations` | — | Migration history |
 | POST | `/api/migrations/enqueue` | op/admin | Enqueue HMAC-signed migration |
 | POST | `/api/sandbox/simulate` | — | Dry-run migration preview (patch + impact + checklist) |
 | POST | `/api/lab/simulate` | — | PQC lab algorithm-migration preview |
 | GET/POST | `/api/policies`, `/api/policies/create` | — | List / create policy profiles (version sanitized to `[A-Za-z0-9._-]`) |
-| POST | `/api/policies/active` | — | Switch active profile (WS broadcast) |
+| POST | `/api/policies/active` | op/admin | Switch active profile (WS broadcast) |
 | GET | `/api/policy/rules`, `/api/policy/rules/{id}` | — | Policy rule catalog |
 | GET/POST/DELETE | `/api/fleet/config`, `/api/fleet/profiles`, `/api/fleet/profiles/mapping` | — | Fleet config + profile CRUD + agent mapping |
 | GET | `/api/scan-config/schema` | — | Canonical scan-parameter schema |
@@ -243,7 +245,8 @@ per-agent HMAC token.
 | POST | `/api/llm/verdicts/{id}/review` | op/admin | Record an approve/reject decision on a verdict (audit only — no finding-state change) |
 | POST | `/api/llm/test-connection` | admin | Probe the configured LLM provider |
 | POST | `/api/llm/proxy` | — | Raw LLM proxy passthrough |
-| GET/POST | `/api/agent/heartbeat`, `/api/agent/config`, `/api/agent/scan-command`, `/api/agent/diagnostics` | agent | Agent heartbeat / config / command / diagnostics |
+| POST/GET | `/api/agent/heartbeat`, `/api/agent/config`, `/api/agent/scan-command` | agent | Agent heartbeat/config/command (host-bound token + host_uuid) |
+| POST/GET | `/api/agent/diagnostics` | agent / - | Diagnostics upload (agent auth) and tenant-scoped dashboard read |
 | GET | `/api/agent/upgrade` | — | Agent version + download info |
 | POST | `/api/admin/release-check` | admin | Release-evidence gate check |
 | GET | `/api/export/cyclonedx`, `/csv`, `/sarif`, `/siem` | — | CBOM / findings exports |

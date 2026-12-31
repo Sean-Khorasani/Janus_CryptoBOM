@@ -37,9 +37,9 @@ The following table lists common configurable parameters:
 |-----------|-------------|---------|
 | `replicaCount` | Number of server replicas | `1` |
 | `image.repository` | Server image repository | `janus-cbom/server` |
-| `image.tag` | Server image tag | `0.1.0` |
+| `image.tag` | Server image tag | chart/release version |
 | `image.agent.repository` | Agent image repository | `janus-cbom/agent` |
-| `image.agent.tag` | Agent image tag | `0.1.0` |
+| `image.agent.tag` | Agent image tag | chart/release version |
 | `server.port` | HTTP API port | `8080` |
 | `server.grpcPort` | gRPC telemetry port | `9443` |
 | `server.logLevel` | Log level (debug/info/warn/error) | `info` |

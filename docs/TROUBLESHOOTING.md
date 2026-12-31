@@ -1,8 +1,7 @@
 # Janus CryptoBOM — Troubleshooting Runbook (DOC-004)
 
 Common failures, what they mean, and how to fix them. Errors are grouped by component.
-Most server messages are structured JSON (`log/slog`); the agent uses `tracing` (set
-`RUST_LOG=debug` for detail). Every server HTTP response carries an `X-Correlation-ID` —
+Most server messages are structured JSON (`log/slog`); the agent writes plain-text operational logs to stderr (set `RUST_LOG=debug` for verbose output where wired). Every server HTTP response carries an `X-Correlation-ID` —
 quote it when reporting an issue; it appears in the server logs for the same request.
 
 ---
@@ -47,6 +46,7 @@ your file. This applies to *all* settings, including `JANUS_HSM_*` and `JANUS_CO
 | Symptom | Cause | Fix |
 |---|---|---|
 | Agent: `connect <endpoint>` / gRPC unavailable | Wrong endpoint or server down | Check `controller_endpoint` in `janus-agent.toml`; confirm `JANUS_GRPC_ADDR` is reachable |
+| Agent heartbeat/diagnostics HTTP 401 | Agent token missing or host_uuid mismatch | Ensure agent sends shared/per-agent auth headers and `?host_uuid=` matching its host-id; check command_signing_key |
 | Agent: TLS handshake / cert verify error | Server cert not trusted | Point `tls_ca_cert` at the Root CA (`pki init` → `root-ca.crt`); use an `https://` endpoint |
 | gRPC `Unauthenticated` (per-agent mode) | Missing/wrong per-agent credentials, or revoked | Re-run `janus-server agent enroll`; set `agent_id`/`agent_key`; check `agent list` for status |
 | Agent registers but no telemetry appears | Scan not run / offline queue not draining | Check agent logs (`RUST_LOG=debug`); telemetry is queued in encrypted SQLite until the stream succeeds |

@@ -32,7 +32,7 @@ technical/architecture reference, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 Janus CryptoBOM has four components connected by one protobuf contract:
 
 - **Go server** (`janus-server`) — gRPC ingest (:9443) + HTTP/REST/WS API (:8080), PostgreSQL-backed, policy engine, orchestrator, HSM, sandbox simulator.
-- **React dashboard** (`ui/`) — static SPA built to `ui/dist`; nine tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis); dark mode, i18n (en/fa/zh/es), WCAG 2.1 AA. Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
+- **React dashboard** (`ui/`) — static SPA built to `ui/dist`; nine tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis); dark mode, accessibility scaffolding, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
 - **Rust agent** (`janus-agent`) — endpoint scanner + active migration engine; passive by default; CLI `--once`, daemon, and `check` (CI gate) modes.
 - **Interceptor** (`janus_interceptor`) — optional OpenSSL hook cdylib.
 
@@ -45,12 +45,11 @@ The current capability posture is **Level 3** across most maturity dimensions
 (see §9) — suitable for evaluation and controlled deployments. Row-level
 multi-tenancy (WP-020) isolates tenant data across reads, the migration write
 path, and real-time events. Multi-replica deployments behind a load balancer
-now share PostgreSQL state, serialize schema migrations with an advisory lock,
-and store single-use WebSocket tickets in PostgreSQL; however real-time
-WebSocket hub broadcasts are still per-process (events ingested by one replica
-are not fanned out to WebSocket clients connected to another), so the control
-plane is not fully HA/active-active release-verified and lacks an external
-penetration test.
+share PostgreSQL state, serialize schema migrations with an advisory lock,
+store single-use WebSocket tickets and migration-command delivery state in
+PostgreSQL, and fan out WebSocket events across replicas via PostgreSQL NOTIFY;
+the control plane still needs an external TLS/load-balancing front door for
+production and has not yet had an external penetration test.
 
 ---
 
@@ -77,17 +76,12 @@ penetration test.
                           [PostgreSQL Primary → Replica]
 ```
 
-> Note: replicas share PostgreSQL, command/JWT keys and WebSocket tickets
-> (PostgreSQL-backed, atomic single-use), and schema migrations acquire a
-> PostgreSQL advisory lock so simultaneous startup is safe. WebSocket event
-> fan-out remains per-process (a client connected to replica B does not receive
-> broadcasts triggered by telemetry ingested by replica A; the dashboard's
-> polling fallback refreshes state). Full HA/failover coordination is not yet
-> release-verified — run multi-replica setups as evaluation deployments and
-> validate failover in your environment. The Arremon example
-> (`examples/janus/` in <https://github.com/Sean-Khorasani/Arremon>)
-> demonstrates a two-replica pool with TLS, WebSocket pass-through and failover
-> checks.
+> Note: replicas share PostgreSQL, command/JWT keys, WebSocket tickets,
+> migration-command delivery state and cross-replica WebSocket event fan-out
+> (PostgreSQL NOTIFY), and schema migrations acquire a PostgreSQL advisory lock
+> so simultaneous startup is safe. Failover is exercised by the Arremon example
+> (`examples/janus/` in <https://github.com/Sean-Khorasani/Arremon>) and must
+> still be validated in your own environment.
 
 ### 2.3 Kubernetes (Helm)
 
@@ -202,6 +196,7 @@ env > file > default chain — so a single config file can fully configure the s
 | **`JANUS_COMMAND_SIGNING_KEY`** | **(required)** | 32-byte hex key for HMAC command signing + agent tokens (also signs JWTs unless `JANUS_JWT_SECRET` is set) |
 | `JANUS_JWT_SECRET` | (= command key) | Separate signing key for dashboard session JWTs (AUTH-03); `_FILE` variant supported |
 | `JANUS_DATABASE_URL` | `postgres://janus:janus@localhost:5432/janus?sslmode=disable` | PostgreSQL DSN |
+| `JANUS_DATABASE_URL_FILE` | - | Path to a file containing the PostgreSQL DSN (preferred over the env value) |
 | `JANUS_GRPC_ADDR` | `127.0.0.1:9443` | gRPC listen address |
 | `JANUS_HTTP_ADDR` | `127.0.0.1:8080` | HTTP/REST/WS listen address |
 | `JANUS_UI_DIR` | — (unset) | Built dashboard directory (`ui/dist`): when set, the HTTP server serves the SPA for non-API GET requests with history fallback, so the server can run standalone. Unset = API/gRPC only; host the UI separately or via a reverse proxy such as Arremon |
@@ -212,7 +207,9 @@ env > file > default chain — so a single config file can fully configure the s
 | `JANUS_DISABLE_AUTH` | `false` | Skip JWT auth (dev only) |
 | `JANUS_JWT_TTL` | `24h` | Access-token lifetime / session timeout (Go duration; clamped 5m–720h) |
 | `JANUS_<ROLE>_PASSWORD` | — | Dev login password for `admin`/`operator`/`viewer` (hashed at startup; no compiled-in defaults) |
-| `JANUS_<ROLE>_PASSWORD_HASH` | — | bcrypt hash for a role login (preferred over plaintext) |
+| `JANUS_<ROLE>_PASSWORD_HASH` | - | bcrypt hash for a role login (preferred over plaintext) |
+| `JANUS_<ROLE>_PASSWORD_FILE` | - | Path to a file holding the role password (keeps plaintext out of process env; hashed at startup) |
+| `JANUS_<ROLE>_PASSWORD_HASH_FILE` | - | Path to a file holding the role bcrypt hash (preferred for file-based deployments) |
 | `JANUS_<ROLE>_USERNAME` | role name | Override the username for a role login |
 | `JANUS_<ROLE>_TENANT` | `default` | Tenant a role login is scoped to (WP-020); rides in the JWT and filters all reads, the migration write path, and WS events. Manage tenants via `GET/POST /api/tenants`; map agents with `janus-server agent enroll --tenant <id>` |
 | `JANUS_CORS_ORIGIN` | `http://localhost:5173` | Dashboard origin for CORS |
@@ -309,27 +306,27 @@ and `tls_client_key`.
 
 ## 5. Roles & user manual
 
-Dashboard logins are env-configured (no compiled-in defaults — login is disabled
+Dashboard logins are env-configured (no compiled-in defaults - login is disabled
 until a password or bcrypt hash is set per role). Three roles exist
-(`viewer`/`operator`/`admin`), but **`RequireRole` enforcement is applied only to the
-elevated routes below** — every other authenticated endpoint is reachable by any
-logged-in user regardless of role:
+(`viewer`/`operator`/`admin`). `RequireRole`/`requireWriteRole` enforcement covers
+the mutating routes below while read/export paths remain available to any
+authenticated user:
 
 | Action | Minimum role |
 |---|---|
-| Enqueue migrations; create / activate / cancel wave plans | operator |
-| PQC CSR generation; HSM sign / verify | operator |
-| LLM analyze / analyze-batch; run the agility-exercise harness | operator |
-| Probe the LLM provider (`/api/llm/test-connection`); release-evidence check | admin |
-| Everything else — view dashboards/exports, **triage finding status, author policies, edit fleet config / webhooks / retention, run dry-run simulations** | any authenticated user |
+| Enqueue migrations; update finding status/triage, comments, assignment; create/activate/cancel wave plans | operator |
+| PQC CSR generation; HSM operations; LLM analyze/analyze-batch/raw proxy; run the agility-exercise harness | operator |
+| Policy authoring/activation, fleet config/profiles, webhooks, retention, compliance exceptions | operator |
+| Probe the LLM provider (`/api/llm/test-connection`); release-evidence check; tenant administration; audit verification | admin |
+| Everything else - view dashboards/exports, run dry-run simulations | any authenticated user |
 
-> **Hardening note:** policy authoring, fleet configuration, webhook/retention
-> management, and finding-status changes are **not** role-gated today — any
-> authenticated account can perform them. Scope who may authenticate accordingly;
-> per-route role tightening is a tracked item (ARCHITECTURE.md §9.2).
+> **Remaining hardening:** audit-log listing/export is still readable by any
+> authenticated login and is not yet tenant-scoped; policy/fleet/webhook/retention
+> configuration is process-global rather than per-tenant. Scope who may
+> authenticate accordingly until those items are completed.
 
 **Passwords & sessions.** Logins start from env-configured bcrypt hashes
-(`JANUS_<ROLE>_PASSWORD[_HASH]`). An authenticated user can change their own password
+(`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). An authenticated user can change their own password
 via `POST /api/auth/change-password` (current password required; 12-char minimum; no
 reuse) — the new hash is persisted and supersedes the env hash, and the change
 **invalidates that user's existing tokens**. Session lifetime is the JWT TTL
@@ -347,12 +344,11 @@ Analysis** (provider status, per-model usage/cost, analysis jobs — active only
 when an LLM provider is configured). All data shown is scoped to the signed-in
 user's tenant (WP-020).
 
-**Typical workflows:** an *operator* triages critical/high findings → runs a dry-run
-simulation → creates a wave plan → records approval → enqueues signed migrations and
-watches the live status. By convention an *admin* manages policy profiles, fleet
-config, webhooks, and retention (note: these are not yet role-restricted — see the
-hardening note above). A *viewer* (auditor/CISO) reads the readiness score, compliance
-matrix, and exports.
+**Typical workflows:** an *operator* triages critical/high findings, runs a dry-run
+simulation, creates a wave plan, records approval, enqueues signed migrations and
+watches the live status. An *admin* manages policy profiles, fleet config,
+webhooks and retention. A *viewer* (auditor/CISO) reads the readiness score,
+compliance matrix, and exports.
 
 ---
 
@@ -729,12 +725,12 @@ observability:
 ### 13.1 Logging
 
 - **Server:** JSON via `log/slog`; level `JANUS_LOG_LEVEL`.
-- **Agent:** JSON via `tracing`; level `RUST_LOG`.
+- **Agent:** plain-text operational logs on stderr (structured JSON/tracing is planned; `RUST_LOG` is reserved for the upcoming logger).
 - **SIEM:** `GET /api/export/siem` streams JSON-lines; webhook dispatch has a circuit breaker (3 retries, 5-failure → 60 s cooldown); audit export at `GET /api/export/audit?format=csv`.
 
 ### 13.2 Real-time & metrics
 
-- **WebSocket** `ws://HOST:8080/api/ws`: `telemetry_update`, `finding_status`, `migration_enqueued`, `migration_status`, `policy_switched`, `lab_simulation`. 15 s ping keepalive; UI falls back to 10 s polling. Connections authorize with a short-lived single-use `?ticket=` from `POST /api/ws/ticket`; tickets are stored in PostgreSQL so any replica can redeem them (broadcasts remain per-process).
+- **WebSocket** `ws://HOST:8080/api/ws`: `telemetry_update`, `finding_status`, `migration_enqueued`, `migration_status`, `policy_switched`, `lab_simulation`. 15 s ping keepalive; UI falls back to 10 s polling. Connections authorize with a short-lived single-use `?ticket=` from `POST /api/ws/ticket`; tickets and migration delivery state are stored in PostgreSQL so any replica can redeem/deliver, and events fan out across replicas via PostgreSQL NOTIFY.
 - **Prometheus** `GET /metrics`: `janus_assets_total`, `janus_components_total`, `janus_findings_total`, `janus_critical_findings_total`, `janus_high_findings_total`, `janus_open_migrations_total`, plus LLM usage (`janus_llm_calls_total`, `janus_llm_tokens_total`, `janus_llm_avg_latency_ms`, `janus_llm_jobs_total` — by model/status), HTTP request counters + latency histogram, webhook-dispatch outcomes + dispatch-duration summary, migration-duration summary (by terminal state), and DB-pool gauges.
 - **Agent health:** 5 s heartbeats carry scan progress, CPU, memory, phase; agents with `last_seen > JANUS_AGENT_STALL_SECONDS` count as stalled in `/api/overview`. The diagnostics buffer is capped and cleared after successful upload.
 - **Quantum-readiness score** (`/api/overview` + compliance report): `100 − (critical×18 + high×8 + stalled×15) + remediation_bonus`.
@@ -743,7 +739,7 @@ observability:
 
 - **DB schema** upgrades run automatically on server start (`EnsureSchema`, transactional). Take a PostgreSQL backup before upgrading the server binary.
 - **Agent queue:** encrypted payloads persist in SQLite until acknowledged; `VACUUM` runs every 24 h. No automatic TTL — monitor queue depth (failed uploads accumulate).
-- **Retention:** the server imposes no default retention — apply PostgreSQL-level policies (e.g. `pg_cron`) sized to your compliance needs. Use `GET/POST /api/retention` for managed purge.
+- **Retention:** the retention API seeds a 90-day policy with auto-purge enabled; an hourly background worker purges expired telemetry/progress/diagnostics while keeping audit logs append-only. Adjust or disable auto-purge via `GET/POST /api/retention` to match compliance needs; configure PostgreSQL backups/WAL archiving separately.
 - **Secret rotation:** rotating `JANUS_COMMAND_SIGNING_KEY` invalidates buffered commands signed with the old key (they fail HMAC and are rejected) — drain or re-issue. Rotate LLM keys on the secret schedule; recalibrate on any model-pin change.
 - **Wiping agent data:** delete the SQLite cache file; the agent recreates schema on next start.
 

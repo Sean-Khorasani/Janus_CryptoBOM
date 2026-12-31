@@ -45,18 +45,19 @@ The **Role** column below is the *enforced* minimum (`RequireRole`):
 > **Note:** state-changing admin routes — policy authoring/activation, fleet config &
 > profiles, webhooks, retention, and finding comments/assignment — require `operator`/`admin`
 > (REM-1 / FEAT-ROLE-COVERAGE); their read (GET) paths stay open to any authenticated user.
-> Finding-status triage (`PUT /api/findings/{id}/status`) remains open to any authenticated
-> user by design — scope who may authenticate accordingly (ARCHITECTURE.md §9.2).
+> Finding-status triage (`PUT /api/findings/{id}/status`) requires `operator`/`admin`;
+> the actor is derived from the session JWT and status values are canonical
+> `open | accepted_risk | false_positive | remediated`.
 
 ### Agent authentication
 
-`/api/agent/config` and `/api/agent/scan-command` require the header
+`/api/agent/config`, `/api/agent/scan-command`, `POST /api/agent/heartbeat` and `POST /api/agent/diagnostics` require the header
 `X-Janus-Agent-Token: HMAC-SHA256(JANUS_COMMAND_SIGNING_KEY, host_uuid)` with a
 `?host_uuid=` query param. When the server runs `JANUS_AGENT_AUTH_MODE=per-agent` (WP-029 P1),
 these endpoints instead require per-agent headers `X-Janus-Agent-Id`, `X-Janus-Agent-Ts`, and
 `X-Janus-Agent-Auth` = `HMAC(agent_key, agent_id\nMETHOD\nPATH\nts)` from an active, enrolled
-agent within the freshness window. `/api/agent/heartbeat` is currently unauthenticated for
-compatibility with older agents.
+agent within the freshness window. Agent requests must include `?host_uuid=` matching the
+credential/body; the per-agent credential must be bound to that host_uuid.
 
 In `per-agent` mode the same identity also guards the gRPC telemetry channel
 (`RegisterAgent`/`StreamTelemetry`/`ReportMigrationStatus`): each RPC carries
@@ -238,10 +239,11 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| POST | `/api/agent/heartbeat` | agent | scan progress, CPU/mem, phase, `files_skipped` |
+| POST | `/api/agent/heartbeat` | agent | scan progress, CPU/mem, phase, `files_skipped` (auth + `?host_uuid=`) |
 | GET | `/api/agent/config` | agent | dynamic fleet config (HMAC token + `?host_uuid=`) |
 | GET | `/api/agent/scan-command` | agent | pending scan command |
-| GET/POST | `/api/agent/diagnostics` | — | agent diagnostics buffer |
+| POST | `/api/agent/diagnostics` | agent | upload diagnostics buffer (auth + `?host_uuid=`) |
+| GET | `/api/agent/diagnostics?host_uuid=` | - | read diagnostics buffer (tenant-scoped) |
 | GET | `/api/agent/upgrade` | — | server version + protocol; pass `?agent_version=&agent_protocol=` for a compatibility advisory (`agent_outdated`, `upgrade_recommended`, `recommended_version`, `reason`) |
 
 ## Observability

@@ -69,7 +69,7 @@ The server will panic at startup if this variable is unset. The agent will refus
 
 - `JANUS_DISABLE_AUTH` **must be `false` in production**. Setting it to `true` bypasses JWT verification on all HTTP endpoints. It exists only for local development.
 - The JWT signing secret is derived from `JANUS_COMMAND_SIGNING_KEY`. Rotating the signing key invalidates all active sessions.
-- **Least privilege:** state-changing admin actions (policy authoring/activation, fleet config & profiles, webhooks, retention, finding comments/assignment) require the `operator` or `admin` role. `viewer` accounts are read-only for these; finding-status triage is intentionally open to any authenticated user.
+- **Least privilege:** state-changing admin actions (policy authoring/activation, fleet config & profiles, webhooks, retention, finding comments/assignment) require the `operator` or `admin` role. `viewer` accounts are read-only for these; finding-status triage requires operator/admin and the actor is taken from the JWT. Agent heartbeat/diagnostics POST and config/scan-command require agent authentication (shared ?host_uuid= token or per-agent HMAC headers bound to the credential's host_uuid).
 
 ### LLM Features
 

@@ -48,7 +48,7 @@ startup** (versioned migrations) — you only need to provision an empty role + 
 Run the provided helper against your PostgreSQL as a superuser:
 
 ```bash
-# Linux/macOS
+# Linux
 PGHOST=localhost PGUSER=postgres PGPASSWORD=secret \
   ./scripts/setup-postgres.sh 'a-strong-janus-password'
 ```
