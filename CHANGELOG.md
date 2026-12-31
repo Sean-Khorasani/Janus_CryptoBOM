@@ -67,6 +67,10 @@ version lives in `VERSION.env`.
   (`pgx` v5.14.1, `grpc` v1.86.0, `x/crypto` v0.62.0, `x/net` v0.65.0,
   `x/text` v0.45.0, `x/sys` v0.51.0, `circl` v1.6.5, `pkcs11` v1.1.2),
   clearing reachable `govulncheck` findings.
+- Agent Rust dependencies are patched (`fips204` 0.5.2, `rusqlite` 0.44 /
+  `libsqlite3-sys` 0.41, `rustls` 0.23.49, updated quinn/h2/serde_json/url), so
+  `cargo audit` reports no vulnerabilities; scanner TLS clients use an explicit
+  ring provider with `builder_with_provider`.
 - OpenSSF Scorecard runs from a checksum-verified release binary and uploads JSON
   results instead of pulling a container image; script execute bits, container
   build context, hosted Linux L0 membership, and the Windows service test binary

@@ -84,7 +84,7 @@ LLM features are disabled by default (`JANUS_LLM_BASE_URL` unset). When enabling
 The agent's offline queue and scan state are stored in an encrypted SQLite database:
 
 - **Windows:** DPAPI (key bound to the machine identity and the user account running the agent).
-- **Linux/macOS:** authenticated AES-256-GCM with a key derived from machine identity (or a key file via `JANUS_CACHE_KEY_FILE`).
+- **Linux:** authenticated AES-256-GCM with a key derived from machine identity (or a key file via `JANUS_CACHE_KEY_FILE`). macOS is not a supported release target.
 
 The database file should be stored on an encrypted filesystem in addition to this application-layer encryption.
 
@@ -127,6 +127,6 @@ The following design properties are enforced by the implementation:
 
 **Path traversal sandbox.** Mutations are restricted to paths under `allowed_config_roots` and a file-extension allowlist (`.conf`, `.config`, `.cnf`, `.json`, `.toml`, `.yaml`, `.yml`, `.xml`, `.ini`, `.properties`), plus the well-known extensionless configs `sshd_config`/`ssh_config`. Anything else — including other files with no extension — is rejected at the agent.
 
-**Configurable HSM.** The HSM backend is selected by `JANUS_HSM_MODE` (`disabled`/`software`/`pkcs11`) and is fail-closed — `pkcs11` aborts startup if the token cannot be opened, so an operator who requires hardware-backed keys cannot silently fall back to software. Asymmetric signing is PQC-only (ML-DSA/SLH-DSA; RSA/ECDSA are refused). The PKCS#11 client is built into the standard binary on both platforms (a native `syscall` client on Windows, a cgo `miekg` client on Linux/macOS) and treats software/hardware/network HSMs identically. Production deployments should set `JANUS_HSM_MODE=pkcs11` against a hardware token.
+**Configurable HSM.** The HSM backend is selected by `JANUS_HSM_MODE` (`disabled`/`software`/`pkcs11`) and is fail-closed — `pkcs11` aborts startup if the token cannot be opened, so an operator who requires hardware-backed keys cannot silently fall back to software. Asymmetric signing is PQC-only (ML-DSA/SLH-DSA; RSA/ECDSA are refused). The PKCS#11 client is built into the standard binary on both supported platforms (a native `syscall` client on Windows, a cgo `miekg` client on Linux) and treats software/hardware/network HSMs identically. Production deployments should set `JANUS_HSM_MODE=pkcs11` against a hardware token.
 
 **Config drift detection.** The agent computes SHA-256 checksums of config files before and after mutation and detects out-of-band changes. Drift causes the migration to abort.

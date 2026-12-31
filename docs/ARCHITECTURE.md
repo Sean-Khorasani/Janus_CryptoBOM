@@ -260,21 +260,26 @@ per-agent HMAC token.
 | POST | `/api/ws/ticket` | — | Mint a short-lived, single-use WebSocket ticket (bearer JWT in header) |
 | WS | `/api/ws?ticket=<ticket>` | — | Real-time events (`telemetry_update`, `finding_status`, `migration_enqueued`, `migration_status`, `policy_switched`, `lab_simulation`); 15 s ping keepalive |
 
-**Only the `op/admin` and `admin` routes are role-gated.** Every other authenticated
-route — including policy authoring, fleet config, webhook/retention management, and
-finding-status triage — is reachable by **any** authenticated user regardless of role;
-per-route role tightening is a tracked hardening item (§9.2). CORS is restricted to
-`JANUS_CORS_ORIGIN` (wildcard only when auth is disabled). HSM key listing/generation
-exist at the `internal/hsm` interface (`ListKeys`, `GenerateKeyPair`) but are **not**
-exposed as REST routes — only sign/verify are.
+**Role enforcement.** Mutating and sensitive routes are gated by `RequireRole` or
+`requireWriteRole` according to the matrix in `GUIDE.md` §5: viewer accounts are
+read-only, operator/admin routes cover policy authoring/activation, fleet config,
+webhooks, retention, compliance exceptions, triage/migrations/LLM analysis, while
+admin-only routes cover tenant/user/token administration, audit listing/export and
+verification, release checks, and LLM connection testing. Tenant-scoped routes
+filter by the caller's tenant and reject cross-tenant IDs with `404`. CORS is
+restricted to `JANUS_CORS_ORIGIN` (wildcard only when auth is disabled). HSM
+key listing/generation and sign/verify are exposed at `/api/hsm/*` and require
+operator/admin.
 
 ---
 
 ## 5. Policy engine
 
-YAML profiles in `policies/`, selected via HTTP API or UI. **Assessment is
-server-authoritative**; the agent assesses offline only for its `check` subcommand
-and local reports.
+Policy profiles come from built-in compilation/file defaults (`policies/`) plus
+tenant-local overrides stored in PostgreSQL (schema 50). Each tenant has its own
+active profile binding; assessment is server-authoritative (gRPC ingest resolves
+the tenant active profile or a per-agent policy version). The agent assesses
+offline only for its `check` subcommand and local reports.
 
 | Profile | Preferred KEM | Preferred signature | Min RSA | Min DH | TLS |
 |---|---|---|---|---|---|
