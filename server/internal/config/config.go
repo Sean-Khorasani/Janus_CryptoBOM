@@ -236,7 +236,23 @@ func loadCredentials() []Credential {
 			creds = append(creds, Credential{Username: username, Role: role, Hash: []byte(h), TenantID: tenant})
 			continue
 		}
-		if p := getStr("JANUS_" + up + "_PASSWORD"); p != "" {
+		if hf := strings.TrimSpace(getStr("JANUS_" + up + "_PASSWORD_HASH_FILE")); hf != "" {
+			raw, err := os.ReadFile(hf)
+			if err != nil {
+				panic(fmt.Sprintf("read JANUS_%s_PASSWORD_HASH_FILE: %v", up, err))
+			}
+			creds = append(creds, Credential{Username: username, Role: role, Hash: []byte(strings.TrimSpace(string(raw))), TenantID: tenant})
+			continue
+		}
+		p := getStr("JANUS_" + up + "_PASSWORD")
+		if pf := strings.TrimSpace(getStr("JANUS_" + up + "_PASSWORD_FILE")); pf != "" {
+			raw, err := os.ReadFile(pf)
+			if err != nil {
+				panic(fmt.Sprintf("read JANUS_%s_PASSWORD_FILE: %v", up, err))
+			}
+			p = strings.TrimRight(string(raw), "\r\n")
+		}
+		if p != "" {
 			hash, err := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
 			if err != nil {
 				panic(fmt.Sprintf("hash JANUS_%s_PASSWORD: %v", up, err))
@@ -308,8 +324,16 @@ func FromEnv() Config {
 		agentKeyMaster = []byte(strings.TrimRight(string(raw), "\r\n"))
 	}
 
+	databaseURL := env("JANUS_DATABASE_URL", DefaultDatabaseURL)
+	if path := getStr("JANUS_DATABASE_URL_FILE"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			panic(fmt.Sprintf("read JANUS_DATABASE_URL_FILE: %v", err))
+		}
+		databaseURL = strings.TrimSpace(string(raw))
+	}
 	cfg := Config{
-		DatabaseURL:             env("JANUS_DATABASE_URL", DefaultDatabaseURL),
+		DatabaseURL:             databaseURL,
 		GRPCAddr:                env("JANUS_GRPC_ADDR", DefaultGRPCAddr),
 		HTTPAddr:                env("JANUS_HTTP_ADDR", DefaultHTTPAddr),
 		UIDir:                   env("JANUS_UI_DIR", DefaultUIDir),
