@@ -20,20 +20,21 @@ if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   Fail "requires an elevated PowerShell session (Administrator)"
 }
 
-if ($AgentExe) {
-  if (!(Test-Path -LiteralPath $AgentExe)) { Fail "agent binary not found: $AgentExe" }
-  New-Item -ItemType Directory -Force -Path (Join-Path $Root "bin") | Out-Null
-  Copy-Item -Force -LiteralPath $AgentExe -Destination (Join-Path $Root "bin\janus-agent.exe")
-}
-$exe = Join-Path $Root "bin\janus-agent.exe"
-if (!(Test-Path -LiteralPath $exe)) { Fail "bin\janus-agent.exe missing; build the agent or pass -AgentExe" }
+$sourceExe = if ($AgentExe) { $AgentExe } else { Join-Path $Root "bin\janus-agent.exe" }
+if (!(Test-Path -LiteralPath $sourceExe)) { Fail "agent binary not found: $sourceExe (build the agent or pass -AgentExe)" }
+# Install under the canonical Program Files location so the least-privilege
+# service account can read/execute the binary through inherited ACLs.
+$installDir = Join-Path $env:ProgramFiles "Janus CryptoBOM\Agent"
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+$exe = Join-Path $installDir "janus-agent.exe"
+Copy-Item -Force -LiteralPath $sourceExe -Destination $exe
 
 $dataRoot = Join-Path $env:ProgramData "JanusAgent"
 $configDir = Join-Path $dataRoot "config"
 $config = Join-Path $configDir "janus-agent.toml"
 $stateDir = Join-Path $dataRoot "state"
 $logFile = Join-Path $dataRoot "logs\agent.log"
-$scanDir = Join-Path $dataRoot "scan"
+$scanDir = Join-Path $env:ProgramData "JanusAgentCiScan"
 $installScript = Join-Path $Root "scripts\install-agent-windows-service.ps1"
 $uninstallScript = Join-Path $Root "scripts\uninstall-agent-windows-service.ps1"
 
@@ -44,6 +45,8 @@ if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
 try {
   New-Item -ItemType Directory -Force -Path $configDir, $stateDir, $scanDir | Out-Null
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $logFile) | Out-Null
+  & icacls.exe $scanDir /grant:r "*S-1-5-19:(OI)(CI)(RX)" | Out-Null
+  if ($LASTEXITCODE -ne 0) { Fail "icacls failed to grant the service account read access to $scanDir" }
   Set-Content -Path (Join-Path $scanDir "main.go") -Value "package main`nfunc main() {}"
   $configBody = @"
 controller_endpoint = "http://127.0.0.1:29443"
@@ -80,7 +83,7 @@ backup_dir = "$($stateDir.Replace('\','\\'))\backups"
     $hasLog = (Test-Path -LiteralPath $logFile) -and (Get-Item -LiteralPath $logFile).Length -gt 0
     $hasHostId = Test-Path -LiteralPath (Join-Path $stateDir "host-id")
   } while ((Get-Date) -lt $deadline -and !($running -and $hasLog -and $hasHostId))
-  if (!(Get-Service -Name $ServiceName).Status -eq "Running") { Fail "service exited after start" }
+  if ((Get-Service -Name $ServiceName).Status -ne "Running") { Fail "service exited after start" }
   if (!(Test-Path -LiteralPath (Join-Path $stateDir "host-id"))) { Fail "agent did not create host-id under state dir" }
   if (!(Test-Path -LiteralPath $logFile)) { Fail "agent did not create service log file" }
   $logLines = Get-Content -LiteralPath $logFile
@@ -117,6 +120,12 @@ backup_dir = "$($stateDir.Replace('\','\\'))\backups"
     }
     if (Test-Path -LiteralPath $dataRoot) {
       Remove-Item -LiteralPath $dataRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $scanDir) {
+      Remove-Item -LiteralPath $scanDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $installDir) {
+      Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction SilentlyContinue
     }
   } catch {}
 }

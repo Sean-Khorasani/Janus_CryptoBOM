@@ -115,6 +115,9 @@ if ($StateDir.StartsWith($DataRoot, [System.StringComparison]::OrdinalIgnoreCase
 # Config file is readable by the service account but not writable by it.
 Set-AdminOnlyAcl $ConfigPath
 Add-AccountAcl $ConfigPath "R"
+# The service account must be able to read/execute the installed agent binary even
+# when the operator placed it outside world-readable Program Files.
+Add-AccountAcl $AgentExe "RX"
 
 $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if ($existing) {
@@ -152,7 +155,13 @@ if ($LASTEXITCODE -ne 0) { throw "sc.exe failure recovery configuration failed" 
 
 if ($Start) {
   Start-Service -Name $ServiceName
-  (Get-Service -Name $ServiceName).WaitForStatus("Running", [TimeSpan]::FromSeconds(30))
+  try {
+    (Get-Service -Name $ServiceName).WaitForStatus("Running", [TimeSpan]::FromSeconds(30))
+  } catch {
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    $status = if ($svc) { $svc.Status } else { "missing" }
+    throw "Service $ServiceName did not reach Running within 30s (status=$status). Verify $effectiveAccount can read/execute '$AgentExe' and read '$ConfigPath', and can write '$LogDir' and '$StateDir'. $($_.Exception.Message)"
+  }
 }
 
 Get-Service -Name $ServiceName | Format-Table -AutoSize Name, Status, StartType, DisplayName
