@@ -191,7 +191,7 @@ An agent's tenant is fixed at enrollment (`janus-server agent enroll --tenant <i
 stamped onto the asset on first registration only. The `default` tenant is transparent, so
 existing single-tenant deployments are unaffected. Multi-replica deployments share single-use WebSocket tickets, migration-command delivery state,
 password-change revocation checks and cross-replica WebSocket fan-out (PostgreSQL NOTIFY).
-**Not yet:** tenant-scoped global configuration (policies, webhooks, retention, notifications),
+**Not yet:** tenant-scoped policy/retention/LLM configuration,
 tenant-scoped audit-log queries, and verified multi-region failover.
 
 ---
@@ -228,7 +228,10 @@ per-agent HMAC token.
 | GET | `/api/policy/rules`, `/api/policy/rules/{id}` | — | Policy rule catalog |
 | GET/POST/DELETE | `/api/fleet/config`, `/api/fleet/profiles`, `/api/fleet/profiles/mapping` | — | Fleet config + profile CRUD + agent mapping |
 | GET | `/api/scan-config/schema` | — | Canonical scan-parameter schema |
-| GET/POST/DELETE | `/api/webhooks` | — | SIEM webhook management |
+| GET/POST/DELETE | `/api/webhooks` | - / op/admin | tenant-scoped SIEM webhook management |
+| GET/POST/PUT/DELETE | `/api/notifications/routes[/{id}]` | - / op/admin | tenant notification routes (masked secrets, severity/dedup/quiet hours) |
+| GET | `/api/notifications/deliveries` | - | tenant delivery attempts/retries/errors |
+| POST | `/api/notifications/test` | op/admin | test-send a synthetic alert through a route |
 | GET/POST | `/api/retention` | — | Data retention + manual purge |
 | GET | `/api/audit-logs`, `/api/export/audit?format=csv` | — | Audit trail + export |
 | GET | `/api/audit-logs/verify` | admin | Verify the audit-log hash chain (tamper-evidence) |
@@ -472,7 +475,7 @@ accuracy guarantee — operators must run their own calibration corpus.
 - **PQC-only asymmetric signatures** — HSM key generation and `/api/hsm/sign` use ML-DSA (FIPS 204) / SLH-DSA (FIPS 205); RSA and ECDSA are refused at both the software and PKCS#11 backends. The `pkcs11` mode is fail-closed (startup aborts if the token can't be opened).
 - **Optional ML-DSA command signing (server signs, agents verify)** — with `JANUS_COMMAND_SIG_SCHEME=ml-dsa`, the server *additionally* signs each migration command with an ML-DSA key (HSM-resident or software). `signed_directive` becomes a `janus-sig-v1` envelope carrying the HMAC, the ML-DSA signature, and the public key. An agent that pins the key's hex SHA-256 fingerprint (`command_pqc_fingerprint`, distributed out-of-band) verifies the embedded public key against the pin (TLS-cert-pinning model — no secret channel needed) and then the ML-DSA signature (pure-Rust `fips204`, cross-platform). A compromised agent cannot forge commands (it holds no private key), and a fingerprint-pinned agent rejects any command lacking the ML-DSA envelope (downgrade-resistant). HMAC remains the mandatory baseline.
 - **Transport enforcement** — `JANUS_REQUIRE_TLS` / `JANUS_REQUIRE_MTLS` fail startup if gRPC TLS / client-cert verification is not configured (AUTH-01), preventing a silent plaintext / unauthenticated-agent fallback in production.
-- **Webhooks** — destinations are SSRF-validated on insert (no metadata/private/loopback IPs; remote must be https); dispatched payloads carry `X-Janus-Signature: sha256=HMAC(secret, body)` so receivers verify authenticity. Dispatch has a circuit breaker — 3 retries with exponential backoff (1/2/4 s); circuit opens after 5 consecutive failures to a URL → 60 s cooldown.
+- **Webhooks & notifications** - SIEM webhooks are tenant-scoped and SSRF-validated on insert (no metadata/private/loopback IPs; remote must be https); dispatched payloads carry `X-Janus-Signature: sha256=HMAC(secret, body)` so receivers verify authenticity. Dispatch has a circuit breaker - 3 retries with exponential backoff (1/2/4 s); circuit opens after 5 consecutive failures to a URL → 60 s cooldown. Tenant notification routes (Slack/Teams/webhook/email/PagerDuty/Opsgenie) add severity gates, persisted dedup windows, UTC quiet hours, test sends, masked secrets on reads, and a background retry worker (up to 5 attempts, exponential backoff with jitter) with delivery history in `/api/notifications/deliveries`.
 - **Secret storage** — Windows DPAPI; Linux AES-256-GCM (`aead-v1:`), machine-identity-derived; server LLM keys AES-256-GCM in PostgreSQL.
 - **CORS** — origin-restricted to `JANUS_CORS_ORIGIN` (wildcard only when auth disabled).
 - **Request hardening** — per-IP sliding-window rate limit on the credential endpoints (`/api/auth/login`, `/api/auth/change-password`; 20/min, `Retry-After` on 429); 8 MiB request-body cap (`http.MaxBytesReader`, `/api/ws` exempt); `ReadHeaderTimeout` + `IdleTimeout` + `MaxHeaderBytes` on the HTTP server (`ReadTimeout`/`WriteTimeout` intentionally unset to not break the hijacked WS connection); gRPC keepalive (server pings idle peers 60s/20s, `MaxConnectionIdle` 15m) so a wedged or vanished agent cannot hold a stream goroutine indefinitely (REM-7).

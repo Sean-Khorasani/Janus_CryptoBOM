@@ -241,7 +241,15 @@ env > file > default chain — so a single config file can fully configure the s
 | `JANUS_NOTIFY_SMTP_ADDR` / `_FROM` / `_TO` | — | SMTP `host:port`, sender, comma-separated recipients (all three enable email alerts) |
 | `JANUS_NOTIFY_SMTP_USERNAME` / `_PASSWORD` | — | Optional SMTP PLAIN auth |
 | `JANUS_NOTIFY_PAGERDUTY_ROUTING_KEY` | — | PagerDuty Events API v2 routing key (enables PagerDuty alerts) |
-| `JANUS_NOTIFY_MIN_SEVERITY` | `5` | Minimum severity (1–5) that triggers a notification |
+| `JANUS_NOTIFY_MIN_SEVERITY` | `5` | Minimum severity (1-5) that triggers a notification |
+
+Deployment-level `JANUS_NOTIFY_*` channels are global operator alerts. Tenant-scoped
+notification routes (Slack, Teams, generic webhook, email, PagerDuty, Opsgenie) with
+severity gates, dedup windows, UTC quiet hours, test sends and persisted retry history are
+managed under Fleet Command → Notification Routes or `GET/POST /api/notifications/routes`
+(operator/admin; secrets masked on reads). Failed deliveries retry with exponential backoff
+plus jitter up to five attempts and are visible via `/api/notifications/deliveries`. SIEM
+webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across tenants.
 | `JANUS_LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error` |
 | `JANUS_DB_MAX_CONNS` / `JANUS_DB_MIN_CONNS` | `25` / `5` | Pool sizing |
 | `JANUS_DB_MAX_CONN_LIFETIME` / `JANUS_DB_MAX_CONN_IDLE_TIME` | `30m` / `5m` | Pool connection ages |
@@ -374,10 +382,10 @@ authenticated user:
 | Probe the LLM provider (`/api/llm/test-connection`); release-evidence check; tenant administration; audit verification | admin |
 | Everything else - view dashboards/exports, run dry-run simulations | any authenticated user |
 
-> **Remaining hardening:** audit-log listing/export is still readable by any
-> authenticated login and is not yet tenant-scoped; policy/fleet/webhook/retention
-> configuration is process-global rather than per-tenant. Scope who may
-> authenticate accordingly until those items are completed.
+> **Remaining hardening:** audit-log listing/export is admin-only but not yet
+> tenant-scoped; policy/fleet/retention configuration is process-global rather
+> than per-tenant (SIEM webhooks and notification routes are tenant-scoped).
+> Scope who may authenticate accordingly until those items are completed.
 
 **Passwords & sessions.** Logins start from env-configured bcrypt hashes
 (`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). An authenticated user can change their own password

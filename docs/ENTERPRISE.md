@@ -45,7 +45,8 @@ the current implementation.
 **Available now:** row-level tenant isolation for assets, findings, components,
 migrations, reports, tenant-scoped finding detail/status/comments/assignment
 routes, per-agent tenant assignment at enrollment, tenant-scoped WebSocket
-events, and tenant administration API (`/api/tenants`, admin-only).
+events, tenant-scoped SIEM webhooks, tenant notification routes with persisted
+delivery retries, and tenant administration API (`/api/tenants`, admin-only).
 
 **Modeling recommendation:** map each department or subsidiary to a tenant and
 enroll its agents with `janus-server agent enroll --host-uuid <uuid> --tenant
@@ -53,7 +54,7 @@ enroll its agents with `janus-server agent enroll --host-uuid <uuid> --tenant
 lands.
 
 **Roadmap (not yet available):** org/division hierarchy, delegated tenant admins,
-tenant-scoped policy/webhook/notification/retention/LLM settings, SSO/SCIM/MFA,
+tenant-scoped policy/retention/LLM settings, SSO/SCIM/MFA,
 custom roles, and API service accounts. Until those ship, keep shared
 configuration changes under change control and scope who can authenticate as
 `operator`/`admin`.

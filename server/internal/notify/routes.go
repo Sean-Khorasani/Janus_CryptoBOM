@@ -1,0 +1,451 @@
+package notify
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"math"
+	"math/rand/v2"
+	"net/http"
+	"net/smtp"
+	"strings"
+	"time"
+
+	"github.com/janus-cbom/janus/server/internal/store"
+)
+
+const (
+	// MaxDeliveryAttempts bounds automatic retries before a delivery is marked failed.
+	MaxDeliveryAttempts = 5
+	// DefaultRetryInterval is how often the delivery worker scans for due retries.
+	DefaultRetryInterval = 15 * time.Second
+)
+
+// RouteStore is the subset of store.Store used by notification dispatch/retry.
+type RouteStore interface {
+	ListNotificationRoutes(ctx context.Context, tenantID string) ([]store.NotificationRoute, error)
+	GetNotificationRoute(ctx context.Context, tenantID, routeID string) (*store.NotificationRoute, error)
+	InsertNotificationDelivery(ctx context.Context, d *store.NotificationDelivery) error
+	RecordNotificationDeliveryAttempt(ctx context.Context, deliveryID, status, lastError string, nextAttemptAt *time.Time, delivered bool) error
+	RecentNotificationDelivery(ctx context.Context, routeID, findingID string, since time.Time) (bool, error)
+	ListDueNotificationDeliveries(ctx context.Context, limit int) ([]store.NotificationDelivery, error)
+}
+
+func defaultHTTPClient() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second}
+}
+
+// NextRetryDelay returns an exponential backoff with up to 25% jitter for the
+// given attempt number (1-based): ~2s, 4s, 8s, 16s ... capped at 5 minutes.
+func NextRetryDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	base := math.Pow(2, float64(attempt))
+	if base > 300 {
+		base = 300
+	}
+	jitter := 1 + rand.Float64()*0.25
+	return time.Duration(base * jitter * float64(time.Second))
+}
+
+// QuietUntil reports whether now (UTC) falls inside the route's quiet hours
+// (HH:MM) and, if so, the next allowed delivery time. Quiet windows may wrap
+// midnight. Empty or equal start/end disables quiet hours.
+func QuietUntil(route store.NotificationRoute, now time.Time) (time.Time, bool) {
+	if route.QuietStart == "" || route.QuietEnd == "" || route.QuietStart == route.QuietEnd {
+		return time.Time{}, false
+	}
+	startMin, ok1 := parseClock(route.QuietStart)
+	endMin, ok2 := parseClock(route.QuietEnd)
+	if !ok1 || !ok2 {
+		return time.Time{}, false
+	}
+	utc := now.UTC()
+	curMin := utc.Hour()*60 + utc.Minute()
+	atMinute := func(dayOffset int, minute int) time.Time {
+		return time.Date(utc.Year(), utc.Month(), utc.Day()+dayOffset, minute/60, minute%60, 0, 0, time.UTC)
+	}
+	if startMin < endMin {
+		if curMin >= startMin && curMin < endMin {
+			return atMinute(0, endMin), true
+		}
+		return time.Time{}, false
+	}
+	// Window wraps midnight: [start, 24:00) U [00:00, end).
+	if curMin >= startMin {
+		return atMinute(1, endMin), true
+	}
+	if curMin < endMin {
+		return atMinute(0, endMin), true
+	}
+	return time.Time{}, false
+}
+
+func parseClock(v string) (int, bool) {
+	var h, m int
+	if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d:%d", &h, &m); err != nil {
+		return 0, false
+	}
+	if h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+// Dispatch evaluates every enabled notification route for tenantID and
+// delivers the alert, creating persisted delivery rows with dedup, quiet hours
+// and retry scheduling. Dedup: a route that already has a non-dedup delivery
+// for the same finding within DedupMinutes is skipped.
+func Dispatch(ctx context.Context, st RouteStore, tenantID string, alert Alert, client *http.Client, smtpSend SMTPSendFunc) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	alert.TenantID = tenantID
+	routes, err := st.ListNotificationRoutes(ctx, tenantID)
+	if err != nil {
+		slog.Warn("load notification routes failed", "tenant", tenantID, "error", err)
+		return
+	}
+	now := time.Now()
+	for _, route := range routes {
+		if !route.Enabled || alert.Severity < route.MinSeverity {
+			continue
+		}
+		if route.DedupMinutes > 0 {
+			recent, err := st.RecentNotificationDelivery(ctx, route.RouteID, alert.FindingID, now.Add(-time.Duration(route.DedupMinutes)*time.Minute))
+			if err != nil {
+				slog.Warn("notification dedup lookup failed", "route_id", route.RouteID, "error", err)
+			} else if recent {
+				continue
+			}
+		}
+		if next, quiet := QuietUntil(route, now); quiet {
+			d := newDelivery(route, alert, "pending")
+			d.NextAttemptAt = &next
+			if err := st.InsertNotificationDelivery(ctx, d); err != nil {
+				slog.Warn("queue quiet-hours notification failed", "route_id", route.RouteID, "error", err)
+			}
+			continue
+		}
+		if _, err := DispatchToRoute(ctx, st, route, alert, client, smtpSend); err != nil {
+			slog.Warn("notification delivery failed", "route_id", route.RouteID, "finding_id", alert.FindingID, "error", err)
+		}
+	}
+}
+
+func newDelivery(route store.NotificationRoute, alert Alert, status string) *store.NotificationDelivery {
+	payload, _ := json.Marshal(alert)
+	subject := alert.summary()
+	return &store.NotificationDelivery{
+		RouteID:   route.RouteID,
+		TenantID:  route.TenantID,
+		FindingID: alert.FindingID,
+		HostUUID:  alert.HostUUID,
+		Channel:   route.Channel,
+		Severity:  alert.Severity,
+		Subject:   subject,
+		Status:    status,
+		Payload:   payload,
+	}
+}
+
+// DispatchToRoute persists a delivery attempt for route and sends it now.
+// On failure the delivery is scheduled for retry (status retrying) or marked
+// failed after MaxDeliveryAttempts; the error is returned for test-send callers.
+func DispatchToRoute(ctx context.Context, st RouteStore, route store.NotificationRoute, alert Alert, client *http.Client, smtpSend SMTPSendFunc) (*store.NotificationDelivery, error) {
+	if client == nil {
+		client = defaultHTTPClient()
+	}
+	if smtpSend == nil {
+		smtpSend = defaultSMTPSend
+	}
+	d := newDelivery(route, alert, "pending")
+	if err := st.InsertNotificationDelivery(ctx, d); err != nil {
+		return nil, err
+	}
+	return d, deliverExisting(ctx, st, route, d, alert, client, smtpSend)
+}
+
+func deliverExisting(ctx context.Context, st RouteStore, route store.NotificationRoute, d *store.NotificationDelivery, alert Alert, client *http.Client, smtpSend SMTPSendFunc) error {
+	sendErr := SendRoute(ctx, route, alert, client, smtpSend)
+	attempts := d.Attempts + 1
+	if sendErr == nil {
+		if err := st.RecordNotificationDeliveryAttempt(ctx, d.DeliveryID, "success", "", nil, true); err != nil {
+			return err
+		}
+		d.Attempts = attempts
+		d.Status = "success"
+		now := time.Now()
+		d.DeliveredAt = &now
+		d.NextAttemptAt = nil
+		d.LastError = ""
+		return nil
+	}
+	status := "retrying"
+	var next *time.Time
+	if attempts >= MaxDeliveryAttempts {
+		status = "failed"
+	} else {
+		t := time.Now().Add(NextRetryDelay(attempts))
+		next = &t
+	}
+	if err := st.RecordNotificationDeliveryAttempt(ctx, d.DeliveryID, status, sendErr.Error(), next, false); err != nil {
+		return err
+	}
+	d.Attempts = attempts
+	d.Status = status
+	d.LastError = sendErr.Error()
+	d.NextAttemptAt = next
+	return sendErr
+}
+
+// RunDeliveryWorker retries due pending/retrying deliveries until ctx is done.
+func RunDeliveryWorker(ctx context.Context, st RouteStore, interval time.Duration, client *http.Client, smtpSend SMTPSendFunc) {
+	if interval <= 0 {
+		interval = DefaultRetryInterval
+	}
+	if client == nil {
+		client = defaultHTTPClient()
+	}
+	if smtpSend == nil {
+		smtpSend = defaultSMTPSend
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ProcessDueDeliveries(ctx, st, client, smtpSend)
+		}
+	}
+}
+
+// ProcessDueDeliveries sends due retries once and returns how many were handled.
+func ProcessDueDeliveries(ctx context.Context, st RouteStore, client *http.Client, smtpSend SMTPSendFunc) int {
+	if client == nil {
+		client = defaultHTTPClient()
+	}
+	if smtpSend == nil {
+		smtpSend = defaultSMTPSend
+	}
+	due, err := st.ListDueNotificationDeliveries(ctx, 50)
+	if err != nil {
+		slog.Warn("load due notification deliveries failed", "error", err)
+		return 0
+	}
+	handled := 0
+	for i := range due {
+		d := due[i]
+		route, err := st.GetNotificationRoute(ctx, d.TenantID, d.RouteID)
+		if err != nil || route == nil {
+			msg := "route no longer exists"
+			if err != nil {
+				msg = err.Error()
+			}
+			_ = st.RecordNotificationDeliveryAttempt(ctx, d.DeliveryID, "failed", msg, nil, false)
+			handled++
+			continue
+		}
+		if !route.Enabled {
+			_ = st.RecordNotificationDeliveryAttempt(ctx, d.DeliveryID, "failed", "route disabled", nil, false)
+			handled++
+			continue
+		}
+		var alert Alert
+		if len(d.Payload) > 0 {
+			_ = json.Unmarshal(d.Payload, &alert)
+		}
+		if alert.FindingID == "" {
+			alert.FindingID = d.FindingID
+		}
+		if alert.Title == "" {
+			alert.Title = d.Subject
+		}
+		alert.TenantID = d.TenantID
+		_ = deliverExisting(ctx, st, *route, &d, alert, client, smtpSend)
+		handled++
+	}
+	return handled
+}
+
+// SendRoute performs one channel delivery attempt for a route.
+func SendRoute(ctx context.Context, route store.NotificationRoute, alert Alert, client *http.Client, smtpSend SMTPSendFunc) error {
+	if client == nil {
+		client = defaultHTTPClient()
+	}
+	if smtpSend == nil {
+		smtpSend = defaultSMTPSend
+	}
+	target := strings.TrimSpace(route.Target)
+	switch strings.ToLower(strings.TrimSpace(route.Channel)) {
+	case "slack":
+		if target == "" {
+			return fmt.Errorf("slack route has no webhook target")
+		}
+		return postSlack(ctx, client, target, alert)
+	case "teams":
+		if target == "" {
+			return fmt.Errorf("teams route has no webhook target")
+		}
+		return postTeams(ctx, client, target, alert)
+	case "webhook":
+		if target == "" {
+			return fmt.Errorf("webhook route has no URL target")
+		}
+		return postWebhookRoute(ctx, client, target, route.Config["secret"], alert)
+	case "pagerduty":
+		if target == "" {
+			return fmt.Errorf("pagerduty route has no routing key target")
+		}
+		return postPagerDutyRoute(ctx, client, target, alert)
+	case "opsgenie":
+		if target == "" {
+			return fmt.Errorf("opsgenie route has no API key target")
+		}
+		return postOpsgenie(ctx, client, target, route.Config["region"], alert)
+	case "email":
+		return sendEmailRoute(route, alert, smtpSend)
+	default:
+		return fmt.Errorf("unsupported notification channel %q", route.Channel)
+	}
+}
+
+func alertText(a Alert) string {
+	host := firstNonEmpty(a.Hostname, a.HostUUID, "unknown-host")
+	return fmt.Sprintf(":rotating_light: *%s*\n*Host:* %s\n*Algorithm:* %s\n*Rule:* %s\n*Finding:* `%s`\n%s",
+		a.Title, host, a.Algorithm, a.PolicyRule, a.FindingID, a.Description)
+}
+
+func postSlack(ctx context.Context, client *http.Client, url string, a Alert) error {
+	body, _ := json.Marshal(map[string]string{"text": alertText(a)})
+	return postJSON(ctx, client, url, body, nil)
+}
+
+func postTeams(ctx context.Context, client *http.Client, url string, a Alert) error {
+	body, _ := json.Marshal(map[string]any{
+		"@type":      "MessageCard",
+		"@context":   "https://schema.org/extensions",
+		"summary":    a.summary(),
+		"themeColor": "D33F49",
+		"text":       alertText(a),
+	})
+	return postJSON(ctx, client, url, body, nil)
+}
+
+func postWebhookRoute(ctx context.Context, client *http.Client, url, secret string, a Alert) error {
+	body, _ := json.Marshal(a)
+	headers := map[string]string{"Content-Type": "application/json"}
+	if secret != "" {
+		headers["X-Janus-Token"] = secret
+		headers["X-Janus-Signature"] = signBody(secret, body)
+	}
+	return postWithHeaders(ctx, client, url, body, headers, nil)
+}
+
+func postPagerDutyRoute(ctx context.Context, client *http.Client, routingKey string, a Alert) error {
+	payload := map[string]any{
+		"routing_key":  routingKey,
+		"event_action": "trigger",
+		"dedup_key":    a.dedupKey(),
+		"payload": map[string]any{
+			"summary":   a.summary(),
+			"source":    firstNonEmpty(a.Hostname, a.HostUUID, "janus"),
+			"severity":  "critical",
+			"component": a.Algorithm,
+			"group":     a.PolicyRule,
+			"class":     "cryptographic-finding",
+			"custom_details": map[string]any{
+				"finding_id":  a.FindingID,
+				"description": a.Description,
+				"policy_rule": a.PolicyRule,
+			},
+		},
+	}
+	body, _ := json.Marshal(payload)
+	return postJSON(ctx, client, "https://events.pagerduty.com/v2/enqueue", body, func(code int) bool {
+		return code == http.StatusAccepted || (code >= 200 && code < 300)
+	})
+}
+
+func postOpsgenie(ctx context.Context, client *http.Client, apiKey, region string, a Alert) error {
+	base := "https://api.opsgenie.com"
+	if strings.EqualFold(strings.TrimSpace(region), "eu") {
+		base = "https://api.eu.opsgenie.com"
+	}
+	payload := map[string]any{
+		"message":     a.summary(),
+		"alias":       a.dedupKey(),
+		"description": fmt.Sprintf("%s\nHost: %s\nFinding: %s\nRule: %s", a.Description, firstNonEmpty(a.Hostname, a.HostUUID), a.FindingID, a.PolicyRule),
+		"priority":    "P1",
+		"tags":        []string{"janus", "cryptographic-finding"},
+	}
+	body, _ := json.Marshal(payload)
+	return postWithHeaders(ctx, client, base+"/v2/alerts", body, map[string]string{
+		"Content-Type":  "application/json",
+		"Authorization": "GenieKey " + apiKey,
+	}, func(code int) bool { return code >= 200 && code < 300 })
+}
+
+func sendEmailRoute(route store.NotificationRoute, a Alert, smtpSend SMTPSendFunc) error {
+	toRaw := route.Target
+	if toRaw == "" {
+		toRaw = route.Config["to"]
+	}
+	var to []string
+	for _, addr := range strings.Split(toRaw, ",") {
+		if addr = strings.TrimSpace(addr); addr != "" {
+			to = append(to, addr)
+		}
+	}
+	addr := strings.TrimSpace(route.Config["smtp_addr"])
+	from := strings.TrimSpace(route.Config["smtp_from"])
+	if addr == "" || from == "" || len(to) == 0 {
+		return fmt.Errorf("email route requires target recipients plus smtp_addr and smtp_from config")
+	}
+	var auth smtp.Auth
+	if route.Config["smtp_username"] != "" {
+		host := addr
+		if i := strings.LastIndex(addr, ":"); i > 0 {
+			host = addr[:i]
+		}
+		auth = smtp.PlainAuth("", route.Config["smtp_username"], route.Config["smtp_password"], host)
+	}
+	return smtpSend(addr, auth, from, to, buildEmail(from, to, a))
+}
+
+func signBody(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func postWithHeaders(ctx context.Context, client *http.Client, url string, body []byte, headers map[string]string, accept func(int) bool) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
+	if accept != nil {
+		ok = accept(resp.StatusCode)
+	}
+	if !ok {
+		return fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return nil
+}

@@ -20,14 +20,15 @@ import (
 
 // Alert is a single human-facing notification about a critical cryptographic finding.
 type Alert struct {
-	Title       string
-	Severity    int
-	Hostname    string
-	HostUUID    string
-	Algorithm   string
-	FindingID   string
-	Description string
-	PolicyRule  string
+	Title       string `json:"title"`
+	Severity    int    `json:"severity"`
+	Hostname    string `json:"hostname"`
+	HostUUID    string `json:"host_uuid"`
+	Algorithm   string `json:"algorithm"`
+	FindingID   string `json:"finding_id"`
+	Description string `json:"description"`
+	PolicyRule  string `json:"policy_rule"`
+	TenantID    string `json:"tenant_id,omitempty"`
 }
 
 // dedupKey identifies an alert for PagerDuty deduplication / general identity.

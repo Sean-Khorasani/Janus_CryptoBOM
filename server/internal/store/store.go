@@ -87,9 +87,19 @@ type Store interface {
 	ListTenants(ctx context.Context) ([]Tenant, error)
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
 	UpdateAgentDiagnostics(ctx context.Context, hostUUID, logs string) error
-	GetWebhooks(ctx context.Context) ([]Webhook, error)
+	GetWebhooks(ctx context.Context, tenantID string) ([]Webhook, error)
 	InsertWebhook(ctx context.Context, wh *Webhook) error
-	DeleteWebhook(ctx context.Context, webhookID string) error
+	DeleteWebhook(ctx context.Context, webhookID, tenantID string) error
+	ListNotificationRoutes(ctx context.Context, tenantID string) ([]NotificationRoute, error)
+	GetNotificationRoute(ctx context.Context, tenantID, routeID string) (*NotificationRoute, error)
+	InsertNotificationRoute(ctx context.Context, route *NotificationRoute) error
+	UpdateNotificationRoute(ctx context.Context, route *NotificationRoute) error
+	DeleteNotificationRoute(ctx context.Context, tenantID, routeID string) error
+	InsertNotificationDelivery(ctx context.Context, d *NotificationDelivery) error
+	RecordNotificationDeliveryAttempt(ctx context.Context, deliveryID, status, lastError string, nextAttemptAt *time.Time, delivered bool) error
+	RecentNotificationDelivery(ctx context.Context, routeID, findingID string, since time.Time) (bool, error)
+	ListNotificationDeliveries(ctx context.Context, tenantID, routeID string, limit int) ([]NotificationDelivery, error)
+	ListDueNotificationDeliveries(ctx context.Context, limit int) ([]NotificationDelivery, error)
 	GetRetentionPolicy(ctx context.Context) (*RetentionPolicy, error)
 	UpdateRetentionPolicy(ctx context.Context, rp *RetentionPolicy) error
 	PurgeOldTelemetry(ctx context.Context, days int) (int64, error)
@@ -355,10 +365,55 @@ type Migration struct {
 
 type Webhook struct {
 	WebhookID   string    `json:"webhook_id"`
+	TenantID    string    `json:"tenant_id,omitempty"`
 	URL         string    `json:"url"`
 	SecretToken string    `json:"secret_token"`
 	Active      bool      `json:"active"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// NotificationRoute is an operator-configured, tenant-scoped alert delivery
+// target (Slack, Teams, generic webhook, email, PagerDuty or Opsgenie) with
+// severity gating, dedup window and optional quiet hours. Secrets (URL tokens,
+// routing keys, SMTP password, webhook signing secret) are stored in Target /
+// Config and masked by the HTTP API on reads.
+type NotificationRoute struct {
+	RouteID      string            `json:"route_id"`
+	TenantID     string            `json:"tenant_id"`
+	Name         string            `json:"name"`
+	Channel      string            `json:"channel"`
+	Target       string            `json:"target"`
+	Config       map[string]string `json:"config,omitempty"`
+	MinSeverity  int               `json:"min_severity"`
+	DedupMinutes int               `json:"dedup_minutes"`
+	QuietStart   string            `json:"quiet_start,omitempty"`
+	QuietEnd     string            `json:"quiet_end,omitempty"`
+	Enabled      bool              `json:"enabled"`
+	CreatedBy    string            `json:"created_by,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at,omitempty"`
+}
+
+// NotificationDelivery records one attempted (or queued/deduplicated) alert
+// delivery so failures can be retried with backoff/jitter and inspected in the
+// dashboard. Payload holds the serialized alert for retry/test purposes and is
+// not serialized to clients.
+type NotificationDelivery struct {
+	DeliveryID    string     `json:"delivery_id"`
+	RouteID       string     `json:"route_id"`
+	TenantID      string     `json:"tenant_id"`
+	FindingID     string     `json:"finding_id"`
+	HostUUID      string     `json:"host_uuid,omitempty"`
+	Channel       string     `json:"channel"`
+	Severity      int        `json:"severity"`
+	Subject       string     `json:"subject"`
+	Status        string     `json:"status"`
+	Attempts      int        `json:"attempts"`
+	LastError     string     `json:"last_error,omitempty"`
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	DeliveredAt   *time.Time `json:"delivered_at,omitempty"`
+	Payload       []byte     `json:"-"`
 }
 
 type RetentionPolicy struct {
@@ -1180,6 +1235,47 @@ CREATE TABLE IF NOT EXISTS agent_enrollment_tokens (
   revoked_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_agent_enrollment_tokens_expiry ON agent_enrollment_tokens(expires_at);
+`},
+	{45, "Tenant-scoped webhooks and notification routes/deliveries", `
+ALTER TABLE fleet_webhooks ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_fleet_webhooks_tenant ON fleet_webhooks(tenant_id, active);
+CREATE TABLE IF NOT EXISTS notification_routes (
+  route_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  min_severity INTEGER NOT NULL DEFAULT 5,
+  dedup_minutes INTEGER NOT NULL DEFAULT 60,
+  quiet_start TEXT NOT NULL DEFAULT '',
+  quiet_end TEXT NOT NULL DEFAULT '',
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_notification_routes_tenant ON notification_routes(tenant_id, enabled);
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+  delivery_id TEXT PRIMARY KEY,
+  route_id TEXT NOT NULL REFERENCES notification_routes(route_id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  finding_id TEXT NOT NULL DEFAULT '',
+  host_uuid TEXT NOT NULL DEFAULT '',
+  channel TEXT NOT NULL DEFAULT '',
+  severity INTEGER NOT NULL DEFAULT 0,
+  subject TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT '',
+  next_attempt_at TIMESTAMPTZ,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  delivered_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_notification_deliveries_route_created ON notification_deliveries(route_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notification_deliveries_tenant_created ON notification_deliveries(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notification_deliveries_due ON notification_deliveries(status, next_attempt_at) WHERE status IN ('pending','retrying');
 `},
 }
 
@@ -3225,8 +3321,11 @@ ON CONFLICT (host_uuid) DO UPDATE SET
 	return err
 }
 
-func (p *Postgres) GetWebhooks(ctx context.Context) ([]Webhook, error) {
-	rows, err := p.pool.Query(ctx, `SELECT webhook_id, url, secret_token, active, created_at FROM fleet_webhooks ORDER BY created_at DESC`)
+func (p *Postgres) GetWebhooks(ctx context.Context, tenantID string) ([]Webhook, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT webhook_id, url, secret_token, active, tenant_id, created_at FROM fleet_webhooks WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -3235,7 +3334,7 @@ func (p *Postgres) GetWebhooks(ctx context.Context) ([]Webhook, error) {
 	for rows.Next() {
 		var w Webhook
 		var activeInt int
-		if err := rows.Scan(&w.WebhookID, &w.URL, &w.SecretToken, &activeInt, &w.CreatedAt); err != nil {
+		if err := rows.Scan(&w.WebhookID, &w.URL, &w.SecretToken, &activeInt, &w.TenantID, &w.CreatedAt); err != nil {
 			return nil, err
 		}
 		w.Active = activeInt == 1
@@ -3248,17 +3347,254 @@ func (p *Postgres) InsertWebhook(ctx context.Context, wh *Webhook) error {
 	if wh.WebhookID == "" {
 		wh.WebhookID = uuid.NewString()
 	}
+	if wh.TenantID == "" {
+		wh.TenantID = "default"
+	}
 	activeInt := 0
 	if wh.Active {
 		activeInt = 1
 	}
-	_, err := p.pool.Exec(ctx, `INSERT INTO fleet_webhooks (webhook_id, url, secret_token, active) VALUES ($1, $2, $3, $4)`, wh.WebhookID, wh.URL, wh.SecretToken, activeInt)
+	_, err := p.pool.Exec(ctx, `INSERT INTO fleet_webhooks (webhook_id, url, secret_token, active, tenant_id) VALUES ($1, $2, $3, $4, $5)`, wh.WebhookID, wh.URL, wh.SecretToken, activeInt, wh.TenantID)
 	return err
 }
 
-func (p *Postgres) DeleteWebhook(ctx context.Context, webhookID string) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM fleet_webhooks WHERE webhook_id = $1`, webhookID)
+func (p *Postgres) DeleteWebhook(ctx context.Context, webhookID, tenantID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `DELETE FROM fleet_webhooks WHERE webhook_id = $1 AND tenant_id = $2`, webhookID, tenantID)
 	return err
+}
+
+const notificationRouteColumns = `route_id, tenant_id, name, channel, target, config, min_severity, dedup_minutes, quiet_start, quiet_end, enabled, created_by, created_at, updated_at`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanNotificationRoute(sc rowScanner) (*NotificationRoute, error) {
+	var r NotificationRoute
+	var raw []byte
+	if err := sc.Scan(&r.RouteID, &r.TenantID, &r.Name, &r.Channel, &r.Target, &raw, &r.MinSeverity, &r.DedupMinutes, &r.QuietStart, &r.QuietEnd, &r.Enabled, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		return nil, err
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &r.Config)
+	}
+	if r.Config == nil {
+		r.Config = map[string]string{}
+	}
+	return &r, nil
+}
+
+func (p *Postgres) ListNotificationRoutes(ctx context.Context, tenantID string) ([]NotificationRoute, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT `+notificationRouteColumns+` FROM notification_routes WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NotificationRoute
+	for rows.Next() {
+		r, err := scanNotificationRoute(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) GetNotificationRoute(ctx context.Context, tenantID, routeID string) (*NotificationRoute, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	r, err := scanNotificationRoute(p.pool.QueryRow(ctx, `SELECT `+notificationRouteColumns+` FROM notification_routes WHERE route_id=$1 AND tenant_id=$2`, routeID, tenantID))
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (p *Postgres) InsertNotificationRoute(ctx context.Context, route *NotificationRoute) error {
+	if route.RouteID == "" {
+		route.RouteID = uuid.NewString()
+	}
+	if route.TenantID == "" {
+		route.TenantID = "default"
+	}
+	if route.Config == nil {
+		route.Config = map[string]string{}
+	}
+	if route.MinSeverity <= 0 {
+		route.MinSeverity = 5
+	}
+	raw, err := json.Marshal(route.Config)
+	if err != nil {
+		return err
+	}
+	return p.pool.QueryRow(ctx, `INSERT INTO notification_routes
+(route_id, tenant_id, name, channel, target, config, min_severity, dedup_minutes, quiet_start, quiet_end, enabled, created_by)
+VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12)
+RETURNING created_at, updated_at`,
+		route.RouteID, route.TenantID, route.Name, route.Channel, route.Target, string(raw), route.MinSeverity, route.DedupMinutes, route.QuietStart, route.QuietEnd, route.Enabled, route.CreatedBy).Scan(&route.CreatedAt, &route.UpdatedAt)
+}
+
+func (p *Postgres) UpdateNotificationRoute(ctx context.Context, route *NotificationRoute) error {
+	if route.TenantID == "" {
+		route.TenantID = "default"
+	}
+	if route.Config == nil {
+		route.Config = map[string]string{}
+	}
+	raw, err := json.Marshal(route.Config)
+	if err != nil {
+		return err
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE notification_routes
+SET name=$3, channel=$4, target=$5, config=$6::jsonb, min_severity=$7, dedup_minutes=$8, quiet_start=$9, quiet_end=$10, enabled=$11, updated_at=now()
+WHERE route_id=$1 AND tenant_id=$2`,
+		route.RouteID, route.TenantID, route.Name, route.Channel, route.Target, string(raw), route.MinSeverity, route.DedupMinutes, route.QuietStart, route.QuietEnd, route.Enabled)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteNotificationRoute(ctx context.Context, tenantID, routeID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `DELETE FROM notification_routes WHERE route_id=$1 AND tenant_id=$2`, routeID, tenantID)
+	return err
+}
+
+func (p *Postgres) InsertNotificationDelivery(ctx context.Context, d *NotificationDelivery) error {
+	if d.DeliveryID == "" {
+		d.DeliveryID = uuid.NewString()
+	}
+	if d.Status == "" {
+		d.Status = "pending"
+	}
+	if d.TenantID == "" {
+		d.TenantID = "default"
+	}
+	if len(d.Payload) == 0 {
+		d.Payload = []byte("{}")
+	}
+	return p.pool.QueryRow(ctx, `INSERT INTO notification_deliveries
+(delivery_id, route_id, tenant_id, finding_id, host_uuid, channel, severity, subject, status, attempts, last_error, next_attempt_at, payload)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
+RETURNING created_at`,
+		d.DeliveryID, d.RouteID, d.TenantID, d.FindingID, d.HostUUID, d.Channel, d.Severity, d.Subject, d.Status, d.Attempts, d.LastError, d.NextAttemptAt, string(d.Payload)).Scan(&d.CreatedAt)
+}
+
+// RecordNotificationDeliveryAttempt stores the outcome of one delivery attempt
+// (or retry scheduling): attempts is incremented, next_attempt_at/last_error are
+// updated, and delivered_at is stamped when delivered.
+func (p *Postgres) RecordNotificationDeliveryAttempt(ctx context.Context, deliveryID, status, lastError string, nextAttemptAt *time.Time, delivered bool) error {
+	_, err := p.pool.Exec(ctx, `UPDATE notification_deliveries
+SET status=$2,
+    attempts=attempts+1,
+    last_error=$3,
+    next_attempt_at=$4,
+    delivered_at=CASE WHEN $5 THEN now() ELSE delivered_at END
+WHERE delivery_id=$1`, deliveryID, status, lastError, nextAttemptAt, delivered)
+	return err
+}
+
+func (p *Postgres) RecentNotificationDelivery(ctx context.Context, routeID, findingID string, since time.Time) (bool, error) {
+	if findingID == "" {
+		return false, nil
+	}
+	var exists bool
+	err := p.pool.QueryRow(ctx, `SELECT EXISTS (
+  SELECT 1 FROM notification_deliveries
+  WHERE route_id=$1 AND finding_id=$2 AND created_at >= $3 AND status <> 'skipped_dedup'
+)`, routeID, findingID, since).Scan(&exists)
+	return exists, err
+}
+
+func scanNotificationDelivery(sc rowScanner) (*NotificationDelivery, error) {
+	var d NotificationDelivery
+	var payload []byte
+	if err := sc.Scan(&d.DeliveryID, &d.RouteID, &d.TenantID, &d.FindingID, &d.HostUUID, &d.Channel, &d.Severity, &d.Subject, &d.Status, &d.Attempts, &d.LastError, &d.NextAttemptAt, &d.Payload, &d.CreatedAt, &d.DeliveredAt); err != nil {
+		return nil, err
+	}
+	d.Payload = payload
+	return &d, nil
+}
+
+const notificationDeliveryColumns = `delivery_id, route_id, tenant_id, finding_id, host_uuid, channel, severity, subject, status, attempts, last_error, next_attempt_at, payload, created_at, delivered_at`
+
+func (p *Postgres) ListNotificationDeliveries(ctx context.Context, tenantID, routeID string, limit int) ([]NotificationDelivery, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	query := `SELECT ` + notificationDeliveryColumns + ` FROM notification_deliveries WHERE tenant_id=$1`
+	args := []any{tenantID}
+	if routeID != "" {
+		query += ` AND route_id=$2`
+		args = append(args, routeID)
+	}
+	query += ` ORDER BY created_at DESC LIMIT ` + fmt.Sprintf("%d", limit)
+	rows, err := p.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NotificationDelivery
+	for rows.Next() {
+		d, err := scanNotificationDelivery(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
+// ListDueNotificationDeliveries atomically claims up to limit due pending/retrying
+// deliveries across replicas using FOR UPDATE SKIP LOCKED. Claimed rows have
+// next_attempt_at pushed 5 minutes ahead (so another replica will not double-send
+// and a crashed worker's claims become due again); the processing worker then
+// records the real outcome via RecordNotificationDeliveryAttempt.
+func (p *Postgres) ListDueNotificationDeliveries(ctx context.Context, limit int) ([]NotificationDelivery, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	rows, err := p.pool.Query(ctx, `
+WITH due AS (
+  SELECT delivery_id FROM notification_deliveries
+  WHERE status IN ('pending','retrying') AND next_attempt_at IS NOT NULL AND next_attempt_at <= now()
+  ORDER BY next_attempt_at
+  LIMIT $1
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE notification_deliveries d SET next_attempt_at = now() + interval '5 minutes'
+FROM due WHERE d.delivery_id = due.delivery_id
+RETURNING d.delivery_id, d.route_id, d.tenant_id, d.finding_id, d.host_uuid, d.channel, d.severity, d.subject, d.status, d.attempts, d.last_error, d.next_attempt_at, d.payload, d.created_at, d.delivered_at`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NotificationDelivery
+	for rows.Next() {
+		d, err := scanNotificationDelivery(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
 }
 
 func (p *Postgres) GetRetentionPolicy(ctx context.Context) (*RetentionPolicy, error) {

@@ -149,6 +149,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// limited per source IP; the token itself is the single-use credential.
 	mux.Handle("/api/agent/enroll", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.agentEnroll)))
 	mux.HandleFunc("/api/webhooks", api.webhooks)
+	mux.HandleFunc("/api/notifications/", api.notificationsDispatch)
 	mux.HandleFunc("/api/retention", api.retention)
 	mux.HandleFunc("/api/export/siem", api.exportSIEM)
 	mux.Handle("/api/llm/proxy", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.llmProxy)))
@@ -1550,8 +1551,9 @@ func (a *API) createPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) webhooks(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
 	if r.Method == http.MethodGet {
-		list, err := a.store.GetWebhooks(r.Context())
+		list, err := a.store.GetWebhooks(r.Context(), tenant)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -1588,6 +1590,7 @@ func (a *API) webhooks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		wh.Active = true
+		wh.TenantID = tenant
 		if err := a.store.InsertWebhook(r.Context(), &wh); err != nil {
 			writeError(w, err)
 			return
@@ -1615,7 +1618,7 @@ func (a *API) webhooks(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id parameter required"})
 			return
 		}
-		if err := a.store.DeleteWebhook(r.Context(), webhookID); err != nil {
+		if err := a.store.DeleteWebhook(r.Context(), webhookID, tenant); err != nil {
 			writeError(w, err)
 			return
 		}

@@ -560,12 +560,55 @@ paths:
   /api/webhooks:
     get:
       tags: [Admin & governance]
-      summary: List SIEM webhooks
+      summary: List SIEM webhooks for the caller's tenant (signing secrets masked)
       responses: { '200': { description: Webhooks } }
     post:
       tags: [Admin & governance]
-      summary: Create a SIEM webhook (URL SSRF-validated; operator/admin)
+      summary: Create a tenant-scoped SIEM webhook (URL SSRF-validated; operator/admin)
       responses: { '201': { description: Created } }
+
+  /api/notifications/routes:
+    get:
+      tags: [Admin & governance]
+      summary: List tenant notification routes (target/secrets masked)
+      responses: { '200': { description: Routes } }
+    post:
+      tags: [Admin & governance]
+      summary: Create a notification route (slack|teams|webhook|email|pagerduty|opsgenie; operator/admin)
+      responses: { '201': { description: Created (masked) }, '400': { $ref: '#/components/responses/BadRequest' }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/notifications/routes/{id}:
+    get:
+      tags: [Admin & governance]
+      summary: Get a tenant notification route (masked; 404 for other tenants)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Route }, '404': { $ref: '#/components/responses/NotFound' } }
+    put:
+      tags: [Admin & governance]
+      summary: Update a notification route (masked secrets preserved when echoed as ***configured***; operator/admin)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Updated (masked) }, '403': { $ref: '#/components/responses/Forbidden' }, '404': { $ref: '#/components/responses/NotFound' } }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete a notification route (operator/admin; tenant-scoped)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Deleted }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/notifications/deliveries:
+    get:
+      tags: [Admin & governance]
+      summary: Recent notification delivery attempts for the caller's tenant (status, attempts, last_error, next_attempt_at)
+      parameters:
+        - { name: route_id, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 50 } }
+      responses: { '200': { description: Deliveries } }
+  /api/notifications/test:
+    post:
+      tags: [Admin & governance]
+      summary: Send a synthetic critical alert through a tenant route and record the attempt (operator/admin)
+      responses:
+        '200': { description: Test outcome (success,status,delivery_id,error) }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/retention:
     get:
       tags: [Admin & governance]

@@ -4,6 +4,7 @@ import { Asset } from "../hooks/useApi";
 import { errorMessage } from "../apiError";
 import { FocusTrap } from "../a11y/FocusTrap";
 import { AgentFleetInventory } from "./AgentFleetInventory";
+import { NotificationRoutes } from "./NotificationRoutes";
 
 interface FleetManagementProps {
   assets: Asset[];
@@ -375,6 +376,7 @@ export function FleetManagement({
   return (
     <div className="space-y-6">
       <AgentFleetInventory />
+      <NotificationRoutes />
       {/* Toast Alert */}
       {toastMessage && (
         <div

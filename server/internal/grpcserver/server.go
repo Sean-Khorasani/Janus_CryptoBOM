@@ -237,19 +237,18 @@ func (s *Server) StreamTelemetry(stream pb.JanusTelemetry_StreamTelemetryServer)
 				break
 			}
 		}
+		hostTenantID := s.hostTenant(stream.Context(), payload.HostUuid)
 		if hasCritical {
 			s.webhookWg.Add(1)
 			go func() {
 				defer s.webhookWg.Done()
-				s.dispatchWebhooks(payload)
+				s.dispatchWebhooks(payload, hostTenantID)
 			}()
-			if s.notifier.Enabled() {
-				s.webhookWg.Add(1)
-				go func() {
-					defer s.webhookWg.Done()
-					s.dispatchNotifications(payload)
-				}()
-			}
+			s.webhookWg.Add(1)
+			go func() {
+				defer s.webhookWg.Done()
+				s.dispatchNotifications(payload, hostTenantID)
+			}()
 		}
 
 		slog.Info("telemetry received",
@@ -260,7 +259,7 @@ func (s *Server) StreamTelemetry(stream pb.JanusTelemetry_StreamTelemetryServer)
 			"network_obs", len(payload.NetworkObservations),
 		)
 		// Broadcast telemetry update to WebSocket clients in the host's tenant (WP-020).
-		s.wsHub.BroadcastTenant(s.hostTenant(stream.Context(), payload.HostUuid), "telemetry_update", map[string]interface{}{
+		s.wsHub.BroadcastTenant(hostTenantID, "telemetry_update", map[string]interface{}{
 			"host_uuid":   payload.HostUuid,
 			"components":  len(payload.Components),
 			"findings":    len(payload.Findings),
@@ -402,8 +401,8 @@ func signWebhookBody(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload) {
-	webhooks, err := s.store.GetWebhooks(context.Background())
+func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload, tenant string) {
+	webhooks, err := s.store.GetWebhooks(context.Background(), tenant)
 	if err != nil {
 		slog.Error("failed to load webhooks for alerts", "error", err)
 		return
@@ -498,22 +497,33 @@ func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload) {
 	}
 }
 
-// dispatchNotifications sends a human-facing alert per critical finding to the configured
-// operator channels (Slack/email/PagerDuty, OPS-003). Independent of the SIEM webhook path.
-func (s *Server) dispatchNotifications(payload *pb.CbomTelemetryPayload) {
+// dispatchNotifications sends a human-facing alert per critical finding to the
+// deployment-global env-configured channels (Slack/email/PagerDuty, OPS-003) and
+// to persisted tenant-scoped notification routes with dedup/quiet/retry.
+// Independent of the per-tenant SIEM webhook path.
+func (s *Server) dispatchNotifications(payload *pb.CbomTelemetryPayload, tenant string) {
+	ctx := context.Background()
+	hostname := ""
+	if asset, err := s.store.AgentByID(ctx, payload.HostUuid); err == nil && asset != nil {
+		hostname = asset.Hostname
+	}
 	for _, f := range payload.Findings {
 		if f.Severity < 5 {
 			continue
 		}
-		s.notifier.Notify(context.Background(), notify.Alert{
+		alert := notify.Alert{
 			Title:       f.Title,
 			Severity:    int(f.Severity),
+			Hostname:    hostname,
 			HostUUID:    payload.HostUuid,
 			Algorithm:   f.Algorithm,
 			FindingID:   f.FindingId,
 			Description: f.Description,
 			PolicyRule:  f.PolicyRuleId,
-		})
+			TenantID:    tenant,
+		}
+		s.notifier.Notify(ctx, alert)
+		notify.Dispatch(ctx, s.store, tenant, alert, nil, nil)
 	}
 }
 

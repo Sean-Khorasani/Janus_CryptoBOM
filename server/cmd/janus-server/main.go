@@ -178,6 +178,9 @@ func main() {
 		os.Exit(1)
 	}
 	grpcSvc.SetNotifier(notifier)
+	// Retry failed tenant notification deliveries with exponential backoff/jitter
+	// until the server context is cancelled during graceful shutdown.
+	go notify.RunDeliveryWorker(ctx, pg, notify.DefaultRetryInterval, nil, nil)
 	if notifier.Enabled() {
 		slog.Info("operator notifications enabled", "channels", notifier.Channels())
 	}
