@@ -54,7 +54,7 @@ fips204 = "0.5.2"
 # Structural X.509/DER parsing for ML-DSA command-cert verification (WP-029 P3). The cert
 # signature itself is verified with fips204 (ML-DSA), which no X.509 crate supports; this only
 # parses the structure (raw TBS bytes, SPKI, issuer/subject, validity).
-x509-parser = "0.16"
+x509-parser = "0.18"
 # Online OCSP revocation checking for discovered TLS endpoints (FEAT-OCSP / WP-016). The
 # responder-signature verification x509-ocsp does NOT do is implemented on top with `ring`.
 x509-cert = { version = "0.2", features = ["pem"] }
