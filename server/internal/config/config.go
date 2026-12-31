@@ -157,6 +157,7 @@ type Config struct {
 	// cannot silently fall back to plaintext / unauthenticated agents.
 	RequireTLS        bool
 	RequireMTLS       bool
+	AllowInsecureGRPC bool
 	DisableAuth       bool
 	CORSOrigin        string
 	DBMaxConns        int
@@ -312,6 +313,7 @@ func FromEnv() Config {
 		jwtSecret = commandSigningKey
 	}
 	requireMTLS := getStr("JANUS_REQUIRE_MTLS") == "true"
+	allowInsecureGRPC := getStr("JANUS_ALLOW_INSECURE_GRPC") == "true"
 
 	// Per-agent auth master key (WP-029 P1): derives per-agent HMAC keys. Optional
 	// unless AgentAuthMode is "per-agent" (validated below).
@@ -344,6 +346,7 @@ func FromEnv() Config {
 		JWTSecret:               jwtSecret,
 		RequireTLS:              getStr("JANUS_REQUIRE_TLS") == "true" || requireMTLS,
 		RequireMTLS:             requireMTLS,
+		AllowInsecureGRPC:       allowInsecureGRPC,
 		DisableAuth:             getStr("JANUS_DISABLE_AUTH") == "true",
 		CORSOrigin:              env("JANUS_CORS_ORIGIN", DefaultCORSOrigin),
 		DBMaxConns:              intEnv("JANUS_DB_MAX_CONNS", DefaultDBMaxConns),

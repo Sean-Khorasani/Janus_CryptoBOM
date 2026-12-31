@@ -38,6 +38,18 @@ import (
 	"google.golang.org/grpc/keepalive"
 )
 
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func main() {
 	// Admin CLI subcommands (HSM key management, HMAC key gen) run and exit before the
 	// server starts — `janus-server <subcommand> ...`.
@@ -253,7 +265,19 @@ func main() {
 
 		grpcOptions = append(grpcOptions, grpc.Creds(credentials.NewTLS(tlsCfg)))
 	} else {
-		slog.Warn("TLS not configured; gRPC listening without TLS for local development")
+		if cfg.AgentAuthMode == "per-agent" {
+			slog.Error("JANUS_AGENT_AUTH_MODE=per-agent requires TLS for agent transport; set JANUS_TLS_CERT_FILE/JANUS_TLS_KEY_FILE")
+			os.Exit(1)
+		}
+		if !isLoopbackAddr(cfg.GRPCAddr) && !cfg.AllowInsecureGRPC {
+			slog.Error("refusing plaintext gRPC on a non-loopback address; configure TLS/mTLS or explicitly set JANUS_ALLOW_INSECURE_GRPC=true for local development", "addr", cfg.GRPCAddr)
+			os.Exit(1)
+		}
+		if isLoopbackAddr(cfg.GRPCAddr) {
+			slog.Warn("TLS not configured; gRPC listening without TLS on loopback for local development", "addr", cfg.GRPCAddr)
+		} else {
+			slog.Warn("TLS not configured; non-loopback gRPC explicitly allowed for development", "addr", cfg.GRPCAddr)
+		}
 	}
 
 	// Per-agent gRPC authentication (WP-029 P1). No-op in the default "shared" mode;

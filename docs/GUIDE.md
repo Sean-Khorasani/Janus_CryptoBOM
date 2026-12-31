@@ -204,6 +204,7 @@ env > file > default chain — so a single config file can fully configure the s
 | `JANUS_CLIENT_CA_FILE` | — | Enable mTLS (client CA; empty allowed for dev) |
 | `JANUS_REQUIRE_TLS` | `false` | Fail startup unless gRPC TLS cert+key are configured (AUTH-01) |
 | `JANUS_REQUIRE_MTLS` | `false` | Fail startup unless a client CA is configured (implies `JANUS_REQUIRE_TLS`) |
+| `JANUS_ALLOW_INSECURE_GRPC` | `false` | Allow plaintext gRPC on a non-loopback bind (local development only; loopback does not require it) |
 | `JANUS_DISABLE_AUTH` | `false` | Skip JWT auth (dev only) |
 | `JANUS_JWT_TTL` | `24h` | Access-token lifetime / session timeout (Go duration; clamped 5m–720h) |
 | `JANUS_<ROLE>_PASSWORD` | — | Dev login password for `admin`/`operator`/`viewer` (hashed at startup; no compiled-in defaults) |
