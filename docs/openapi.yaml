@@ -18,7 +18,8 @@ info:
     tenant. The `default` tenant is transparent (single-tenant deployments are unaffected).
   version: "1.0.0"
   license:
-    name: Proprietary
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
 servers:
   - url: http://localhost:8080
     description: Local development

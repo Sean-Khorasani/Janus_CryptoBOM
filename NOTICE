@@ -1,0 +1,12 @@
+Janus CryptoBOM
+Copyright 2026 Janus CryptoBOM contributors
+
+This product includes software developed by the Janus CryptoBOM project and
+third-party components documented in the source tree and dependency manifests.
+Janus CryptoBOM is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party dependencies include (directly or transitively) Go modules listed in
+server/go.mod, Rust crates listed in agent/Cargo.lock, npm packages listed in
+ui/package-lock.json, PostgreSQL (separate distribution), and optional PKCS#11
+modules supplied by the operator. Their respective licenses and notices remain
+with those projects.

@@ -16,13 +16,13 @@ The overall capability maturity of this platform across all five dimensions sits
 
 **Please do not file public GitHub issues for security vulnerabilities.**
 
-Report security issues by email to:
+Report security issues using GitHub private vulnerability reporting:
 
 ```
-security@janus-cbom.example
+https://github.com/Sean-Khorasani/Janus_CryptoBOM/security/advisories/new
 ```
 
-> **Note for maintainers:** Replace `security@janus-cbom.example` with the actual security contact address before publishing this document.
+Do not include secrets, credentials, private keys, or exploit details in public issues.
 
 ### What to include
 

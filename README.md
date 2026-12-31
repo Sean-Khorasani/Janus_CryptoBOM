@@ -57,7 +57,7 @@ Janus supports both NIST PQC 2026.1 and CNSA 2.0 compliance profiles, with CNSA-
 
 The React dashboard is the operator's control plane — a real-time, light/dark-themeable SPA over the server's REST + WebSocket API. It opens on an **Overview** that aggregates the fleet's Safety Score, tracked assets, CBOM component count, critical findings, certificate health, and per-agent status, and maps host → component → algorithm relationships in an interactive crypto-exposure graph. Nine tabs cover the full workflow: Overview, CBOM, Compliance Matrix, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, and LLM Analysis.
 
-A tab-by-tab walkthrough with role permissions is in [`docs/GUIDE.md`](docs/GUIDE.md) §5 *Roles & user manual*. The screenshots below are from a live `0.14.0` instance; to refresh them after UI/data changes, follow [`docs/images/CAPTURE.md`](docs/images/CAPTURE.md).
+A tab-by-tab walkthrough with role permissions is in [`docs/GUIDE.md`](docs/GUIDE.md) §5 *Roles & user manual*. The screenshots below are from the live demo stack; refresh them after UI/data changes.
 
 ### Interactive Crypto Exposure Graph
 Maps host → component → algorithm relationships, with nodes colored by severity (Critical / High / Medium / Compliant). Click to highlight a node's connections; drag to recustomize the layout.

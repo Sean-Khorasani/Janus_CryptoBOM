@@ -84,7 +84,7 @@ LLM capability modes are versioned alongside the platform. Changes to LLM prompt
 Report bugs and feature requests at:
 
 ```
-https://github.com/janus-cbom/janus/issues
+https://github.com/Sean-Khorasani/Janus_CryptoBOM/issues
 ```
 
 ### What to include in a bug report
