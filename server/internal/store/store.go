@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janus-cbom/janus/server/internal/metrics"
+	"github.com/janus-cbom/janus/server/internal/oidc"
 	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/readiness"
 	"github.com/janus-cbom/janus/server/internal/scanconfig"
@@ -77,6 +78,12 @@ type Store interface {
 	UpdateRetentionPolicyForTenant(ctx context.Context, tenantID string, rp *RetentionPolicy) error
 	GetReadinessConfig(ctx context.Context, tenantID string) (*readiness.Config, error)
 	UpdateReadinessConfig(ctx context.Context, tenantID string, cfg *readiness.Config, updatedBy string) error
+	GetOIDCConfig(ctx context.Context, tenantID string) (*oidc.Config, error)
+	UpdateOIDCConfig(ctx context.Context, tenantID string, cfg *oidc.Config, updatedBy string) error
+	DeleteOIDCConfig(ctx context.Context, tenantID string) error
+	CreateOIDCAuthState(ctx context.Context, state *OIDCAuthState) error
+	ConsumeOIDCAuthState(ctx context.Context, stateHash string, now time.Time) (*OIDCAuthState, error)
+	ProvisionOIDCUser(ctx context.Context, tenantID, issuer, subject, email, displayName, role string) (*LocalUser, error)
 	PurgeOldTelemetryForTenant(ctx context.Context, tenantID string, days int) (int64, error)
 	GetConfigProfilesForTenant(ctx context.Context, tenantID string) ([]ConfigProfile, error)
 	CreateConfigProfileForTenant(ctx context.Context, tenantID string, cp *ConfigProfile) error
@@ -1430,6 +1437,45 @@ CREATE TABLE IF NOT EXISTS tenant_readiness_configs (
   grace_period_days     INTEGER NOT NULL DEFAULT 0,
   updated_by            TEXT NOT NULL DEFAULT '',
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+`},
+	{52, "Tenant OIDC single sign-on configuration and auth states", `
+CREATE TABLE IF NOT EXISTS tenant_oidc_configs (
+  tenant_id       TEXT PRIMARY KEY,
+  enabled         BOOLEAN NOT NULL DEFAULT true,
+  issuer_url      TEXT NOT NULL DEFAULT '',
+  client_id       TEXT NOT NULL DEFAULT '',
+  client_secret   TEXT NOT NULL DEFAULT '',
+  redirect_url    TEXT NOT NULL DEFAULT '',
+  scopes          TEXT NOT NULL DEFAULT 'openid profile email',
+  allowed_domains TEXT NOT NULL DEFAULT '',
+  group_claim     TEXT NOT NULL DEFAULT 'groups',
+  admin_group     TEXT NOT NULL DEFAULT '',
+  operator_group  TEXT NOT NULL DEFAULT '',
+  default_role    TEXT NOT NULL DEFAULT 'viewer',
+  updated_by      TEXT NOT NULL DEFAULT '',
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS oidc_auth_states (
+  state_hash    TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL,
+  code_verifier TEXT NOT NULL,
+  nonce         TEXT NOT NULL,
+  redirect_uri  TEXT NOT NULL,
+  expires_at    TIMESTAMPTZ NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_oidc_auth_states_expires ON oidc_auth_states(expires_at);
+CREATE TABLE IF NOT EXISTS oidc_identities (
+  tenant_id     TEXT NOT NULL,
+  issuer        TEXT NOT NULL,
+  subject       TEXT NOT NULL,
+  user_id       TEXT NOT NULL REFERENCES local_users(user_id) ON DELETE CASCADE,
+  email         TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_login_at TIMESTAMPTZ,
+  PRIMARY KEY (tenant_id, issuer, subject)
 );
 `},
 }
@@ -3127,6 +3173,17 @@ type TenantPolicyProfile struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// OIDCAuthState is a short-lived, single-use authorization-code state binding
+// the browser session (PKCE verifier, nonce, redirect URI) to a tenant.
+type OIDCAuthState struct {
+	StateHash    string
+	TenantID     string
+	CodeVerifier string
+	Nonce        string
+	RedirectURI  string
+	ExpiresAt    time.Time
+}
+
 // TenantPolicyState records the active policy profile version for a tenant.
 type TenantPolicyState struct {
 	TenantID      string    `json:"tenant_id"`
@@ -4368,6 +4425,247 @@ RETURNING updated_at`,
 	cfg.TenantID = tenantID
 	cfg.UpdatedBy = updatedBy
 	return nil
+}
+
+// GetOIDCConfig returns the tenant's OIDC provider config (pgx.ErrNoRows if unset).
+func (p *Postgres) GetOIDCConfig(ctx context.Context, tenantID string) (*oidc.Config, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	cfg := oidc.DefaultConfig()
+	cfg.TenantID = tenantID
+	var scopes, domains, updatedBy string
+	var updatedAt time.Time
+	err := p.pool.QueryRow(ctx, `SELECT enabled, issuer_url, client_id, client_secret, redirect_url, scopes,
+  allowed_domains, group_claim, admin_group, operator_group, default_role, updated_by, updated_at
+FROM tenant_oidc_configs WHERE tenant_id=$1`, tenantID).Scan(
+		&cfg.Enabled, &cfg.IssuerURL, &cfg.ClientID, &cfg.ClientSecret, &cfg.RedirectURL, &scopes,
+		&domains, &cfg.GroupClaim, &cfg.AdminGroup, &cfg.OperatorGroup, &cfg.DefaultRole, &updatedBy, &updatedAt)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Scopes = strings.Fields(scopes)
+	if len(cfg.Scopes) == 0 {
+		cfg.Scopes = []string{"openid", "profile", "email"}
+	}
+	for _, d := range strings.Split(domains, ",") {
+		if d = strings.TrimSpace(d); d != "" {
+			cfg.AllowedDomains = append(cfg.AllowedDomains, d)
+		}
+	}
+	if cfg.GroupClaim == "" {
+		cfg.GroupClaim = "groups"
+	}
+	if cfg.DefaultRole == "" {
+		cfg.DefaultRole = "viewer"
+	}
+	cfg.UpdatedBy = updatedBy
+	cfg.UpdatedAt = updatedAt
+	return &cfg, nil
+}
+
+// UpdateOIDCConfig upserts a tenant's OIDC provider configuration.
+func (p *Postgres) UpdateOIDCConfig(ctx context.Context, tenantID string, cfg *oidc.Config, updatedBy string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if err := oidc.ValidateConfig(*cfg); err != nil {
+		return err
+	}
+	scopes := cfg.Scopes
+	if len(scopes) == 0 {
+		scopes = []string{"openid", "profile", "email"}
+	}
+	domains := make([]string, 0, len(cfg.AllowedDomains))
+	for _, d := range cfg.AllowedDomains {
+		if d = strings.TrimSpace(d); d != "" {
+			domains = append(domains, strings.ToLower(d))
+		}
+	}
+	groupClaim := cfg.GroupClaim
+	if groupClaim == "" {
+		groupClaim = "groups"
+	}
+	defaultRole := cfg.DefaultRole
+	if defaultRole == "" {
+		defaultRole = "viewer"
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO tenant_oidc_configs
+(tenant_id, enabled, issuer_url, client_id, client_secret, redirect_url, scopes, allowed_domains,
+ group_claim, admin_group, operator_group, default_role, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())
+ON CONFLICT (tenant_id) DO UPDATE SET
+  enabled=EXCLUDED.enabled,
+  issuer_url=EXCLUDED.issuer_url,
+  client_id=EXCLUDED.client_id,
+  client_secret=EXCLUDED.client_secret,
+  redirect_url=EXCLUDED.redirect_url,
+  scopes=EXCLUDED.scopes,
+  allowed_domains=EXCLUDED.allowed_domains,
+  group_claim=EXCLUDED.group_claim,
+  admin_group=EXCLUDED.admin_group,
+  operator_group=EXCLUDED.operator_group,
+  default_role=EXCLUDED.default_role,
+  updated_by=EXCLUDED.updated_by,
+  updated_at=now()
+RETURNING updated_at`,
+		tenantID, cfg.Enabled, cfg.IssuerURL, cfg.ClientID, cfg.ClientSecret, cfg.RedirectURL,
+		strings.Join(scopes, " "), strings.Join(domains, ","), groupClaim, cfg.AdminGroup,
+		cfg.OperatorGroup, defaultRole, updatedBy).Scan(&cfg.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	cfg.TenantID = tenantID
+	cfg.Scopes = scopes
+	cfg.AllowedDomains = domains
+	cfg.GroupClaim = groupClaim
+	cfg.DefaultRole = defaultRole
+	cfg.UpdatedBy = updatedBy
+	return nil
+}
+
+func (p *Postgres) DeleteOIDCConfig(ctx context.Context, tenantID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `DELETE FROM tenant_oidc_configs WHERE tenant_id=$1`, tenantID)
+	return err
+}
+
+// CreateOIDCAuthState stores a single-use OIDC authorization state.
+func (p *Postgres) CreateOIDCAuthState(ctx context.Context, state *OIDCAuthState) error {
+	if state == nil || state.StateHash == "" || state.TenantID == "" {
+		return fmt.Errorf("invalid OIDC auth state")
+	}
+	_, _ = p.pool.Exec(ctx, `DELETE FROM oidc_auth_states WHERE expires_at < now()`)
+	_, err := p.pool.Exec(ctx, `INSERT INTO oidc_auth_states (state_hash, tenant_id, code_verifier, nonce, redirect_uri, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6)`, state.StateHash, state.TenantID, state.CodeVerifier, state.Nonce, state.RedirectURI, state.ExpiresAt)
+	return err
+}
+
+// ConsumeOIDCAuthState atomically fetches and deletes an authorization state.
+func (p *Postgres) ConsumeOIDCAuthState(ctx context.Context, stateHash string, now time.Time) (*OIDCAuthState, error) {
+	if stateHash == "" {
+		return nil, pgx.ErrNoRows
+	}
+	state := &OIDCAuthState{StateHash: stateHash}
+	err := p.pool.QueryRow(ctx, `DELETE FROM oidc_auth_states WHERE state_hash=$1
+RETURNING tenant_id, code_verifier, nonce, redirect_uri, expires_at`, stateHash).Scan(
+		&state.TenantID, &state.CodeVerifier, &state.Nonce, &state.RedirectURI, &state.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	if !state.ExpiresAt.After(now) {
+		return nil, pgx.ErrNoRows
+	}
+	return state, nil
+}
+
+func sanitizeSSOUsernameBase(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		case r == ' ' || r == '@' || r == '+':
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), ".-_")
+	if len(out) > 48 {
+		out = out[:48]
+	}
+	return out
+}
+
+// ProvisionOIDCUser maps an OIDC identity to a local user via JIT provisioning
+// and refreshes role/login metadata on subsequent logins.
+func (p *Postgres) ProvisionOIDCUser(ctx context.Context, tenantID, issuer, subject, email, displayName, role string) (*LocalUser, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	switch role {
+	case "viewer", "operator", "admin":
+	default:
+		role = "viewer"
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	user := &LocalUser{}
+	err = tx.QueryRow(ctx, `SELECT u.user_id, u.username, u.password_hash, u.role, u.tenant_id, u.status,
+  u.mfa_secret, u.mfa_enabled, u.failed_attempts, u.locked_until, u.last_login_at, u.created_at, u.updated_at
+FROM oidc_identities i JOIN local_users u ON u.user_id=i.user_id
+WHERE i.tenant_id=$1 AND i.issuer=$2 AND i.subject=$3`, tenantID, issuer, subject).Scan(
+		&user.UserID, &user.Username, &user.PasswordHash, &user.Role, &user.TenantID, &user.Status,
+		&user.MFASecret, &user.MFAEnabled, &user.FailedAttempts, &user.LockedUntil, &user.LastLoginAt, &user.CreatedAt, &user.UpdatedAt)
+	if err == nil {
+		if _, err := tx.Exec(ctx, `UPDATE oidc_identities SET email=$4, updated_at=now(), last_login_at=now()
+WHERE tenant_id=$1 AND issuer=$2 AND subject=$3`, tenantID, issuer, subject, email); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE local_users SET role=$2, last_login_at=now(), updated_at=now() WHERE user_id=$1`, user.UserID, role); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, err
+		}
+		user.Role = role
+		return user, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+
+	base := sanitizeSSOUsernameBase(email)
+	if at := strings.Index(email, "@"); at > 0 {
+		base = sanitizeSSOUsernameBase(email[:at])
+	}
+	if base == "" {
+		base = sanitizeSSOUsernameBase(displayName)
+	}
+	if base == "" {
+		base = "sso"
+	}
+	sum := sha256.Sum256([]byte(issuer + "\x00" + subject))
+	base = base + "-" + hex.EncodeToString(sum[:5])
+	for attempt := 0; attempt < 5; attempt++ {
+		username := base
+		if attempt > 0 {
+			username = base + "-" + uuid.NewString()[:6]
+		}
+		userID := uuid.NewString()
+		created := &LocalUser{}
+		err := tx.QueryRow(ctx, `INSERT INTO local_users (user_id, username, password_hash, role, tenant_id, status)
+VALUES ($1,$2,'!sso',$3,$4,'active')
+ON CONFLICT (username) DO NOTHING
+RETURNING created_at, updated_at`, userID, username, role, tenantID).Scan(&created.CreatedAt, &created.UpdatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO oidc_identities (tenant_id, issuer, subject, user_id, email, last_login_at)
+VALUES ($1,$2,$3,$4,$5,now())`, tenantID, issuer, subject, userID, email); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, err
+		}
+		created.UserID = userID
+		created.Username = username
+		created.PasswordHash = "!sso"
+		created.Role = role
+		created.TenantID = tenantID
+		created.Status = "active"
+		return created, nil
+	}
+	return nil, fmt.Errorf("could not allocate a unique SSO username")
 }
 
 // PurgeOldTelemetryForTenant deletes expired telemetry/progress/diagnostics

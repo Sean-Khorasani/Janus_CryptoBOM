@@ -393,11 +393,12 @@ authenticated user:
 | Probe the LLM provider (`/api/llm/test-connection`); release-evidence check; tenant administration; audit verification | admin |
 | Everything else - view dashboards/exports, run dry-run simulations | any authenticated user |
 
-> **Remaining hardening:** LLM provider configuration remains process-global
-> (SIEM webhooks, notification routes, fleet config/profiles, retention policies,
-> audit-log listing/export, and policy profiles/activation are tenant-scoped;
-> the hash-chain verification endpoint remains a global admin check).
-> Scope who may authenticate accordingly until LLM settings are implemented.
+> **Remaining hardening:** LLM provider configuration and LDAP/SCIM directory sync
+> remain unimplemented/process-global (SIEM webhooks, notification routes, fleet
+> config/profiles, retention policies, audit-log listing/export, policy
+> profiles/activation, readiness scoring and OIDC SSO are tenant-scoped; the
+> hash-chain verification endpoint remains a global admin check).
+> Scope who may authenticate accordingly until those items are implemented.
 
 **Passwords, local users & sessions.** Logins start from env-configured bcrypt hashes
 (`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users` and `DELETE /api/admin/users/{username}` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`. An authenticated user can change their own password
@@ -406,7 +407,15 @@ reuse) — the new hash is persisted and supersedes the env hash (or updates the
 **invalidates that user's existing tokens**. Session lifetime is the JWT TTL
 (`JANUS_JWT_TTL`, default 24h); there is no idle/inactivity timeout.
 
-**Scoped API tokens.** Admins can mint tenant-scoped service-account tokens via
+**OIDC SSO & API tokens.** Admins can configure per-tenant OpenID Connect SSO via
+`GET/PUT/DELETE /api/admin/oidc-config` (issuer, client credentials, redirect URI,
+scopes, allowed email domains, group claim and admin/operator group mappings).
+`GET /api/auth/oidc/login?tenant=…` starts authorization-code + PKCE; the callback
+verifies the ID token against the provider JWKS, JIT-provisions a local user on
+first login, refreshes role on later logins, and returns a Janus JWT. Client
+secrets are masked on reads. LDAP/SCIM sync is not yet implemented.
+
+Admins can mint tenant-scoped service-account tokens via
 `POST /api/admin/api-tokens` (`name`, `role`, optional `expires_in_hours`). The
 plaintext `jn_…` token is shown once; only its SHA-256 hash and a display prefix are
 stored. Send it as `Authorization: Bearer jn_…`; it acts with its role and tenant

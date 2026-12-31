@@ -121,7 +121,22 @@ records; cross-tenant IDs return 404. Tenant-scoped config endpoints:
 | POST | `/api/auth/change-password` | — | `{current_password,new_password}` (new ≥12 chars, ≠ current) → `204`; invalidates the user's prior tokens (env and local users) |
 | POST | `/api/auth/mfa/enroll` | — | local user only: generate a TOTP secret + `otpauth_uri` (not active until verified; `409` if already enabled) |
 | POST | `/api/auth/mfa/verify` | — | `{password,code}` → enable TOTP MFA (`200`); audit-logged `MFA_ENABLED` |
-| POST | `/api/auth/mfa/disable` | — | `{password,code?}` → disable TOTP MFA (`200`; code required when enabled); audit-logged `MFA_DISABLED` |
+| POST | `/api/auth/mfa/disable` | - | `{password,code?}` → disable TOTP MFA (`200`; code required when enabled); audit-logged `MFA_DISABLED` |
+| GET | `/api/auth/oidc/login?tenant=` | public | starts tenant OIDC authorization-code + PKCE flow (302 to IdP; rate limited; 404 if tenant has no enabled config) |
+| GET | `/api/auth/oidc/callback` | public | exchanges one-time state/code, verifies ID token via JWKS/issuer/audience/nonce, JIT-provisions a local user, applies group/role mapping + allowed-domain check, returns `{token,role,username,tenant_id}` |
+
+**OIDC single sign-on.** Admins configure a tenant-scoped OIDC provider via
+`GET/PUT/DELETE /api/admin/oidc-config` (`issuer_url`, `client_id`, `client_secret`,
+`redirect_url`, `scopes`, `allowed_domains`, `group_claim`, `admin_group`,
+`operator_group`, `default_role`). The client secret is masked in every GET/PUT
+response; echoing the masked value preserves it. Discovery, token and JWKS requests
+go through the SSRF-safe client and validate endpoint URLs. The login flow uses
+authorization-code + PKCE (S256), single-use hashed state and nonce in PostgreSQL,
+and accepts RS/PS/ES/EdDSA ID tokens verified against the provider JWKS with
+issuer, audience, expiry and nonce checks. First login JIT-provisions a local user
+(`!sso` password placeholder so password login is impossible); subsequent logins
+refresh role and email. Group/role claims map to `admin`/`operator`/`viewer`, and
+optional allowed email domains are enforced. LDAP/AD and SCIM remain future work.
 
 **Service-account API tokens.** Admins create tenant-scoped `jn_…` tokens with
 `POST /api/admin/api-tokens`; only the SHA-256 hash and a display prefix are stored,
@@ -265,6 +280,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET/POST | `/api/admin/users` | admin | list / create-or-update local users in caller tenant (`password_hash`/`mfa_secret` never returned; password reset invalidates sessions; last active admin cannot be demoted/deactivated) |
 | DELETE | `/api/admin/users/{username}` | admin | delete a local user in caller tenant (cannot delete self or last active admin) |
 | GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once) / revoke by `?id=` (tenant-scoped) |
+| GET/PUT/DELETE | `/api/admin/oidc-config` | admin | per-tenant OIDC provider config (`issuer_url`, `client_id`, masked `client_secret`, `redirect_url`, scopes, allowed domains, group claim/mappings, default role); masked secret echoed back is preserved; audit-logged |
 
 ## Exports
 

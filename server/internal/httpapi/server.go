@@ -102,6 +102,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/readyz", api.readyz)
 	// Throttle the credential endpoints per client IP to blunt brute force (HTTP-01).
 	mux.Handle("/api/auth/login", RateLimit(authRateLimitPerMinute, LoginHandler(jwtSecret, cfg.DisableAuth, cfg.Credentials, store)))
+	mux.Handle("/api/auth/oidc/login", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.oidcLogin)))
+	mux.Handle("/api/auth/oidc/callback", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.oidcCallback)))
 	// Authenticated user changes their own password (AUTH-002).
 	mux.Handle("/api/auth/change-password", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.changePassword)))
 	// Local-user TOTP MFA enrollment and management (authenticated + rate limited).
@@ -187,6 +189,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))
 	mux.Handle("/api/admin/api-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokens)))
+	mux.Handle("/api/admin/oidc-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOIDCConfig)))
 	// Migration wave planning (WAVE-01/WP-022)
 	mux.Handle("/api/waves", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlans)))
 	mux.Handle("/api/waves/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlanByID)))

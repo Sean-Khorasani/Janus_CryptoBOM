@@ -137,6 +137,31 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/oidc/login:
+    get:
+      tags: [Auth]
+      summary: Start tenant OIDC authorization-code + PKCE login (302 to IdP)
+      security: []
+      parameters:
+        - { name: tenant, in: query, required: false, schema: { type: string, default: default } }
+      responses:
+        '302': { description: Redirect to provider authorization endpoint }
+        '404': { description: Tenant has no enabled OIDC configuration }
+        '502': { description: OIDC discovery failed }
+  /api/auth/oidc/callback:
+    get:
+      tags: [Auth]
+      summary: OIDC callback (validate state, exchange code, verify ID token, JIT-provision, issue JWT)
+      security: []
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: code, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Authenticated (token, role, username, tenant_id) }
+        '400': { description: Invalid/expired/replayed state or missing parameters }
+        '401': { description: Token exchange or ID-token verification failed }
+        '403': { description: Email domain not allowed }
+        '502': { description: OIDC discovery or JWKS unavailable }
 
   /api/health:
     get:
@@ -877,6 +902,40 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Active token not found in caller tenant }
+  /api/admin/oidc-config:
+    get:
+      tags: [Admin & governance]
+      summary: Get caller-tenant OIDC configuration (admin; client_secret masked)
+      responses:
+        '200':
+          description: OIDC configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OIDCConfig' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Tenant has no OIDC configuration }
+    put:
+      tags: [Admin & governance]
+      summary: Configure caller-tenant OIDC provider (admin; masked secret echo preserved; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OIDCConfig' }
+      responses:
+        '200':
+          description: Saved configuration (client_secret masked)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OIDCConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete caller-tenant OIDC configuration (admin; audit-logged)
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/export/cyclonedx:
     get:
@@ -1244,6 +1303,23 @@ components:
         stalled_penalty: { type: integer, minimum: 0, maximum: 100 }
         remediation_bonus_max: { type: integer, minimum: 0, maximum: 100 }
         grace_period_days: { type: integer, minimum: 0, maximum: 365 }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+    OIDCConfig:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        enabled: { type: boolean, default: true }
+        issuer_url: { type: string, format: uri }
+        client_id: { type: string }
+        client_secret: { type: string, description: Masked on responses; masked echo preserves stored secret }
+        redirect_url: { type: string, format: uri }
+        scopes: { type: array, items: { type: string } }
+        allowed_domains: { type: array, items: { type: string } }
+        group_claim: { type: string, default: groups }
+        admin_group: { type: string }
+        operator_group: { type: string }
+        default_role: { type: string, enum: [viewer, operator, admin], default: viewer }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     Asset:

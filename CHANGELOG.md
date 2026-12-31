@@ -21,6 +21,10 @@ version lives in `VERSION.env`.
 - Local user directory (schema 48) with tenant-scoped admin CRUD, bcrypt login
   lockout (5 failed attempts / 15 min), login audit entries, TOTP MFA
   enroll/verify/disable, and scoped SHA-256-hashed `jn_` API tokens.
+- Per-tenant OIDC single sign-on (schema 52): authorization-code + PKCE flow,
+  single-use hashed state/nonce, SSRF-safe discovery/token/JWKS requests,
+  RS/PS/ES/EdDSA ID-token verification, domain/group role mapping and JIT local
+  user provisioning (`!sso` password placeholder); admin config masks secrets.
 
 ### Changed
 
