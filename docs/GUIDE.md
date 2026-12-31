@@ -738,7 +738,7 @@ observability:
 
 ### 13.3 Maintenance routines
 
-- **DB schema** upgrades run automatically on server start (`EnsureSchema`, transactional). Take a PostgreSQL backup before upgrading the server binary.
+- **DB schema** upgrades run automatically on server start (`EnsureSchema`, transactional). Take a PostgreSQL backup before upgrading the server binary: `scripts/backup-postgres.sh [dir]` writes a custom-format dump and SHA-256 checksum; restore with `scripts/restore-postgres.sh <dump> --force` after stopping servers. Operational alert procedures are in [`RUNBOOKS.md`](RUNBOOKS.md).
 - **Agent queue:** encrypted payloads persist in SQLite until acknowledged; `VACUUM` runs every 24 h. No automatic TTL — monitor queue depth (failed uploads accumulate).
 - **Retention:** the retention API seeds a 90-day policy with auto-purge enabled; an hourly background worker purges expired telemetry/progress/diagnostics while keeping audit logs append-only. Adjust or disable auto-purge via `GET/POST /api/retention` to match compliance needs; configure PostgreSQL backups/WAL archiving separately.
 - **Secret rotation:** rotating `JANUS_COMMAND_SIGNING_KEY` invalidates buffered commands signed with the old key (they fail HMAC and are rejected) — drain or re-issue. Rotate LLM keys on the secret schedule; recalibrate on any model-pin change.

@@ -1130,6 +1130,17 @@ ALTER TABLE migration_transactions ADD COLUMN IF NOT EXISTS delivered_at TIMESTA
 ALTER TABLE migration_transactions ALTER COLUMN delivery_status SET DEFAULT 'queued';
 CREATE INDEX IF NOT EXISTS idx_migration_delivery ON migration_transactions(host_uuid, delivery_status, issued_at) WHERE delivery_status = 'queued';
 `},
+	{42, "Query indexes for fleet, posture and retention scale", `
+CREATE INDEX IF NOT EXISTS idx_assets_tenant_last_seen ON assets(tenant_id, last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_assets_managed_status_seen ON assets(managed_agent, status, last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_findings_host_status_sev ON crypto_findings(host_uuid, status, severity);
+CREATE INDEX IF NOT EXISTS idx_findings_status_sev ON crypto_findings(status, severity);
+CREATE INDEX IF NOT EXISTS idx_telemetry_host_received ON telemetry_payloads(host_uuid, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scan_runs_host_finished ON scan_runs(host_uuid, scan_finished DESC);
+CREATE INDEX IF NOT EXISTS idx_progress_host_recorded ON agent_progress_events(host_uuid, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_migrations_host_state ON migration_transactions(host_uuid, state);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.

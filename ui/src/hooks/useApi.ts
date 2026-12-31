@@ -202,9 +202,9 @@ export function useApi(enabled = true) {
       const [healthRes, overviewRes, assetsRes, componentsRes, findingsRes, migrationsRes, policiesRes] = await Promise.all([
         fetchWithTimeout("/api/health").catch(() => null),
         fetchWithTimeout("/api/overview").catch(() => null),
-        fetchWithTimeout("/api/assets").catch(() => null),
-        fetchWithTimeout("/api/components").catch(() => null),
-        fetchWithTimeout("/api/findings").catch(() => null),
+        fetchWithTimeout("/api/assets?limit=500").catch(() => null),
+        fetchWithTimeout("/api/components?limit=500").catch(() => null),
+        fetchWithTimeout("/api/findings?limit=500").catch(() => null),
         fetchWithTimeout("/api/migrations").catch(() => null),
         fetchWithTimeout("/api/policies").catch(() => null)
       ]);

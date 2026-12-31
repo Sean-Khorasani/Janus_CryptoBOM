@@ -1192,6 +1192,8 @@ func (a *API) metrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 
 	gauge(w, "janus_assets_total", "Total tracked assets", overview.Assets)
+	gauge(w, "janus_stalled_agents_total", "Total stalled agents", overview.StalledAgents)
+	gauge(w, "janus_readiness_score", "Fleet quantum-readiness score (0-100)", int64(overview.ReadinessScore))
 	gauge(w, "janus_components_total", "Total cataloged CBOM components", overview.Components)
 	gauge(w, "janus_critical_findings_total", "Total critical severity findings", overview.CriticalFindings)
 	gauge(w, "janus_high_findings_total", "Total high severity findings", overview.HighFindings)
