@@ -35,14 +35,35 @@ func (a *API) complianceReport(w http.ResponseWriter, r *http.Request) {
 	}
 	assets, _ := a.store.Assets(r.Context(), TenantFromContext(r.Context()))
 	findings, _ := a.store.Findings(r.Context(), 500, TenantFromContext(r.Context()))
+	exceptions, _ := a.store.ListComplianceExceptions(r.Context())
 	profile := a.engine.GetActiveProfile()
 
+	// Apply active compliance exceptions to the live report: suppressed findings stay
+	// in the inventory/triage workflow but do not count as compliance failures.
+	now := time.Now()
+	effective := make([]store.Finding, 0, len(findings))
+	adjusted := *overview
+	adjusted.CriticalFindings, adjusted.HighFindings = 0, 0
+	for _, f := range findings {
+		if store.ExceptionSuppresses(exceptions, f.PolicyRuleID, f.AssetRef, now) {
+			continue
+		}
+		effective = append(effective, f)
+		if f.Severity >= 4 {
+			if f.Severity >= 5 {
+				adjusted.CriticalFindings++
+			} else {
+				adjusted.HighFindings++
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	html := complianceReportHTML(overview, assets, findings, profile)
+	html := complianceReportHTML(&adjusted, assets, effective, exceptions, profile)
 	io.WriteString(w, html)
 }
 
-func complianceReportHTML(o *store.Overview, assets []store.Asset, findings []store.Finding, profile policy.Profile) string {
+func complianceReportHTML(o *store.Overview, assets []store.Asset, findings []store.Finding, exceptions []store.ComplianceException, profile policy.Profile) string {
 	var b strings.Builder
 	b.WriteString("<!doctype html><html><head><meta charset=\"utf-8\"><title>Janus Compliance Report</title>")
 	b.WriteString("<style>body{font-family:Segoe UI,Arial,sans-serif;margin:40px;color:#17211c;line-height:1.5}")
@@ -97,6 +118,19 @@ func complianceReportHTML(o *store.Overview, assets []store.Asset, findings []st
 			a.LastSeen.Format(time.RFC3339), stallBadge)
 	}
 	b.WriteString("</table>")
+
+	if len(exceptions) > 0 {
+		b.WriteString("<h2>Compliance Exceptions</h2><table><tr><th>Rule</th><th>Asset</th><th>Reason</th><th>Status</th><th>Approved by</th><th>Expires</th></tr>")
+		for _, e := range exceptions {
+			expires := "never"
+			if e.ExpiresAt != nil {
+				expires = e.ExpiresAt.UTC().Format(time.RFC3339)
+			}
+			fmt.Fprintf(&b, "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>",
+				esc(e.RuleID), esc(e.AssetRef), esc(e.Reason), esc(e.Status), esc(e.ApprovedBy), esc(expires))
+		}
+		b.WriteString("</table>")
+	}
 
 	b.WriteString("<h2>Critical & High Findings</h2><table><tr><th>Severity</th><th>Title</th><th>Asset</th><th>Algorithm</th><th>Rule</th></tr>")
 	for _, f := range findings {
