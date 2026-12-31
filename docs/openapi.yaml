@@ -366,11 +366,11 @@ paths:
   /api/compliance/exceptions:
     get:
       tags: [Policies & compliance]
-      summary: List compliance exceptions (operator/admin, WP-017)
+      summary: List tenant compliance exceptions (operator/admin; pending/active/rejected/revoked/expired)
       responses: { '200': { description: Exceptions }, '403': { $ref: '#/components/responses/Forbidden' } }
     post:
       tags: [Policies & compliance]
-      summary: Grant a compliance exception (operator/admin; audit-logged)
+      summary: Request a compliance exception (operator/admin; stored pending, audit-logged)
       requestBody:
         required: true
         content:
@@ -383,13 +383,40 @@ paths:
                 reason: { type: string }
                 asset_ref: { type: string }
                 ttl_hours: { type: integer }
-      responses: { '201': { description: Granted }, '403': { $ref: '#/components/responses/Forbidden' } }
+      responses: { '201': { description: Pending request created }, '403': { $ref: '#/components/responses/Forbidden' } }
   /api/compliance/exceptions/{id}:
+    get:
+      tags: [Policies & compliance]
+      summary: Read one tenant compliance exception (operator/admin)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Exception }, '404': { $ref: '#/components/responses/NotFound' } }
     delete:
       tags: [Policies & compliance]
-      summary: Revoke a compliance exception (operator/admin; audit-logged)
+      summary: Revoke a compliance exception (operator/admin; audit-logged; tenant-scoped)
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
-      responses: { '204': { description: Revoked }, '403': { $ref: '#/components/responses/Forbidden' } }
+      responses: { '200': { description: Revoked }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/compliance/exceptions/{id}/approve:
+    post:
+      tags: [Policies & compliance]
+      summary: Approve a pending tenant exception (admin only; requester cannot approve their own; audited)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Active }, '403': { $ref: '#/components/responses/Forbidden' }, '409': { description: Not pending } }
+  /api/compliance/exceptions/{id}/reject:
+    post:
+      tags: [Policies & compliance]
+      summary: Reject a pending tenant exception (admin only; requester cannot decide their own; audited)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Rejected }, '403': { $ref: '#/components/responses/Forbidden' }, '409': { description: Not pending } }
+  /api/compliance/frameworks:
+    get:
+      tags: [Policies & compliance]
+      summary: Framework mapping packs (NIST PQC, CNSA 2.0, SP 800-57, ISO 27001, SOC 2) with rule mappings and evidence requirements
+      responses: { '200': { description: Framework packs } }
+  /api/compliance/evidence:
+    get:
+      tags: [Policies & compliance]
+      summary: Tenant compliance evidence bundle (framework status/gaps, overview, exceptions, audit-chain verification)
+      responses: { '200': { description: Evidence bundle } }
 
   /api/migrations:
     get:

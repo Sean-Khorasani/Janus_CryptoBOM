@@ -178,9 +178,11 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Migration wave planning (WAVE-01/WP-022)
 	mux.Handle("/api/waves", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlans)))
 	mux.Handle("/api/waves/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlanByID)))
-	// Compliance exception workflow (WP-017) — operator/admin only.
+	// Compliance exception workflow (WP-017) - operator/admin only.
 	mux.Handle("/api/compliance/exceptions", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.complianceExceptions)))
 	mux.Handle("/api/compliance/exceptions/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.complianceExceptionByID)))
+	mux.HandleFunc("/api/compliance/frameworks", api.complianceFrameworks)
+	mux.HandleFunc("/api/compliance/evidence", api.complianceEvidence)
 	// Tenant administration (WP-020) — admin only.
 	mux.Handle("/api/tenants", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenants)))
 	// /api/ws is authorized by a short-lived single-use ticket (issued below),

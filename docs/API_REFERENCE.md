@@ -154,9 +154,13 @@ curl -X PUT http://localhost:8080/api/findings/$ID/status \
 | PUT/DELETE | `/api/policies/{version}` | op/admin | update / delete a profile (UX-006) |
 | POST | `/api/policies/import` | op/admin | import a profile (UX-006) |
 | GET | `/api/policy/rules`, `/api/policy/rules/{id}` | — | versioned compliance control pack (with a tamper-evident `attestation`, WP-017) |
-| GET | `/api/compliance/exceptions` | op/admin | list compliance exceptions (WP-017) |
-| POST | `/api/compliance/exceptions` | op/admin | grant an exception (`rule_id`, `reason`, optional `asset_ref`, `ttl_hours`) → `201`; audit-logged |
-| DELETE | `/api/compliance/exceptions/{id}` | op/admin | revoke an exception; audit-logged |
+| GET | `/api/compliance/exceptions` | op/admin | list tenant compliance exceptions (pending/active/rejected/revoked/expired) |
+| POST | `/api/compliance/exceptions` | op/admin | request an exception (`rule_id`, `reason`, optional `asset_ref`, `ttl_hours`); stored as `pending` and audited |
+| POST | `/api/compliance/exceptions/{id}/approve` | admin | approve a pending exception (requester cannot approve their own); audited |
+| POST | `/api/compliance/exceptions/{id}/reject` | admin | reject a pending exception (requester cannot decide their own); audited |
+| DELETE | `/api/compliance/exceptions/{id}` | op/admin | revoke an exception immediately; audited |
+| GET | `/api/compliance/frameworks` | - | framework mapping packs (NIST PQC, CNSA 2.0, SP 800-57, ISO 27001, SOC 2) with rule mappings and evidence requirements |
+| GET | `/api/compliance/evidence` | - | tenant evidence bundle: framework control status/gaps, overview, exceptions, audit-chain verification |
 
 ## Migrations
 

@@ -115,13 +115,19 @@ target numbers.
 - **Audit evidence:** audit logs are hash-chained and verifiable via
   `GET /api/audit-logs/verify` (admin); export with `/api/export/audit?format=csv`.
 - **Policy profiles:** NIST PQC 2026.1 and CNSA 2.0 profiles are built in; custom
-  profiles are supported via the Policy Studio/API.
-- **Compliance exceptions:** persisted with approval/revocation endpoints
-  (operator/admin); wire exceptions into the reporting workflow and document
-  compensating controls.
+  profiles are supported via the Policy Studio/API. Framework mapping packs
+  (NIST PQC, CNSA 2.0, SP 800-57, ISO 27001, SOC 2) and tenant evidence bundles
+  are exposed at `/api/compliance/frameworks` and `/api/compliance/evidence`
+  (decision-support mappings; validate with your auditor).
+- **Compliance exceptions:** tenant-scoped request→admin approval workflow with
+  separation of duties (requester cannot decide their own), optional expiry,
+  revocation, and audit logging; active exceptions suppress findings in reports and
+  framework evidence until expiry. Wire exceptions into the reporting workflow and
+  document compensating controls.
 - **Standards alignment:** CycloneDX 1.6 CBOM exports, SARIF 2.1.0 findings,
-  OpenAPI 3.0 API specification, and explicit capability maturity/experimental
-  labels in [GUIDE.md](GUIDE.md) §9.
+  OpenAPI 3.0 API specification, framework mapping packs + evidence bundle (see
+  [`COMPLIANCE_PACKS.md`](COMPLIANCE_PACKS.md)), and explicit capability
+  maturity/experimental labels in [GUIDE.md](GUIDE.md) §9.
 
 ## 8. Upgrade and rollback checklist
 

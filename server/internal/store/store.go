@@ -84,6 +84,11 @@ type Store interface {
 	CreateComplianceException(ctx context.Context, e *ComplianceException) error
 	ListComplianceExceptions(ctx context.Context) ([]ComplianceException, error)
 	RevokeComplianceException(ctx context.Context, exceptionID string) error
+	ListComplianceExceptionsTenant(ctx context.Context, tenantID string) ([]ComplianceException, error)
+	GetComplianceException(ctx context.Context, tenantID, exceptionID string) (*ComplianceException, error)
+	ApproveComplianceException(ctx context.Context, exceptionID, approver, tenantID string) error
+	RejectComplianceException(ctx context.Context, exceptionID, approver, tenantID string) error
+	RevokeComplianceExceptionTenant(ctx context.Context, exceptionID, tenantID string) error
 	CreateTenant(ctx context.Context, t *Tenant) error
 	ListTenants(ctx context.Context) ([]Tenant, error)
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
@@ -1306,6 +1311,10 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_route_created ON notification_deliveries(route_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_tenant_created ON notification_deliveries(tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_due ON notification_deliveries(status, next_attempt_at) WHERE status IN ('pending','retrying');
+`},
+	{46, "Tenant-scoped compliance exceptions with approval workflow", `
+ALTER TABLE compliance_exceptions ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_compliance_exceptions_tenant ON compliance_exceptions(tenant_id, status, created_at DESC);
 `},
 }
 
@@ -2921,6 +2930,7 @@ func (t AgentEnrollmentToken) Status(now time.Time) string {
 // (WP-017). It never deletes findings — it only marks them excepted in compliance scoring.
 type ComplianceException struct {
 	ExceptionID string     `json:"exception_id"`
+	TenantID    string     `json:"tenant_id,omitempty"`
 	RuleID      string     `json:"rule_id"`
 	AssetRef    string     `json:"asset_ref,omitempty"`
 	Reason      string     `json:"reason"`
@@ -3268,17 +3278,20 @@ func (p *Postgres) CreateComplianceException(ctx context.Context, e *ComplianceE
 	if e.Status == "" {
 		e.Status = "active"
 	}
+	if e.TenantID == "" {
+		e.TenantID = "default"
+	}
 	_, err := p.pool.Exec(ctx,
-		`INSERT INTO compliance_exceptions (exception_id, rule_id, asset_ref, reason, requested_by, approved_by, status, expires_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		e.ExceptionID, e.RuleID, e.AssetRef, e.Reason, e.RequestedBy, e.ApprovedBy, e.Status, e.ExpiresAt)
+		`INSERT INTO compliance_exceptions (exception_id, tenant_id, rule_id, asset_ref, reason, requested_by, approved_by, status, expires_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		e.ExceptionID, e.TenantID, e.RuleID, e.AssetRef, e.Reason, e.RequestedBy, e.ApprovedBy, e.Status, e.ExpiresAt)
 	return err
 }
 
 // ListComplianceExceptions returns all compliance exceptions, newest first.
 func (p *Postgres) ListComplianceExceptions(ctx context.Context) ([]ComplianceException, error) {
 	rows, err := p.pool.Query(ctx,
-		`SELECT exception_id, rule_id, COALESCE(asset_ref,''), reason, requested_by, approved_by, status, created_at, expires_at
+		`SELECT exception_id, tenant_id, rule_id, COALESCE(asset_ref,''), reason, requested_by, approved_by, status, created_at, expires_at
 		   FROM compliance_exceptions ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -3287,7 +3300,7 @@ func (p *Postgres) ListComplianceExceptions(ctx context.Context) ([]ComplianceEx
 	var out []ComplianceException
 	for rows.Next() {
 		var e ComplianceException
-		if err := rows.Scan(&e.ExceptionID, &e.RuleID, &e.AssetRef, &e.Reason, &e.RequestedBy, &e.ApprovedBy, &e.Status, &e.CreatedAt, &e.ExpiresAt); err != nil {
+		if err := rows.Scan(&e.ExceptionID, &e.TenantID, &e.RuleID, &e.AssetRef, &e.Reason, &e.RequestedBy, &e.ApprovedBy, &e.Status, &e.CreatedAt, &e.ExpiresAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -3298,6 +3311,88 @@ func (p *Postgres) ListComplianceExceptions(ctx context.Context) ([]ComplianceEx
 // RevokeComplianceException marks an exception revoked (it no longer suppresses compliance).
 func (p *Postgres) RevokeComplianceException(ctx context.Context, exceptionID string) error {
 	_, err := p.pool.Exec(ctx, `UPDATE compliance_exceptions SET status='revoked' WHERE exception_id = $1`, exceptionID)
+	return err
+}
+
+// ListComplianceExceptionsTenant returns compliance exceptions for one tenant.
+func (p *Postgres) ListComplianceExceptionsTenant(ctx context.Context, tenantID string) ([]ComplianceException, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx,
+		`SELECT exception_id, tenant_id, rule_id, COALESCE(asset_ref,''), reason, requested_by, approved_by, status, created_at, expires_at
+		   FROM compliance_exceptions WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ComplianceException
+	for rows.Next() {
+		var e ComplianceException
+		if err := rows.Scan(&e.ExceptionID, &e.TenantID, &e.RuleID, &e.AssetRef, &e.Reason, &e.RequestedBy, &e.ApprovedBy, &e.Status, &e.CreatedAt, &e.ExpiresAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// GetComplianceException loads one tenant-owned exception, returning pgx.ErrNoRows
+// when it does not exist or belongs to another tenant.
+func (p *Postgres) GetComplianceException(ctx context.Context, tenantID, exceptionID string) (*ComplianceException, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var e ComplianceException
+	err := p.pool.QueryRow(ctx,
+		`SELECT exception_id, tenant_id, rule_id, COALESCE(asset_ref,''), reason, requested_by, approved_by, status, created_at, expires_at
+		   FROM compliance_exceptions WHERE exception_id=$1 AND tenant_id=$2`, exceptionID, tenantID).
+		Scan(&e.ExceptionID, &e.TenantID, &e.RuleID, &e.AssetRef, &e.Reason, &e.RequestedBy, &e.ApprovedBy, &e.Status, &e.CreatedAt, &e.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+// ApproveComplianceException transitions a pending tenant exception to active
+// and records the approving admin. Returns pgx.ErrNoRows when not found/tenant-mismatched.
+func (p *Postgres) ApproveComplianceException(ctx context.Context, exceptionID, approver, tenantID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE compliance_exceptions SET status='active', approved_by=$3
+WHERE exception_id=$1 AND tenant_id=$2 AND status='pending'`, exceptionID, tenantID, approver)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// RejectComplianceException transitions a pending tenant exception to rejected.
+func (p *Postgres) RejectComplianceException(ctx context.Context, exceptionID, approver, tenantID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE compliance_exceptions SET status='rejected', approved_by=$3
+WHERE exception_id=$1 AND tenant_id=$2 AND status='pending'`, exceptionID, tenantID, approver)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// RevokeComplianceExceptionTenant marks a tenant-owned exception revoked.
+func (p *Postgres) RevokeComplianceExceptionTenant(ctx context.Context, exceptionID, tenantID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `UPDATE compliance_exceptions SET status='revoked' WHERE exception_id=$1 AND tenant_id=$2`, exceptionID, tenantID)
 	return err
 }
 

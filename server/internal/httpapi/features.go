@@ -35,7 +35,7 @@ func (a *API) complianceReport(w http.ResponseWriter, r *http.Request) {
 	}
 	assets, _ := a.store.Assets(r.Context(), TenantFromContext(r.Context()))
 	findings, _ := a.store.Findings(r.Context(), 500, TenantFromContext(r.Context()))
-	exceptions, _ := a.store.ListComplianceExceptions(r.Context())
+	exceptions, _ := a.store.ListComplianceExceptionsTenant(r.Context(), TenantFromContext(r.Context()))
 	profile := a.engine.GetActiveProfile()
 
 	// Apply active compliance exceptions to the live report: suppressed findings stay
