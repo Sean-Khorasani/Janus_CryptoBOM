@@ -28,7 +28,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 ring = "0.17"
 object = { version = "0.32", default-features = false, features = ["read_core", "elf", "pe", "macho"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
@@ -50,7 +50,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_JobObjects",
     "Win32_System_Services",
 ] }
-fips204 = "0.4.6"
+fips204 = "0.5.2"
 # Structural X.509/DER parsing for ML-DSA command-cert verification (WP-029 P3). The cert
 # signature itself is verified with fips204 (ML-DSA), which no X.509 crate supports; this only
 # parses the structure (raw TBS bytes, SPKI, issuer/subject, validity).

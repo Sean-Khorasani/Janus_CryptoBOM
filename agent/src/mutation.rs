@@ -860,7 +860,9 @@ async fn verify_post_migration(
         return None;
     }
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.clone().install_default();
 
     #[derive(Debug)]
     struct NoCertificateVerification;
@@ -906,7 +908,9 @@ async fn verify_post_migration(
         }
     }
 
-    let mut config = rustls::ClientConfig::builder()
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .ok()?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoCertificateVerification))
         .with_no_client_auth();
