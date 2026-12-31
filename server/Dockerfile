@@ -7,7 +7,7 @@ COPY ui/ ./
 RUN npm run build
 
 # ── Stage 2: Build Server ─────────────────────────────────────────────────────
-FROM golang:1.26.12-alpine AS server-builder
+FROM golang:1.27.5-alpine AS server-builder
 WORKDIR /src
 RUN apk add --no-cache build-base
 COPY VERSION.env ./
