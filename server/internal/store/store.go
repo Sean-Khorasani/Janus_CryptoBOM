@@ -121,6 +121,7 @@ type Store interface {
 	ListAnalysisJobs(ctx context.Context, params QueryParams) ([]LLMAnalysisJob, int64, error)
 	CreateVerdict(ctx context.Context, verdict *LLMVerdict) error
 	GetVerdictByFinding(ctx context.Context, findingID string) (*LLMVerdict, error)
+	GetVerdictByID(ctx context.Context, verdictID string) (*LLMVerdict, error)
 	GetVerdictByJob(ctx context.Context, jobID string) (*LLMVerdict, error)
 	SetVerdictReview(ctx context.Context, verdictID, decision, reviewedBy, note string) (*LLMVerdict, error)
 	GetLLMUsage(ctx context.Context) (*LLMUsage, error)
@@ -146,6 +147,7 @@ type Store interface {
 	ListFindingAssignments(ctx context.Context) ([]FindingAssignment, error)
 	GetFindingAssignment(ctx context.Context, findingID string) (*FindingAssignment, error)
 	GetCertHealth(ctx context.Context) (*CertHealth, error)
+	GetCertHealthForTenant(ctx context.Context, tenantID string) (*CertHealth, error)
 	FindingsByHost(ctx context.Context, hostUUID string) ([]Finding, error)
 }
 
@@ -3926,6 +3928,10 @@ func (p *Postgres) ListAnalysisJobs(ctx context.Context, params QueryParams) ([]
 		args = append(args, params.HostUUID)
 		where += " AND finding_id IN (SELECT finding_id FROM crypto_findings WHERE host_uuid=$" + fmt.Sprint(len(args)) + ")"
 	}
+	if params.TenantID != "" {
+		args = append(args, params.TenantID)
+		where += " AND finding_id IN (SELECT f.finding_id FROM crypto_findings f JOIN assets a ON a.host_uuid = f.host_uuid WHERE a.tenant_id=$" + fmt.Sprint(len(args)) + ")"
+	}
 	countArgs := append([]any(nil), args...)
 	args = append(args, params.Limit, max(params.Offset, 0))
 	lp, op := "$"+fmt.Sprint(len(args)-1), "$"+fmt.Sprint(len(args))
@@ -3994,6 +4000,11 @@ func scanVerdict(row interface{ Scan(...any) error }) (*LLMVerdict, error) {
 func (p *Postgres) GetVerdictByFinding(ctx context.Context, findingID string) (*LLMVerdict, error) {
 	return scanVerdict(p.pool.QueryRow(ctx,
 		`SELECT `+verdictColumns+` FROM llm_verdicts WHERE finding_id=$1 ORDER BY created_at DESC LIMIT 1`, findingID))
+}
+
+func (p *Postgres) GetVerdictByID(ctx context.Context, verdictID string) (*LLMVerdict, error) {
+	return scanVerdict(p.pool.QueryRow(ctx,
+		`SELECT `+verdictColumns+` FROM llm_verdicts WHERE verdict_id=$1`, verdictID))
 }
 
 func (p *Postgres) GetVerdictByJob(ctx context.Context, jobID string) (*LLMVerdict, error) {
@@ -4341,6 +4352,26 @@ SELECT
   COUNT(*) FILTER (WHERE not_after >= now() AND not_after < now() + interval '90 days') AS expiring_90,
   COUNT(*) AS total
 FROM tls_certificates`).Scan(&h.Expired, &h.Expiring30, &h.Expiring90, &h.TotalTracked)
+	if err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+func (p *Postgres) GetCertHealthForTenant(ctx context.Context, tenantID string) (*CertHealth, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var h CertHealth
+	err := p.pool.QueryRow(ctx, `
+SELECT
+  COUNT(*) FILTER (WHERE c.not_after < now()) AS expired,
+  COUNT(*) FILTER (WHERE c.not_after >= now() AND c.not_after < now() + interval '30 days') AS expiring_30,
+  COUNT(*) FILTER (WHERE c.not_after >= now() AND c.not_after < now() + interval '90 days') AS expiring_90,
+  COUNT(*) AS total
+FROM tls_certificates c
+JOIN assets a ON a.host_uuid = c.host_uuid
+WHERE a.tenant_id = $1`, tenantID).Scan(&h.Expired, &h.Expiring30, &h.Expiring90, &h.TotalTracked)
 	if err != nil {
 		return nil, err
 	}

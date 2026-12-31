@@ -84,8 +84,12 @@ findings, components, migrations, exports, reports, per-host and per-scan routes
 caller's tenant, rejects migration enqueue against a host outside the caller's tenant, and
 filters WebSocket events so a client only sees its tenant's activity. A tenant is purely
 additive: the `default` tenant is transparent, so single-tenant deployments behave exactly as
-before. Agents are bound to a tenant at enrollment (`janus-server agent enroll --tenant <id>`),
-which stamps the tenant onto the asset on first registration.
+before. Agents are bound to a tenant at enrollment (`janus-server agent enroll --tenant <id>`,
+or a tenant-scoped one-time enrollment token), which stamps the tenant onto the asset on
+first registration. Tenant-scoped reads and child routes include assets, findings,
+finding comments/assignment/timeline/status, agents, reports, migrations, SLA metrics,
+LLM jobs/verdicts/provenance/suggestions/batches, SIEM webhooks, notification routes,
+compliance exceptions and evidence bundles; cross-tenant IDs return 404.
 
 ## Conventions
 

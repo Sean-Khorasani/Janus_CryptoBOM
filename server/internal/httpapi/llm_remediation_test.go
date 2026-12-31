@@ -87,6 +87,10 @@ func (m *suggestionMockStore) GetSuggestionByID(_ context.Context, _ string) (*s
 	}
 	return m.sug, nil
 }
+func (m *suggestionMockStore) FindingTenant(_ context.Context, _ string) (string, error) {
+	return "default", nil
+}
+
 func (m *suggestionMockStore) Findings(_ context.Context, _ int, _ string) ([]store.Finding, error) {
 	return m.findings, nil
 }

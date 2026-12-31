@@ -22,6 +22,7 @@ const maxBatchFindings = 500
 // the batch summary but not the analysis results. Documented in LLM-022.
 type batchState struct {
 	BatchID   string            `json:"batch_id"`
+	TenantID  string            `json:"-"`
 	CreatedBy string            `json:"created_by"`
 	CreatedAt time.Time         `json:"created_at"`
 	Total     int               `json:"total"`
@@ -99,6 +100,7 @@ func (a *API) llmAnalyzeBatch(w http.ResponseWriter, r *http.Request) {
 
 	bs := &batchState{
 		BatchID:   uuid.NewString(),
+		TenantID:  TenantFromContext(r.Context()),
 		CreatedBy: username,
 		CreatedAt: time.Now(),
 		Jobs:      make(map[string]string),
@@ -198,6 +200,10 @@ func (a *API) llmBatchStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bs := v.(*batchState)
+	if tenant := TenantFromContext(r.Context()); tenant != "" && bs.TenantID != "" && bs.TenantID != tenant {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown batch_id"})
+		return
+	}
 	bs.mu.Lock()
 	defer bs.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{

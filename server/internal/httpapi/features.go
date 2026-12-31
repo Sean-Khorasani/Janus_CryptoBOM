@@ -269,6 +269,11 @@ func (a *API) slaMetrics(w http.ResponseWriter, r *http.Request) {
 	var assignedTotal, breached int
 	breachIDs := []string{}
 	for _, asn := range assignments {
+		// Tenant isolation: only assignments for findings visible in this tenant
+		// (statusByID was built from the tenant-filtered findings list).
+		if _, ok := statusByID[asn.FindingID]; !ok {
+			continue
+		}
 		if asn.AssignedTo == "" && asn.DueDate == nil {
 			continue
 		}
@@ -279,7 +284,7 @@ func (a *API) slaMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	certHealth, certErr := a.store.GetCertHealth(ctx)
+	certHealth, certErr := a.store.GetCertHealthForTenant(ctx, tenant)
 	certHealthPayload := map[string]interface{}{
 		"note": "Certificate expiry tracking requires TLS network scan results",
 	}

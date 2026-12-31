@@ -155,6 +155,9 @@ func (a *API) llmJobs(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		if !a.findingAllowed(w, r, job.FindingID) {
+			return
+		}
 		result := map[string]any{"job": job}
 		if job.Status == llm.JobStatusCompleted {
 			if job.JobType == llm.JobTypeRemediationSuggestion {
@@ -170,9 +173,10 @@ func (a *API) llmJobs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	params := store.QueryParams{
-		Limit:  intParam(r, "limit", 50),
-		Offset: intParam(r, "offset", 0),
-		Search: r.URL.Query().Get("finding_id"),
+		Limit:    intParam(r, "limit", 50),
+		Offset:   intParam(r, "offset", 0),
+		Search:   r.URL.Query().Get("finding_id"),
+		TenantID: TenantFromContext(r.Context()),
 	}
 	jobs, total, err := a.store.ListAnalysisJobs(r.Context(), params)
 	if err != nil {
@@ -198,6 +202,9 @@ func (a *API) llmVerdict(w http.ResponseWriter, r *http.Request) {
 	findingID := rest
 	if findingID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "finding_id is required"})
+		return
+	}
+	if !a.findingAllowed(w, r, findingID) {
 		return
 	}
 	verdict, err := a.store.GetVerdictByFinding(r.Context(), findingID)
@@ -249,6 +256,18 @@ func (a *API) reviewVerdict(w http.ResponseWriter, r *http.Request, verdictID st
 		return
 	}
 	reviewer, _ := r.Context().Value(UserContextKey).(string)
+	existing, err := a.store.GetVerdictByID(r.Context(), verdictID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "verdict not found"})
+		return
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if !a.findingAllowed(w, r, existing.FindingID) {
+		return
+	}
 	verdict, err := a.store.SetVerdictReview(r.Context(), verdictID, body.Decision, reviewer, body.Note)
 	if errors.Is(err, store.ErrVerdictNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "verdict not found"})
@@ -275,6 +294,9 @@ func (a *API) llmProvenance(w http.ResponseWriter, r *http.Request) {
 	findingID := strings.TrimPrefix(r.URL.Path, "/api/llm/provenance/")
 	if findingID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "finding_id is required"})
+		return
+	}
+	if !a.findingAllowed(w, r, findingID) {
 		return
 	}
 	provenance, err := a.store.ListProvenance(r.Context(), findingID)

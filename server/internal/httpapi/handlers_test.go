@@ -51,6 +51,10 @@ func (m *handlerMockStore) ListLifecycleEvents(_ context.Context, findingID stri
 	}
 	return out, nil
 }
+func (m *handlerMockStore) GetCertHealthForTenant(_ context.Context, _ string) (*store.CertHealth, error) {
+	return m.GetCertHealth(context.Background())
+}
+
 func (m *handlerMockStore) GetCertHealth(_ context.Context) (*store.CertHealth, error) {
 	if m.certHealth != nil {
 		return m.certHealth, nil

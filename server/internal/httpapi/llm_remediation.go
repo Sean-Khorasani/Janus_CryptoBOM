@@ -43,6 +43,9 @@ func (a *API) llmSuggestion(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "finding_id is required"})
 		return
 	}
+	if !a.findingAllowed(w, r, findingID) {
+		return
+	}
 	suggestion, err := a.store.GetSuggestionByFinding(r.Context(), findingID)
 	if err != nil {
 		writeError(w, err)
@@ -77,6 +80,18 @@ func (a *API) reviewSuggestion(w http.ResponseWriter, r *http.Request, suggestio
 		return
 	}
 	reviewer, _ := r.Context().Value(UserContextKey).(string)
+	existing, err := a.store.GetSuggestionByID(r.Context(), suggestionID)
+	if errors.Is(err, store.ErrSuggestionNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "suggestion not found"})
+		return
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if !a.findingAllowed(w, r, existing.FindingID) {
+		return
+	}
 	suggestion, err := a.store.SetSuggestionReview(r.Context(), suggestionID, body.Decision, reviewer, body.Note)
 	if errors.Is(err, store.ErrSuggestionNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "suggestion not found"})
@@ -121,6 +136,9 @@ func (a *API) applySuggestion(w http.ResponseWriter, r *http.Request, suggestion
 	}
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if !a.findingAllowed(w, r, s.FindingID) {
 		return
 	}
 
