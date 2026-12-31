@@ -185,6 +185,7 @@ The full maturity table with per-feature caveats and graduation criteria is in [
 | [`docs/PLUGIN_GUIDE.md`](docs/PLUGIN_GUIDE.md) | Writing, configuring, and testing agent discovery plugins |
 | [`docs/ENTERPRISE.md`](docs/ENTERPRISE.md) | Multi-department reference architecture, RBAC baseline, SOC/HA/DR and compliance deployment guidance |
 | [`docs/RUNBOOKS.md`](docs/RUNBOOKS.md) | Operational alert and incident runbooks |
+| [`docs/SLO.md`](docs/SLO.md) | Suggested SLIs/SLOs, error-budget policy and observability dashboard reference |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Runbook — common startup/auth/agent/migration/HSM/build errors and fixes |
 | [`SECURITY.md`](SECURITY.md) | Security policy, supported versions, vulnerability reporting |
 | [`SUPPORT.md`](SUPPORT.md) | Support tiers and deprecation policy |

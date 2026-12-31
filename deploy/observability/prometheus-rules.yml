@@ -27,8 +27,65 @@ groups:
           runbook: "docs/RUNBOOKS.md#high-api-latency"
       - alert: JanusWebhookFailures
         expr: increase(janus_webhook_dispatches_total{status="failed"}[15m]) > 0
+        for: 5m
         labels:
           severity: warning
         annotations:
           summary: "Critical-finding webhook deliveries failed"
           runbook: "docs/RUNBOOKS.md#migration-failures"
+      - alert: JanusMigrationFailures
+        expr: increase(janus_migrations_total{state="failed"}[30m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "One or more migration commands failed"
+          runbook: "docs/RUNBOOKS.md#migration-failures"
+      - alert: JanusQueueBacklog
+        expr: sum(janus_queue_depth{queue=~"migration_commands|agent_commands|notification_deliveries",state=~"pending|queued|retrying"}) > 50
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Janus command or notification backlog is growing"
+          runbook: "docs/RUNBOOKS.md#queue-backlog"
+      - alert: JanusIngestLagHigh
+        expr: janus_ingest_lag_seconds > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latest telemetry uploads are older than 5 minutes"
+          runbook: "docs/RUNBOOKS.md#stalled-or-offline-agents"
+      - alert: JanusAuthFailureSpike
+        expr: sum(rate(janus_auth_failures_total[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated auth/authorization failures (credential stuffing or stale agents)"
+          runbook: "docs/RUNBOOKS.md#auth-failure-spike"
+      - alert: JanusCertificatesExpiredOrExpiring
+        expr: sum(janus_certificates_tracked{state=~"expired|expiring_30d"}) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Discovered TLS certificates expired or expiring within 30 days"
+          runbook: "docs/RUNBOOKS.md#certificate-expiry"
+      - alert: JanusDbPoolSaturation
+        expr: janus_db_pool_connections{state="acquired"} / clamp_min(janus_db_pool_connections{state="max"}, 1) > 0.9
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL connection pool >90% acquired"
+          runbook: "docs/RUNBOOKS.md#high-api-latency"
+      - alert: JanusLlmBudget
+        expr: increase(janus_llm_tokens_total[1h]) > 500000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LLM token usage above 500k/hour; review provider budget"
+          runbook: "docs/RUNBOOKS.md#llm-runaway-cost"

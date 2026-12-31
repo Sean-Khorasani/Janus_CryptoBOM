@@ -35,3 +35,25 @@ func TestProcessMetricsExposition(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationAndAuthFailureMetrics(t *testing.T) {
+	ObserveMigration("succeeded", 4.2)
+	ObserveMigration("failed", 1.0)
+	ObserveAuthFailure("invalid_token")
+	ObserveAuthFailure("invalid_token")
+	ObserveAuthFailure("forbidden")
+	var sb strings.Builder
+	WriteProcessMetrics(&sb)
+	out := sb.String()
+	for _, want := range []string{
+		`janus_migrations_total{state="succeeded"} 1`,
+		`janus_migrations_total{state="failed"} 1`,
+		`janus_migration_duration_seconds_sum{state="succeeded"} 4.2`,
+		`janus_auth_failures_total{reason="invalid_token"} 2`,
+		`janus_auth_failures_total{reason="forbidden"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}

@@ -790,6 +790,14 @@ func requestLogger(next http.Handler) http.Handler {
 	})
 }
 
+// promLabel escapes a Prometheus label value (backslash, quote, newline).
+func promLabel(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	return s
+}
+
 func intParam(r *http.Request, key string, def int) int {
 	v := r.URL.Query().Get(key)
 	if v == "" {
@@ -1226,6 +1234,9 @@ func (a *API) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 
+	fmt.Fprintf(w, "# HELP janus_build_info Build/API version information.\n# TYPE janus_build_info gauge\njanus_build_info{version=\"%s\",api_version=\"%s\"} 1\n\n",
+		version.Version, version.APIVersion)
+
 	gauge(w, "janus_assets_total", "Total tracked assets", overview.Assets)
 	gauge(w, "janus_stalled_agents_total", "Total stalled agents", overview.StalledAgents)
 	gauge(w, "janus_readiness_score", "Fleet quantum-readiness score (0-100)", int64(overview.ReadinessScore))
@@ -1257,6 +1268,46 @@ func (a *API) metrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "janus_db_pool_connections{state=\"idle\"} %d\n", st.Idle)
 	fmt.Fprintf(w, "janus_db_pool_connections{state=\"total\"} %d\n", st.Total)
 	fmt.Fprintf(w, "janus_db_pool_connections{state=\"max\"} %d\n\n", st.Max)
+
+	// Per-tenant posture, queue depths, ingest lag and table growth estimates
+	// (JT-031 observability). Errors are non-fatal: /metrics stays scrapeable
+	// even if one optional query fails.
+	if om, err := a.store.OperationalMetrics(r.Context()); err == nil && om != nil {
+		fmt.Fprint(w, "# HELP janus_tenant_assets Tracked managed agents by tenant.\n# TYPE janus_tenant_assets gauge\n")
+		for _, t := range om.Tenants {
+			fmt.Fprintf(w, "janus_tenant_assets{tenant=\"%s\"} %d\n", promLabel(t.TenantID), t.Assets)
+		}
+		fmt.Fprint(w, "\n# HELP janus_tenant_open_findings Open findings by tenant.\n# TYPE janus_tenant_open_findings gauge\n")
+		for _, t := range om.Tenants {
+			fmt.Fprintf(w, "janus_tenant_open_findings{tenant=\"%s\"} %d\n", promLabel(t.TenantID), t.OpenFindings)
+		}
+		fmt.Fprint(w, "\n# HELP janus_tenant_critical_findings Open critical findings by tenant.\n# TYPE janus_tenant_critical_findings gauge\n")
+		for _, t := range om.Tenants {
+			fmt.Fprintf(w, "janus_tenant_critical_findings{tenant=\"%s\"} %d\n", promLabel(t.TenantID), t.CriticalOpen)
+		}
+		fmt.Fprint(w, "\n# HELP janus_tenant_high_findings Open high findings by tenant.\n# TYPE janus_tenant_high_findings gauge\n")
+		for _, t := range om.Tenants {
+			fmt.Fprintf(w, "janus_tenant_high_findings{tenant=\"%s\"} %d\n", promLabel(t.TenantID), t.HighOpen)
+		}
+		fmt.Fprint(w, "\n# HELP janus_tenant_notification_routes Configured notification routes by tenant.\n# TYPE janus_tenant_notification_routes gauge\n")
+		for _, t := range om.Tenants {
+			fmt.Fprintf(w, "janus_tenant_notification_routes{tenant=\"%s\"} %d\n", promLabel(t.TenantID), t.NotificationRoutes)
+		}
+		fmt.Fprint(w, "\n# HELP janus_queue_depth Queue depth by queue and state.\n# TYPE janus_queue_depth gauge\n")
+		for _, q := range om.Queues {
+			fmt.Fprintf(w, "janus_queue_depth{queue=\"%s\",state=\"%s\"} %d\n", promLabel(q.Queue), promLabel(q.State), q.Count)
+		}
+		fmt.Fprint(w, "\n")
+		gauge(w, "janus_ingest_lag_seconds", "Maximum age in seconds of the most recent 100 telemetry uploads", int64(om.IngestLagSeconds))
+		gauge(w, "janus_progress_events_estimate", "Approximate rows in agent_progress_events (pg_class reltuples)", om.ProgressEventsEstimate)
+	}
+	if certHealth, err := a.store.GetCertHealth(r.Context()); err == nil && certHealth != nil {
+		fmt.Fprint(w, "# HELP janus_certificates_tracked Tracked TLS certificates by expiry state.\n# TYPE janus_certificates_tracked gauge\n")
+		fmt.Fprintf(w, "janus_certificates_tracked{state=\"expired\"} %d\n", certHealth.Expired)
+		fmt.Fprintf(w, "janus_certificates_tracked{state=\"expiring_30d\"} %d\n", certHealth.Expiring30)
+		fmt.Fprintf(w, "janus_certificates_tracked{state=\"expiring_90d\"} %d\n", certHealth.Expiring90)
+		fmt.Fprintf(w, "janus_certificates_tracked{state=\"total\"} %d\n\n", certHealth.TotalTracked)
+	}
 
 	// LLM usage by model (FEAT-METRICS / LLM-023): calls, tokens, and average latency
 	// give operators Prometheus visibility into LLM spend without scraping the API.

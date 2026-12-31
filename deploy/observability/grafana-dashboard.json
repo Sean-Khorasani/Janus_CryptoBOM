@@ -1,0 +1,144 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Janus targets up",
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum(up{job=~\"janus.*\"})", "legendFormat": "up"}]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Managed agents / stalled",
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [
+        {"expr": "janus_assets_total", "legendFormat": "agents"},
+        {"expr": "janus_stalled_agents_total", "legendFormat": "stalled"}
+      ]
+    },
+    {
+      "id": 3,
+      "type": "gauge",
+      "title": "Fleet readiness score",
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"min": 0, "max": 100}, "overrides": []},
+      "targets": [{"expr": "janus_readiness_score", "legendFormat": "score"}]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Critical / high open findings",
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [
+        {"expr": "janus_critical_findings_total", "legendFormat": "critical"},
+        {"expr": "janus_high_findings_total", "legendFormat": "high"}
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "HTTP requests by route/status",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum by (path, status) (rate(janus_http_requests_total[5m]))", "legendFormat": "{{path}} {{status}}"}]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP p95 latency",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "histogram_quantile(0.95, sum(rate(janus_http_request_duration_seconds_bucket[5m])) by (le, path))", "legendFormat": "{{path}}"}]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Open findings by tenant",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "janus_tenant_open_findings", "legendFormat": "{{tenant}}"}]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Queue depth by queue/state",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "janus_queue_depth", "legendFormat": "{{queue}} {{state}}"}]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Ingest lag (seconds) and migration outcomes",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 20},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [
+        {"expr": "janus_ingest_lag_seconds", "legendFormat": "ingest lag"},
+        {"expr": "sum by (state) (rate(janus_migrations_total[5m]))", "legendFormat": "migration {{state}}"}
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Auth failures by reason",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 20},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum by (reason) (rate(janus_auth_failures_total[5m]))", "legendFormat": "{{reason}}"}]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "PostgreSQL pool utilization",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 28},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "janus_db_pool_connections", "legendFormat": "{{state}}"}]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Certificates expired / expiring",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 28},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "janus_certificates_tracked", "legendFormat": "{{state}}"}]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Notification deliveries by status",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 36},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "janus_queue_depth{queue=\"notification_deliveries\"}", "legendFormat": "{{state}}"}]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Arremon edge targets (when scraped)",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 36},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "up{job=\"arremon\"}", "legendFormat": "arremon up"}, {"expr": "arremon_http_requests_total", "legendFormat": "arremon requests"}]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["janus", "cryptobom", "arremon"],
+  "templating": {
+    "list": [
+      {"name": "DS_PROMETHEUS", "type": "datasource", "query": "prometheus", "current": {}, "hide": 0}
+    ]
+  },
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "browser",
+  "title": "Janus CryptoBOM + Arremon + PostgreSQL",
+  "uid": "janus-cryptobom-fleet",
+  "version": 1
+}

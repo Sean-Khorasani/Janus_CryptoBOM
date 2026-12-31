@@ -19,6 +19,7 @@ import (
 
 	"github.com/janus-cbom/janus/server/internal/agentauth"
 	"github.com/janus-cbom/janus/server/internal/config"
+	"github.com/janus-cbom/janus/server/internal/metrics"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
@@ -181,6 +182,7 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 				if agentVerify != nil {
 					// Per-agent mode (WP-029 P1): verify the per-agent HMAC request token.
 					if !agentVerify(r) {
+						metrics.ObserveAuthFailure("agent_auth")
 						http.Error(w, "invalid agent authentication", http.StatusUnauthorized)
 						return
 					}
@@ -189,6 +191,7 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 				}
 				// Shared mode (legacy): HMAC(command signing key, host_uuid).
 				if !verifySharedAgentToken(agentSecret, hostUUID, r.Header.Get("X-Janus-Agent-Token")) {
+					metrics.ObserveAuthFailure("agent_auth")
 					http.Error(w, "invalid agent authentication", http.StatusUnauthorized)
 					return
 				}
@@ -205,24 +208,28 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 
 			authHeader := r.Header.Get("Authorization")
 			if authHeader == "" {
+				metrics.ObserveAuthFailure("missing_header")
 				http.Error(w, "missing authorization header", http.StatusUnauthorized)
 				return
 			}
 
 			parts := strings.Split(authHeader, " ")
 			if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" {
+				metrics.ObserveAuthFailure("invalid_format")
 				http.Error(w, "invalid authorization format", http.StatusUnauthorized)
 				return
 			}
 
 			username, role, tenant, iat, err := VerifyToken(parts[1], secret)
 			if err != nil {
+				metrics.ObserveAuthFailure("invalid_token")
 				http.Error(w, fmt.Sprintf("unauthorized: %v", err), http.StatusUnauthorized)
 				return
 			}
 
 			if revokedBefore != nil {
 				if cutoff := revokedBefore(r.Context(), username); cutoff > 0 && iat < cutoff {
+					metrics.ObserveAuthFailure("revoked")
 					http.Error(w, "unauthorized: session invalidated by a password change, please log in again", http.StatusUnauthorized)
 					return
 				}
@@ -296,6 +303,7 @@ func (a *API) verifyAgentRequest(r *http.Request) bool {
 func requireWriteRole(w http.ResponseWriter, r *http.Request) bool {
 	role, _ := r.Context().Value(RoleContextKey).(string)
 	if role != "operator" && role != "admin" {
+		metrics.ObserveAuthFailure("forbidden")
 		http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
 		return false
 	}
@@ -326,6 +334,7 @@ func RequireRole(allowedRoles []string) func(http.Handler) http.Handler {
 			}
 
 			if !matched {
+				metrics.ObserveAuthFailure("forbidden")
 				http.Error(w, "forbidden: insufficient permissions", http.StatusForbidden)
 				return
 			}
@@ -394,6 +403,7 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 				}
 			}
 			if err := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)); err != nil || matched == nil {
+				metrics.ObserveAuthFailure("login_failed")
 				http.Error(w, "invalid username or password", http.StatusUnauthorized)
 				return
 			}

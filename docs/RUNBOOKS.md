@@ -55,3 +55,47 @@ correlation ID (`X-Correlation-ID`) and relevant host UUIDs before changing stat
 2. On a disposable PostgreSQL instance run `scripts/restore-postgres.sh <dump> --force`.
 3. Start a Janus server against the restored database, verify `/api/health`, log in, and
    check assets/findings counts and audit verification.
+
+## Queue backlog
+
+`janus_queue_depth` covers `agent_commands` (scan control), `migration_commands`
+(signed migration delivery), and `notification_deliveries` (retries).
+
+1. Identify which queue/state is growing in the dashboard and check `/metrics` for DB
+   pool saturation and ingest lag.
+2. For `agent_commands`/`migration_commands`, confirm agents are connecting (per-agent
+   auth/TLS) and that replicas can claim work; queued rows are drained by any replica.
+3. For `notification_deliveries`, inspect `/api/notifications/deliveries` for
+   `last_error`; failing destinations retry automatically up to 5 attempts. Correct the
+   target/credentials or disable the route; a claimed delivery whose worker crashed
+   becomes due again after 5 minutes.
+4. Never delete queued rows manually without recording the change; use route disable
+   or a corrected command instead.
+
+## Auth failure spike
+
+1. Check `janus_auth_failures_total{reason}` to distinguish `login_failed`,
+   `invalid_token`, `revoked`, `agent_auth`, and `forbidden`.
+2. `login_failed` spikes usually mean credential stuffing: tighten rate limits at the
+   edge, verify admin passwords, and review audit logs.
+3. `agent_auth` spikes usually mean an agent has an old/revoked credential or clock
+   skew outside `JANUS_AGENT_AUTH_WINDOW_SECONDS`: identify the host, confirm enrollment
+   state (`janus-server agent list`), and re-enroll or fix time sync.
+4. `invalid_token`/`revoked` spikes may come from clients holding sessions invalidated
+   by a password change; ask users to log in again.
+
+## Certificate expiry
+
+1. Open the fleet/dashboard certificate inventory and filter certificates that are
+   expired or expiring within 30 days.
+2. Renew/replace via your PKI or ACME flow, deploy to the endpoint, and re-scan to
+   refresh inventory. Treat expired certificates on internet-facing services as
+   incidents per organizational policy.
+
+## LLM runaway cost
+
+1. Check `janus_llm_tokens_total` and `/api/llm/usage` by model/status.
+2. Confirm `JANUS_LLM_CAPABILITY_MODE`, batch concurrency, and provider budget caps.
+   Pause LLM features by disabling the provider configuration if cost is uncontrolled.
+3. Audit LLM analysis jobs and provenance for unexpected retry loops or large payloads;
+   raise the alert threshold only after confirming expected usage.

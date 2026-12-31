@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -389,6 +390,16 @@ func buildSIEMEvent(payload *pb.CbomTelemetryPayload, f *pb.CryptoFinding, prof 
 	}
 }
 
+// redactURL strips path, query, fragment and userinfo from a URL so logs never
+// expose webhook tokens embedded in URL paths/queries.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "[redacted-url]"
+	}
+	return u.Scheme + "://" + u.Host + "/[redacted]"
+}
+
 // signWebhookBody returns the GitHub-style HMAC-SHA256 signature of a webhook body
 // keyed by the per-webhook secret, so receivers can verify authenticity and integrity
 // (HTTP-02). Empty secret yields an empty signature (no header is sent).
@@ -438,7 +449,7 @@ func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload, tenant strin
 		}
 		// Circuit breaker check
 		if s.circuit.isOpen(wh.URL) {
-			slog.Warn("webhook circuit open, skipping dispatch", "url", wh.URL, "host_uuid", payload.HostUuid, "telemetry_id", payload.TelemetryId)
+			slog.Warn("webhook circuit open, skipping dispatch", "url", redactURL(wh.URL), "host_uuid", payload.HostUuid, "telemetry_id", payload.TelemetryId)
 			metrics.ObserveWebhook("skipped")
 			continue
 		}
@@ -488,7 +499,7 @@ func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload, tenant strin
 				s.circuit.recordSuccess(wh.URL)
 				metrics.ObserveWebhook("success")
 			} else {
-				slog.Error("failed to send webhook after 3 attempts", "url", wh.URL, "error", lastErr, "host_uuid", payload.HostUuid, "telemetry_id", payload.TelemetryId)
+				slog.Error("failed to send webhook after 3 attempts", "url", redactURL(wh.URL), "error", lastErr, "host_uuid", payload.HostUuid, "telemetry_id", payload.TelemetryId)
 				s.circuit.recordFailure(wh.URL)
 				metrics.ObserveWebhook("failed")
 			}

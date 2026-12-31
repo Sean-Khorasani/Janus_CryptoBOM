@@ -41,6 +41,7 @@ type Store interface {
 	Overview(context.Context, string) (*Overview, error)
 	Assets(context.Context, string) ([]Asset, error)
 	AssetsPaginated(context.Context, FleetQueryParams) ([]Asset, int64, error)
+	OperationalMetrics(context.Context) (*OperationalMetrics, error)
 	AgentByID(context.Context, string) (*Asset, error)
 	AssetTenant(context.Context, string) (string, error)
 	FindingTenant(ctx context.Context, findingID string) (string, error)
@@ -154,6 +155,35 @@ type Postgres struct {
 	pool         *pgxpool.Pool
 	stallSeconds int
 	databaseURL  string
+}
+
+// TenantMetric is a per-tenant posture/configuration snapshot rendered as
+// labeled Prometheus gauges by /metrics.
+type TenantMetric struct {
+	TenantID           string
+	Assets             int64
+	OpenFindings       int64
+	CriticalOpen       int64
+	HighOpen           int64
+	NotificationRoutes int64
+}
+
+// QueueMetric is one queue/state depth sample (agent commands, migration
+// commands, LLM jobs, notification deliveries).
+type QueueMetric struct {
+	Queue string
+	State string
+	Count int64
+}
+
+// OperationalMetrics aggregates scrape-time metrics not derivable from
+// in-process counters: per-tenant posture, queue depths, ingest lag and large
+// table estimates.
+type OperationalMetrics struct {
+	Tenants                []TenantMetric
+	Queues                 []QueueMetric
+	IngestLagSeconds       float64
+	ProgressEventsEstimate int64
 }
 
 type Overview struct {
@@ -4220,4 +4250,140 @@ FROM tls_certificates`).Scan(&h.Expired, &h.Expiring30, &h.Expiring90, &h.TotalT
 		return nil, err
 	}
 	return &h, nil
+}
+
+func (p *Postgres) OperationalMetrics(ctx context.Context) (*OperationalMetrics, error) {
+	out := &OperationalMetrics{}
+	tenantIdx := map[string]int{}
+	ensureTenant := func(id string) int {
+		if id == "" {
+			id = "default"
+		}
+		if idx, ok := tenantIdx[id]; ok {
+			return idx
+		}
+		out.Tenants = append(out.Tenants, TenantMetric{TenantID: id})
+		idx := len(out.Tenants) - 1
+		tenantIdx[id] = idx
+		return idx
+	}
+
+	rows, err := p.pool.Query(ctx, `
+SELECT COALESCE(a.tenant_id,'default') AS tenant,
+       COUNT(DISTINCT a.host_uuid) AS assets,
+       COUNT(f.finding_id) FILTER (WHERE f.status='open') AS open_findings,
+       COUNT(f.finding_id) FILTER (WHERE f.status='open' AND f.severity>=5) AS critical_open,
+       COUNT(f.finding_id) FILTER (WHERE f.status='open' AND f.severity=4) AS high_open
+FROM assets a
+LEFT JOIN crypto_findings f ON f.host_uuid = a.host_uuid
+WHERE a.managed_agent = true
+GROUP BY 1
+ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var tm TenantMetric
+		if err := rows.Scan(&tm.TenantID, &tm.Assets, &tm.OpenFindings, &tm.CriticalOpen, &tm.HighOpen); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		idx := ensureTenant(tm.TenantID)
+		out.Tenants[idx].Assets = tm.Assets
+		out.Tenants[idx].OpenFindings = tm.OpenFindings
+		out.Tenants[idx].CriticalOpen = tm.CriticalOpen
+		out.Tenants[idx].HighOpen = tm.HighOpen
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	routeRows, err := p.pool.Query(ctx, `SELECT tenant_id, COUNT(*) FROM notification_routes GROUP BY tenant_id ORDER BY tenant_id`)
+	if err != nil {
+		return nil, err
+	}
+	for routeRows.Next() {
+		var tenant string
+		var count int64
+		if err := routeRows.Scan(&tenant, &count); err != nil {
+			routeRows.Close()
+			return nil, err
+		}
+		out.Tenants[ensureTenant(tenant)].NotificationRoutes = count
+	}
+	routeRows.Close()
+	if err := routeRows.Err(); err != nil {
+		return nil, err
+	}
+
+	addQueueRows := func(queue, query string) error {
+		qrows, err := p.pool.Query(ctx, query)
+		if err != nil {
+			return err
+		}
+		defer qrows.Close()
+		for qrows.Next() {
+			var state string
+			var count int64
+			if err := qrows.Scan(&state, &count); err != nil {
+				return err
+			}
+			out.Queues = append(out.Queues, QueueMetric{Queue: queue, State: state, Count: count})
+		}
+		return qrows.Err()
+	}
+	if err := addQueueRows("agent_commands", `SELECT status, COUNT(*) FROM agent_commands GROUP BY status ORDER BY status`); err != nil {
+		return nil, err
+	}
+	if err := addQueueRows("llm_jobs", `SELECT status, COUNT(*) FROM llm_analysis_jobs GROUP BY status ORDER BY status`); err != nil {
+		return nil, err
+	}
+	if err := addQueueRows("notification_deliveries", `SELECT status, COUNT(*) FROM notification_deliveries GROUP BY status ORDER BY status`); err != nil {
+		return nil, err
+	}
+
+	migRows, err := p.pool.Query(ctx, `SELECT state, COUNT(*) FROM migration_transactions GROUP BY state ORDER BY state`)
+	if err != nil {
+		return nil, err
+	}
+	for migRows.Next() {
+		var state int
+		var count int64
+		if err := migRows.Scan(&state, &count); err != nil {
+			migRows.Close()
+			return nil, err
+		}
+		out.Queues = append(out.Queues, QueueMetric{Queue: "migration_commands", State: migrationStateLabel(state), Count: count})
+	}
+	migRows.Close()
+	if err := migRows.Err(); err != nil {
+		return nil, err
+	}
+
+	_ = p.pool.QueryRow(ctx, `SELECT COALESCE(MAX(EXTRACT(EPOCH FROM (now()-received_at))),0)
+FROM (SELECT received_at FROM telemetry_payloads ORDER BY received_at DESC LIMIT 100) recent`).Scan(&out.IngestLagSeconds)
+	_ = p.pool.QueryRow(ctx, `SELECT COALESCE(reltuples::bigint, 0) FROM pg_class WHERE relname='agent_progress_events'`).Scan(&out.ProgressEventsEstimate)
+	return out, nil
+}
+
+func migrationStateLabel(state int) string {
+	switch state {
+	case 1:
+		return "pending"
+	case 2:
+		return "locked"
+	case 3:
+		return "applying"
+	case 4:
+		return "validating"
+	case 5:
+		return "rolling_back"
+	case 6:
+		return "succeeded"
+	case 7:
+		return "failed"
+	default:
+		return "unknown"
+	}
 }

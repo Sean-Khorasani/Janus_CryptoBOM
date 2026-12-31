@@ -1,0 +1,37 @@
+# Service Level Objectives and Error Budgets
+
+This document defines operational SLOs for a Janus CryptoBOM + Arremon deployment.
+Thresholds are starting points for a medium fleet; tune them from measured production
+baselines before committing to them contractually. Metrics are scraped from
+`/metrics` (or the dedicated `JANUS_METRICS_ADDR` listener) and the shipped Grafana
+dashboard is `deploy/observability/grafana-dashboard.json`.
+
+## Service level indicators and objectives
+
+| Area | SLI (Prometheus expression) | Suggested SLO | Error budget policy |
+|---|---|---|---|
+| Control-plane availability | `avg_over_time(up{job=~"janus.*"}[30d])` | 99.9% per 30 days | At 50% burn, freeze risky deploys; at 100%, roll back and run incident review |
+| API latency | proportion of requests with p95 < 2s via `janus_http_request_duration_seconds_bucket` | 99% < 2s | Investigate DB pool saturation, slow queries, or rate limiting |
+| Ingest freshness | `janus_ingest_lag_seconds` | < 300s for 99% of 5m windows | Check agent connectivity/TLS/auth and controller ingestion throughput |
+| Agent connectivity | `janus_agents_connected / janus_assets_total` | >= 95% for 15m windows | Follow the stalled-agent runbook; verify controller health |
+| Migration success | `rate(janus_migrations_total{state="succeeded"}[1h]) / rate(janus_migrations_total[1h])` | >= 99% of attempted migrations | Stop active rollouts, inspect failed command output/rollback state |
+| Notification delivery | `janus_queue_depth{queue="notification_deliveries",state="retrying"}` | < 10 due retries sustained 15m | Verify destination credentials, DNS/TLS, and retry worker health |
+| Authentication integrity | `janus_auth_failures_total` rate | baseline + anomaly alert | Investigate credential stuffing vs. stale/revoked agents |
+
+## Error budget mechanics
+
+- Budget = `1 - SLO` over the rolling window (30 days unless noted). Track burn rate
+  in the dashboard and alert at 2x and 6x burn in short windows.
+- Exhausting a budget pauses non-essential changes to the affected surface until the
+  window recovers or the team explicitly accepts the risk with a documented decision.
+- Availability and latency budgets apply per deployment (load balancer + replicas +
+  PostgreSQL), not per replica; a single unhealthy replica behind a working pool does
+  not consume the user-facing budget, but it must still be replaced and investigated.
+- Dependency health (PostgreSQL, LLM provider, SMTP/webhook destinations) is tracked
+  separately so upstream failures are not misattributed to Janus.
+
+## Review cadence
+
+Review SLO attainment, alert noise, and postmortem actions monthly. Update this file
+and the alert rules when thresholds change; keep runbook links aligned with
+`docs/RUNBOOKS.md`.

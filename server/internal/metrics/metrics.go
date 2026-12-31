@@ -35,6 +35,8 @@ var (
 
 	migrationDurSum   = map[string]float64{} // FEAT-METRICS: migration duration by terminal state
 	migrationDurCount = map[string]uint64{}
+	migrationTotal    = map[string]uint64{}
+	authFailures      = map[string]uint64{}
 )
 
 // ObserveHTTP records one served HTTP request: bumps the request counter and the
@@ -82,6 +84,16 @@ func ObserveMigration(state string, seconds float64) {
 	mu.Lock()
 	migrationDurSum[state] += seconds
 	migrationDurCount[state]++
+	migrationTotal[state]++
+	mu.Unlock()
+}
+
+// ObserveAuthFailure counts a rejected authentication/authorization attempt by
+// reason (low-cardinality labels such as missing_header, invalid_token,
+// agent_auth, forbidden, login_failed, revoked).
+func ObserveAuthFailure(reason string) {
+	mu.Lock()
+	authFailures[reason]++
 	mu.Unlock()
 }
 
@@ -165,5 +177,27 @@ func WriteProcessMetrics(w io.Writer) {
 	for _, st := range mkeys {
 		fmt.Fprintf(w, "janus_migration_duration_seconds_sum{state=\"%s\"} %s\n", escapeLabel(st), formatFloat(migrationDurSum[st]))
 		fmt.Fprintf(w, "janus_migration_duration_seconds_count{state=\"%s\"} %d\n", escapeLabel(st), migrationDurCount[st])
+	}
+
+	fmt.Fprint(w, "\n# HELP janus_migrations_total Migration terminal outcomes.\n")
+	fmt.Fprint(w, "# TYPE janus_migrations_total counter\n")
+	tkeys := make([]string, 0, len(migrationTotal))
+	for st := range migrationTotal {
+		tkeys = append(tkeys, st)
+	}
+	sort.Strings(tkeys)
+	for _, st := range tkeys {
+		fmt.Fprintf(w, "janus_migrations_total{state=\"%s\"} %d\n", escapeLabel(st), migrationTotal[st])
+	}
+
+	fmt.Fprint(w, "\n# HELP janus_auth_failures_total Rejected authentication/authorization attempts by reason.\n")
+	fmt.Fprint(w, "# TYPE janus_auth_failures_total counter\n")
+	akeys := make([]string, 0, len(authFailures))
+	for reason := range authFailures {
+		akeys = append(akeys, reason)
+	}
+	sort.Strings(akeys)
+	for _, reason := range akeys {
+		fmt.Fprintf(w, "janus_auth_failures_total{reason=\"%s\"} %d\n", escapeLabel(reason), authFailures[reason])
 	}
 }
