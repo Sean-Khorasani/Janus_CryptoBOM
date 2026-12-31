@@ -55,33 +55,56 @@ spec:
             - configMapRef:
                 name: {{ include "janus-cryptobom.fullname" . }}-config
           env:
+            {{- $secretName := default (printf "%s-secrets" (include "janus-cryptobom.fullname" .)) .Values.secrets.existingSecret }}
             - name: JANUS_COMMAND_SIGNING_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "janus-cryptobom.fullname" . }}-secrets
+                  name: {{ $secretName }}
                   key: commandSigningKey
+            - name: JANUS_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: jwtSecret
             - name: JANUS_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "janus-cryptobom.fullname" . }}-secrets
+                  name: {{ $secretName }}
                   key: databaseUrl
+            - name: JANUS_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: adminPassword
+            - name: JANUS_OPERATOR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: operatorPassword
+                  optional: true
+            - name: JANUS_VIEWER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: viewerPassword
+                  optional: true
             - name: JANUS_HSM_MODULE_PATH
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "janus-cryptobom.fullname" . }}-secrets
+                  name: {{ $secretName }}
                   key: hsmModulePath
                   optional: true
             - name: JANUS_HSM_PIN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "janus-cryptobom.fullname" . }}-secrets
+                  name: {{ $secretName }}
                   key: hsmPin
                   optional: true
-            - name: JANUS_HSM_SLOT_ID
+            - name: JANUS_HSM_SLOT
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "janus-cryptobom.fullname" . }}-secrets
-                  key: hsmSlotId
+                  name: {{ $secretName }}
+                  key: hsmSlot
                   optional: true
           livenessProbe:
             {{- toYaml .Values.server.livenessProbe | nindent 12 }}

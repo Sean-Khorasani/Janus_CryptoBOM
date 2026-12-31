@@ -66,7 +66,7 @@ spec:
           emptyDir: {}
         - name: command-signing-key
           secret:
-            secretName: {{ include "janus-cryptobom.fullname" . }}-secrets
+            secretName: {{ default (printf "%s-secrets" (include "janus-cryptobom.fullname" .)) .Values.secrets.existingSecret }}
       {{- with .Values.agent.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

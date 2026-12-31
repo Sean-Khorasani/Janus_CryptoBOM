@@ -1,4 +1,5 @@
 {{- if .Values.postgresql.enabled -}}
+{{- $secretName := default (printf "%s-secrets" (include "janus-cryptobom.fullname" .)) .Values.secrets.existingSecret -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -35,7 +36,10 @@ spec:
             - name: POSTGRES_USER
               value: {{ .Values.postgresql.auth.username | quote }}
             - name: POSTGRES_PASSWORD
-              value: {{ .Values.postgresql.auth.password | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: postgresPassword
           resources:
             {{- toYaml .Values.postgresql.resources | nindent 12 }}
           volumeMounts:

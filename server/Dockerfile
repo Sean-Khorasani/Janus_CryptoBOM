@@ -9,16 +9,20 @@ RUN npm run build
 # ── Stage 2: Build Server ─────────────────────────────────────────────────────
 FROM golang:1.25-alpine AS server-builder
 WORKDIR /src
+RUN apk add --no-cache build-base
+COPY VERSION.env ./
 COPY server/go.mod server/go.sum ./
 RUN go mod download
-COPY server/ ./
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -trimpath -ldflags="-s -w -X main.version=dev" \
-    -o /bin/janus-server ./cmd/janus-server
+COPY server/ ./cmd ./internal
+RUN set -a && . ./VERSION.env && set +a && \
+    CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+    go build -trimpath \
+      -ldflags="-s -w -X github.com/janus-cbom/janus/server/internal/version.Version=${JANUS_VERSION} -X github.com/janus-cbom/janus/server/internal/version.BuildDate=${JANUS_BUILD_DATE} -X github.com/janus-cbom/janus/server/internal/version.BuildSequence=${JANUS_BUILD_SEQUENCE} -X github.com/janus-cbom/janus/server/internal/version.APIVersion=${JANUS_API_VERSION} -X github.com/janus-cbom/janus/server/internal/version.AgentProtocolVersion=${JANUS_AGENT_PROTOCOL_VERSION}" \
+      -o /bin/janus-server ./cmd/janus-server
 
 # ── Stage 3: Final image ───────────────────────────────────────────────────────
 FROM alpine:3.22
-LABEL org.opencontainers.image.source="https://github.com/janus-cbom/janus"
+LABEL org.opencontainers.image.source="https://github.com/Sean-Khorasani/Janus_CryptoBOM"
 LABEL org.opencontainers.image.description="Janus CryptoBOM server — post-quantum cryptographic posture management"
 
 RUN apk add --no-cache ca-certificates openssl wget \

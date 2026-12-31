@@ -50,6 +50,10 @@ server:
   grpcMaxRecvBytes: 33554432
   logLevel: info
   disableAuth: false
+  agentAuthMode: shared
+  hsm:
+    mode: software
+  corsOrigin: "http://localhost:5173"
   resources:
     requests:
       cpu: 250m
@@ -119,7 +123,7 @@ postgresql:
   auth:
     database: janus
     username: janus
-    password: janus
+    password: ""
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -130,7 +134,7 @@ externalDatabase:
   port: 5432
   database: janus
   username: janus
-  password: janus
+  password: ""
   sslmode: disable
 
 # Ingress configuration
@@ -154,15 +158,32 @@ service:
   httpPort: 8080
   grpcPort: 9443
 
-# Secrets configuration
-# Set commandSigningKey to a 32-byte hex string for production deployments
+# Secrets configuration.
+# Production installs must supply real values or reference an existing Secret
+# (secrets.existingSecret) containing commandSigningKey, jwtSecret, databaseUrl,
+# adminPassword and optional operatorPassword/viewerPassword/hsmPin/hsmModulePath.
 secrets:
-  commandSigningKey: "dev-only-change-in-production-0123456789ab"
-  jwtSecret: "dev-only-jwt-secret-change-in-production"
+  existingSecret: ""
+  commandSigningKey: ""
+  jwtSecret: ""
   llmApiKey: ""
   hsmModulePath: ""
   hsmPin: ""
-  hsmSlotId: "0"
+  hsmSlot: "0"
+
+# Dashboard role credentials (fail-closed: login stays disabled until set).
+auth:
+  adminPassword: ""
+  operatorPassword: ""
+  viewerPassword: ""
+
+# Policy controls for production hardening.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: false
 
 # LLM proxy configuration
 llm:

@@ -1,0 +1,36 @@
+{{- if and .Values.podDisruptionBudget.enabled (gt (int .Values.replicaCount) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "janus-cryptobom.fullname" . }}-server
+  labels:
+    app.kubernetes.io/name: {{ include "janus-cryptobom.name" . }}-server
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "janus-cryptobom.name" . }}-server
+      app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "janus-cryptobom.fullname" . }}-server
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "janus-cryptobom.name" . }}-server
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - port: {{ .Values.server.port }}
+          protocol: TCP
+        - port: {{ .Values.server.grpcPort }}
+          protocol: TCP
+  egress:
+    - {}
+{{- end }}

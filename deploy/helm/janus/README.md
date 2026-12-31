@@ -72,21 +72,32 @@ externalDatabase:
 
 ### Secrets
 
-For production, create a Kubernetes secret named `janus-cryptobom-secrets`:
+Login and signing are fail-closed: the chart requires non-empty
+`secrets.commandSigningKey`, `secrets.jwtSecret`, `auth.adminPassword`, and a
+PostgreSQL password (bundled or external). For production prefer an existing
+Kubernetes `Secret` (managed by External Secrets/Vault/Sealed Secrets) to avoid
+putting secret values in Helm release storage:
 
 ```yaml
 secrets:
-  commandSigningKey: "<32-byte-hex-key>"
-  jwtSecret: "<your-jwt-secret>"
+  existingSecret: janus-prod-secrets   # keys: commandSigningKey, jwtSecret,
+                                        # databaseUrl, adminPassword, hsmModulePath,
+                                        # hsmPin, hsmSlot, postgresPassword (if bundled DB)
 ```
 
-Or override via `--set`:
+Or provide values directly for evaluation:
 
 ```bash
 helm install janus ./deploy/helm/janus \
-  --set secrets.commandSigningKey="<hex-key>" \
-  --set secrets.jwtSecret="<jwt-secret>"
+  --set secrets.commandSigningKey="<32-byte-hex-key>" \
+  --set secrets.jwtSecret="<jwt-secret>" \
+  --set auth.adminPassword="<strong-password>" \
+  --set postgresql.auth.password="<strong-db-password>"
 ```
+
+Optional: `auth.operatorPassword`, `auth.viewerPassword`, `server.hsm.mode=pkcs11`
+with `secrets.hsmModulePath`/`hsmPin`/`hsmSlot`, and `networkPolicy.enabled=true`.
+Server replicas >= 2 get a PodDisruptionBudget automatically when enabled.
 
 ### Uninstalling
 
