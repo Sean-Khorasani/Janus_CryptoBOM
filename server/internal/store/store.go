@@ -70,6 +70,16 @@ type Store interface {
 	UpdateAgentHeartbeat(ctx context.Context, hb *AgentHeartbeat) error
 	GetFleetConfig(ctx context.Context) (*FleetConfig, error)
 	UpdateFleetConfig(ctx context.Context, fc *FleetConfig) error
+	GetFleetConfigForTenant(ctx context.Context, tenantID string) (*FleetConfig, error)
+	UpdateFleetConfigForTenant(ctx context.Context, tenantID string, fc *FleetConfig) error
+	GetRetentionPolicyForTenant(ctx context.Context, tenantID string) (*RetentionPolicy, error)
+	UpdateRetentionPolicyForTenant(ctx context.Context, tenantID string, rp *RetentionPolicy) error
+	PurgeOldTelemetryForTenant(ctx context.Context, tenantID string, days int) (int64, error)
+	GetConfigProfilesForTenant(ctx context.Context, tenantID string) ([]ConfigProfile, error)
+	CreateConfigProfileForTenant(ctx context.Context, tenantID string, cp *ConfigProfile) error
+	DeleteConfigProfileForTenant(ctx context.Context, tenantID, profileID string) error
+	GetAgentProfileMappingsForTenant(ctx context.Context, tenantID string) ([]AgentProfileMapping, error)
+	MapAgentToProfileForTenant(ctx context.Context, tenantID, hostUUID, profileID string) error
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
 	InsertAuditLog(ctx context.Context, al *AuditLog) error
 	VerifyAuditChain(ctx context.Context) (*AuditChainResult, error)
@@ -456,6 +466,7 @@ type NotificationDelivery struct {
 
 type RetentionPolicy struct {
 	PolicyKey     string    `json:"policy_key"`
+	TenantID      string    `json:"tenant_id,omitempty"`
 	RetentionDays int       `json:"retention_days"`
 	AutoPurge     bool      `json:"auto_purge"`
 	UpdatedAt     time.Time `json:"updated_at"`
@@ -1318,6 +1329,14 @@ CREATE INDEX IF NOT EXISTS idx_notification_deliveries_due ON notification_deliv
 	{46, "Tenant-scoped compliance exceptions with approval workflow", `
 ALTER TABLE compliance_exceptions ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
 CREATE INDEX IF NOT EXISTS idx_compliance_exceptions_tenant ON compliance_exceptions(tenant_id, status, created_at DESC);
+`},
+	{47, "Tenant-scoped fleet config, profiles and retention policies", `
+ALTER TABLE fleet_configs ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_configs_tenant ON fleet_configs(tenant_id);
+ALTER TABLE config_profiles ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_config_profiles_tenant ON config_profiles(tenant_id, name);
+ALTER TABLE fleet_retention_policies ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_policies_tenant ON fleet_retention_policies(tenant_id);
 `},
 }
 
@@ -2851,6 +2870,7 @@ CREATE INDEX IF NOT EXISTS idx_migration_transactions_host_uuid ON migration_tra
 
 type FleetConfig struct {
 	ConfigID     string    `json:"config_id"`
+	TenantID     string    `json:"tenant_id,omitempty"`
 	ExcludeDirs  string    `json:"exclude_dirs"`
 	MinKeySize   int       `json:"min_key_size"`
 	ScanSchedule string    `json:"scan_schedule"`
@@ -2979,31 +2999,54 @@ func ExceptionSuppresses(exs []ComplianceException, ruleID, assetRef string, now
 }
 
 func (p *Postgres) GetFleetConfig(ctx context.Context) (*FleetConfig, error) {
-	row := p.pool.QueryRow(ctx, `SELECT config_id, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at FROM fleet_configs LIMIT 1`)
+	return p.GetFleetConfigForTenant(ctx, "default")
+}
+
+func (p *Postgres) UpdateFleetConfig(ctx context.Context, fc *FleetConfig) error {
+	return p.UpdateFleetConfigForTenant(ctx, "default", fc)
+}
+
+// GetFleetConfigForTenant returns the fleet-wide scan/LLM defaults for one
+// tenant, lazily seeding sensible defaults when no row exists yet.
+func (p *Postgres) GetFleetConfigForTenant(ctx context.Context, tenantID string) (*FleetConfig, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
 	var fc FleetConfig
-	err := row.Scan(&fc.ConfigID, &fc.ExcludeDirs, &fc.MinKeySize, &fc.ScanSchedule, &fc.LLMApiKey, &fc.LLMApiUrl, &fc.UpdatedAt)
+	err := p.pool.QueryRow(ctx, `SELECT config_id, COALESCE(tenant_id,'default'), exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at
+FROM fleet_configs WHERE tenant_id=$1 LIMIT 1`, tenantID).Scan(&fc.ConfigID, &fc.TenantID, &fc.ExcludeDirs, &fc.MinKeySize, &fc.ScanSchedule, &fc.LLMApiKey, &fc.LLMApiUrl, &fc.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, _ = p.pool.Exec(ctx, `INSERT INTO fleet_configs (config_id, tenant_id, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url)
+VALUES ($1, $2, '.git, target, node_modules, dist, .venv, temp', 2048, 'daily', '', 'https://api.openai.com/v1')
+ON CONFLICT (tenant_id) DO NOTHING`, "cfg:"+tenantID, tenantID)
+		err = p.pool.QueryRow(ctx, `SELECT config_id, COALESCE(tenant_id,'default'), exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at
+FROM fleet_configs WHERE tenant_id=$1 LIMIT 1`, tenantID).Scan(&fc.ConfigID, &fc.TenantID, &fc.ExcludeDirs, &fc.MinKeySize, &fc.ScanSchedule, &fc.LLMApiKey, &fc.LLMApiUrl, &fc.UpdatedAt)
+	}
 	if err != nil {
-		_, _ = p.pool.Exec(ctx, `INSERT INTO fleet_configs (config_id, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url) VALUES ('default', '.git, target, node_modules, dist, .venv, temp', 2048, 'daily', '', 'https://api.openai.com/v1') ON CONFLICT DO NOTHING`)
-		row = p.pool.QueryRow(ctx, `SELECT config_id, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at FROM fleet_configs LIMIT 1`)
-		err = row.Scan(&fc.ConfigID, &fc.ExcludeDirs, &fc.MinKeySize, &fc.ScanSchedule, &fc.LLMApiKey, &fc.LLMApiUrl, &fc.UpdatedAt)
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	return &fc, nil
 }
 
-func (p *Postgres) UpdateFleetConfig(ctx context.Context, fc *FleetConfig) error {
+func (p *Postgres) UpdateFleetConfigForTenant(ctx context.Context, tenantID string, fc *FleetConfig) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	fc.TenantID = tenantID
+	if fc.ConfigID == "" {
+		fc.ConfigID = "cfg:" + tenantID
+	}
 	_, err := p.pool.Exec(ctx, `
-INSERT INTO fleet_configs (config_id, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at)
-VALUES ('default', $1, $2, $3, $4, $5, now())
-ON CONFLICT (config_id) DO UPDATE SET
+INSERT INTO fleet_configs (config_id, tenant_id, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+ON CONFLICT (tenant_id) DO UPDATE SET
   exclude_dirs = EXCLUDED.exclude_dirs,
   min_key_size = EXCLUDED.min_key_size,
   scan_schedule = EXCLUDED.scan_schedule,
   llm_api_key = EXCLUDED.llm_api_key,
   llm_api_url = EXCLUDED.llm_api_url,
-  updated_at = now()`, fc.ExcludeDirs, fc.MinKeySize, fc.ScanSchedule, fc.LLMApiKey, fc.LLMApiUrl)
+  updated_at = now()`,
+		fc.ConfigID, tenantID, fc.ExcludeDirs, fc.MinKeySize, fc.ScanSchedule, fc.LLMApiKey, fc.LLMApiUrl)
 	return err
 }
 
@@ -3732,60 +3775,121 @@ RETURNING d.delivery_id, d.route_id, d.tenant_id, d.finding_id, d.host_uuid, d.c
 }
 
 func (p *Postgres) GetRetentionPolicy(ctx context.Context) (*RetentionPolicy, error) {
+	return p.GetRetentionPolicyForTenant(ctx, "default")
+}
+
+func (p *Postgres) UpdateRetentionPolicy(ctx context.Context, rp *RetentionPolicy) error {
+	return p.UpdateRetentionPolicyForTenant(ctx, "default", rp)
+}
+
+func (p *Postgres) GetRetentionPolicyForTenant(ctx context.Context, tenantID string) (*RetentionPolicy, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
 	var rp RetentionPolicy
 	var autoPurgeInt int
-	err := p.pool.QueryRow(ctx, `SELECT policy_key, retention_days, auto_purge, updated_at FROM fleet_retention_policies LIMIT 1`).Scan(&rp.PolicyKey, &rp.RetentionDays, &autoPurgeInt, &rp.UpdatedAt)
+	err := p.pool.QueryRow(ctx, `SELECT policy_key, tenant_id, retention_days, auto_purge, updated_at FROM fleet_retention_policies WHERE tenant_id=$1 LIMIT 1`, tenantID).
+		Scan(&rp.PolicyKey, &rp.TenantID, &rp.RetentionDays, &autoPurgeInt, &rp.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, _ = p.pool.Exec(ctx, `INSERT INTO fleet_retention_policies (policy_key, tenant_id, retention_days, auto_purge) VALUES ($1, $2, 90, 1) ON CONFLICT (tenant_id) DO NOTHING`, "ret:"+tenantID, tenantID)
+		err = p.pool.QueryRow(ctx, `SELECT policy_key, tenant_id, retention_days, auto_purge, updated_at FROM fleet_retention_policies WHERE tenant_id=$1 LIMIT 1`, tenantID).
+			Scan(&rp.PolicyKey, &rp.TenantID, &rp.RetentionDays, &autoPurgeInt, &rp.UpdatedAt)
+	}
 	if err != nil {
-		_, _ = p.pool.Exec(ctx, `INSERT INTO fleet_retention_policies (policy_key, retention_days, auto_purge) VALUES ('default', 90, 1) ON CONFLICT DO NOTHING`)
-		err = p.pool.QueryRow(ctx, `SELECT policy_key, retention_days, auto_purge, updated_at FROM fleet_retention_policies LIMIT 1`).Scan(&rp.PolicyKey, &rp.RetentionDays, &autoPurgeInt, &rp.UpdatedAt)
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	rp.AutoPurge = autoPurgeInt == 1
 	return &rp, nil
 }
 
-func (p *Postgres) UpdateRetentionPolicy(ctx context.Context, rp *RetentionPolicy) error {
+func (p *Postgres) UpdateRetentionPolicyForTenant(ctx context.Context, tenantID string, rp *RetentionPolicy) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
 	autoPurgeInt := 0
 	if rp.AutoPurge {
 		autoPurgeInt = 1
 	}
+	rp.TenantID = tenantID
+	if rp.PolicyKey == "" {
+		rp.PolicyKey = "ret:" + tenantID
+	}
 	_, err := p.pool.Exec(ctx, `
-INSERT INTO fleet_retention_policies (policy_key, retention_days, auto_purge, updated_at)
-VALUES ('default', $1, $2, now())
-ON CONFLICT (policy_key) DO UPDATE SET
+INSERT INTO fleet_retention_policies (policy_key, tenant_id, retention_days, auto_purge, updated_at)
+VALUES ($1, $2, $3, $4, now())
+ON CONFLICT (tenant_id) DO UPDATE SET
   retention_days = EXCLUDED.retention_days,
   auto_purge = EXCLUDED.auto_purge,
-  updated_at = now()`, rp.RetentionDays, autoPurgeInt)
+  updated_at = now()`, rp.PolicyKey, tenantID, rp.RetentionDays, autoPurgeInt)
 	return err
 }
 
-func (p *Postgres) PurgeOldTelemetry(ctx context.Context, days int) (int64, error) {
+// PurgeOldTelemetryForTenant deletes expired telemetry/progress/diagnostics
+// rows only for host assets belonging to tenantID. Audit logs are append-only
+// evidence and are never deleted.
+func (p *Postgres) PurgeOldTelemetryForTenant(ctx context.Context, tenantID string, days int) (int64, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
 	cutoff := time.Now().AddDate(0, 0, -days)
-	// Audit logs are append-only evidence: never delete them with telemetry (doing
-	// so breaks VerifyAuditChain). Findings cascade from telemetry deletion.
-	tag, err := p.pool.Exec(ctx, `DELETE FROM telemetry_payloads WHERE received_at < $1`, cutoff)
+	tag, err := p.pool.Exec(ctx, `DELETE FROM telemetry_payloads
+WHERE received_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID)
 	if err != nil {
 		return 0, err
 	}
-	_, _ = p.pool.Exec(ctx, `DELETE FROM agent_progress_events WHERE recorded_at < $1`, cutoff)
-	_, _ = p.pool.Exec(ctx, `DELETE FROM agent_diagnostics WHERE updated_at < $1`, cutoff)
+	_, _ = p.pool.Exec(ctx, `DELETE FROM agent_progress_events
+WHERE recorded_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID)
+	_, _ = p.pool.Exec(ctx, `DELETE FROM agent_diagnostics
+WHERE updated_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID)
 	return tag.RowsAffected(), nil
 }
 
-// RunRetentionPurge executes the configured retention policy when auto_purge is enabled.
-// Idempotent across replicas (deletes are bounded by timestamp) and safe to run on a timer.
+func (p *Postgres) PurgeOldTelemetry(ctx context.Context, days int) (int64, error) {
+	return p.PurgeOldTelemetryForTenant(ctx, "default", days)
+}
+
+// RunRetentionPurge executes every tenant's retention policy that has auto_purge
+// enabled. Idempotent across replicas (deletes are bounded by timestamp).
 func (p *Postgres) RunRetentionPurge(ctx context.Context) (int64, error) {
-	rp, err := p.GetRetentionPolicy(ctx)
-	if err != nil || rp == nil || !rp.AutoPurge || rp.RetentionDays <= 0 {
-		return 0, nil
+	// Ensure the default policy row exists for deployments predating per-tenant policies.
+	if _, err := p.GetRetentionPolicyForTenant(ctx, "default"); err != nil {
+		return 0, err
 	}
-	return p.PurgeOldTelemetry(ctx, rp.RetentionDays)
+	rows, err := p.pool.Query(ctx, `SELECT tenant_id, retention_days FROM fleet_retention_policies WHERE auto_purge = 1 AND retention_days > 0`)
+	if err != nil {
+		return 0, err
+	}
+	type policyRow struct {
+		tenant string
+		days   int
+	}
+	var policies []policyRow
+	for rows.Next() {
+		var pr policyRow
+		if err := rows.Scan(&pr.tenant, &pr.days); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		policies = append(policies, pr)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, pr := range policies {
+		n, err := p.PurgeOldTelemetryForTenant(ctx, pr.tenant, pr.days)
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
 }
 
 type ConfigProfile struct {
 	ProfileID    string    `json:"profile_id"`
+	TenantID     string    `json:"tenant_id,omitempty"`
 	Name         string    `json:"name"`
 	ExcludeDirs  string    `json:"exclude_dirs"`
 	MinKeySize   int       `json:"min_key_size"`
@@ -3802,7 +3906,31 @@ type AgentProfileMapping struct {
 }
 
 func (p *Postgres) GetConfigProfiles(ctx context.Context) ([]ConfigProfile, error) {
-	rows, err := p.pool.Query(ctx, `SELECT profile_id, name, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at FROM config_profiles ORDER BY name ASC`)
+	return p.GetConfigProfilesForTenant(ctx, "default")
+}
+
+func (p *Postgres) CreateConfigProfile(ctx context.Context, cp *ConfigProfile) error {
+	return p.CreateConfigProfileForTenant(ctx, "default", cp)
+}
+
+func (p *Postgres) DeleteConfigProfile(ctx context.Context, profileID string) error {
+	return p.DeleteConfigProfileForTenant(ctx, "default", profileID)
+}
+
+func (p *Postgres) GetAgentProfileMappings(ctx context.Context) ([]AgentProfileMapping, error) {
+	return p.GetAgentProfileMappingsForTenant(ctx, "default")
+}
+
+func (p *Postgres) MapAgentToProfile(ctx context.Context, hostUUID, profileID string) error {
+	return p.MapAgentToProfileForTenant(ctx, "default", hostUUID, profileID)
+}
+
+func (p *Postgres) GetConfigProfilesForTenant(ctx context.Context, tenantID string) ([]ConfigProfile, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT profile_id, COALESCE(tenant_id,'default'), name, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at
+FROM config_profiles WHERE tenant_id=$1 ORDER BY name ASC`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -3810,7 +3938,7 @@ func (p *Postgres) GetConfigProfiles(ctx context.Context) ([]ConfigProfile, erro
 	var list []ConfigProfile
 	for rows.Next() {
 		var cp ConfigProfile
-		if err := rows.Scan(&cp.ProfileID, &cp.Name, &cp.ExcludeDirs, &cp.MinKeySize, &cp.ScanSchedule, &cp.LLMApiKey, &cp.LLMApiUrl, &cp.UpdatedAt); err != nil {
+		if err := rows.Scan(&cp.ProfileID, &cp.TenantID, &cp.Name, &cp.ExcludeDirs, &cp.MinKeySize, &cp.ScanSchedule, &cp.LLMApiKey, &cp.LLMApiUrl, &cp.UpdatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, cp)
@@ -3818,13 +3946,17 @@ func (p *Postgres) GetConfigProfiles(ctx context.Context) ([]ConfigProfile, erro
 	return list, rows.Err()
 }
 
-func (p *Postgres) CreateConfigProfile(ctx context.Context, cp *ConfigProfile) error {
+func (p *Postgres) CreateConfigProfileForTenant(ctx context.Context, tenantID string, cp *ConfigProfile) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
 	if cp.ProfileID == "" {
 		cp.ProfileID = uuid.NewString()
 	}
-	_, err := p.pool.Exec(ctx, `
-INSERT INTO config_profiles (profile_id, name, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+	cp.TenantID = tenantID
+	tag, err := p.pool.Exec(ctx, `
+INSERT INTO config_profiles (profile_id, tenant_id, name, exclude_dirs, min_key_size, scan_schedule, llm_api_key, llm_api_url, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 ON CONFLICT (profile_id) DO UPDATE SET
   name = EXCLUDED.name,
   exclude_dirs = EXCLUDED.exclude_dirs,
@@ -3832,17 +3964,33 @@ ON CONFLICT (profile_id) DO UPDATE SET
   scan_schedule = EXCLUDED.scan_schedule,
   llm_api_key = EXCLUDED.llm_api_key,
   llm_api_url = EXCLUDED.llm_api_url,
-  updated_at = now()`, cp.ProfileID, cp.Name, cp.ExcludeDirs, cp.MinKeySize, cp.ScanSchedule, cp.LLMApiKey, cp.LLMApiUrl)
+  updated_at = now()
+WHERE config_profiles.tenant_id = EXCLUDED.tenant_id`,
+		cp.ProfileID, tenantID, cp.Name, cp.ExcludeDirs, cp.MinKeySize, cp.ScanSchedule, cp.LLMApiKey, cp.LLMApiUrl)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteConfigProfileForTenant(ctx context.Context, tenantID, profileID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `DELETE FROM config_profiles WHERE profile_id = $1 AND tenant_id = $2`, profileID, tenantID)
 	return err
 }
 
-func (p *Postgres) DeleteConfigProfile(ctx context.Context, profileID string) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM config_profiles WHERE profile_id = $1`, profileID)
-	return err
-}
-
-func (p *Postgres) GetAgentProfileMappings(ctx context.Context) ([]AgentProfileMapping, error) {
-	rows, err := p.pool.Query(ctx, `SELECT host_uuid, profile_id, mapped_at FROM agent_profile_mappings`)
+func (p *Postgres) GetAgentProfileMappingsForTenant(ctx context.Context, tenantID string) ([]AgentProfileMapping, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT m.host_uuid, m.profile_id, m.mapped_at
+FROM agent_profile_mappings m JOIN assets a ON a.host_uuid = m.host_uuid
+WHERE a.tenant_id = $1 ORDER BY m.mapped_at DESC`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -3858,31 +4006,46 @@ func (p *Postgres) GetAgentProfileMappings(ctx context.Context) ([]AgentProfileM
 	return list, rows.Err()
 }
 
-func (p *Postgres) MapAgentToProfile(ctx context.Context, hostUUID, profileID string) error {
+func (p *Postgres) MapAgentToProfileForTenant(ctx context.Context, tenantID, hostUUID, profileID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
 	if profileID == "" {
-		_, err := p.pool.Exec(ctx, `DELETE FROM agent_profile_mappings WHERE host_uuid = $1`, hostUUID)
+		_, err := p.pool.Exec(ctx, `DELETE FROM agent_profile_mappings m USING assets a
+WHERE m.host_uuid = $1 AND a.host_uuid = m.host_uuid AND a.tenant_id = $2`, hostUUID, tenantID)
 		return err
 	}
-	_, err := p.pool.Exec(ctx, `
+	tag, err := p.pool.Exec(ctx, `
 INSERT INTO agent_profile_mappings (host_uuid, profile_id, mapped_at)
-VALUES ($1, $2, now())
+SELECT $1, $2, now()
+WHERE EXISTS (SELECT 1 FROM assets WHERE host_uuid = $1 AND tenant_id = $3)
+  AND EXISTS (SELECT 1 FROM config_profiles WHERE profile_id = $2 AND tenant_id = $3)
 ON CONFLICT (host_uuid) DO UPDATE SET
   profile_id = EXCLUDED.profile_id,
-  mapped_at = now()`, hostUUID, profileID)
-	return err
+  mapped_at = now()`, hostUUID, profileID, tenantID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 func (p *Postgres) GetConfigForAgent(ctx context.Context, hostUUID string) (*FleetConfig, error) {
+	tenantID := "default"
+	_ = p.pool.QueryRow(ctx, `SELECT COALESCE(NULLIF(tenant_id,''),'default') FROM assets WHERE host_uuid = $1`, hostUUID).Scan(&tenantID)
 	var fc FleetConfig
 	err := p.pool.QueryRow(ctx, `
 SELECT p.profile_id, p.exclude_dirs, p.min_key_size, p.scan_schedule, p.llm_api_key, p.llm_api_url, p.updated_at
 FROM agent_profile_mappings m
 JOIN config_profiles p ON m.profile_id = p.profile_id
-WHERE m.host_uuid = $1`, hostUUID).Scan(&fc.ConfigID, &fc.ExcludeDirs, &fc.MinKeySize, &fc.ScanSchedule, &fc.LLMApiKey, &fc.LLMApiUrl, &fc.UpdatedAt)
+WHERE m.host_uuid = $1 AND p.tenant_id = $2`, hostUUID, tenantID).Scan(&fc.ConfigID, &fc.ExcludeDirs, &fc.MinKeySize, &fc.ScanSchedule, &fc.LLMApiKey, &fc.LLMApiUrl, &fc.UpdatedAt)
 	if err == nil {
+		fc.TenantID = tenantID
 		return &fc, nil
 	}
-	return p.GetFleetConfig(ctx)
+	return p.GetFleetConfigForTenant(ctx, tenantID)
 }
 
 // ---------------------------------------------------------------------------

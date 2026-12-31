@@ -89,7 +89,9 @@ or a tenant-scoped one-time enrollment token), which stamps the tenant onto the 
 first registration. Tenant-scoped reads and child routes include assets, findings,
 finding comments/assignment/timeline/status, agents, reports, migrations, SLA metrics,
 LLM jobs/verdicts/provenance/suggestions/batches, SIEM webhooks, notification routes,
-compliance exceptions and evidence bundles; cross-tenant IDs return 404.
+compliance exceptions and evidence bundles, fleet config/profiles/mappings, and
+retention policies; cross-tenant IDs return 404. Tenant-scoped config endpoints:
+`/api/fleet/config`, `/api/fleet/profiles`, `/api/fleet/profiles/mapping`, `/api/retention`.
 
 ## Conventions
 
@@ -234,14 +236,14 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET/POST | `/api/fleet/config` | — | fleet defaults; `?host_uuid=` for an agent's effective config. `llm_api_key` is masked on GET |
-| GET/POST/DELETE | `/api/fleet/profiles`, `/profiles/mapping` | — | config-profile CRUD + agent→profile mapping |
+| GET/POST | `/api/fleet/config` | - / op/admin | tenant-scoped fleet defaults; `?host_uuid=` for an agent's effective config (cross-tenant host returns 404). `llm_api_key` is masked on GET and preserved when echoed masked |
+| GET/POST/DELETE | `/api/fleet/profiles`, `/profiles/mapping` | - / op/admin | tenant-scoped config-profile CRUD + agent→profile mapping (profile overwrite/mapping across tenants rejected) |
 | GET/POST/DELETE | `/api/webhooks` | - / op/admin | Tenant-scoped SIEM webhooks (only the caller's tenant is listed/alerted; URLs SSRF-validated on insert; secrets masked on GET; payloads HMAC-signed) |
 | GET/POST | `/api/notifications/routes` | - / op/admin | Tenant notification routes (slack, teams, webhook, email, pagerduty, opsgenie) with min severity, dedup window, UTC quiet hours; secrets masked on reads |
 | GET/PUT/DELETE | `/api/notifications/routes/{id}` | - / op/admin | Read/update/delete one tenant route; 404 for other tenants; masked secrets echoed back are preserved |
 | GET | `/api/notifications/deliveries` | - | Recent tenant delivery attempts (`status`, `attempts`, `last_error`, `next_attempt_at`) |
 | POST | `/api/notifications/test` | op/admin | Send a synthetic critical alert through a tenant route and record the attempt |
-| GET/POST | `/api/retention` | — | retention policy + manual purge |
+| GET/POST | `/api/retention` | - / op/admin | tenant-scoped retention policy + manual tenant-only purge |
 | GET | `/api/audit-logs` | — | operator audit trail (each entry hash-chained) |
 | GET | `/api/audit-logs/verify` | admin | verify the audit-log hash chain → `{valid, entries_checked, broken_at_log_id?, reason?}` |
 | GET/POST | `/api/tenants` | admin | list / create tenants (WP-020); `id` slug-validated `^[a-z0-9][a-z0-9_-]{0,62}$`, audit-logged |

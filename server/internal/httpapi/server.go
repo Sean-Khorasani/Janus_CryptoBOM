@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/janus-cbom/janus/server/internal/certmanager"
 	"github.com/janus-cbom/janus/server/internal/config"
 	"github.com/janus-cbom/janus/server/internal/hsm"
@@ -1375,14 +1377,19 @@ func (a *API) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) fleetConfig(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
 	if r.Method == http.MethodGet {
 		var fc *store.FleetConfig
 		var err error
 		hostUUID := r.URL.Query().Get("host_uuid")
 		if hostUUID != "" {
+			if owner, terr := a.store.AssetTenant(r.Context(), hostUUID); terr != nil || (owner != "" && tenant != "" && owner != tenant) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+				return
+			}
 			fc, err = a.store.GetConfigForAgent(r.Context(), hostUUID)
 		} else {
-			fc, err = a.store.GetFleetConfig(r.Context())
+			fc, err = a.store.GetFleetConfigForTenant(r.Context(), tenant)
 		}
 		if err != nil {
 			writeError(w, err)
@@ -1408,11 +1415,11 @@ func (a *API) fleetConfig(w http.ResponseWriter, r *http.Request) {
 		// If the client round-tripped the masked placeholder, keep the existing key
 		// rather than overwriting it with the mask (CRED-02).
 		if fc.LLMApiKey == maskedSecret {
-			if existing, err := a.store.GetFleetConfig(r.Context()); err == nil {
+			if existing, err := a.store.GetFleetConfigForTenant(r.Context(), tenant); err == nil {
 				fc.LLMApiKey = existing.LLMApiKey
 			}
 		}
-		if err := a.store.UpdateFleetConfig(r.Context(), &fc); err != nil {
+		if err := a.store.UpdateFleetConfigForTenant(r.Context(), tenant, &fc); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -1424,7 +1431,7 @@ func (a *API) fleetConfig(w http.ResponseWriter, r *http.Request) {
 		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
 			Username: username,
 			Action:   "UPDATE_FLEET_CONFIG",
-			Details:  fmt.Sprintf("Excluded dirs: %s, Min key size: %d, Schedule: %s", fc.ExcludeDirs, fc.MinKeySize, fc.ScanSchedule),
+			Details:  fmt.Sprintf("tenant=%s Excluded dirs: %s, Min key size: %d, Schedule: %s", tenant, fc.ExcludeDirs, fc.MinKeySize, fc.ScanSchedule),
 		})
 		writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 		return
@@ -1694,8 +1701,9 @@ func (a *API) webhooks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) retention(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
 	if r.Method == http.MethodGet {
-		rp, err := a.store.GetRetentionPolicy(r.Context())
+		rp, err := a.store.GetRetentionPolicyForTenant(r.Context(), tenant)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -1721,7 +1729,7 @@ func (a *API) retention(w http.ResponseWriter, r *http.Request) {
 			RetentionDays: req.RetentionDays,
 			AutoPurge:     req.AutoPurge,
 		}
-		if err := a.store.UpdateRetentionPolicy(r.Context(), &rp); err != nil {
+		if err := a.store.UpdateRetentionPolicyForTenant(r.Context(), tenant, &rp); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -1729,7 +1737,7 @@ func (a *API) retention(w http.ResponseWriter, r *http.Request) {
 		var purged int64
 		if req.TriggerPurge && req.RetentionDays > 0 {
 			var err error
-			purged, err = a.store.PurgeOldTelemetry(r.Context(), req.RetentionDays)
+			purged, err = a.store.PurgeOldTelemetryForTenant(r.Context(), tenant, req.RetentionDays)
 			if err != nil {
 				writeError(w, err)
 				return
@@ -1743,7 +1751,7 @@ func (a *API) retention(w http.ResponseWriter, r *http.Request) {
 		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
 			Username: username,
 			Action:   "UPDATE_RETENTION_POLICY",
-			Details:  fmt.Sprintf("Updated retention to %d days. Triggered purge: %t (purged=%d)", req.RetentionDays, req.TriggerPurge, purged),
+			Details:  fmt.Sprintf("tenant=%s Updated retention to %d days. Triggered purge: %t (purged=%d)", tenant, req.RetentionDays, req.TriggerPurge, purged),
 		})
 
 		writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "purged_records": purged})
@@ -1931,13 +1939,14 @@ func (a *API) llmTestConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) fleetProfiles(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
 	if r.Method == http.MethodGet {
-		list, err := a.store.GetConfigProfiles(r.Context())
+		list, err := a.store.GetConfigProfilesForTenant(r.Context(), tenant)
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		// Do not leak stored LLM keys (CRED-02) — show presence only.
+		// Do not leak stored LLM keys (CRED-02) - show presence only.
 		for i := range list {
 			if list[i].LLMApiKey != "" {
 				list[i].LLMApiKey = maskedSecret
@@ -1957,13 +1966,28 @@ func (a *API) fleetProfiles(w http.ResponseWriter, r *http.Request) {
 		}
 		// Never persist the masked placeholder as a real key (CRED-02).
 		if cp.LLMApiKey == maskedSecret {
-			cp.LLMApiKey = ""
+			// Preserve the existing tenant-scoped key when the client echoes the mask.
+			if existing, err := a.store.GetConfigProfilesForTenant(r.Context(), tenant); err == nil {
+				for _, p := range existing {
+					if p.ProfileID == cp.ProfileID {
+						cp.LLMApiKey = p.LLMApiKey
+						break
+					}
+				}
+			}
+			if cp.LLMApiKey == maskedSecret {
+				cp.LLMApiKey = ""
+			}
 		}
 		if cp.Name == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "profile name is required"})
 			return
 		}
-		if err := a.store.CreateConfigProfile(r.Context(), &cp); err != nil {
+		if err := a.store.CreateConfigProfileForTenant(r.Context(), tenant, &cp); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "profile not found in tenant"})
+				return
+			}
 			writeError(w, err)
 			return
 		}
@@ -1982,7 +2006,7 @@ func (a *API) fleetProfiles(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id parameter required"})
 			return
 		}
-		if err := a.store.DeleteConfigProfile(r.Context(), profileID); err != nil {
+		if err := a.store.DeleteConfigProfileForTenant(r.Context(), tenant, profileID); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -1993,8 +2017,9 @@ func (a *API) fleetProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) fleetProfileMapping(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
 	if r.Method == http.MethodGet {
-		list, err := a.store.GetAgentProfileMappings(r.Context())
+		list, err := a.store.GetAgentProfileMappingsForTenant(r.Context(), tenant)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -2018,7 +2043,11 @@ func (a *API) fleetProfileMapping(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host_uuid is required"})
 			return
 		}
-		if err := a.store.MapAgentToProfile(r.Context(), body.HostUUID, body.ProfileID); err != nil {
+		if err := a.store.MapAgentToProfileForTenant(r.Context(), tenant, body.HostUUID, body.ProfileID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent or profile not found in tenant"})
+				return
+			}
 			writeError(w, err)
 			return
 		}

@@ -54,7 +54,7 @@ enroll its agents with `janus-server agent enroll --host-uuid <uuid> --tenant
 lands.
 
 **Roadmap (not yet available):** org/division hierarchy, delegated tenant admins,
-tenant-scoped policy/retention/LLM settings, SSO/SCIM/MFA,
+tenant-scoped policy/LLM settings, SSO/SCIM/MFA,
 custom roles, and API service accounts. Until those ship, keep shared
 configuration changes under change control and scope who can authenticate as
 `operator`/`admin`.
