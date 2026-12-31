@@ -82,6 +82,9 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
                 Err(_) => continue,
             };
             super::status::update_progress("Dependency Analysis", entry.path());
+            if super::status::scan_checkpoint() {
+                break;
+            }
             if !entry.file_type().is_file() || !is_manifest(entry.path()) {
                 continue;
             }

@@ -56,6 +56,18 @@ pub async fn collect(
     let mut evidence = Vec::new();
     let mut findings = Vec::new();
 
+    // UX-001 scan-target: apply the one-shot root override to every discovery
+    // phase (source, binary, dependency, side-channel), not just static source.
+    let mut effective = cfg.clone();
+    if let Some(path) = status::take_scan_root_override() {
+        status::log_event(&format!(
+            "Scan-target override active: restricting scan roots to {}",
+            path
+        ));
+        effective.scan_roots = vec![path];
+    }
+    let cfg = &effective;
+
     status::log_event("Starting full cryptographic compliance sweep...");
 
     // Check once whether the server has LLM enabled before scanning.

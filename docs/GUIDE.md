@@ -322,6 +322,8 @@ backup_dir = ".janus-backups"
 
 Agent logging is controlled by `RUST_LOG` (`error|warn|info|debug|trace`; structured JSON lines on stderr). On Linux, provide `JANUS_CACHE_KEY_FILE` (≥32 bytes) for the SQLite cache key rather than relying on the `/etc/machine-id` fallback. mTLS is configured via `tls_client_cert` and `tls_client_key`.
 
+Scan-control verbs (`scan-now`, `scan-target`, `scan-pause`, `scan-resume`, `scan-cancel`) are claimed over HTTP every `JANUS_CONTROL_POLL_SECONDS` (default `3`, clamped `1`–`60`) and acknowledged with their outcome, so they take effect within one heartbeat even while a scan is running (cooperative checkpoint). Server-side scan config is versioned: the agent validates it, applies it, and reports `version`/errors via `/api/agent/config-ack`; clearing the server config (`DELETE /api/agents/{id}/config`) restores the local `janus-agent.toml`.
+
 Place a `.janusignore` file in a scan root to exclude files/directories from static and side-channel scanning. Each line supports `#` comments, trailing `/` for directories, and `*`/`?` wildcards; patterns without `/` match any path component, while patterns with `/` match paths relative to the root (for example `*.min.js`, `fixtures/`, `**/generated/**`).
 
 ---

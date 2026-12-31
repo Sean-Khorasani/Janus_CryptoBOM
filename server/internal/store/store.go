@@ -49,11 +49,15 @@ type Store interface {
 	ReportFindings(context.Context, string, QueryParams) ([]Finding, int64, error)
 	EnqueueAgentCommand(context.Context, *pb.MigrationCommand) error
 	DrainAgentCommands(context.Context, string) ([]*pb.MigrationCommand, error)
+	ClaimAgentCommands(context.Context, string) ([]*pb.MigrationCommand, error)
 	MarkAgentCommandDelivered(context.Context, string) error
 	MarkAgentCommandExecuting(context.Context, string) error
+	AckAgentCommand(context.Context, string, string, bool, string) error
 	AgentCommand(context.Context, string, string) (*AgentCommand, error)
 	GetAgentScanConfig(context.Context, string) (*AgentScanConfig, error)
 	UpdateAgentScanConfig(context.Context, *AgentScanConfig) error
+	DeleteAgentScanConfig(context.Context, string) error
+	AckAgentScanConfig(context.Context, string, int64, string) error
 	Components(context.Context, int, string) ([]Component, error)
 	Findings(context.Context, int, string) ([]Finding, error)
 	FindingsPaginated(ctx context.Context, params QueryParams) ([]Finding, int64, error)
@@ -287,23 +291,30 @@ type AgentCommand struct {
 	QueuedAt    time.Time  `json:"queued_at"`
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Output      string     `json:"output,omitempty"`
 }
 
 type AgentScanConfig struct {
-	HostUUID                    string   `json:"host_uuid"`
-	Configured                  bool     `json:"configured"`
-	PolicyVersion               string   `json:"policy_version"`
-	ScanRoots                   []string `json:"scan_roots"`
-	ExcludeDirs                 []string `json:"exclude_dirs"`
-	IncludeExtensions           []string `json:"include_extensions"`
-	ScanIntervalSeconds         uint64   `json:"scan_interval_seconds"`
-	MaxFileBytes                uint64   `json:"max_file_bytes"`
-	MaxBinaryBytes              uint64   `json:"max_binary_bytes"`
-	NetworkTargets              []string `json:"network_targets"`
-	EnableRuntimeDiscovery      bool     `json:"enable_runtime_discovery"`
-	EnableProcessMemoryScraping bool     `json:"enable_process_memory_scraping"`
-	EnablePluginDiscovery       bool     `json:"enable_plugin_discovery"`
-	EnableActiveTLSProbing      bool     `json:"enable_active_tls_probing"`
+	HostUUID                    string     `json:"host_uuid"`
+	Configured                  bool       `json:"configured"`
+	Version                     int64      `json:"version"`
+	AppliedVersion              int64      `json:"applied_version"`
+	AppliedAt                   *time.Time `json:"applied_at,omitempty"`
+	LastError                   string     `json:"last_error,omitempty"`
+	UpdatedAt                   *time.Time `json:"updated_at,omitempty"`
+	UpdatedBy                   string     `json:"updated_by,omitempty"`
+	PolicyVersion               string     `json:"policy_version"`
+	ScanRoots                   []string   `json:"scan_roots"`
+	ExcludeDirs                 []string   `json:"exclude_dirs"`
+	IncludeExtensions           []string   `json:"include_extensions"`
+	ScanIntervalSeconds         uint64     `json:"scan_interval_seconds"`
+	MaxFileBytes                uint64     `json:"max_file_bytes"`
+	MaxBinaryBytes              uint64     `json:"max_binary_bytes"`
+	NetworkTargets              []string   `json:"network_targets"`
+	EnableRuntimeDiscovery      bool       `json:"enable_runtime_discovery"`
+	EnableProcessMemoryScraping bool       `json:"enable_process_memory_scraping"`
+	EnablePluginDiscovery       bool       `json:"enable_plugin_discovery"`
+	EnableActiveTLSProbing      bool       `json:"enable_active_tls_probing"`
 }
 
 type Component struct {
@@ -1140,6 +1151,15 @@ CREATE INDEX IF NOT EXISTS idx_scan_runs_host_finished ON scan_runs(host_uuid, s
 CREATE INDEX IF NOT EXISTS idx_progress_host_recorded ON agent_progress_events(host_uuid, recorded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_migrations_host_state ON migration_transactions(host_uuid, state);
+`},
+	{43, "Versioned remote scan config and command acknowledgements", `
+ALTER TABLE agent_scan_configs ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
+ALTER TABLE agent_scan_configs ADD COLUMN IF NOT EXISTS applied_version BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE agent_scan_configs ADD COLUMN IF NOT EXISTS applied_at TIMESTAMPTZ;
+ALTER TABLE agent_scan_configs ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_scan_configs ADD COLUMN IF NOT EXISTS updated_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_commands ADD COLUMN IF NOT EXISTS output TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_agent_commands_host_status ON agent_commands(host_uuid, status, queued_at);
 `},
 }
 
@@ -2059,6 +2079,42 @@ WHERE host_uuid=$1 AND status='queued' ORDER BY queued_at`, hostUUID)
 	return commands, rows.Err()
 }
 
+// ClaimAgentCommands atomically marks up to 20 queued scan-control commands for
+// a host as delivered and returns them. SKIP LOCKED lets concurrent replicas or
+// the gRPC stream claim disjoint commands without delivering duplicates.
+func (p *Postgres) ClaimAgentCommands(ctx context.Context, hostUUID string) ([]*pb.MigrationCommand, error) {
+	rows, err := p.pool.Query(ctx, `
+WITH claimed AS (
+  SELECT command_id FROM agent_commands
+  WHERE host_uuid=$1 AND status='queued'
+    AND command_payload->>'target_service'='janus-agent'
+  ORDER BY queued_at
+  LIMIT 20
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE agent_commands c SET status='delivered', delivered_at=now()
+FROM claimed WHERE c.command_id=claimed.command_id
+RETURNING c.command_id, c.command_payload`, hostUUID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var commands []*pb.MigrationCommand
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		var command pb.MigrationCommand
+		if err := json.Unmarshal(raw, &command); err != nil {
+			return nil, err
+		}
+		commands = append(commands, &command)
+	}
+	return commands, rows.Err()
+}
+
 func (p *Postgres) MarkAgentCommandDelivered(ctx context.Context, commandID string) error {
 	_, err := p.pool.Exec(ctx, `UPDATE agent_commands SET status='delivered',delivered_at=now() WHERE command_id=$1`, commandID)
 	return err
@@ -2069,12 +2125,33 @@ func (p *Postgres) MarkAgentCommandExecuting(ctx context.Context, commandID stri
 	return err
 }
 
+// AckAgentCommand records the terminal outcome reported by the target agent
+// over HTTP. The command must belong to hostUUID and target the agent control
+// plane; unknown or cross-host IDs return pgx.ErrNoRows.
+func (p *Postgres) AckAgentCommand(ctx context.Context, hostUUID, commandID string, success bool, output string) error {
+	status := "failed"
+	if success {
+		status = "completed"
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE agent_commands
+SET status=$3, delivered_at=COALESCE(delivered_at, now()), completed_at=now(), output=$4
+WHERE command_id=$1 AND host_uuid=$2 AND command_payload->>'target_service'='janus-agent'`,
+		commandID, hostUUID, status, output)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
 func (p *Postgres) AgentCommand(ctx context.Context, hostUUID, commandID string) (*AgentCommand, error) {
 	var command AgentCommand
 	var payload []byte
-	err := p.pool.QueryRow(ctx, `SELECT command_id,host_uuid,command_payload,status,queued_at,delivered_at,completed_at
+	err := p.pool.QueryRow(ctx, `SELECT command_id,host_uuid,command_payload,status,queued_at,delivered_at,completed_at,output
 FROM agent_commands WHERE host_uuid=$1 AND command_id=$2`, hostUUID, commandID).Scan(
-		&command.CommandID, &command.HostUUID, &payload, &command.Status, &command.QueuedAt, &command.DeliveredAt, &command.CompletedAt)
+		&command.CommandID, &command.HostUUID, &payload, &command.Status, &command.QueuedAt, &command.DeliveredAt, &command.CompletedAt, &command.Output)
 	if err != nil {
 		return nil, err
 	}
@@ -2092,7 +2169,11 @@ func (p *Postgres) GetAgentScanConfig(ctx context.Context, hostUUID string) (*Ag
 		MaxFileBytes: scanconfig.DefaultMaxFileBytes, MaxBinaryBytes: scanconfig.DefaultMaxBinaryBytes, NetworkTargets: []string{},
 	}
 	var raw []byte
-	err := p.pool.QueryRow(ctx, `SELECT config FROM agent_scan_configs WHERE host_uuid=$1`, hostUUID).Scan(&raw)
+	var version, appliedVersion int64
+	var appliedAt, updatedAt *time.Time
+	var lastError string
+	err := p.pool.QueryRow(ctx, `SELECT config, version, applied_version, applied_at, last_error, updated_at
+FROM agent_scan_configs WHERE host_uuid=$1`, hostUUID).Scan(&raw, &version, &appliedVersion, &appliedAt, &lastError, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &config, nil
 	}
@@ -2104,6 +2185,11 @@ func (p *Postgres) GetAgentScanConfig(ctx context.Context, hostUUID string) (*Ag
 	}
 	config.HostUUID = hostUUID
 	config.Configured = true
+	config.Version = version
+	config.AppliedVersion = appliedVersion
+	config.AppliedAt = appliedAt
+	config.LastError = lastError
+	config.UpdatedAt = updatedAt
 	return &config, nil
 }
 
@@ -2113,8 +2199,34 @@ func (p *Postgres) UpdateAgentScanConfig(ctx context.Context, config *AgentScanC
 	if err != nil {
 		return err
 	}
-	_, err = p.pool.Exec(ctx, `INSERT INTO agent_scan_configs(host_uuid,config,updated_at) VALUES($1,$2::jsonb,now())
-ON CONFLICT(host_uuid) DO UPDATE SET config=EXCLUDED.config,updated_at=now()`, config.HostUUID, string(raw))
+	_, err = p.pool.Exec(ctx, `INSERT INTO agent_scan_configs(host_uuid,config,updated_at,updated_by,version,applied_version,applied_at,last_error)
+VALUES($1,$2::jsonb,now(),$3,1,0,NULL,'')
+ON CONFLICT(host_uuid) DO UPDATE SET
+  config=EXCLUDED.config,
+  version=agent_scan_configs.version+1,
+  updated_at=now(),
+  updated_by=EXCLUDED.updated_by,
+  applied_at=NULL,
+  last_error=''`,
+		config.HostUUID, string(raw), config.UpdatedBy)
+	return err
+}
+
+// DeleteAgentScanConfig clears the server-side override so the agent rolls
+// back to its local janus-agent.toml on its next config poll.
+func (p *Postgres) DeleteAgentScanConfig(ctx context.Context, hostUUID string) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM agent_scan_configs WHERE host_uuid=$1`, hostUUID)
+	return err
+}
+
+// AckAgentScanConfig records which config version the agent actually applied
+// (or the validation error it encountered) so the dashboard can show drift.
+func (p *Postgres) AckAgentScanConfig(ctx context.Context, hostUUID string, version int64, ackError string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE agent_scan_configs
+SET applied_version=CASE WHEN $3 = '' THEN GREATEST(applied_version, $2) ELSE applied_version END,
+    applied_at=CASE WHEN $3 = '' THEN now() ELSE applied_at END,
+    last_error=CASE WHEN version=$2 THEN $3 ELSE last_error END
+WHERE host_uuid=$1 AND version >= $2`, hostUUID, version, ackError)
 	return err
 }
 

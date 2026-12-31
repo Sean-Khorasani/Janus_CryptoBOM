@@ -7,7 +7,19 @@ pub static GLOBAL_EXCLUSIONS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 // UX-001 scan control: cooperative cancel/pause flags checked by the scan loop.
 static SCAN_CANCEL: AtomicBool = AtomicBool::new(false);
 static SCAN_PAUSE: AtomicBool = AtomicBool::new(false);
+// Set by scan-now/scan-target control commands (from either the HTTP control
+// loop or the gRPC stream); consumed by the daemon wait loop to start a scan
+// promptly rather than waiting for the next scheduled interval.
+static SCAN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
+/// Request an immediate scan (scan-now / scan-target).
+pub fn request_scan() {
+    SCAN_REQUESTED.store(true, Ordering::SeqCst);
+}
+/// Consume a pending immediate-scan request.
+pub fn take_scan_request() -> bool {
+    SCAN_REQUESTED.swap(false, Ordering::SeqCst)
+}
 /// Request the in-progress scan to stop early (it uploads partial results).
 pub fn request_cancel() {
     SCAN_CANCEL.store(true, Ordering::SeqCst);

@@ -154,15 +154,39 @@ func (a *API) agentConfig(w http.ResponseWriter, r *http.Request, hostUUID strin
 		}
 		cfg.HostUUID = hostUUID
 		cfg.Configured = true
+		username, _ := r.Context().Value(UserContextKey).(string)
+		cfg.UpdatedBy = username
 		if err := a.store.UpdateAgentScanConfig(r.Context(), &cfg); err != nil {
 			writeError(w, err)
 			return
 		}
-		username, _ := r.Context().Value(UserContextKey).(string)
+		// Re-read so the response carries the authoritative version/updated_at
+		// written by the store (used by the UI to track applied-version drift).
+		stored, err := a.store.GetAgentScanConfig(r.Context(), hostUUID)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
 		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
 			Username: username, Action: "AGENT_CONFIG_UPDATE", Details: "host_uuid=" + hostUUID,
 		})
-		writeJSON(w, http.StatusOK, cfg)
+		writeJSON(w, http.StatusOK, stored)
+	case http.MethodDelete:
+		// Rollback to local agent configuration: clear the server-side override so
+		// the agent restores its local janus-agent.toml on the next config poll.
+		if !agentMutationAllowed(r) {
+			http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
+			return
+		}
+		username, _ := r.Context().Value(UserContextKey).(string)
+		if err := a.store.DeleteAgentScanConfig(r.Context(), hostUUID); err != nil {
+			writeError(w, err)
+			return
+		}
+		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+			Username: username, Action: "AGENT_CONFIG_ROLLBACK", Details: "host_uuid=" + hostUUID,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"host_uuid": hostUUID, "configured": false, "message": "Server config cleared; agent reverts to local config on next poll"})
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}

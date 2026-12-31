@@ -167,14 +167,19 @@ paths:
   /api/agents/{id}/config:
     get:
       tags: [Fleet & inventory]
-      summary: Per-agent effective scan config
+      summary: Per-agent effective scan config (includes version, applied_version, last_error)
       parameters: [ { $ref: '#/components/parameters/HostId' } ]
       responses: { '200': { description: Config } }
     put:
       tags: [Fleet & inventory]
-      summary: Update per-agent scan config (operator/admin)
+      summary: Update per-agent scan config (operator/admin); increments version and awaits config-ack
       parameters: [ { $ref: '#/components/parameters/HostId' } ]
       responses: { '200': { description: Updated }, '403': { $ref: '#/components/responses/Forbidden' } }
+    delete:
+      tags: [Fleet & inventory]
+      summary: Clear server scan override so the agent rolls back to its local config (operator/admin)
+      parameters: [ { $ref: '#/components/parameters/HostId' } ]
+      responses: { '200': { description: Override cleared }, '403': { $ref: '#/components/responses/Forbidden' } }
   /api/agents/{id}/commands:
     post:
       tags: [Fleet & inventory]
@@ -668,16 +673,56 @@ paths:
   /api/agent/config:
     get:
       tags: [Agent ingest]
-      summary: Dynamic fleet config for an agent (HMAC token + ?host_uuid=)
+      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML
       security: [ { agentAuth: [] } ]
       parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
-      responses: { '200': { description: Config }, '401': { $ref: '#/components/responses/Unauthorized' } }
+      responses: { '200': { description: Config with version/applied_version/updated_at }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /api/agent/config-ack:
+    post:
+      tags: [Agent ingest]
+      summary: Agent acknowledges the applied config version or reports validation error
+      security: [ { agentAuth: [] } ]
+      parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+                error: { type: string }
+      responses: { '200': { description: Recorded }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' } }
   /api/agent/scan-command:
     get:
       tags: [Agent ingest]
-      summary: Pending scan command for an agent
+      summary: Atomically claim pending scan-control commands (204 when none); returns verb payloads
       security: [ { agentAuth: [] } ]
-      responses: { '200': { description: Command } }
+      parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
+      responses: { '200': { description: Command payload array }, '204': { description: No pending command }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /api/agent/command-ack:
+    post:
+      tags: [Agent ingest]
+      summary: Record the terminal outcome of a claimed scan-control command for the authenticated host
+      security: [ { agentAuth: [] } ]
+      parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [command_id, success]
+              properties:
+                command_id: { type: string }
+                success: { type: boolean }
+                output: { type: string }
+      responses:
+        '200': { description: Recorded }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/agent/upgrade:
     get:
       tags: [Agent ingest]

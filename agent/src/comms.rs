@@ -19,10 +19,12 @@ pub struct SyncSummary {
     pub scan_requested: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct RemoteScanConfig {
     #[serde(default)]
     pub configured: bool,
+    #[serde(default)]
+    pub version: i64,
     #[serde(default)]
     pub scan_roots: Vec<String>,
     #[serde(default)]
@@ -38,6 +40,167 @@ pub struct RemoteScanConfig {
     pub enable_process_memory_scraping: Option<bool>,
     pub enable_plugin_discovery: Option<bool>,
     pub enable_active_tls_probing: Option<bool>,
+}
+
+/// A scan-control command as returned by GET /api/agent/scan-command.
+/// Mirrors the subset of the server MigrationCommand JSON the agent needs.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ControlCommand {
+    #[serde(default)]
+    pub command_id: String,
+    #[serde(default)]
+    pub target_service: String,
+    #[serde(default)]
+    pub migration_profile: String,
+    #[serde(default)]
+    pub config_path: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlAction {
+    None,
+    ScanNow,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ControlOutcome {
+    pub success: bool,
+    pub output: String,
+    pub action: ControlAction,
+}
+
+/// Apply a scan-control verb to the cooperative scan state. Returns None when
+/// the command is not addressed to the agent control plane (e.g. a real
+/// migration command delivered on the gRPC stream). Unknown agent verbs are
+/// acknowledged as failures so they do not remain queued forever.
+pub fn apply_control_command(command: &ControlCommand) -> Option<ControlOutcome> {
+    if command.target_service != "janus-agent" {
+        return None;
+    }
+    let outcome = match command.migration_profile.as_str() {
+        "scan-now" => {
+            crate::discovery::status::clear_cancel();
+            crate::discovery::status::request_scan();
+            ControlOutcome {
+                success: true,
+                output: "Scan command accepted; collection is starting".to_string(),
+                action: ControlAction::ScanNow,
+            }
+        }
+        "scan-target" => {
+            let path = command.config_path.trim();
+            if path.is_empty() {
+                ControlOutcome {
+                    success: false,
+                    output: "scan-target requires a non-empty path".to_string(),
+                    action: ControlAction::None,
+                }
+            } else {
+                crate::discovery::status::clear_cancel();
+                crate::discovery::status::set_scan_root_override(path.to_string());
+                crate::discovery::status::request_scan();
+                ControlOutcome {
+                    success: true,
+                    output: format!("Targeted scan accepted; restricting roots to {path}"),
+                    action: ControlAction::ScanNow,
+                }
+            }
+        }
+        "scan-pause" => {
+            crate::discovery::status::set_paused(true);
+            ControlOutcome {
+                success: true,
+                output: "Scan paused".to_string(),
+                action: ControlAction::None,
+            }
+        }
+        "scan-resume" => {
+            crate::discovery::status::set_paused(false);
+            ControlOutcome {
+                success: true,
+                output: "Scan resumed".to_string(),
+                action: ControlAction::None,
+            }
+        }
+        "scan-cancel" => {
+            crate::discovery::status::request_cancel();
+            ControlOutcome {
+                success: true,
+                output: "Scan cancellation requested".to_string(),
+                action: ControlAction::None,
+            }
+        }
+        other => ControlOutcome {
+            success: false,
+            output: format!("unsupported scan-control verb: {other}"),
+            action: ControlAction::None,
+        },
+    };
+    Some(outcome)
+}
+
+/// Validate and apply a remote scan configuration to `candidate` (normally a
+/// clone of the local startup config). Returns a human-readable error on
+/// invalid values so the agent can report the failure through config-ack
+/// instead of silently ignoring fields.
+pub fn apply_remote_scan_config(
+    candidate: &mut AgentConfig,
+    remote: &RemoteScanConfig,
+) -> std::result::Result<(), String> {
+    use crate::config::{
+        MAX_SCAN_BYTES, MAX_SCAN_INTERVAL_SECONDS, MIN_SCAN_BYTES, MIN_SCAN_INTERVAL_SECONDS,
+    };
+    if remote.scan_roots.is_empty() || remote.scan_roots.iter().any(|root| root.trim().is_empty()) {
+        return Err("scan_roots must contain at least one non-empty path".to_string());
+    }
+    if let Some(value) = remote.scan_interval_seconds {
+        if !(MIN_SCAN_INTERVAL_SECONDS..=MAX_SCAN_INTERVAL_SECONDS).contains(&value) {
+            return Err(format!(
+                "scan_interval_seconds {value} outside allowed range {MIN_SCAN_INTERVAL_SECONDS}..={MAX_SCAN_INTERVAL_SECONDS}"
+            ));
+        }
+    }
+    if let Some(value) = remote.max_file_bytes {
+        if !(MIN_SCAN_BYTES..=MAX_SCAN_BYTES).contains(&value) {
+            return Err(format!(
+                "max_file_bytes {value} outside allowed range {MIN_SCAN_BYTES}..={MAX_SCAN_BYTES}"
+            ));
+        }
+    }
+    if let Some(value) = remote.max_binary_bytes {
+        if !(MIN_SCAN_BYTES..=MAX_SCAN_BYTES).contains(&value) {
+            return Err(format!(
+                "max_binary_bytes {value} outside allowed range {MIN_SCAN_BYTES}..={MAX_SCAN_BYTES}"
+            ));
+        }
+    }
+    candidate.scan_roots = remote.scan_roots.clone();
+    candidate.exclude_dirs = remote.exclude_dirs.clone();
+    candidate.include_extensions = remote.include_extensions.clone();
+    if let Some(value) = remote.scan_interval_seconds {
+        candidate.scan_interval_seconds = value;
+    }
+    if let Some(value) = remote.max_file_bytes {
+        candidate.max_file_bytes = value;
+    }
+    if let Some(value) = remote.max_binary_bytes {
+        candidate.max_binary_bytes = value;
+    }
+    candidate.network_targets = remote.network_targets.clone();
+    if let Some(value) = remote.enable_runtime_discovery {
+        candidate.enable_runtime_discovery = value;
+    }
+    let memory = remote
+        .enable_process_memory_scraping
+        .unwrap_or(candidate.enable_process_memory_scraping);
+    candidate.enable_process_memory_scraping = memory && candidate.enable_runtime_discovery;
+    if let Some(value) = remote.enable_plugin_discovery {
+        candidate.enable_plugin_discovery = value;
+    }
+    if let Some(value) = remote.enable_active_tls_probing {
+        candidate.enable_active_tls_probing = value;
+    }
+    Ok(())
 }
 
 fn agent_token(host_uuid: &str, key: &str) -> Result<String> {
@@ -155,14 +318,14 @@ pub async fn fetch_agent_config(
     Ok(req.send().await?.error_for_status()?.json().await?)
 }
 
-pub async fn poll_scan_command(
+pub async fn poll_agent_commands(
     addr: &str,
     host_uuid: &str,
     key: &str,
     agent_id: Option<&str>,
     agent_key: Option<&str>,
     ca_cert: Option<&str>,
-) -> Result<bool> {
+) -> Result<Vec<ControlCommand>> {
     let req = http_client(ca_cert)
         .get(format!(
             "{}/api/agent/scan-command",
@@ -174,10 +337,150 @@ pub async fn poll_scan_command(
     let req = with_per_agent_auth(req, agent_id, agent_key, "GET", "/api/agent/scan-command");
     let response = req.send().await?;
     if response.status() == reqwest::StatusCode::NO_CONTENT {
-        return Ok(false);
+        return Ok(Vec::new());
     }
-    response.error_for_status()?;
-    Ok(true)
+    let response = response.error_for_status()?;
+    Ok(response.json::<Vec<ControlCommand>>().await?)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn ack_agent_command(
+    addr: &str,
+    host_uuid: &str,
+    key: &str,
+    agent_id: Option<&str>,
+    agent_key: Option<&str>,
+    ca_cert: Option<&str>,
+    command_id: &str,
+    success: bool,
+    output: &str,
+) -> Result<()> {
+    let body = serde_json::json!({
+        "command_id": command_id,
+        "success": success,
+        "output": output,
+    });
+    let req = http_client(ca_cert)
+        .post(format!(
+            "{}/api/agent/command-ack",
+            addr.trim_end_matches('/')
+        ))
+        .query(&[("host_uuid", host_uuid)])
+        .header("X-Janus-Agent-Token", agent_token(host_uuid, key)?)
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(3));
+    let req = with_per_agent_auth(req, agent_id, agent_key, "POST", "/api/agent/command-ack");
+    req.send().await?.error_for_status()?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn ack_agent_config(
+    addr: &str,
+    host_uuid: &str,
+    key: &str,
+    agent_id: Option<&str>,
+    agent_key: Option<&str>,
+    ca_cert: Option<&str>,
+    version: i64,
+    ack_error: Option<&str>,
+) -> Result<()> {
+    let body = serde_json::json!({
+        "version": version,
+        "error": ack_error.unwrap_or(""),
+    });
+    let req = http_client(ca_cert)
+        .post(format!(
+            "{}/api/agent/config-ack",
+            addr.trim_end_matches('/')
+        ))
+        .query(&[("host_uuid", host_uuid)])
+        .header("X-Janus-Agent-Token", agent_token(host_uuid, key)?)
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(3));
+    let req = with_per_agent_auth(req, agent_id, agent_key, "POST", "/api/agent/config-ack");
+    req.send().await?.error_for_status()?;
+    Ok(())
+}
+
+/// Background control loop: polls the controller for scan-control verbs every
+/// few seconds (well inside one heartbeat) and acknowledges each one over HTTP.
+/// Running independently of the scan thread lets pause/cancel interrupt an
+/// in-progress scan through the cooperative checkpoint flags.
+pub async fn start_control_loop(
+    http_endpoint: String,
+    host_uuid: String,
+    signing_key: String,
+    agent_id: Option<String>,
+    agent_key: Option<String>,
+    ca_cert: Option<String>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    tokio::spawn(async move {
+        let poll_interval_secs = std::env::var("JANUS_CONTROL_POLL_SECONDS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(|v| v.clamp(1, 60))
+            .unwrap_or(3);
+        loop {
+            if shutdown_rx.has_changed().unwrap_or(false) && *shutdown_rx.borrow() {
+                break;
+            }
+            match poll_agent_commands(
+                &http_endpoint,
+                &host_uuid,
+                &signing_key,
+                agent_id.as_deref(),
+                agent_key.as_deref(),
+                ca_cert.as_deref(),
+            )
+            .await
+            {
+                Ok(commands) => {
+                    for command in commands {
+                        let outcome = apply_control_command(&command);
+                        if let Some(outcome) = outcome {
+                            crate::logging::info(format!(
+                                "scan-control command {} verb={} success={}",
+                                command.command_id, command.migration_profile, outcome.success
+                            ));
+                            if !command.command_id.is_empty() {
+                                if let Err(err) = ack_agent_command(
+                                    &http_endpoint,
+                                    &host_uuid,
+                                    &signing_key,
+                                    agent_id.as_deref(),
+                                    agent_key.as_deref(),
+                                    ca_cert.as_deref(),
+                                    &command.command_id,
+                                    outcome.success,
+                                    &outcome.output,
+                                )
+                                .await
+                                {
+                                    crate::logging::warn(format!(
+                                        "command ack failed for {}: {err}",
+                                        command.command_id
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    crate::logging::debug(format!("control poll deferred: {err}"));
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(poll_interval_secs)) => {},
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
 }
 
 pub async fn sync_once(
@@ -252,59 +555,46 @@ pub async fn sync_once(
     let mut scan_requested = false;
     while let Some(command) = command_stream.message().await.context("receive command")? {
         // UX-001 scan-control verbs are addressed to "janus-agent" and never reach
-        // the HMAC-signed mutation path. scan-now/scan-target trigger a scan;
-        // pause/resume/cancel toggle the cooperative flags the scan loop checks.
-        if command.target_service == "janus-agent" {
-            let mut output = "";
-            let mut handled = true;
-            match command.migration_profile.as_str() {
-                "scan-now" => {
-                    crate::discovery::status::clear_cancel();
-                    scan_requested = true;
-                    output = "Scan command accepted; collection is starting";
-                }
-                "scan-target" => {
-                    crate::discovery::status::clear_cancel();
-                    if !command.config_path.is_empty() {
-                        crate::discovery::status::set_scan_root_override(
-                            command.config_path.clone(),
-                        );
-                    }
-                    scan_requested = true;
-                    output = "Targeted scan accepted; collection is starting";
-                }
-                "scan-pause" => {
-                    crate::discovery::status::set_paused(true);
-                    output = "Scan paused";
-                }
-                "scan-resume" => {
-                    crate::discovery::status::set_paused(false);
-                    output = "Scan resumed";
-                }
-                "scan-cancel" => {
-                    crate::discovery::status::request_cancel();
-                    output = "Scan cancellation requested";
-                }
-                _ => handled = false,
+        // the HMAC-signed mutation path. Share the verb handler with the HTTP
+        // control loop so pause/cancel/target/now behave identically on both paths.
+        let control = ControlCommand {
+            command_id: command.command_id.clone(),
+            target_service: command.target_service.clone(),
+            migration_profile: command.migration_profile.clone(),
+            config_path: command.config_path.clone(),
+        };
+        if let Some(outcome) = apply_control_command(&control) {
+            let success = outcome.success;
+            reports.push(MigrationStatusReport {
+                command_id: command.command_id,
+                host_uuid: reg.host_uuid.clone(),
+                state: if success {
+                    crate::proto::MigrationState::Applying as i32
+                } else {
+                    crate::proto::MigrationState::Failed as i32
+                },
+                success,
+                error_vector: if success {
+                    String::new()
+                } else {
+                    outcome.output.clone()
+                },
+                output: outcome.output,
+                validation_signatures: Vec::new(),
+                observed_tls: None,
+                reported_at_unix: crate::discovery::now_fn(),
+            });
+            if outcome.action == ControlAction::ScanNow {
+                scan_requested = true;
             }
-            if handled {
-                reports.push(MigrationStatusReport {
-                    command_id: command.command_id,
-                    host_uuid: reg.host_uuid.clone(),
-                    state: crate::proto::MigrationState::Applying as i32,
-                    success: true,
-                    error_vector: String::new(),
-                    output: output.to_string(),
-                    validation_signatures: Vec::new(),
-                    observed_tls: None,
-                    reported_at_unix: crate::discovery::now_fn(),
-                });
-                continue;
-            }
+            continue;
         }
         let report = active.execute(command).await;
         reports.push(report);
     }
+    // A scan-now/scan-target processed by the background HTTP loop may have set
+    // the shared request flag; propagate it to the daemon loop.
+    let scan_requested = scan_requested || crate::discovery::status::take_scan_request();
 
     if !reports.is_empty() {
         client
@@ -628,5 +918,88 @@ mod tests {
         // Distinct binding inputs yield distinct tokens.
         let c = per_agent_token("a1", k, "GRPC", "/api/agent/config", 42).unwrap();
         assert_ne!(a, c);
+    }
+}
+
+#[cfg(test)]
+mod remote_config_tests {
+    use super::*;
+    use crate::config::AgentConfig;
+
+    #[test]
+    fn remote_config_validation_rejects_invalid_values() {
+        let mut candidate = AgentConfig::default();
+        let base = RemoteScanConfig {
+            configured: true,
+            version: 3,
+            scan_roots: vec!["/srv/app".to_string()],
+            exclude_dirs: vec![".git".to_string()],
+            include_extensions: vec!["rs".to_string()],
+            scan_interval_seconds: Some(300),
+            max_file_bytes: Some(1024 * 1024),
+            max_binary_bytes: Some(8 * 1024 * 1024),
+            network_targets: vec![],
+            enable_runtime_discovery: Some(false),
+            enable_process_memory_scraping: Some(true),
+            enable_plugin_discovery: Some(false),
+            enable_active_tls_probing: Some(false),
+        };
+        apply_remote_scan_config(&mut candidate, &base).expect("valid config");
+        assert_eq!(candidate.scan_roots, vec!["/srv/app".to_string()]);
+        assert_eq!(candidate.scan_interval_seconds, 300);
+        assert_eq!(candidate.exclude_dirs, vec![".git".to_string()]);
+        assert!(!candidate.enable_process_memory_scraping);
+
+        let mut empty_roots = base.clone();
+        empty_roots.scan_roots.clear();
+        assert!(apply_remote_scan_config(&mut candidate, &empty_roots).is_err());
+
+        let mut bad_interval = base.clone();
+        bad_interval.scan_interval_seconds = Some(1);
+        assert!(apply_remote_scan_config(&mut candidate, &bad_interval).is_err());
+
+        let mut bad_sizes = base;
+        bad_sizes.max_file_bytes = Some(10);
+        assert!(apply_remote_scan_config(&mut candidate, &bad_sizes).is_err());
+    }
+
+    #[test]
+    fn control_command_json_tolerates_omitted_fields() {
+        let parsed: Vec<ControlCommand> = serde_json::from_str(
+            r#"[{"command_id":"c1","target_service":"janus-agent","migration_profile":"scan-now"}]"#,
+        )
+        .expect("parse command");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].command_id, "c1");
+        assert!(parsed[0].config_path.is_empty());
+    }
+
+    #[test]
+    fn control_command_scope_and_empty_target_validation() {
+        let migration = ControlCommand {
+            command_id: "m1".to_string(),
+            target_service: "nginx".to_string(),
+            migration_profile: "upgrade".to_string(),
+            config_path: String::new(),
+        };
+        assert!(apply_control_command(&migration).is_none());
+
+        let empty_target = ControlCommand {
+            command_id: "c2".to_string(),
+            target_service: "janus-agent".to_string(),
+            migration_profile: "scan-target".to_string(),
+            config_path: "   ".to_string(),
+        };
+        let outcome = apply_control_command(&empty_target).expect("agent command");
+        assert!(!outcome.success);
+        assert_eq!(outcome.action, ControlAction::None);
+
+        let unsupported = ControlCommand {
+            migration_profile: "bogus".to_string(),
+            ..empty_target
+        };
+        let outcome = apply_control_command(&unsupported).expect("agent command");
+        assert!(!outcome.success);
+        assert!(outcome.output.contains("unsupported"));
     }
 }

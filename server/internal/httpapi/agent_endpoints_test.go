@@ -14,9 +14,51 @@ import (
 
 type agentEndpointsMockStore struct {
 	handlerMockStore
-	scanConfig *store.AgentScanConfig
-	commands   []*pb.MigrationCommand
-	drainErr   error
+	scanConfig       *store.AgentScanConfig
+	commands         []*pb.MigrationCommand
+	drainErr         error
+	claimed          bool
+	ackedCommandID   string
+	ackedSuccess     bool
+	ackedOutput      string
+	ackedConfigVer   int64
+	ackedConfigError string
+	updatedConfig    *store.AgentScanConfig
+	deleted          bool
+	audits           []*store.AuditLog
+}
+
+func (m *agentEndpointsMockStore) UpdateAgentScanConfig(_ context.Context, cfg *store.AgentScanConfig) error {
+	copyCfg := *cfg
+	copyCfg.Version = 2
+	m.updatedConfig = &copyCfg
+	m.scanConfig = &copyCfg
+	return nil
+}
+
+func (m *agentEndpointsMockStore) DeleteAgentScanConfig(_ context.Context, _ string) error {
+	m.deleted = true
+	return nil
+}
+
+func (m *agentEndpointsMockStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {
+	m.audits = append(m.audits, al)
+	return nil
+}
+
+func (m *agentEndpointsMockStore) ClaimAgentCommands(_ context.Context, _ string) ([]*pb.MigrationCommand, error) {
+	m.claimed = true
+	return m.commands, m.drainErr
+}
+
+func (m *agentEndpointsMockStore) AckAgentCommand(_ context.Context, _ string, commandID string, success bool, output string) error {
+	m.ackedCommandID, m.ackedSuccess, m.ackedOutput = commandID, success, output
+	return nil
+}
+
+func (m *agentEndpointsMockStore) AckAgentScanConfig(_ context.Context, _ string, version int64, errMsg string) error {
+	m.ackedConfigVer, m.ackedConfigError = version, errMsg
+	return nil
 }
 
 func (m *agentEndpointsMockStore) GetAgentScanConfig(_ context.Context, hostUUID string) (*store.AgentScanConfig, error) {
@@ -149,5 +191,116 @@ func TestAgentScanCommandRequiresHostUUID(t *testing.T) {
 	api.agentScanCommand(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rr.Code)
+	}
+}
+
+func TestAgentScanCommandClaimsCommands(t *testing.T) {
+	m := &agentEndpointsMockStore{commands: []*pb.MigrationCommand{{
+		CommandId:        "cmd-1",
+		HostUuid:         "host-1",
+		TargetService:    "janus-agent",
+		MigrationProfile: "scan-target",
+		ConfigPath:       "/srv/app",
+	}}}
+	api := newTestAPI(&handlerMockStore{})
+	api.store = m
+	rr := httptest.NewRecorder()
+	api.agentScanCommand(rr, httptest.NewRequest(http.MethodGet, "/api/agent/scan-command?host_uuid=host-1", nil))
+	if rr.Code != http.StatusOK || !m.claimed {
+		t.Fatalf("status=%d claimed=%v", rr.Code, m.claimed)
+	}
+	if !strings.Contains(rr.Body.String(), "scan-target") || !strings.Contains(rr.Body.String(), "/srv/app") {
+		t.Fatalf("body = %s", rr.Body.String())
+	}
+}
+
+func TestAgentCommandAckRecordsOutcome(t *testing.T) {
+	m := &agentEndpointsMockStore{}
+	api := newTestAPI(&handlerMockStore{})
+	api.store = m
+	body := `{"command_id":"cmd-1","success":true,"output":"Scan paused"}`
+	rr := httptest.NewRecorder()
+	api.agentCommandAck(rr, httptest.NewRequest(http.MethodPost, "/api/agent/command-ack?host_uuid=host-1", strings.NewReader(body)))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.String())
+	}
+	if m.ackedCommandID != "cmd-1" || !m.ackedSuccess || m.ackedOutput != "Scan paused" {
+		t.Fatalf("ack = %q %v %q", m.ackedCommandID, m.ackedSuccess, m.ackedOutput)
+	}
+}
+
+func TestAgentCommandAckValidatesHostAndID(t *testing.T) {
+	api := newTestAPI(&handlerMockStore{})
+	api.store = &agentEndpointsMockStore{}
+	rr := httptest.NewRecorder()
+	api.agentCommandAck(rr, httptest.NewRequest(http.MethodPost, "/api/agent/command-ack", strings.NewReader(`{"command_id":"c"}`)))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("missing host status = %d", rr.Code)
+	}
+	rr = httptest.NewRecorder()
+	api.agentCommandAck(rr, httptest.NewRequest(http.MethodPost, "/api/agent/command-ack?host_uuid=h", strings.NewReader(`{"success":true}`)))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("missing command_id status = %d", rr.Code)
+	}
+}
+
+func TestAgentConfigAckRecordsVersionAndError(t *testing.T) {
+	m := &agentEndpointsMockStore{}
+	api := newTestAPI(&handlerMockStore{})
+	api.store = m
+	body := `{"version":4,"error":"scan_roots must not be empty"}`
+	rr := httptest.NewRecorder()
+	api.agentConfigAck(rr, httptest.NewRequest(http.MethodPost, "/api/agent/config-ack?host_uuid=host-1", strings.NewReader(body)))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.String())
+	}
+	if m.ackedConfigVer != 4 || m.ackedConfigError != "scan_roots must not be empty" {
+		t.Fatalf("config ack = %d %q", m.ackedConfigVer, m.ackedConfigError)
+	}
+	rr = httptest.NewRecorder()
+	api.agentConfigAck(rr, httptest.NewRequest(http.MethodPost, "/api/agent/config-ack?host_uuid=host-1", strings.NewReader(`{"version":0}`)))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("zero version status = %d", rr.Code)
+	}
+}
+
+func TestAgentConfigRollbackAndVersionReturn(t *testing.T) {
+	m := &agentEndpointsMockStore{}
+	api := newTestAPI(&handlerMockStore{})
+	api.store = m
+
+	ctx := context.WithValue(context.Background(), RoleContextKey, "operator")
+	ctx = context.WithValue(ctx, UserContextKey, "alice")
+
+	body := `{"host_uuid":"host-1","configured":true,"scan_roots":["/srv/app"],"scan_interval_seconds":300}`
+	req := httptest.NewRequest(http.MethodPut, "/api/agents/host-1/config", strings.NewReader(body)).WithContext(ctx)
+	rr := httptest.NewRecorder()
+	api.agentConfig(rr, req, "host-1")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d: %s", rr.Code, rr.Body.String())
+	}
+	var updated store.AgentScanConfig
+	if err := json.NewDecoder(rr.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if updated.Version != 2 || m.updatedConfig == nil || m.updatedConfig.UpdatedBy != "alice" {
+		t.Fatalf("stored version=%d updated=%+v body=%s", updated.Version, m.updatedConfig, rr.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/api/agents/host-1/config", nil).WithContext(ctx)
+	rr = httptest.NewRecorder()
+	api.agentConfig(rr, req, "host-1")
+	if rr.Code != http.StatusOK || !m.deleted {
+		t.Fatalf("DELETE status=%d deleted=%v body=%s", rr.Code, m.deleted, rr.Body.String())
+	}
+	if len(m.audits) != 2 || m.audits[0].Action != "AGENT_CONFIG_UPDATE" || m.audits[1].Action != "AGENT_CONFIG_ROLLBACK" {
+		t.Fatalf("audits = %+v", m.audits)
+	}
+
+	viewerCtx := context.WithValue(context.Background(), RoleContextKey, "viewer")
+	rr = httptest.NewRecorder()
+	api.agentConfig(rr, httptest.NewRequest(http.MethodDelete, "/api/agents/host-1/config", nil).WithContext(viewerCtx), "host-1")
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("viewer DELETE status = %d, want 403", rr.Code)
 	}
 }

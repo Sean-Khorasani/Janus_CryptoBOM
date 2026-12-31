@@ -245,7 +245,7 @@ per-agent HMAC token.
 | POST | `/api/llm/verdicts/{id}/review` | op/admin | Record an approve/reject decision on a verdict (audit only — no finding-state change) |
 | POST | `/api/llm/test-connection` | admin | Probe the configured LLM provider |
 | POST | `/api/llm/proxy` | — | Raw LLM proxy passthrough |
-| POST/GET | `/api/agent/heartbeat`, `/api/agent/config`, `/api/agent/scan-command` | agent | Agent heartbeat/config/command (host-bound token + host_uuid) |
+| POST/GET | `/api/agent/heartbeat`, `/api/agent/config`, `/api/agent/config-ack`, `/api/agent/scan-command`, `/api/agent/command-ack` | agent | Agent heartbeat/config/command + version/ack (host-bound token + host_uuid) |
 | POST/GET | `/api/agent/diagnostics` | agent / - | Diagnostics upload (agent auth) and tenant-scoped dashboard read |
 | GET | `/api/agent/upgrade` | — | Agent version + download info |
 | POST | `/api/admin/release-check` | admin | Release-evidence gate check |

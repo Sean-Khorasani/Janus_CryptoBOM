@@ -88,6 +88,9 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
                 Err(_) => continue,
             };
             super::status::update_progress("Binary PE/ELF Inspection", entry.path());
+            if super::status::scan_checkpoint() {
+                break;
+            }
             if !entry.file_type().is_file() {
                 continue;
             }

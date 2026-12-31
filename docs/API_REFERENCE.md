@@ -51,7 +51,8 @@ The **Role** column below is the *enforced* minimum (`RequireRole`):
 
 ### Agent authentication
 
-`/api/agent/config`, `/api/agent/scan-command`, `POST /api/agent/heartbeat` and `POST /api/agent/diagnostics` require the header
+`/api/agent/config`, `/api/agent/config-ack`, `/api/agent/scan-command`, `/api/agent/command-ack`,
+`POST /api/agent/heartbeat` and `POST /api/agent/diagnostics` require the header
 `X-Janus-Agent-Token: HMAC-SHA256(JANUS_COMMAND_SIGNING_KEY, host_uuid)` with a
 `?host_uuid=` query param. When the server runs `JANUS_AGENT_AUTH_MODE=per-agent` (WP-029 P1),
 these endpoints instead require per-agent headers `X-Janus-Agent-Id`, `X-Janus-Agent-Ts`, and
@@ -240,8 +241,10 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | POST | `/api/agent/heartbeat` | agent | scan progress, CPU/mem, phase, `files_skipped` (auth + `?host_uuid=`) |
-| GET | `/api/agent/config` | agent | dynamic fleet config (HMAC token + `?host_uuid=`) |
-| GET | `/api/agent/scan-command` | agent | pending scan command |
+| GET | `/api/agent/config` | agent | versioned scan config (HMAC token + `?host_uuid=`); includes `version`, `applied_version`, `updated_at`, `last_error`; `configured:false` means keep local TOML |
+| POST | `/api/agent/config-ack` | agent | report applied config `version` or validation `error` (host-bound) |
+| GET | `/api/agent/scan-command` | agent | atomically claim queued scan-control verbs (`scan-now`, `scan-target`, `scan-pause`, `scan-resume`, `scan-cancel`); 204 when none |
+| POST | `/api/agent/command-ack` | agent | record terminal outcome (`command_id`, `success`, `output`) for a claimed command (host-bound) |
 | POST | `/api/agent/diagnostics` | agent | upload diagnostics buffer (auth + `?host_uuid=`) |
 | GET | `/api/agent/diagnostics?host_uuid=` | - | read diagnostics buffer (tenant-scoped) |
 | GET | `/api/agent/upgrade` | — | server version + protocol; pass `?agent_version=&agent_protocol=` for a compatibility advisory (`agent_outdated`, `upgrade_recommended`, `recommended_version`, `reason`) |

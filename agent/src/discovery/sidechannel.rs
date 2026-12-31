@@ -35,6 +35,9 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
             };
 
             super::status::update_progress("Side-Channel Analysis", entry.path());
+            if super::status::scan_checkpoint() {
+                break;
+            }
 
             if !entry.file_type().is_file()
                 || !is_source(entry.path())

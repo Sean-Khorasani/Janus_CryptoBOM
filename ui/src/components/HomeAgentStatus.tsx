@@ -1,5 +1,5 @@
 import { Activity, ExternalLink, HelpCircle, RefreshCw, RotateCcw, Server, Settings, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Asset } from "../hooks/useApi";
 import { FocusTrap } from "../a11y/FocusTrap";
 
@@ -84,9 +84,9 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
         const labels: Record<string, string> = {
           queued: asset.status === "offline" ? "Queued until agent reconnects" : "Waiting for agent delivery",
           delivered: "Delivered to agent",
-          executing: "Scan is running",
-          completed: "Scan completed",
-          failed: "Scan failed"
+          executing: command.output || "Scan is running",
+          completed: command.output || "Scan completed",
+          failed: command.output ? `Failed: ${command.output}` : "Scan failed"
         };
         setCommandState(previous => ({ ...previous, [asset.host_uuid]: labels[command.status] || command.status }));
         attempts += 1;
@@ -168,10 +168,83 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
       setConfigStatus(`Configuration failed: ${response.status} ${await response.text()}`);
       return;
     }
-    setSavedConfig(structuredClone(config));
-    setConfigStatus("Configuration applied successfully; the agent will use it before the next scan.");
+    const stored = await response.json().catch(() => null);
+    const metadata = stored ? {
+      version: stored.version,
+      applied_version: stored.applied_version,
+      applied_at: stored.applied_at,
+      last_error: stored.last_error,
+      updated_at: stored.updated_at,
+      updated_by: stored.updated_by
+    } : {};
+    setConfig((previous: any) => ({ ...previous, ...metadata }));
+    setSavedConfig((previous: any) => previous ? { ...previous, ...metadata } : previous);
+    setConfigStatus(stored?.version
+      ? `Configuration version ${stored.version} applied; waiting for agent acknowledgement.`
+      : "Configuration applied successfully; the agent will use it before the next scan.");
     setCommandState(previous => ({ ...previous, [configAgent.host_uuid]: "Configuration applied; effective before the next scan" }));
   };
+
+  const rollbackConfig = async () => {
+    if (!configAgent) return;
+    setConfigStatus("Rolling back to local agent configuration...");
+    const response = await fetch(`/api/agents/${encodeURIComponent(configAgent.host_uuid)}/config`, {
+      method: "DELETE",
+      headers: authHeaders()
+    });
+    if (!response.ok) {
+      setConfigStatus(`Rollback failed: ${response.status} ${await response.text()}`);
+      return;
+    }
+    setConfigStatus("Server override cleared. The agent restores its local janus-agent.toml on the next config poll.");
+    setCommandState(previous => ({ ...previous, [configAgent.host_uuid]: "Rolled back to local agent configuration" }));
+  };
+
+  // While a saved config version is ahead of the version the agent last
+  // acknowledged, poll the config endpoint for the agent's config-ack.
+  const configVersion = config?.version || 0;
+  const configAppliedVersion = config?.applied_version || 0;
+  const configDriftPending = Boolean(configAgent && config?.configured && configVersion > configAppliedVersion);
+  useEffect(() => {
+    if (!configAgent || !configDriftPending) return;
+    const hostUUID = configAgent.host_uuid;
+    let attempts = 0;
+    let cancelled = false;
+    const poll = async () => {
+      if (cancelled) return;
+      attempts += 1;
+      try {
+        const response = await fetch(`/api/agents/${encodeURIComponent(hostUUID)}/config`, { headers: authHeaders() });
+        if (response.ok) {
+          const latest = await response.json();
+          const metadata = {
+            applied_version: latest.applied_version,
+            applied_at: latest.applied_at,
+            last_error: latest.last_error,
+            version: latest.version
+          };
+          setConfig((previous: any) => previous ? { ...previous, ...metadata } : previous);
+          setSavedConfig((previous: any) => previous ? { ...previous, ...metadata } : previous);
+          if ((latest.applied_version || 0) >= (latest.version || 0)) {
+            setConfigStatus(latest.last_error
+              ? `Agent rejected version ${latest.version}: ${latest.last_error}`
+              : `Agent acknowledged configuration version ${latest.version}.`);
+            return;
+          }
+        }
+      } catch {
+        // Retry until the attempt cap; transient network errors are expected.
+      }
+      if (cancelled) return;
+      if (attempts >= 20) {
+        setConfigStatus(`Configuration version ${configVersion} saved; agent has not acknowledged it yet.`);
+        return;
+      }
+      window.setTimeout(poll, 3000);
+    };
+    window.setTimeout(poll, 1500);
+    return () => { cancelled = true; };
+  }, [configAgent, configDriftPending, configVersion, configAppliedVersion]);
 
   const restoreConfig = () => {
     if (!savedConfig) return;
@@ -297,7 +370,19 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
         <FocusTrap active onEscape={() => setConfigAgent(null)}>
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={`Configure ${configAgent.hostname}`}>
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded bg-white p-5 shadow-xl dark:bg-[#1a2620]">
-            <div className="mb-4 flex justify-between"><div><h2 className="font-semibold">Configure {configAgent.hostname}</h2><p className="text-xs text-[#697469]">Apply saves server-side values; Restore discards edits and reloads the last saved values.</p></div><button onClick={() => setConfigAgent(null)} aria-label="Close configuration" title="Close without applying unsaved changes"><X /></button></div>
+            <div className="mb-4 flex justify-between"><div><h2 className="font-semibold">Configure {configAgent.hostname}</h2><p className="text-xs text-[#697469]">Apply saves server-side values (incrementing the version); Restore discards edits and reloads the last saved values; Roll back to local clears the server override.</p></div><button onClick={() => setConfigAgent(null)} aria-label="Close configuration" title="Close without applying unsaved changes"><X /></button></div>
+            <div className="mb-3 rounded border border-[#dfe5dc] bg-[#f7f8f5] p-2 text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210]" data-testid="agent-config-version" role="status">
+              <span className="font-semibold">Server config:</span>{" "}
+              {config.configured ? `version ${config.version || 0}` : "not configured (local TOML active)"}
+              {" · "}
+              <span>
+                Agent applied: {config.applied_version ? `version ${config.applied_version}` : "not yet"}
+                {config.applied_at ? ` at ${formatDate(config.applied_at)}` : ""}
+              </span>
+              {config.updated_by ? <span>{" · "}Updated by {config.updated_by}</span> : null}
+              {configDriftPending && <span className="ml-2 font-semibold text-[#a15c00]">Pending acknowledgement of version {config.version}</span>}
+              {config.last_error && <div className="mt-1 text-[#b42318]" role="alert">Agent error: {config.last_error}</div>}
+            </div>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="text-xs">Assessment policy <FieldHelp text="Policy used by the server to assess this agent's future scans. Blank uses the globally active policy." /><select title="Select a known policy version or use the global active policy" value={config.policy_version || ""} onChange={event => setConfig({...config, policy_version:event.target.value})} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]"><option value="">Global active policy</option>{policies.map(policy => <option key={policy.version} value={policy.version}>{policy.version}</option>)}</select></label>
               <label className="text-xs">Scan interval <FieldHelp text={configSchema ? `Automatic scan interval in seconds. Accepted range: ${configSchema.limits.scan_interval_seconds.min} to ${configSchema.limits.scan_interval_seconds.max}.` : "Automatic scan interval in seconds."} /><div className="mt-1 flex items-center gap-2"><input title={configSchema ? `${configSchema.limits.scan_interval_seconds.min} to ${configSchema.limits.scan_interval_seconds.max} seconds` : "Scan interval in seconds"} type="number" min={configSchema?.limits.scan_interval_seconds.min} max={configSchema?.limits.scan_interval_seconds.max} value={config.scan_interval_seconds ?? ""} onChange={event => setConfig({...config, scan_interval_seconds:event.target.value})} className="w-full rounded border p-2 dark:bg-[#0d1210]" /><span className="text-xs text-[#697469] dark:text-[#8fa991]">seconds</span></div></label>
@@ -317,7 +402,7 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
               ].map(([field,label,help]) => <label key={field} title={help} className="flex items-center gap-2"><input type="checkbox" checked={Boolean(config[field])} onChange={event => setConfig({...config,[field]:event.target.checked})} />{label}<FieldHelp text={help} /></label>)}
             </div>
             {configStatus && <div className="mt-4 rounded bg-[#edf1ea] p-3 text-xs dark:bg-[#22302a]" role="status">{configStatus}</div>}
-            <div className="mt-5 flex justify-end gap-2"><button onClick={() => setConfigAgent(null)} className="rounded border px-3 py-2 text-xs">Close</button><button onClick={restoreConfig} className="inline-flex items-center gap-1 rounded border px-3 py-2 text-xs"><RotateCcw size={12} />Restore</button><button onClick={saveConfig} disabled={!configSchema} className="rounded bg-[#17211c] px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Apply</button></div>
+            <div className="mt-5 flex flex-wrap justify-end gap-2"><button onClick={() => setConfigAgent(null)} className="rounded border px-3 py-2 text-xs">Close</button><button onClick={rollbackConfig} disabled={!config.configured} title="Clear the server-side override so the agent restores its local janus-agent.toml" className="rounded border px-3 py-2 text-xs text-[#8b2d16] disabled:cursor-not-allowed disabled:opacity-40">Roll back to local</button><button onClick={restoreConfig} className="inline-flex items-center gap-1 rounded border px-3 py-2 text-xs"><RotateCcw size={12} />Restore</button><button onClick={saveConfig} disabled={!configSchema} className="rounded bg-[#17211c] px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Apply</button></div>
           </div>
         </div>
         </FocusTrap>

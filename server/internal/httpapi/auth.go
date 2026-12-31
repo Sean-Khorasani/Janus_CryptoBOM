@@ -168,7 +168,8 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 				return
 			}
 
-			agentPath := r.URL.Path == "/api/agent/config" || r.URL.Path == "/api/agent/scan-command" ||
+			agentPath := r.URL.Path == "/api/agent/config" || r.URL.Path == "/api/agent/config-ack" ||
+				r.URL.Path == "/api/agent/scan-command" || r.URL.Path == "/api/agent/command-ack" ||
 				r.URL.Path == "/api/agent/heartbeat" ||
 				(r.URL.Path == "/api/agent/diagnostics" && r.Method == http.MethodPost)
 			if agentPath {

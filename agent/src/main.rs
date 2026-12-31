@@ -221,6 +221,10 @@ async fn main() -> Result<()> {
 /// the Windows service control manager, or an unrecoverable error occurs.
 pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     let mut cfg = AgentConfig::load(&args.config).context("load config")?;
+    // Keep the local TOML loaded config so rollback (server config cleared) can
+    // restore exactly what the host started with.
+    let local_cfg = cfg.clone();
+    let mut remote_config_version: i64 = 0;
     let db = storage::OfflineStore::open(&cfg.cache_path).context("open offline cache")?;
     db.ensure_schema().context("ensure offline cache schema")?;
     db.perform_maintenance().ok();
@@ -236,9 +240,19 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     let reg = host::registration(&cfg).context("build registration")?;
     let active = mutation::MutationEngine::new(cfg.clone()).with_command_ledger(db.clone());
 
-    // Heartbeat loop with cancellation support for --once mode
+    // Heartbeat and scan-control loops with cancellation support for --once mode.
     let (hb_shutdown_tx, hb_shutdown_rx) = tokio::sync::watch::channel(false);
     comms::start_heartbeat_loop(
+        cfg.http_endpoint(),
+        reg.host_uuid.clone(),
+        cfg.command_signing_key.clone(),
+        cfg.agent_id.clone(),
+        cfg.agent_key.clone(),
+        cfg.tls_ca_cert.clone(),
+        hb_shutdown_rx.clone(),
+    )
+    .await;
+    comms::start_control_loop(
         cfg.http_endpoint(),
         reg.host_uuid.clone(),
         cfg.command_signing_key.clone(),
@@ -252,55 +266,20 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     loop {
         if service::shutdown_requested() {
             logging::info("shutdown requested; stopping agent loop");
+            let _ = hb_shutdown_tx.send(true);
             break;
         }
-        if let Ok(remote) = comms::fetch_agent_config(
-            &cfg.http_endpoint(),
-            &reg.host_uuid,
-            &cfg.command_signing_key,
-            cfg.agent_id.as_deref(),
-            cfg.agent_key.as_deref(),
-            cfg.tls_ca_cert.as_deref(),
-        )
-        .await
-        {
-            if remote.configured {
-                if !remote.scan_roots.is_empty() {
-                    cfg.scan_roots = remote.scan_roots;
-                }
-                cfg.exclude_dirs = remote.exclude_dirs;
-                discovery::status::set_exclusions(cfg.exclude_dirs.clone());
-                cfg.include_extensions = remote.include_extensions;
-                if let Some(value) = remote.scan_interval_seconds.filter(|value| {
-                    (config::MIN_SCAN_INTERVAL_SECONDS..=config::MAX_SCAN_INTERVAL_SECONDS)
-                        .contains(value)
-                }) {
-                    cfg.scan_interval_seconds = value;
-                }
-                if let Some(value) = remote.max_file_bytes.filter(|value| {
-                    (config::MIN_SCAN_BYTES..=config::MAX_SCAN_BYTES).contains(value)
-                }) {
-                    cfg.max_file_bytes = value;
-                }
-                if let Some(value) = remote.max_binary_bytes.filter(|value| {
-                    (config::MIN_SCAN_BYTES..=config::MAX_SCAN_BYTES).contains(value)
-                }) {
-                    cfg.max_binary_bytes = value;
-                }
-                cfg.network_targets = remote.network_targets;
-                if let Some(value) = remote.enable_runtime_discovery {
-                    cfg.enable_runtime_discovery = value;
-                }
-                if let Some(value) = remote.enable_process_memory_scraping {
-                    cfg.enable_process_memory_scraping = value && cfg.enable_runtime_discovery;
-                }
-                if let Some(value) = remote.enable_plugin_discovery {
-                    cfg.enable_plugin_discovery = value;
-                }
-                if let Some(value) = remote.enable_active_tls_probing {
-                    cfg.enable_active_tls_probing = value;
-                }
-            }
+        let ctx = RemoteConfigContext {
+            http_endpoint: cfg.http_endpoint().to_string(),
+            host_uuid: reg.host_uuid.clone(),
+            signing_key: cfg.command_signing_key.clone(),
+            agent_id: cfg.agent_id.clone(),
+            agent_key: cfg.agent_key.clone(),
+            ca_cert: cfg.tls_ca_cert.clone(),
+        };
+        refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
+        if !discovery::status::is_paused() {
+            discovery::status::clear_cancel();
         }
         discovery::status::SharedScanState::global()
             .total_files_scanned
@@ -379,33 +358,38 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
         .await;
 
         if args.once {
-            // Signal heartbeat loop to stop gracefully
+            // Signal heartbeat/control loops to stop gracefully
             let _ = hb_shutdown_tx.send(true);
             break;
         }
+        scan_requested = scan_requested || discovery::status::take_scan_request();
         if scan_requested {
             continue;
         }
-        let mut waited = 0;
+        let mut waited = 0u64;
         let mut stop = false;
-        while waited < cfg.scan_interval_seconds {
+        loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            waited += 5;
             if service::shutdown_requested() {
                 stop = true;
                 break;
             }
-            if comms::poll_scan_command(
-                &cfg.http_endpoint(),
-                &reg.host_uuid,
-                &cfg.command_signing_key,
-                cfg.agent_id.as_deref(),
-                cfg.agent_key.as_deref(),
-                cfg.tls_ca_cert.as_deref(),
-            )
-            .await
-            .unwrap_or(false)
-            {
+            if !discovery::status::is_paused() {
+                waited += 5;
+            }
+            if discovery::status::take_scan_request() {
+                break;
+            }
+            let ctx = RemoteConfigContext {
+                http_endpoint: cfg.http_endpoint().to_string(),
+                host_uuid: reg.host_uuid.clone(),
+                signing_key: cfg.command_signing_key.clone(),
+                agent_id: cfg.agent_id.clone(),
+                agent_key: cfg.agent_key.clone(),
+                ca_cert: cfg.tls_ca_cert.clone(),
+            };
+            refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
+            if waited >= cfg.scan_interval_seconds && !discovery::status::is_paused() {
                 break;
             }
         }
@@ -416,4 +400,105 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     }
 
     Ok(())
+}
+
+struct RemoteConfigContext {
+    http_endpoint: String,
+    host_uuid: String,
+    signing_key: String,
+    agent_id: Option<String>,
+    agent_key: Option<String>,
+    ca_cert: Option<String>,
+}
+
+/// Fetch the server-side scan configuration, validate it against a clone of
+/// the local config, apply it on success, and acknowledge the version/error
+/// back to the controller. If the server config is cleared, restore the local
+/// startup config (rollback).
+async fn refresh_remote_config(
+    cfg: &mut AgentConfig,
+    local_cfg: &AgentConfig,
+    applied_version: &mut i64,
+    ctx: &RemoteConfigContext,
+) {
+    let remote = match comms::fetch_agent_config(
+        &ctx.http_endpoint,
+        &ctx.host_uuid,
+        &ctx.signing_key,
+        ctx.agent_id.as_deref(),
+        ctx.agent_key.as_deref(),
+        ctx.ca_cert.as_deref(),
+    )
+    .await
+    {
+        Ok(remote) => remote,
+        Err(err) => {
+            logging::debug(format!("remote config fetch deferred: {err}"));
+            return;
+        }
+    };
+
+    if !remote.configured {
+        if *applied_version != 0 {
+            *cfg = local_cfg.clone();
+            discovery::status::set_exclusions(cfg.exclude_dirs.clone());
+            *applied_version = 0;
+            logging::info("remote scan config cleared; restored local configuration");
+        }
+        return;
+    }
+    if remote.version > 0 && remote.version == *applied_version {
+        return;
+    }
+
+    let mut candidate = local_cfg.clone();
+    match comms::apply_remote_scan_config(&mut candidate, &remote) {
+        Ok(()) => {
+            *cfg = candidate;
+            discovery::status::set_exclusions(cfg.exclude_dirs.clone());
+            *applied_version = remote.version;
+            logging::info(format!(
+                "applied remote scan config version={}",
+                remote.version
+            ));
+            if remote.version > 0 {
+                if let Err(err) = comms::ack_agent_config(
+                    &ctx.http_endpoint,
+                    &ctx.host_uuid,
+                    &ctx.signing_key,
+                    ctx.agent_id.as_deref(),
+                    ctx.agent_key.as_deref(),
+                    ctx.ca_cert.as_deref(),
+                    remote.version,
+                    None,
+                )
+                .await
+                {
+                    logging::warn(format!("config ack failed: {err}"));
+                }
+            }
+        }
+        Err(err) => {
+            logging::warn(format!(
+                "remote scan config version={} rejected: {err}",
+                remote.version
+            ));
+            if remote.version > 0 {
+                if let Err(ack_err) = comms::ack_agent_config(
+                    &ctx.http_endpoint,
+                    &ctx.host_uuid,
+                    &ctx.signing_key,
+                    ctx.agent_id.as_deref(),
+                    ctx.agent_key.as_deref(),
+                    ctx.ca_cert.as_deref(),
+                    remote.version,
+                    Some(&err),
+                )
+                .await
+                {
+                    logging::warn(format!("config error ack failed: {ack_err}"));
+                }
+            }
+        }
+    }
 }

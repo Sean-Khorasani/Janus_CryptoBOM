@@ -301,12 +301,7 @@ pub fn scan(
     // Candidate patches are collected and written once next to the report —
     // a passive scan must never write into the scanned tree.
     let mut pending_patches: Vec<String> = Vec::new();
-    // UX-001 scan-target: if a one-shot root override is pending, scan just that
-    // path this run; otherwise use the configured roots.
-    let scan_roots: Vec<String> = match super::status::take_scan_root_override() {
-        Some(path) => vec![path],
-        None => cfg.scan_roots.clone(),
-    };
+    let scan_roots: Vec<String> = cfg.scan_roots.clone();
     for root in &scan_roots {
         let ignore_rules = super::ignore::IgnoreRules::load(Path::new(root));
         for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
