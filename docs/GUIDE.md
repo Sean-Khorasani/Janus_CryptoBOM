@@ -112,16 +112,23 @@ Unzip → edit `janus.env` → run the launcher. See the README inside each bund
 
 ### 3.2 Docker Compose
 
-The root `docker-compose.yml` is the canonical local deployment (and the one Linux
-CI exercises). Internal ports HTTP 8080, gRPC 9443.
+The checked-in `docker-compose.yml` is the canonical local evaluation stack
+(and the one Linux CI exercises). Internal ports are HTTP 8080 and gRPC 9443.
+A one-shot `janus-secret-init` container writes the command-signing key to a
+shared volume, mounted read-only into the server and agent, which receive it via
+`JANUS_COMMAND_SIGNING_KEY_FILE`. The demo explicitly sets
+`JANUS_ALLOW_INSECURE_GRPC=true` because Docker-network gRPC traffic is
+non-loopback; production deployments must use TLS/mTLS instead.
 
 ```yaml
 services:
   postgres:
     image: postgres:16-alpine
     environment: { POSTGRES_USER: janus, POSTGRES_PASSWORD: janus, POSTGRES_DB: janus }
-    ports: ["5432:5432"]
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U janus -d janus"] }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U janus -d janus"], interval: 5s, retries: 5 }
+  janus-secret-init:
+    image: alpine:3.22
+    volumes: [command-secret:/run/janus-secrets]
   janus-server:
     build: { context: ., dockerfile: server/Dockerfile }
     ports: ["8080:8080", "9443:9443"]
@@ -129,13 +136,17 @@ services:
       JANUS_DATABASE_URL: "postgres://janus:janus@postgres:5432/janus?sslmode=disable"
       JANUS_GRPC_ADDR: "0.0.0.0:9443"
       JANUS_HTTP_ADDR: "0.0.0.0:8080"
-      JANUS_COMMAND_SIGNING_KEY: "change-me-32-byte-hex-key"
+      JANUS_ALLOW_INSECURE_GRPC: "true"
+      JANUS_COMMAND_SIGNING_KEY_FILE: "/run/janus-secrets/command-signing-key"
+    volumes: ["command-secret:/run/janus-secrets:ro"]
     depends_on: { postgres: { condition: service_healthy } }
   janus-agent:
     build: { context: ./agent, dockerfile: Dockerfile }
-    volumes: ["./:/scan:ro", "agent-data:/data"]
+    volumes: ["./:/scan:ro", "agent-data:/data", "command-secret:/run/janus-secrets:ro"]
+    environment:
+      JANUS_COMMAND_SIGNING_KEY_FILE: "/run/janus-secrets/command-signing-key"
     depends_on: [janus-server]
-volumes: { janus-postgres: , janus-agent-data: }
+volumes: { agent-data: , command-secret: }
 ```
 
 ### 3.3 Linux systemd

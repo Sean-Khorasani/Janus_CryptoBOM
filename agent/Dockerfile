@@ -18,7 +18,7 @@ RUN touch src/main.rs src/interceptor.rs && cargo build --release --locked
 
 # ── Stage 2: Final image ───────────────────────────────────────────────────────
 FROM debian:bookworm-slim
-LABEL org.opencontainers.image.source="https://github.com/janus-cbom/janus"
+LABEL org.opencontainers.image.source="https://github.com/Sean-Khorasani/Janus_CryptoBOM"
 LABEL org.opencontainers.image.description="Janus CryptoBOM agent — post-quantum cryptographic discovery scanner"
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
@@ -28,14 +28,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && chown -R janus:janus /data /scan \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /src/target/release/janus-agent /usr/local/bin/janus-agent
-COPY --from=builder /src/config/prompts/ /etc/janus/prompts/
 
 # Default to scanning /scan (mount host path here)
 VOLUME ["/scan", "/data"]
 ENV JANUS_SCAN_ROOTS="/scan"
 ENV JANUS_CACHE_PATH="/data/agent.db"
 ENV JANUS_HOST_UUID_PATH="/data/janus-host-id"
-ENV JANUS_PROMPTS_DIR="/etc/janus/prompts"
 
 USER janus
 ENTRYPOINT ["/usr/local/bin/janus-agent"]

@@ -79,7 +79,10 @@ version lives in `VERSION.env`.
 - OpenSSF Scorecard runs from a checksum-verified release binary and uploads JSON
   results instead of pulling a container image; script execute bits, container
   build context, hosted Linux L0 membership, and the Windows service test binary
-  ACL/install path are corrected for CI.
+  ACL/install path are corrected for CI. The agent image no longer copies a
+  non-existent prompts directory (or advertises a nonexistent prompts env), and
+  the compose evaluation stack explicitly enables loopback-only-exempt insecure
+  gRPC for its Docker network.
 - `janus-server --version` / `--help` work without runtime secrets; `janus-agent
   --version` added.
 - Detection: side-channel EarlyExit-Compare restricted to crypto context and test

@@ -41,6 +41,9 @@ services:
       JANUS_HTTP_ADDR: 0.0.0.0:8080
       JANUS_GRPC_ADDR: 0.0.0.0:9443
       JANUS_DISABLE_AUTH: "false"
+      # Local evaluation stack only: Docker network traffic to :9443 is non-loopback
+      # plaintext gRPC. Production deployments must configure TLS/mTLS instead.
+      JANUS_ALLOW_INSECURE_GRPC: "true"
       JANUS_COMMAND_SIGNING_KEY_FILE: /run/janus-secrets/command-signing-key
       JANUS_GRPC_MAX_RECV_BYTES: "33554432"
     volumes:
