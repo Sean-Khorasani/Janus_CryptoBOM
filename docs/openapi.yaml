@@ -156,13 +156,39 @@ paths:
   /api/overview:
     get:
       tags: [Fleet & inventory]
-      summary: Fleet counts, readiness score, stalled agents, algorithm histogram (tenant-scoped)
+      summary: Fleet counts, readiness-v2 score/config/breakdown, stalled agents, algorithm histogram (tenant-scoped)
       responses:
         '200':
           description: Overview
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Overview' }
+  /api/readiness/config:
+    get:
+      tags: [Fleet & inventory]
+      summary: Tenant readiness-v2 scoring configuration (defaults when not customized)
+      responses:
+        '200':
+          description: Effective configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadinessConfig' }
+    put:
+      tags: [Admin & governance]
+      summary: Update tenant readiness-v2 scoring configuration (operator/admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadinessConfig' }
+      responses:
+        '200':
+          description: Updated configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadinessConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/assets:
     get:
       tags: [Fleet & inventory]
@@ -1197,11 +1223,29 @@ components:
         findings: { type: integer }
         critical_findings: { type: integer }
         high_findings: { type: integer }
+        medium_findings: { type: integer }
+        low_findings: { type: integer }
         open_migrations: { type: integer }
         stalled_agents: { type: integer }
         readiness_score: { type: integer }
+        readiness_formula: { type: string }
+        readiness_config: { $ref: '#/components/schemas/ReadinessConfig' }
         readiness_breakdown: { type: object, additionalProperties: { type: integer } }
         algorithm_histogram: { type: object, additionalProperties: { type: integer } }
+    ReadinessConfig:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        formula_version: { type: string, enum: [readiness-v2] }
+        critical_penalty: { type: integer, minimum: 0, maximum: 100 }
+        high_penalty: { type: integer, minimum: 0, maximum: 100 }
+        medium_penalty: { type: integer, minimum: 0, maximum: 100 }
+        low_penalty: { type: integer, minimum: 0, maximum: 100 }
+        stalled_penalty: { type: integer, minimum: 0, maximum: 100 }
+        remediation_bonus_max: { type: integer, minimum: 0, maximum: 100 }
+        grace_period_days: { type: integer, minimum: 0, maximum: 365 }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
     Asset:
       type: object
       properties:

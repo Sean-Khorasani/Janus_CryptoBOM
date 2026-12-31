@@ -107,6 +107,10 @@ interface OverviewViewProps {
 export function OverviewView({ overview, score, findings, components, assets, statuses, updateStatus, onOpenFleet }: OverviewViewProps) {
   const [graphSelection, setGraphSelection] = React.useState<GraphSelection | null>(null);
   const [certHealth, setCertHealth] = React.useState<CertHealth | null>(null);
+  const readiness = overview.readiness_config;
+  const safetyHint = readiness
+    ? `readiness-v2 score: 100 minus eligible open findings (critical x${readiness.critical_penalty}, high x${readiness.high_penalty}, medium x${readiness.medium_penalty}, low x${readiness.low_penalty}), stalled agents (x${readiness.stalled_penalty}), plus a remediation bonus up to ${readiness.remediation_bonus_max}.${readiness.grace_period_days > 0 ? ` Findings newer than ${readiness.grace_period_days} days are exempt.` : ""} Triaged findings are excluded.`
+    : "readiness-v2 score: 100 minus weighted eligible open findings (critical x18, high x8, medium x2, low x1) and stalled agents (x15), plus a capped remediation bonus. Triaged findings are excluded.";
 
   React.useEffect(() => {
     fetch("/api/sla/metrics", { headers: getAuthHeaders() })
@@ -222,7 +226,7 @@ export function OverviewView({ overview, score, findings, components, assets, st
       )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Metric icon={<Gauge aria-hidden="true" />} label="Safety Score" value={`${score}/100`} accent="bg-[#11845b]" hint="100 minus weighted open findings: critical ×18, high ×8, other ×2. Findings marked remediated, false-positive, or accepted are excluded, so triaging raises the score." />
+        <Metric icon={<Gauge aria-hidden="true" />} label="Safety Score" value={`${score}/100`} accent="bg-[#11845b]" hint={safetyHint} />
         <Metric icon={<Database aria-hidden="true" />} label="Tracked Assets" value={overview.assets.toLocaleString()} accent="bg-[#2f6fed]" />
         <Metric icon={<Layers3 aria-hidden="true" />} label="CBOM Components" value={overview.components.toLocaleString()} accent="bg-[#8b5cf6]" />
         <Metric icon={<AlertTriangle aria-hidden="true" />} label="Critical Warnings" value={overview.critical_findings.toLocaleString()} accent="bg-[#d33f49]" />

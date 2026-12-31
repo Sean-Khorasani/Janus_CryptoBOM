@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janus-cbom/janus/server/internal/metrics"
 	"github.com/janus-cbom/janus/server/internal/pb"
+	"github.com/janus-cbom/janus/server/internal/readiness"
 	"github.com/janus-cbom/janus/server/internal/scanconfig"
 )
 
@@ -74,6 +75,8 @@ type Store interface {
 	UpdateFleetConfigForTenant(ctx context.Context, tenantID string, fc *FleetConfig) error
 	GetRetentionPolicyForTenant(ctx context.Context, tenantID string) (*RetentionPolicy, error)
 	UpdateRetentionPolicyForTenant(ctx context.Context, tenantID string, rp *RetentionPolicy) error
+	GetReadinessConfig(ctx context.Context, tenantID string) (*readiness.Config, error)
+	UpdateReadinessConfig(ctx context.Context, tenantID string, cfg *readiness.Config, updatedBy string) error
 	PurgeOldTelemetryForTenant(ctx context.Context, tenantID string, days int) (int64, error)
 	GetConfigProfilesForTenant(ctx context.Context, tenantID string) ([]ConfigProfile, error)
 	CreateConfigProfileForTenant(ctx context.Context, tenantID string, cp *ConfigProfile) error
@@ -224,16 +227,20 @@ type OperationalMetrics struct {
 }
 
 type Overview struct {
-	Assets             int64            `json:"assets"`
-	Components         int64            `json:"components"`
-	Findings           int64            `json:"findings"`
-	CriticalFindings   int64            `json:"critical_findings"`
-	HighFindings       int64            `json:"high_findings"`
-	OpenMigrations     int64            `json:"open_migrations"`
-	StalledAgents      int64            `json:"stalled_agents"`
-	ReadinessScore     int              `json:"readiness_score"`
-	ReadinessBreakdown map[string]int   `json:"readiness_breakdown"`
-	AlgorithmHistogram map[string]int64 `json:"algorithm_histogram"`
+	Assets             int64             `json:"assets"`
+	Components         int64             `json:"components"`
+	Findings           int64             `json:"findings"`
+	CriticalFindings   int64             `json:"critical_findings"`
+	HighFindings       int64             `json:"high_findings"`
+	MediumFindings     int64             `json:"medium_findings"`
+	LowFindings        int64             `json:"low_findings"`
+	OpenMigrations     int64             `json:"open_migrations"`
+	StalledAgents      int64             `json:"stalled_agents"`
+	ReadinessScore     int               `json:"readiness_score"`
+	ReadinessFormula   string            `json:"readiness_formula,omitempty"`
+	ReadinessConfig    *readiness.Config `json:"readiness_config,omitempty"`
+	ReadinessBreakdown map[string]int    `json:"readiness_breakdown"`
+	AlgorithmHistogram map[string]int64  `json:"algorithm_histogram"`
 }
 
 type Asset struct {
@@ -1410,6 +1417,21 @@ CREATE TABLE IF NOT EXISTS tenant_policy_state (
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 `},
+	{51, "Per-tenant readiness scoring configuration", `
+CREATE TABLE IF NOT EXISTS tenant_readiness_configs (
+  tenant_id             TEXT PRIMARY KEY,
+  formula_version       TEXT NOT NULL DEFAULT 'readiness-v2',
+  critical_penalty      INTEGER NOT NULL DEFAULT 18,
+  high_penalty          INTEGER NOT NULL DEFAULT 8,
+  medium_penalty        INTEGER NOT NULL DEFAULT 2,
+  low_penalty           INTEGER NOT NULL DEFAULT 1,
+  stalled_penalty       INTEGER NOT NULL DEFAULT 15,
+  remediation_bonus_max INTEGER NOT NULL DEFAULT 20,
+  grace_period_days     INTEGER NOT NULL DEFAULT 0,
+  updated_by            TEXT NOT NULL DEFAULT '',
+  updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -1917,27 +1939,65 @@ func (p *Postgres) Overview(ctx context.Context, tenantID string) (*Overview, er
 		out.StalledAgents = 0
 	}
 
-	// Compute Fleet Quantum-Readiness Score (0-100)
-	// Formula: 100 - penalty, where penalty comes from critical/high findings and stalled agents
-	out.ReadinessBreakdown = make(map[string]int)
-	// out.Findings is already COUNT(crypto_findings) for this tenant — reuse it as the
-	// remediation denominator instead of re-querying.
-	totalFindings := out.Findings
-	var remediatedFindings int64
-	_ = p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE status IN ('remediated','accepted_risk')`+hostIn, args...).Scan(&remediatedFindings)
-
-	penalty := int(out.CriticalFindings)*18 + int(out.HighFindings)*8 + int(out.StalledAgents)*15
-	// Bonus for remediation progress
-	remediationBonus := 0
-	if totalFindings > 0 {
-		remediationRate := float64(remediatedFindings) / float64(totalFindings)
-		remediationBonus = int(remediationRate * 20)
+	// Versioned, explainable, per-tenant-configurable readiness formula
+	// (readiness-v2). Triaged findings (remediated, accepted_risk, false_positive)
+	// are excluded from open penalties; GracePeriodDays additionally exempts
+	// recently created open findings from the penalty.
+	readinessCfg, cfgErr := p.GetReadinessConfig(ctx, tenantID)
+	if cfgErr != nil || readinessCfg == nil {
+		c := readiness.DefaultConfig()
+		c.TenantID = tenantID
+		readinessCfg = &c
 	}
-	out.ReadinessScore = max(0, min(100, 100-penalty+remediationBonus))
-	out.ReadinessBreakdown["penalty_from_findings"] = int(out.CriticalFindings)*18 + int(out.HighFindings)*8
-	out.ReadinessBreakdown["penalty_from_stalled"] = int(out.StalledAgents) * 15
-	out.ReadinessBreakdown["remediation_bonus"] = remediationBonus
-	out.ReadinessBreakdown["total_score"] = out.ReadinessScore
+	counts := readiness.Counts{
+		StalledAgents: out.StalledAgents,
+		TotalFindings: out.Findings,
+	}
+	// Resolved findings drive the capped remediation bonus.
+	_ = p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE status IN ('remediated','accepted_risk')`+hostIn, args...).Scan(&counts.ResolvedFindings)
+
+	severityArgs := append(append([]any(nil), args...), readinessCfg.GracePeriodDays)
+	graceParam := len(severityArgs)
+	sevRows, sevErr := p.pool.Query(ctx, `SELECT severity, count(*),
+  count(*) FILTER (WHERE created_at >= now() - make_interval(days => $`+fmt.Sprint(graceParam)+`))
+FROM crypto_findings
+WHERE COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+`
+GROUP BY severity`, severityArgs...)
+	if sevErr == nil {
+		for sevRows.Next() {
+			var severity int
+			var openCount, graceCount int64
+			if err := sevRows.Scan(&severity, &openCount, &graceCount); err != nil {
+				break
+			}
+			switch int32(severity) {
+			case pb.RiskSeverityCritical:
+				counts.CriticalOpen, counts.CriticalInGrace = openCount, graceCount
+			case pb.RiskSeverityHigh:
+				counts.HighOpen, counts.HighInGrace = openCount, graceCount
+			case pb.RiskSeverityMedium:
+				counts.MediumOpen, counts.MediumInGrace = openCount, graceCount
+			case pb.RiskSeverityLow:
+				counts.LowOpen, counts.LowInGrace = openCount, graceCount
+			}
+		}
+		sevRows.Close()
+	}
+	// Fall back to the already-computed critical/high counts if the grouped
+	// query failed or returned no rows for those severities.
+	if counts.CriticalOpen == 0 && out.CriticalFindings > 0 {
+		counts.CriticalOpen = out.CriticalFindings
+	}
+	if counts.HighOpen == 0 && out.HighFindings > 0 {
+		counts.HighOpen = out.HighFindings
+	}
+	out.MediumFindings = counts.MediumOpen
+	out.LowFindings = counts.LowOpen
+	result := readiness.Compute(*readinessCfg, counts)
+	out.ReadinessScore = result.Score
+	out.ReadinessBreakdown = result.Breakdown
+	out.ReadinessFormula = readinessCfg.FormulaVersion
+	out.ReadinessConfig = readinessCfg
 
 	rows, err := p.pool.Query(ctx, `SELECT algorithm, count(*) FROM crypto_findings WHERE COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+` GROUP BY algorithm ORDER BY count(*) DESC LIMIT 12`, args...)
 	if err != nil {
@@ -4245,6 +4305,69 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   auto_purge = EXCLUDED.auto_purge,
   updated_at = now()`, rp.PolicyKey, tenantID, rp.RetentionDays, autoPurgeInt)
 	return err
+}
+
+// GetReadinessConfig returns the tenant's readiness scoring config, falling back
+// to canonical readiness-v2 defaults when the tenant has not customized it.
+func (p *Postgres) GetReadinessConfig(ctx context.Context, tenantID string) (*readiness.Config, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	cfg := readiness.DefaultConfig()
+	cfg.TenantID = tenantID
+	var updatedBy string
+	var updatedAt time.Time
+	err := p.pool.QueryRow(ctx, `SELECT formula_version, critical_penalty, high_penalty, medium_penalty, low_penalty,
+  stalled_penalty, remediation_bonus_max, grace_period_days, updated_by, updated_at
+FROM tenant_readiness_configs WHERE tenant_id=$1`, tenantID).Scan(
+		&cfg.FormulaVersion, &cfg.CriticalPenalty, &cfg.HighPenalty, &cfg.MediumPenalty, &cfg.LowPenalty,
+		&cfg.StalledPenalty, &cfg.RemediationBonusMax, &cfg.GracePeriodDays, &updatedBy, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &cfg, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	cfg.UpdatedBy = updatedBy
+	cfg.UpdatedAt = updatedAt
+	return &cfg, nil
+}
+
+// UpdateReadinessConfig upserts a tenant's readiness scoring config.
+func (p *Postgres) UpdateReadinessConfig(ctx context.Context, tenantID string, cfg *readiness.Config, updatedBy string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if cfg.FormulaVersion == "" {
+		cfg.FormulaVersion = readiness.FormulaVersion
+	}
+	if err := readiness.Validate(*cfg); err != nil {
+		return err
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO tenant_readiness_configs
+(tenant_id, formula_version, critical_penalty, high_penalty, medium_penalty, low_penalty,
+ stalled_penalty, remediation_bonus_max, grace_period_days, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
+ON CONFLICT (tenant_id) DO UPDATE SET
+  formula_version=EXCLUDED.formula_version,
+  critical_penalty=EXCLUDED.critical_penalty,
+  high_penalty=EXCLUDED.high_penalty,
+  medium_penalty=EXCLUDED.medium_penalty,
+  low_penalty=EXCLUDED.low_penalty,
+  stalled_penalty=EXCLUDED.stalled_penalty,
+  remediation_bonus_max=EXCLUDED.remediation_bonus_max,
+  grace_period_days=EXCLUDED.grace_period_days,
+  updated_by=EXCLUDED.updated_by,
+  updated_at=now()
+RETURNING updated_at`,
+		tenantID, cfg.FormulaVersion, cfg.CriticalPenalty, cfg.HighPenalty, cfg.MediumPenalty, cfg.LowPenalty,
+		cfg.StalledPenalty, cfg.RemediationBonusMax, cfg.GracePeriodDays, updatedBy).Scan(&cfg.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	cfg.TenantID = tenantID
+	cfg.UpdatedBy = updatedBy
+	return nil
 }
 
 // PurgeOldTelemetryForTenant deletes expired telemetry/progress/diagnostics

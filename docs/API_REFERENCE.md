@@ -136,7 +136,8 @@ password or MFA (`/api/auth/change-password`, `/api/auth/mfa/*`).
 | Method | Path | Role | Purpose / response |
 |---|---|---|---|
 | GET | `/api/health` | public | `{status,api_version,...}`; `status:"draining"` during shutdown |
-| GET | `/api/overview` | — | fleet counts, readiness score, stalled agents, algorithm histogram |
+| GET | `/api/overview` | — | fleet counts, readiness-v2 score + formula/config/breakdown, stalled agents, algorithm histogram |
+| GET/PUT | `/api/readiness/config` | — / op/admin | per-tenant readiness-v2 scoring weights, remediation bonus cap and grace period (validated; audit-logged) |
 | GET | `/api/assets` | — | `Asset[]` — agents + heartbeat (incl. `total_files_scanned`, `files_skipped`) |
 | GET | `/api/agents/{id}/...` | — / op/admin | per-agent detail, scans, connections; scan-control commands (op/admin) |
 | GET | `/api/components` | — | paginated CBOM components (`X-Total-Count`) |

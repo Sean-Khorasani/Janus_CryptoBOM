@@ -12,7 +12,18 @@ export type Overview = {
   high_findings: number;
   open_migrations: number;
   readiness_score?: number;
+  readiness_formula?: string;
   readiness_breakdown?: Record<string, number>;
+  readiness_config?: {
+    formula_version?: string;
+    critical_penalty: number;
+    high_penalty: number;
+    medium_penalty: number;
+    low_penalty: number;
+    stalled_penalty: number;
+    remediation_bonus_max: number;
+    grace_period_days: number;
+  };
   algorithm_histogram: Record<string, number>;
   stalled_agents?: number;
 };

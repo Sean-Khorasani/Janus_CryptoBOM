@@ -63,6 +63,11 @@ version lives in `VERSION.env`.
   identity/SIEM/compliance profiling only for the caller tenant, and telemetry
   assessment resolves the tenant active profile (or per-agent policy version)
   without sharing overrides across tenants.
+- Readiness scoring is a documented, versioned `readiness-v2` formula (schema 51)
+  with explainable per-severity/stalled/remediation breakdown, grace-period
+  exclusion, and per-tenant weights/bonus/grace configuration via
+  `/api/readiness/config`; the dashboard Safety Score tooltip uses the served
+  config and formula.
 - Server toolchain is pinned to Go 1.26.12 with updated dependencies
   (`pgx` v5.14.1, `grpc` v1.86.0, `x/crypto` v0.62.0, `x/net` v0.65.0,
   `x/text` v0.45.0, `x/sys` v0.51.0, `circl` v1.6.5, `pkcs11` v1.1.2),
