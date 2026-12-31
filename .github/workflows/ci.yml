@@ -71,6 +71,26 @@ jobs:
         working-directory: agent
         run: cargo +1.96.0 test --locked corpus_precision_recall -- --nocapture
 
+  packaging-windows:
+    name: Packaging and Windows service / windows-latest
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.96.0 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - name: Build release agent
+        working-directory: agent
+        run: cargo +1.96.0 build --locked --release
+      - name: Verify portable bundle (zip, SHA256SUMS, scripts, CLI, log file)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/ci/verify-windows-portable.ps1 -AgentExe agent/target/release/janus-agent.exe
+      - name: Verify native service install/start/log/upgrade/stop/uninstall
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/ci/verify-windows-service.ps1 -AgentExe agent/target/release/janus-agent.exe
+
   ui:
     name: Dashboard build
     runs-on: ubuntu-latest

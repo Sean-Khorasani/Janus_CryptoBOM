@@ -426,6 +426,14 @@ presented as supported.
 | Debian 12 / RHEL 9 / musl / non-systemd / Podman | Unsupported |
 | Windows 10/11, x86_64 | Supported (primary dev platform; portable agent + server zips, Windows service) |
 
+Packaging verification in CI: Linux deb/rpm builds are checked for reproducibility,
+metadata, payload modes and an isolated Ubuntu install→upgrade→remove→purge lifecycle
+(`scripts/ci/verify-linux-native-packages.sh`); Windows CI builds the portable ZIP with
+`SHA256SUMS`, validates bundled scripts and CLI/log behavior
+(`scripts/ci/verify-windows-portable.ps1`), and runs an elevated native service
+install→start→log→upgrade→stop→uninstall lifecycle
+(`scripts/ci/verify-windows-service.ps1`).
+
 The required Linux CI gate is `Linux Gate L0`. Pinned toolchains: Go 1.25.x,
 Rust 1.96.0 (+ rustfmt, clippy), Node.js 22.x, protobuf 3.21.x, PostgreSQL 16.x.
 
@@ -505,7 +513,7 @@ The PKCS#11 client is built into the standard binary on both platforms — Janus
 module the same whether it's software, hardware, or a network HSM:
 - **Windows**: a native `syscall`-based client (loads the DLL via `golang.org/x/sys/windows`),
   so the normal MSVC/Go build includes it — **no cgo, no mingw**.
-- **Linux/macOS**: a cgo client (`miekg/pkcs11`); the system C compiler (the Go default)
+- **Linux**: a cgo client (`miekg/pkcs11`); the system C compiler (the Go default)
   builds it. A deliberately static `CGO_ENABLED=0` Linux binary supports only
   `software`/`disabled` — build normally to include `pkcs11`.
 

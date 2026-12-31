@@ -3,7 +3,10 @@
 No package manager required. Copy this bundle to the target host, unpack, set
 your values, and run.
 
-## Linux / macOS
+## Linux
+
+(macOS is not a supported release target; the portable archive is built for
+Windows and Linux.)
 
 ```bash
 tar xzf janus-agent-*.tar.gz        # or: unzip janus-agent-*.zip

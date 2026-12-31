@@ -70,7 +70,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 | `internal/certmanager/` | PQC CSR generation (ML-DSA, SLH-DSA, ECDSA-P384) |
 | `internal/sandbox/` | PQC migration simulator — dry-run preview without execution |
 | `internal/ws/` | WebSocket hub — stdlib-only RFC 6455, event broadcasting |
-| `internal/hsm/` | Configurable HSM (`disabled`/`software`/`pkcs11`): software keystore with real ML-DSA (circl); real-token PKCS#11 via a **cgo-free native `syscall` client on Windows** + a cgo `miekg` client on Linux/macOS; slot-by-index; PQC-only signing; HMAC `MACSigner` for HSM-resident command signing; admin CLI (`janus-server hsm …`) |
+| `internal/hsm/` | Configurable HSM (`disabled`/`software`/`pkcs11`): software keystore with real ML-DSA (circl); real-token PKCS#11 via a **cgo-free native `syscall` client on Windows** + a cgo `miekg` client on Linux; slot-by-index; PQC-only signing; HMAC `MACSigner` for HSM-resident command signing; admin CLI (`janus-server hsm …`) |
 | `internal/version/` | Build-time version constants (`-ldflags -X`) |
 | `internal/pb/` | Generated protobuf types |
 

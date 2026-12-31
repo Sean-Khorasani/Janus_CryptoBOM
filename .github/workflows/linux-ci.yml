@@ -134,6 +134,23 @@ jobs:
           path: evidence/
           if-no-files-found: error
 
+  native-packages:
+    name: Native deb/rpm packages / ubuntu-24.04-x86_64 / supported
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal
+      - name: Build agent release binary
+        working-directory: agent
+        run: cargo build --locked --release
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes rpm lintian
+      - name: Verify reproducible deb/rpm build and install/upgrade/purge lifecycle
+        run: bash scripts/ci/verify-linux-native-packages.sh agent/target/release/janus-agent
+
   systemd-live:
     name: Live systemd / ubuntu-24.04-x86_64 / supported
     uses: ./.github/workflows/linux-systemd-live.yml
@@ -364,6 +381,7 @@ jobs:
     needs:
       - native
       - package-systemd
+      - native-packages
       - discovery
       - systemd-live
       - containers-compose
@@ -376,6 +394,7 @@ jobs:
       - name: Require every supported Linux capability
         env:
           NATIVE_RESULT: ${{ needs.native.result }}
+          NATIVE_PACKAGES_RESULT: ${{ needs.native-packages.result }}
           PACKAGE_SYSTEMD_RESULT: ${{ needs.package-systemd.result }}
           DISCOVERY_RESULT: ${{ needs.discovery.result }}
           SYSTEMD_LIVE_RESULT: ${{ needs.systemd-live.result }}
@@ -390,6 +409,7 @@ jobs:
           failed=0
           for capability in \
             NATIVE \
+            NATIVE_PACKAGES \
             PACKAGE_SYSTEMD \
             DISCOVERY \
             SYSTEMD_LIVE \
