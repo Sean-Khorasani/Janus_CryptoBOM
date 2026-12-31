@@ -1,4 +1,11 @@
-# Janus CryptoBOM: Enterprise Post-Quantum Cryptographic Posture Management & Migration Suite
+# Janus CryptoBOM
+
+[![CI](https://github.com/Sean-Khorasani/Janus_CryptoBOM/actions/workflows/ci.yml/badge.svg)](https://github.com/Sean-Khorasani/Janus_CryptoBOM/actions/workflows/ci.yml)
+[![Security](https://github.com/Sean-Khorasani/Janus_CryptoBOM/actions/workflows/security.yml/badge.svg)](https://github.com/Sean-Khorasani/Janus_CryptoBOM/actions/workflows/security.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-38b26a)](LICENSE)
+[![Maturity: Experimental](https://img.shields.io/badge/maturity-experimental-f59e0b)](SUPPORT.md)
+
+**Janus CryptoBOM: Enterprise Post-Quantum Cryptographic Posture Management & Migration Suite**
 
 Janus CryptoBOM is an enterprise post-quantum cryptographic posture management (PQC-PM), discovery, and automated migration platform. It enables organizations to discover legacy cryptographic vulnerabilities, assess quantum readiness, align with emerging standards, and orchestrate safe, automated migrations to Post-Quantum Cryptography (PQC).
 
