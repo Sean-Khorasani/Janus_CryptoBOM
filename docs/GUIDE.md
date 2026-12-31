@@ -263,6 +263,7 @@ plus jitter up to five attempts and are visible via `/api/notifications/deliveri
 webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across tenants.
 | `JANUS_LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error` |
 | `JANUS_DB_MAX_CONNS` / `JANUS_DB_MIN_CONNS` | `25` / `5` | Pool sizing |
+| `JANUS_DB_STATEMENT_TIMEOUT_MS` | `30000` | PostgreSQL `statement_timeout` applied to pooled connections (`0` disables) |
 | `JANUS_DB_MAX_CONN_LIFETIME` / `JANUS_DB_MAX_CONN_IDLE_TIME` | `30m` / `5m` | Pool connection ages |
 | `JANUS_AGENT_STALL_SECONDS` | `300` | Stalled-agent detection threshold |
 | `JANUS_GRPC_MAX_RECV_BYTES` | `33554432` (32 MiB) | gRPC max recv message size |

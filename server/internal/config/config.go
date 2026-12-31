@@ -27,6 +27,7 @@ const (
 	DefaultDBMinConns              = 5
 	DefaultDBMaxConnLifetime       = 30 * time.Minute
 	DefaultDBMaxConnIdleTime       = 5 * time.Minute
+	DefaultDBStatementTimeoutMs    = 30000
 	DefaultAgentStallSeconds       = 300
 	DefaultGRPCMaxRecvBytes        = 32 * 1024 * 1024
 	DefaultGracefulShutdownSeconds = 30
@@ -118,18 +119,19 @@ type Config struct {
 	// RequireTLS/RequireMTLS fail startup if gRPC TLS / client-cert verification is not
 	// configured (AUTH-01) — production profiles set these so a misconfigured deploy
 	// cannot silently fall back to plaintext / unauthenticated agents.
-	RequireTLS        bool
-	RequireMTLS       bool
-	AllowInsecureGRPC bool
-	DisableAuth       bool
-	CORSOrigin        string
-	DBMaxConns        int
-	DBMinConns        int
-	DBMaxConnLifetime time.Duration
-	DBMaxConnIdleTime time.Duration
-	LogLevel          string
-	AgentStallSeconds int
-	GRPCMaxRecvBytes  int
+	RequireTLS           bool
+	RequireMTLS          bool
+	AllowInsecureGRPC    bool
+	DisableAuth          bool
+	CORSOrigin           string
+	DBMaxConns           int
+	DBMinConns           int
+	DBMaxConnLifetime    time.Duration
+	DBMaxConnIdleTime    time.Duration
+	DBStatementTimeoutMs int
+	LogLevel             string
+	AgentStallSeconds    int
+	GRPCMaxRecvBytes     int
 	// GracefulShutdownSeconds bounds how long the server waits for in-flight
 	// HTTP requests, gRPC telemetry streams, and pending webhook dispatches to
 	// drain on SIGTERM/SIGINT before forcing exit (OPS-001).
@@ -316,6 +318,7 @@ func FromEnv() Config {
 		DBMinConns:              intEnv("JANUS_DB_MIN_CONNS", DefaultDBMinConns),
 		DBMaxConnLifetime:       durationEnv("JANUS_DB_MAX_CONN_LIFETIME", DefaultDBMaxConnLifetime),
 		DBMaxConnIdleTime:       durationEnv("JANUS_DB_MAX_CONN_IDLE_TIME", DefaultDBMaxConnIdleTime),
+		DBStatementTimeoutMs:    intEnv("JANUS_DB_STATEMENT_TIMEOUT_MS", DefaultDBStatementTimeoutMs),
 		LogLevel:                env("JANUS_LOG_LEVEL", DefaultLogLevel),
 		AgentStallSeconds:       intEnv("JANUS_AGENT_STALL_SECONDS", DefaultAgentStallSeconds),
 		GRPCMaxRecvBytes:        intEnv("JANUS_GRPC_MAX_RECV_BYTES", DefaultGRPCMaxRecvBytes),

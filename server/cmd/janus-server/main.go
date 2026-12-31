@@ -81,12 +81,13 @@ func main() {
 	defer stop()
 
 	pg, err := store.NewPostgres(ctx, store.PostgresConfig{
-		DatabaseURL:     cfg.DatabaseURL,
-		MaxConns:        cfg.DBMaxConns,
-		MinConns:        cfg.DBMinConns,
-		MaxConnLifetime: cfg.DBMaxConnLifetime,
-		MaxConnIdleTime: cfg.DBMaxConnIdleTime,
-		StallSeconds:    cfg.AgentStallSeconds,
+		DatabaseURL:        cfg.DatabaseURL,
+		MaxConns:           cfg.DBMaxConns,
+		MinConns:           cfg.DBMinConns,
+		MaxConnLifetime:    cfg.DBMaxConnLifetime,
+		MaxConnIdleTime:    cfg.DBMaxConnIdleTime,
+		StatementTimeoutMs: cfg.DBStatementTimeoutMs,
+		StallSeconds:       cfg.AgentStallSeconds,
 	})
 	if err != nil {
 		slog.Error("connect postgres", "error", err)

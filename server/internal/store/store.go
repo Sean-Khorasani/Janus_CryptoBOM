@@ -507,12 +507,13 @@ type RetentionPolicy struct {
 
 // PostgresConfig holds database connection and pool settings.
 type PostgresConfig struct {
-	DatabaseURL     string
-	MaxConns        int
-	MinConns        int
-	MaxConnLifetime time.Duration
-	MaxConnIdleTime time.Duration
-	StallSeconds    int
+	DatabaseURL        string
+	MaxConns           int
+	MinConns           int
+	MaxConnLifetime    time.Duration
+	MaxConnIdleTime    time.Duration
+	StatementTimeoutMs int
+	StallSeconds       int
 }
 
 type LLMAnalysisJob struct {
@@ -683,6 +684,12 @@ func NewPostgres(ctx context.Context, cfg PostgresConfig) (*Postgres, error) {
 	}
 	if cfg.MaxConnIdleTime > 0 {
 		poolCfg.MaxConnIdleTime = cfg.MaxConnIdleTime
+	}
+	if cfg.StatementTimeoutMs > 0 {
+		if poolCfg.ConnConfig.RuntimeParams == nil {
+			poolCfg.ConnConfig.RuntimeParams = map[string]string{}
+		}
+		poolCfg.ConnConfig.RuntimeParams["statement_timeout"] = fmt.Sprintf("%dms", cfg.StatementTimeoutMs)
 	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
@@ -1477,6 +1484,16 @@ CREATE TABLE IF NOT EXISTS oidc_identities (
   last_login_at TIMESTAMPTZ,
   PRIMARY KEY (tenant_id, issuer, subject)
 );
+CREATE INDEX IF NOT EXISTS idx_oidc_identities_user ON oidc_identities(user_id);
+`},
+	{53, "Query indexes for scale and tenant-scoped search", `
+CREATE INDEX IF NOT EXISTS idx_assets_tenant_managed_status_seen ON assets(tenant_id, managed_agent, status, last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_assets_managed_last_seen ON assets(managed_agent, last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_findings_severity_status_created ON crypto_findings(severity, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_findings_host_status_created ON crypto_findings(host_uuid, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_finding_occurrences_host_created ON finding_occurrences(host_uuid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scan_components_scan_id ON scan_components(scan_id);
+CREATE INDEX IF NOT EXISTS idx_agent_diagnostics_updated ON agent_diagnostics(updated_at DESC);
 `},
 }
 
