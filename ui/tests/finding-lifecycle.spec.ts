@@ -16,7 +16,7 @@ test.describe("Feature 2: Finding Lifecycle Controls (server-authoritative)", ()
   test.beforeEach(async ({ page }) => {
     findings = baseFindings.map((f) => ({ ...f }));
     lastStatusBody = null;
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: findings });
     });
     await page.route("**/api/findings/*/status", async (route) => {
@@ -40,7 +40,7 @@ test.describe("Feature 2: Finding Lifecycle Controls (server-authoritative)", ()
   test("Tier 1.2: Accept Risk sends canonical accepted_risk status to the server", async ({ page }) => {
     await page.goto("/");
     await page.locator('tr:has-text("Weak Key Length")').click();
-    await page.locator('button:has-text("Accept Risk"), [data-action="accept-risk"]').click();
+    await page.locator('[data-action="accept-risk"]').click();
     await expect(page.locator('tr:has-text("Weak Key Length")')).toHaveClass(/accepted/);
     expect(lastStatusBody?.status).toBe("accepted_risk");
   });
@@ -48,7 +48,7 @@ test.describe("Feature 2: Finding Lifecycle Controls (server-authoritative)", ()
   test("Tier 1.3: Mark False Positive sends canonical false_positive status to the server", async ({ page }) => {
     await page.goto("/");
     await page.locator('tr:has-text("Weak Key Length")').click();
-    await page.locator('button:has-text("Mark False Positive"), [data-action="false-positive"]').click();
+    await page.locator('[data-action="false-positive"]').click();
     await expect(page.locator('tr:has-text("Weak Key Length")')).toHaveClass(/false-positive/);
     expect(lastStatusBody?.status).toBe("false_positive");
   });
@@ -56,7 +56,7 @@ test.describe("Feature 2: Finding Lifecycle Controls (server-authoritative)", ()
   test("Tier 1.4: Mark Remediated sends remediated status to the server", async ({ page }) => {
     await page.goto("/");
     await page.locator('tr:has-text("Weak Key Length")').click();
-    await page.locator('button:has-text("Mark Remediated"), [data-action="remediated"]').click();
+    await page.locator('[data-action="remediated"]').click();
     await expect(page.locator('tr:has-text("Weak Key Length")')).toHaveClass(/remediated/);
     expect(lastStatusBody?.status).toBe("remediated");
   });
@@ -80,7 +80,7 @@ test.describe("Feature 2: Finding Lifecycle Controls (server-authoritative)", ()
   test("Tier 2.3: Marking finding as false positive updates server state and survives reload", async ({ page }) => {
     await page.goto("/");
     await page.locator('tr:has-text("Weak Key Length")').click();
-    await page.locator('button:has-text("Mark False Positive"), [data-action="false-positive"]').click();
+    await page.locator('[data-action="false-positive"]').click();
     await expect(page.locator('tr:has-text("Weak Key Length")')).toHaveClass(/false-positive/);
     await page.reload();
     const row = page.locator('tr:has-text("Weak Key Length")');
@@ -92,7 +92,7 @@ test.describe("Feature 2: Finding Lifecycle Controls (server-authoritative)", ()
     await page.goto("/");
     await page.reload();
     await page.locator('tr:has-text("Weak Key Length")').click();
-    await page.locator('button:has-text("Mark Remediated"), [data-action="remediated"]').click();
+    await page.locator('[data-action="remediated"]').click();
     const row = page.locator('tr:has-text("Weak Key Length")');
     await expect(row.locator('.badge, span:has-text("Remediated")').first()).toBeVisible();
     expect(lastStatusBody?.status).toBe("remediated");

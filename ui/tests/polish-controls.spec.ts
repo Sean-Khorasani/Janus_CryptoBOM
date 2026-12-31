@@ -16,7 +16,7 @@ test.describe("Feature 5: Polish & Polish Controls (R6)", () => {
 
   // Tier 1 - Feature Coverage
   test("Tier 1.1: Loading skeleton placeholders are rendered while API data is fetching", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await new Promise(resolve => setTimeout(resolve, 500));
       await route.fulfill({ status: 200, json: [] });
     });
@@ -27,7 +27,7 @@ test.describe("Feature 5: Polish & Polish Controls (R6)", () => {
   });
 
   test("Tier 1.2: Findings table has next/previous page controls and shows 25 findings per page", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: generateFindings(30) });
     });
 
@@ -42,7 +42,7 @@ test.describe("Feature 5: Polish & Polish Controls (R6)", () => {
   });
 
   test("Tier 1.3: Clicking a table header sorts the findings table", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: generateFindings(5) });
     });
 
@@ -55,7 +55,7 @@ test.describe("Feature 5: Polish & Polish Controls (R6)", () => {
   });
 
   test("Tier 1.4: Typing in search bar filters findings in real-time", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: generateFindings(5) });
     });
 
@@ -82,7 +82,7 @@ test.describe("Feature 5: Polish & Polish Controls (R6)", () => {
 
   // Tier 2 - Boundary & Corner Cases
   test("Tier 2.1: Search with no matching results displays appropriate empty state", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: generateFindings(2) });
     });
 
@@ -95,7 +95,7 @@ test.describe("Feature 5: Polish & Polish Controls (R6)", () => {
   });
 
   test("Tier 2.2: Pagination limits (Next button is disabled on last page)", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: generateFindings(30) });
     });
 
@@ -107,7 +107,7 @@ test.describe("Feature 5: Polish & Polish Controls (R6)", () => {
   });
 
   test("Tier 2.3: Sorting cycle: Ascending -> Descending -> Default", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: generateFindings(5) });
     });
 

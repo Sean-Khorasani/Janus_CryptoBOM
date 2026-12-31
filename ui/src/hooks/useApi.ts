@@ -211,9 +211,18 @@ export function useApi(enabled = true) {
       const failed = [healthRes, overviewRes, assetsRes, componentsRes, findingsRes, migrationsRes, policiesRes]
         .filter(response => !response || !response.ok);
       if (healthRes?.ok) {
-        const health = await healthRes.json();
-        if (health.api_version !== requiredApiVersion) {
-          throw new Error(`Incompatible Janus server API ${health.api_version || "unknown"}; UI requires API ${requiredApiVersion}.`);
+        try {
+          const health = await healthRes.json();
+          if (health.api_version !== requiredApiVersion) {
+            throw new Error(`Incompatible Janus server API ${health.api_version || "unknown"}; UI requires API ${requiredApiVersion}.`);
+          }
+        } catch (err) {
+          // A non-JSON health body (for example an HTML fallback page when a proxy
+          // misroutes /api/health) must not abort loading the rest of the dashboard;
+          // only an explicit API-version mismatch is fatal.
+          if (err instanceof Error && err.message.startsWith("Incompatible Janus server API")) {
+            throw err;
+          }
         }
       }
       if (overviewRes && overviewRes.ok) {

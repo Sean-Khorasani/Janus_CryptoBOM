@@ -11,10 +11,10 @@ test.describe("Feature 4: Export & Reporting Buttons (R5)", () => {
   ];
 
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({ status: 200, json: mockComponents });
     });
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
   });
@@ -93,10 +93,10 @@ test.describe("Feature 4: Export & Reporting Buttons (R5)", () => {
   });
 
   test("Tier 2.3: Export buttons handle empty state gracefully when list is empty", async ({ page }) => {
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
 
@@ -122,7 +122,7 @@ test.describe("Feature 4: Export & Reporting Buttons (R5)", () => {
       { finding_id: "f1", host_uuid: "h1", severity: 4, title: "Weak Key RSA", description: "RSA 1024", asset_ref: "host-1", algorithm: "RSA", policy_rule_id: "JANUS-PQC-002" },
       { finding_id: "f2", host_uuid: "h1", severity: 3, title: "MD5 Hash", description: "MD5 used", asset_ref: "host-1", algorithm: "MD5", policy_rule_id: "JANUS-CLASSICAL-003" }
     ];
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: multipleFindings });
     });
 

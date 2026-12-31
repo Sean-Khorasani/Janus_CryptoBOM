@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Asset, ComponentRecord, Finding } from "../hooks/useApi";
 
 interface CryptoGraphProps {
@@ -22,7 +22,8 @@ export type GraphSelection = {
 export function CryptoGraph({ assets, components, findings, statuses, onSelectionChange }: CryptoGraphProps) {
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [draggedNode, setDraggedNode] = useState<string | null>(null);
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const draggedNodeRef = useRef<string | null>(null);
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
   const [nodePositions, setNodePositions] = useState<Record<string, { x: number; y: number }>>({});
   const [isDark, setIsDark] = useState(() => {
     return document.documentElement.getAttribute("data-theme") === "dark";
@@ -190,29 +191,34 @@ export function CryptoGraph({ assets, components, findings, statuses, onSelectio
     return { fill: "#11845b", status: "compliant", severity: "compliant" };
   };
 
-  // 5. Drag handlers
+  // 5. Drag handlers (refs keep the offset/active node synchronous during fast drags)
   const handleMouseDown = (e: React.MouseEvent, nodeId: string) => {
-    setDraggedNode(nodeId);
-    setSelectedNode(nodeId);
+    e.preventDefault();
     const pos = nodePositions[nodeId] || { x: 0, y: 0 };
-    setDragOffset({
+    draggedNodeRef.current = nodeId;
+    dragOffsetRef.current = {
       x: e.clientX - pos.x,
       y: e.clientY - pos.y
-    });
+    };
+    setDraggedNode(nodeId);
+    setSelectedNode(nodeId);
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (!draggedNode) return;
+    const nodeId = draggedNodeRef.current;
+    if (!nodeId) return;
+    const offset = dragOffsetRef.current;
     setNodePositions((prev) => ({
       ...prev,
-      [draggedNode]: {
-        x: e.clientX - dragOffset.x,
-        y: e.clientY - dragOffset.y
+      [nodeId]: {
+        x: e.clientX - offset.x,
+        y: e.clientY - offset.y
       }
     }));
   };
 
   const handleMouseUp = () => {
+    draggedNodeRef.current = null;
     setDraggedNode(null);
   };
 

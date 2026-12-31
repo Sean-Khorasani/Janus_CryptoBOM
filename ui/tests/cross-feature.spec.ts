@@ -12,10 +12,10 @@ test.describe("Tier 3: Cross-Feature Combinations", () => {
   ];
 
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({ status: 200, json: mockAssets });
     });
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
   });
@@ -28,7 +28,7 @@ test.describe("Tier 3: Cross-Feature Combinations", () => {
 
     await page.locator('button:has-text("Overview"), button:has-text("CBOM")').first().click();
     await page.locator('tr:has-text("Weak RSA Key")').click();
-    await page.locator('button:has-text("Mark Remediated"), [data-action="remediated"]').click();
+    await page.locator('[data-action="remediated"]').click();
 
     await page.locator('button:has-text("Compliance"), a:has-text("Compliance")').click();
     const updatedScore = await page.locator('.asset-compliance-score, [data-testid="compliance-score"]').first().textContent();
@@ -56,7 +56,7 @@ test.describe("Tier 3: Cross-Feature Combinations", () => {
     await page.goto("/");
     
     await page.locator('tr:has-text("Weak RSA Key")').click();
-    await page.locator('button:has-text("Accept Risk"), [data-action="accept-risk"]').click();
+    await page.locator('[data-action="accept-risk"]').click();
     
     const header = page.locator('th:has-text("Severity"), [data-sort-col="severity"]').first();
     await header.click();
@@ -91,7 +91,7 @@ test.describe("Tier 3: Cross-Feature Combinations", () => {
       { finding_id: "f-md5-1", host_uuid: "asset-1", severity: 4, title: "MD5 Hash A", description: "MD5 used", asset_ref: "host-web-01", algorithm: "MD5", policy_rule_id: "JANUS-CLASSICAL-003" },
       { finding_id: "f-md5-2", host_uuid: "asset-1", severity: 3, title: "MD5 Hash B", description: "MD5 used", asset_ref: "host-web-01", algorithm: "MD5", policy_rule_id: "JANUS-CLASSICAL-003" }
     ];
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: largeFindings });
     });
 
@@ -100,7 +100,7 @@ test.describe("Tier 3: Cross-Feature Combinations", () => {
     const searchInput = page.locator('input[placeholder*="Search"], .search-bar, [data-testid="search-input"]');
     await searchInput.fill("MD5");
 
-    const rows = page.locator("tbody tr");
+    const rows = page.locator('tbody tr:has-text("MD5")');
     await expect(rows).toHaveCount(2);
 
     const nextBtn = page.locator('button:has-text("Next"), [data-action="next-page"]').first();

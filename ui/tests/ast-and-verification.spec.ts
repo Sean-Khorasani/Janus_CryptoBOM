@@ -64,13 +64,13 @@ test.describe("AST Scanning & Post-Migration Verification Spec", () => {
   ];
 
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({ status: 200, json: mockAssets });
     });
     await page.route("**/api/findings*", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
     await page.route("**/api/migrations", async (route) => {

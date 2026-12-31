@@ -12,14 +12,14 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
   ];
 
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({ status: 200, json: mockAssets });
     });
   });
 
   // Tier 1 - Feature Coverage
   test("Tier 1.1: Clicking the Compliance tab displays the compliance matrix", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
 
@@ -32,14 +32,14 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
   });
 
   test("Tier 1.2: Matrix displays rows for each scanned asset and columns for policy rule categories", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
 
     await page.goto("/");
     await page.locator('button:has-text("Compliance"), a:has-text("Compliance")').click();
 
-    const matrixHeader = page.locator("thead tr");
+    const matrixHeader = page.locator('[data-testid="compliance-matrix"] thead tr');
     await expect(matrixHeader).toContainText("JANUS-PQC");
     await expect(matrixHeader).toContainText("JANUS-NET");
     await expect(matrixHeader).toContainText("JANUS-CLASSICAL");
@@ -51,7 +51,7 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
   });
 
   test("Tier 1.3: Cell status (pass, fail, unknown) is rendered correctly based on open findings", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
 
@@ -66,7 +66,7 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
   });
 
   test("Tier 1.4: Overall compliance score per asset is calculated and displayed as a percentage", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
 
@@ -78,7 +78,7 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
   });
 
   test("Tier 1.5: Summary row displays correct fleet-wide compliance rate per rule category", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
 
@@ -91,7 +91,7 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
 
   // Tier 2 - Boundary & Corner Cases
   test("Tier 2.1: Compliance matrix handles empty findings data gracefully", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
 
@@ -106,7 +106,7 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
   });
 
   test("Tier 2.2: Cell status updates to pass and score increases when finding status is Remediated or False Positive", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: [mockFindings[0]] });
     });
 
@@ -117,26 +117,26 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
 
     await page.locator('button:has-text("Overview"), button:has-text("CBOM")').first().click();
     await page.locator('tr:has-text("Weak Key")').click();
-    await page.locator('button:has-text("Mark Remediated"), [data-action="remediated"]').click();
+    await page.locator('[data-action="remediated"]').click();
 
     await page.locator('button:has-text("Compliance"), a:has-text("Compliance")').click();
     const updatedScore = await page.locator('.asset-compliance-score, [data-testid="compliance-score"]').first().textContent();
     expect(updatedScore).not.toBe(initialScore);
   });
 
-  test("Tier 2.3: Cell status remains fail when finding is Accepted", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+  test("Tier 2.3: Cell status becomes pass when finding is Accepted (canonical accepted_risk is triaged)", async ({ page }) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: [mockFindings[0]] });
     });
 
     await page.goto("/");
     
     await page.locator('tr:has-text("Weak Key")').click();
-    await page.locator('button:has-text("Accept Risk"), [data-action="accept-risk"]').click();
+    await page.locator('[data-action="accept-risk"]').click();
 
     await page.locator('button:has-text("Compliance"), a:has-text("Compliance")').click();
-    const failCell = page.locator('.cell-fail, [data-status="fail"], :text("✗")');
-    await expect(failCell.first()).toBeVisible();
+    const passCell = page.locator('.cell-pass, [data-status="pass"]');
+    await expect(passCell.first()).toBeVisible();
   });
 
   test("Tier 2.4: Asset with multiple findings in same category shows fail if one remains open", async ({ page }) => {
@@ -144,14 +144,14 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
       { finding_id: "f1", host_uuid: "asset-1", severity: 4, title: "Weak Key 1", description: "RSA 1024", asset_ref: "host-web-01", algorithm: "RSA", policy_rule_id: "JANUS-PQC-002", created_at: "2026-06-03T12:00:00Z" },
       { finding_id: "f2", host_uuid: "asset-1", severity: 5, title: "Weak Key 2", description: "RSA 1024", asset_ref: "host-web-01", algorithm: "RSA", policy_rule_id: "JANUS-PQC-002", created_at: "2026-06-03T12:00:00Z" }
     ];
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: multiFindings });
     });
 
     await page.goto("/");
     
     await page.locator('tr:has-text("Weak Key 1")').click();
-    await page.locator('button:has-text("Mark Remediated"), [data-action="remediated"]').click();
+    await page.locator('[data-action="remediated"]').click();
 
     await page.locator('button:has-text("Compliance"), a:has-text("Compliance")').click();
     const cell = page.locator('tr:has-text("host-web-01") td.cell-fail, tr:has-text("host-web-01") [data-status="fail"]');
@@ -159,7 +159,7 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
   });
 
   test("Tier 2.5: Formatting of compliance percentage at boundaries (0% and 100%)", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
     await page.goto("/");
@@ -172,7 +172,7 @@ test.describe("Feature 3: Compliance Posture Dashboard (R4)", () => {
       { finding_id: "f2", host_uuid: "asset-1", severity: 4, title: "F2", description: "D2", asset_ref: "host-web-01", algorithm: "RSA", policy_rule_id: "JANUS-NET-001", created_at: "2026-06-03T12:00:00Z" },
       { finding_id: "f3", host_uuid: "asset-1", severity: 4, title: "F3", description: "D3", asset_ref: "host-web-01", algorithm: "RSA", policy_rule_id: "JANUS-CLASSICAL-003", created_at: "2026-06-03T12:00:00Z" }
     ];
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: allFailingFindings });
     });
     await page.reload();

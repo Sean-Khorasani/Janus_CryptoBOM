@@ -52,13 +52,13 @@ test.describe("Lead Fullstack Developer Enhancements Tests", () => {
   ];
 
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({ status: 200, json: mockAssets });
     });
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({ status: 200, json: mockComponents });
     });
     await page.route("**/api/overview", async (route) => {

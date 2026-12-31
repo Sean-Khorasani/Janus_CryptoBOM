@@ -12,6 +12,7 @@ const agent = {
 test("fleet inventory uses server query controls and opens agent history", async ({ page }) => {
   await page.route("**/api/**", route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
     if (path === "/api/overview") {
       return route.fulfill({ status: 200, json: { assets: 5000, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
     }
@@ -48,6 +49,7 @@ test("transient dashboard API failures preserve last known data", async ({ page 
   let assetsRequests = 0;
   await page.route("**/api/**", route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
     if (path === "/api/overview") return route.fulfill({ status: 200, json: { assets: 1, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
     if (path === "/api/assets") {
       assetsRequests++;
@@ -73,6 +75,7 @@ test("overview shows actionable current agent status", async ({ page }) => {
   let configSaved = false;
   await page.route("**/api/**", route => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
     if (url.pathname === "/api/overview") {
       return route.fulfill({ status: 200, json: { assets: 1, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
     }
@@ -118,6 +121,7 @@ test("overview shows actionable current agent status", async ({ page }) => {
 test("authenticated reports open in populated new tabs without navigating the dashboard", async ({ page }) => {
   await page.route("**/api/**", route => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
     if (url.pathname === "/api/overview") return route.fulfill({ status: 200, json: { assets: 1, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
     if (url.pathname === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
     if (url.pathname === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "1" }, json: [agent] });

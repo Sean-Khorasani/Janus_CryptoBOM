@@ -16,13 +16,13 @@ test.describe("Tier 4: Real-World Application Scenarios", () => {
   ];
 
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({ status: 200, json: mockAssets });
     });
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: mockFindings });
     });
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({ status: 200, json: mockComponents });
     });
   });
@@ -36,7 +36,7 @@ test.describe("Tier 4: Real-World Application Scenarios", () => {
     const row = page.locator('tr:has-text("RSA-1024 Quantum Vulnerable Key")');
     await row.click();
 
-    await page.locator('button:has-text("Mark Remediated"), [data-action="remediated"]').click();
+    await page.locator('[data-action="remediated"]').click();
 
     await expect(row).toHaveClass(/muted|opacity|accepted|remediated/);
     await expect(row.locator('.badge, span:has-text("Remediated")').first()).toBeVisible();
@@ -122,7 +122,7 @@ test.describe("Tier 4: Real-World Application Scenarios", () => {
 
     await page.locator('button:has-text("Overview"), button:has-text("CBOM")').first().click();
     await page.locator('tr:has-text("RSA-1024 Quantum Vulnerable Key")').click();
-    await page.locator('button:has-text("Mark Remediated"), [data-action="remediated"]').click();
+    await page.locator('[data-action="remediated"]').click();
   });
 
   test("Scenario 4: Report Export and Validation", async ({ page }) => {

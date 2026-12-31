@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
   test.beforeEach(async ({ page }) => {
     // Default assets mock
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -14,7 +14,7 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
     });
 
     // Default components mock
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -26,7 +26,7 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
     });
 
     // Default findings mock
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -65,7 +65,7 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
   });
 
   test("Tier 1.2: Host nodes are rendered and labeled correctly", async ({ page }) => {
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -82,7 +82,7 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
   });
 
   test("Tier 1.3: Component nodes are rendered and labeled", async ({ page }) => {
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -99,7 +99,7 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
   });
 
   test("Tier 1.4: Algorithm nodes are rendered", async ({ page }) => {
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -122,10 +122,10 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
 
   // Tier 2 - Boundary & Corner Cases
   test("Tier 2.1: Node rendering handles zero hosts/components gracefully without SVG crashes", async ({ page }) => {
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
 
@@ -137,7 +137,7 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
   });
 
   test("Tier 2.2: Node color-coding is red when finding severity is critical", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({
         status: 200,
         json: [
@@ -152,7 +152,7 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
   });
 
   test("Tier 2.3: Node color-coding is green when findings are all compliant", async ({ page }) => {
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
 
@@ -184,6 +184,7 @@ test.describe("Feature 1: Interactive Crypto Exposure Graph (R2)", () => {
     await page.waitForTimeout(500);
 
     const node = page.locator('[data-node-type="component"]').first();
+    await node.scrollIntoViewIfNeeded();
     
     const boundingBoxBefore = await node.boundingBox();
     expect(boundingBoxBefore).not.toBeNull();

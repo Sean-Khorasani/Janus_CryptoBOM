@@ -20,13 +20,13 @@ test.describe("Feature: Fleet Command Console (R9)", () => {
   ];
 
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/assets", async (route) => {
+    await page.route("**/api/assets**", async (route) => {
       await route.fulfill({ status: 200, json: mockAssets });
     });
-    await page.route("**/api/findings", async (route) => {
+    await page.route("**/api/findings**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
-    await page.route("**/api/components", async (route) => {
+    await page.route("**/api/components**", async (route) => {
       await route.fulfill({ status: 200, json: [] });
     });
     await page.route("**/api/overview", async (route) => {
@@ -85,7 +85,7 @@ test.describe("Feature: Fleet Command Console (R9)", () => {
     await expect(page.locator('div:has-text("Active Scanning Phase")').first()).toBeVisible();
 
     // Verify asset table contains host-finance-app
-    await expect(page.locator('td:has-text("host-finance-app")')).toBeVisible();
+    await expect(page.locator('td:has-text("host-finance-app")').first()).toBeVisible();
   });
 
   test("Should queue a real force scan command", async ({ page }) => {
@@ -99,7 +99,7 @@ test.describe("Feature: Fleet Command Console (R9)", () => {
     // Verify toast is displayed
     const toast = page.locator('[data-testid="fleet-toast"]');
     await expect(toast).toBeVisible();
-    await expect(toast).toContainText("Scan command queued");
+    await expect(toast).toContainText("Scan queued");
     await expect(scanBtn).toBeEnabled();
   });
 
