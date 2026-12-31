@@ -39,7 +39,7 @@ The **Role** column below is the *enforced* minimum (`RequireRole`):
 - *(blank)* — any authenticated user.
 - `op/admin` — `operator` or `admin`.
 - `admin` — admin only.
-- `public` - no auth (`/api/health`, `/api/livez`, `/api/readyz`, `/api/auth/login`, `/metrics`). `/metrics` additionally requires `Authorization: Bearer <JANUS_METRICS_TOKEN>` when that env var is set.
+- `public` - no auth (`/api/health`, `/api/livez`, `/api/readyz`, `/api/auth/login`, `/api/agent/enroll`, `/metrics`). `/api/agent/enroll` is rate limited and requires a valid one-time enrollment token in the body; `/metrics` additionally requires `Authorization: Bearer <JANUS_METRICS_TOKEN>` when that env var is set.
 - `agent` — per-agent HMAC token, not a JWT (see below).
 
 > **Note:** state-changing admin routes — policy authoring/activation, fleet config &
@@ -65,7 +65,16 @@ In `per-agent` mode the same identity also guards the gRPC telemetry channel
 `janus-agent-id`, `janus-agent-ts`, and `janus-agent-auth` metadata, where the token is
 `HMAC(agent_key, agent_id\nGRPC\njanus.telemetry\nts)`. A server interceptor rejects calls
 from unknown, revoked, or stale-timestamped agents with `Unauthenticated`. Agents are
-issued credentials with `janus-server agent enroll`.
+issued credentials with `janus-server agent enroll`, or exchanged from a
+one-time token via `POST /api/agent/enroll` (see Agent ingest). Tokens are issued
+with `janus-server agent token create` (scope: tenant/label/host/TTL, hash stored
+only); the agent persists the returned `agent_id`/`agent_key` to its credentials
+file. Token reuse, expiry, revocation, and host mismatch are rejected.
+
+`POST /api/agent/enroll` (public, rate limited) body:
+`{"enrollment_token":"...","host_uuid":"...","label":"optional"}`. On success it
+returns `201 {"agent_id","agent_key","host_uuid","tenant_id","key_mode"}` and
+records an `AGENT_ENROLLED` audit entry; invalid tokens return `401`.
 
 ### Multi-tenancy (WP-020)
 
@@ -241,6 +250,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | POST | `/api/agent/heartbeat` | agent | scan progress, CPU/mem, phase, `files_skipped` (auth + `?host_uuid=`) |
+| POST | `/api/agent/enroll` | enrollment token | exchange a one-time TTL/host/tenant-scoped token for `agent_id` + derived `agent_key` (public + rate limited; replay/expired/revoked rejected) |
 | GET | `/api/agent/config` | agent | versioned scan config (HMAC token + `?host_uuid=`); includes `version`, `applied_version`, `updated_at`, `last_error`; `configured:false` means keep local TOML |
 | POST | `/api/agent/config-ack` | agent | report applied config `version` or validation `error` (host-bound) |
 | GET | `/api/agent/scan-command` | agent | atomically claim queued scan-control verbs (`scan-now`, `scan-target`, `scan-pause`, `scan-resume`, `scan-cancel`); 204 when none |

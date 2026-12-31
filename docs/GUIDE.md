@@ -270,7 +270,10 @@ env > file > default chain — so a single config file can fully configure the s
 
 ### 4.2 Agent configuration (`janus-agent.toml`)
 
-`command_signing_key` has **no default** — it must be set (shared with the server).
+`command_signing_key` has **no default** - it must be set in shared mode (shared with
+the server) and for HMAC-signed migration commands. In `per-agent` auth mode an enrolled
+`agent_id`/`agent_key` (or a one-time `enrollment_token` that produces them at startup)
+authenticates agent requests without copying the shared key.
 All invasive discovery modes are off by default.
 
 ```toml
@@ -284,8 +287,11 @@ max_file_bytes = 2097152            # 2 MiB (range 1 KiB–10 GiB)
 max_binary_bytes = 16777216         # 16 MiB
 max_command_age_seconds = 300       # reject migration commands older than this — replay guard (0 disables)
 # command_pqc_fingerprint = "<64-hex>"  # optional ML-DSA trust anchor; must be empty or 64 hex chars
+# agent_id / agent_key = per-agent identity (or set enrollment_token[_file] once)
 # agent_id  = "<uuid>"                # per-agent identity (WP-029 P1) from `janus-server agent enroll`
 # agent_key = "<hex>"                 # per-agent HMAC key; sent to agent endpoints when server is per-agent mode
+# enrollment_token_file = "/run/secrets/janus-enroll.token"  # or JANUS_ENROLLMENT_TOKEN (one-time)
+# agent_credentials_path = "/var/lib/janus-agent/agent-credentials.json"  # default: beside cache_path
 # plugin_signing_key = "<hex>"        # require signed plugin.toml.sig sidecars (SEC-02)
 
 # REQUIRED — no fallback. Generate: openssl rand -hex 32
@@ -325,6 +331,30 @@ Agent logging is controlled by `RUST_LOG` (`error|warn|info|debug|trace`; struct
 Scan-control verbs (`scan-now`, `scan-target`, `scan-pause`, `scan-resume`, `scan-cancel`) are claimed over HTTP every `JANUS_CONTROL_POLL_SECONDS` (default `3`, clamped `1`–`60`) and acknowledged with their outcome, so they take effect within one heartbeat even while a scan is running (cooperative checkpoint). Server-side scan config is versioned: the agent validates it, applies it, and reports `version`/errors via `/api/agent/config-ack`; clearing the server config (`DELETE /api/agents/{id}/config`) restores the local `janus-agent.toml`.
 
 Place a `.janusignore` file in a scan root to exclude files/directories from static and side-channel scanning. Each line supports `#` comments, trailing `/` for directories, and `*`/`?` wildcards; patterns without `/` match any path component, while patterns with `/` match paths relative to the root (for example `*.min.js`, `fixtures/`, `**/generated/**`).
+
+**Enrollment tokens (per-agent onboarding).** Set `JANUS_AGENT_KEY_MASTER[_FILE]` on the
+server (required for `JANUS_AGENT_AUTH_MODE=per-agent`), then mint a single-use,
+TTL-bounded, optionally host-bound and tenant/label-scoped token:
+
+```bash
+janus-server agent token create --tenant default --label web-01 --ttl 15m [--host-uuid <uuid>]
+# prints token_id + token; only the SHA-256 hash is stored server-side
+janus-server agent token list
+janus-server agent token revoke --id <token_id>
+```
+
+Give the token to the new host once via `JANUS_ENROLLMENT_TOKEN`,
+`JANUS_ENROLLMENT_TOKEN_FILE`, or `enrollment_token_file`. On first start the agent calls
+`POST /api/agent/enroll`, atomically consumes the token, receives its unique derived
+`agent_id`/`agent_key` and tenant, and writes them to `agent-credentials.json` beside
+`cache_path` (0600 on Unix; state-dir ACL on Windows). Reused, expired, revoked,
+host-mismatched, or unknown tokens are rejected. Because the credential is persisted,
+remove the one-time token from the host after enrollment. Use `janus-server agent rotate
+--id <old_agent_id>` to mint a replacement identity for the same host; the old identity
+stays active during the grace period until you run `janus-server agent revoke --id
+<old_agent_id> --reason rotated` (or pass `--revoke-old`). `janus-server agent
+bulk-enroll --csv hosts.csv` enrolls host_uuid,label,tenant rows directly with the master
+key and prints the credentials CSV for secure provisioning.
 
 ---
 

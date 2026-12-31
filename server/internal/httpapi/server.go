@@ -145,6 +145,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Tamper-evident audit-log verification is admin-only (FEAT-AUDIT-TAMPER).
 	mux.Handle("/api/audit-logs/verify", RequireRole([]string{"admin"})(http.HandlerFunc(api.auditVerify)))
 	mux.HandleFunc("/api/agent/diagnostics", api.agentDiagnostics)
+	// One-time enrollment token exchange is unauthenticated by JWT but rate
+	// limited per source IP; the token itself is the single-use credential.
+	mux.Handle("/api/agent/enroll", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.agentEnroll)))
 	mux.HandleFunc("/api/webhooks", api.webhooks)
 	mux.HandleFunc("/api/retention", api.retention)
 	mux.HandleFunc("/api/export/siem", api.exportSIEM)

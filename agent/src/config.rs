@@ -12,6 +12,9 @@ const ENV_EXECUTION_MODE: &str = "JANUS_EXECUTION_MODE";
 const ENV_SCAN_ROOTS: &str = "JANUS_SCAN_ROOTS";
 const ENV_COMMAND_SIGNING_KEY: &str = "JANUS_COMMAND_SIGNING_KEY";
 const ENV_COMMAND_SIGNING_KEY_FILE: &str = "JANUS_COMMAND_SIGNING_KEY_FILE";
+const ENV_ENROLLMENT_TOKEN: &str = "JANUS_ENROLLMENT_TOKEN";
+const ENV_ENROLLMENT_TOKEN_FILE: &str = "JANUS_ENROLLMENT_TOKEN_FILE";
+const ENV_AGENT_CREDENTIALS_FILE: &str = "JANUS_AGENT_CREDENTIALS_FILE";
 
 pub const DEFAULT_SCAN_INTERVAL_SECONDS: u64 = 15 * 60;
 pub const MIN_SCAN_INTERVAL_SECONDS: u64 = 10;
@@ -20,6 +23,15 @@ pub const DEFAULT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const DEFAULT_MAX_BINARY_BYTES: u64 = 16 * 1024 * 1024;
 pub const MIN_SCAN_BYTES: u64 = 1024;
 pub const MAX_SCAN_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+
+/// On-disk per-agent credentials written after enrollment-token exchange.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub struct StoredAgentCredentials {
+    pub agent_id: String,
+    pub agent_key: String,
+    #[serde(default)]
+    pub tenant_id: String,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AgentConfig {
@@ -68,6 +80,17 @@ pub struct AgentConfig {
     pub agent_id: Option<String>,
     #[serde(default)]
     pub agent_key: Option<String>,
+    /// One-time enrollment token (or path to a file containing it) used once at
+    /// startup to exchange for per-agent credentials when agent_id/agent_key are
+    /// absent. Prefer JANUS_ENROLLMENT_TOKEN[_FILE] so the token isn't persisted.
+    #[serde(default)]
+    pub enrollment_token: Option<String>,
+    #[serde(default)]
+    pub enrollment_token_file: Option<String>,
+    /// Where enrolled per-agent credentials are stored. Defaults to
+    /// `agent-credentials.json` beside cache_path (inside the writable state dir).
+    #[serde(default)]
+    pub agent_credentials_path: Option<String>,
     pub scan_roots: Vec<String>,
     pub exclude_dirs: Vec<String>,
     #[serde(default)]
@@ -231,6 +254,9 @@ impl Default for AgentConfig {
             max_command_age_seconds: default_max_command_age_seconds(),
             agent_id: None,
             agent_key: None,
+            enrollment_token: None,
+            enrollment_token_file: None,
+            agent_credentials_path: None,
             scan_roots: vec![".".to_string()],
             exclude_dirs: vec![],
             include_extensions: vec![],
@@ -260,6 +286,7 @@ impl AgentConfig {
             .with_context(|| format!("read {}", path.as_ref().display()))?;
         let mut cfg: AgentConfig = toml::from_str(&raw).context("parse TOML")?;
         cfg.apply_environment_overrides()?;
+        cfg.resolve_enrollment_token_file()?;
         if cfg.command_signing_key.starts_with("dpapi:")
             || cfg.command_signing_key.starts_with("plain:")
         {
@@ -269,9 +296,123 @@ impl AgentConfig {
                 }
             }
         }
+        cfg.load_agent_credentials()?;
         cfg.load_plugin_manifests()?;
         cfg.validate()?;
         Ok(cfg)
+    }
+
+    /// Path where enrolled per-agent credentials are stored. Uses an explicit
+    /// `agent_credentials_path` or JANUS_AGENT_CREDENTIALS_FILE, otherwise
+    /// `agent-credentials.json` in the cache directory (writable state dir).
+    pub fn resolved_credentials_path(&self) -> std::path::PathBuf {
+        if let Some(path) = self
+            .agent_credentials_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            return std::path::PathBuf::from(path);
+        }
+        if let Ok(env_path) = env::var(ENV_AGENT_CREDENTIALS_FILE) {
+            if !env_path.trim().is_empty() {
+                return std::path::PathBuf::from(env_path);
+            }
+        }
+        match std::path::Path::new(&self.cache_path).parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join("agent-credentials.json"),
+            _ => std::path::PathBuf::from("agent-credentials.json"),
+        }
+    }
+
+    fn resolve_enrollment_token_file(&mut self) -> Result<()> {
+        if let Some(path) = self
+            .enrollment_token_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            let token = fs::read_to_string(path)
+                .with_context(|| format!("read enrollment_token_file {path}"))?;
+            let token = token.trim().to_string();
+            if !token.is_empty() {
+                self.enrollment_token = Some(token);
+            }
+        }
+        if let Some(token) = self.enrollment_token.as_mut() {
+            *token = token.trim().to_string();
+            if token.is_empty() {
+                self.enrollment_token = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn load_agent_credentials(&mut self) -> Result<()> {
+        if self.agent_id.is_some() && self.agent_key.is_some() {
+            return Ok(());
+        }
+        let path = self.resolved_credentials_path();
+        let Ok(raw) = fs::read_to_string(&path) else {
+            return Ok(());
+        };
+        let creds: StoredAgentCredentials = serde_json::from_str(&raw)
+            .with_context(|| format!("parse agent credentials {}", path.display()))?;
+        if self.agent_id.is_none() && !creds.agent_id.trim().is_empty() {
+            self.agent_id = Some(creds.agent_id.trim().to_string());
+        }
+        if self.agent_key.is_none() && !creds.agent_key.trim().is_empty() {
+            self.agent_key = Some(creds.agent_key.trim().to_string());
+        }
+        Ok(())
+    }
+
+    /// Persist enrolled per-agent credentials to the resolved credentials file
+    /// (mode 0600 on Unix; the state directory ACL protects it on Windows).
+    pub fn save_agent_credentials(
+        &self,
+        agent_id: &str,
+        agent_key: &str,
+        tenant_id: &str,
+    ) -> Result<()> {
+        let path = self.resolved_credentials_path();
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("create credentials directory {}", parent.display()))?;
+        }
+        let body = serde_json::to_vec_pretty(&StoredAgentCredentials {
+            agent_id: agent_id.to_string(),
+            agent_key: agent_key.to_string(),
+            tenant_id: tenant_id.to_string(),
+        })?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, &body)
+            .with_context(|| format!("write temp credentials {}", tmp.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+                .with_context(|| format!("chmod credentials {}", tmp.display()))?;
+        }
+        #[cfg(windows)]
+        {
+            if path.exists() {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        fs::rename(&tmp, &path)
+            .with_context(|| format!("replace credentials {}", path.display()))?;
+        Ok(())
+    }
+
+    pub fn has_agent_identity(&self) -> bool {
+        self.agent_id
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty())
+            && self
+                .agent_key
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty())
     }
 
     pub fn passive(&self) -> bool {
@@ -303,10 +444,33 @@ impl AgentConfig {
                 MAX_SCAN_BYTES
             );
         }
-        if self.command_signing_key.is_empty() {
-            anyhow::bail!("command_signing_key is required — generate a 32-byte random key and set it in agent config");
+        let has_identity = self.has_agent_identity();
+        let has_enrollment_token = self
+            .enrollment_token
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty());
+        let one_credential_missing = self
+            .agent_id
+            .as_deref()
+            .is_some_and(|v| !v.trim().is_empty())
+            != self
+                .agent_key
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty());
+        if one_credential_missing && !has_enrollment_token {
+            anyhow::bail!(
+                "agent_id and agent_key must be set together (or provide enrollment_token)"
+            );
         }
-        if self.command_signing_key.len() < 16 {
+        if self.command_signing_key.is_empty() {
+            // Per-agent mode: an enrolled identity (or a pending enrollment token
+            // that will produce one) authenticates agent requests without copying
+            // the fleet-wide signing key. The key is still required for shared
+            // mode and for verifying HMAC-signed migration commands.
+            if !has_identity && !has_enrollment_token {
+                anyhow::bail!("command_signing_key is required - generate a 32-byte random key and set it in agent config");
+            }
+        } else if self.command_signing_key.len() < 16 {
             anyhow::bail!("command_signing_key must be at least 16 bytes (recommended: 32 bytes)");
         }
         if self.enable_process_memory_scraping && !self.enable_runtime_discovery {
@@ -360,6 +524,24 @@ impl AgentConfig {
                 .with_context(|| format!("read {ENV_COMMAND_SIGNING_KEY_FILE} {}", path))?
                 .trim_end_matches(['\r', '\n'])
                 .to_string();
+        }
+        if let Some(value) = environment_value(ENV_ENROLLMENT_TOKEN)? {
+            if !value.trim().is_empty() {
+                self.enrollment_token = Some(value.trim().to_string());
+            }
+        }
+        if let Some(path) = environment_value(ENV_ENROLLMENT_TOKEN_FILE)? {
+            let token = fs::read_to_string(&path)
+                .with_context(|| format!("read {ENV_ENROLLMENT_TOKEN_FILE} {}", path))?;
+            let token = token.trim().to_string();
+            if !token.is_empty() {
+                self.enrollment_token = Some(token);
+            }
+        }
+        if let Some(path) = environment_value(ENV_AGENT_CREDENTIALS_FILE)? {
+            if !path.trim().is_empty() {
+                self.agent_credentials_path = Some(path);
+            }
         }
         Ok(())
     }
@@ -446,15 +628,15 @@ fn override_string(name: &str, target: &mut String) -> Result<()> {
 }
 
 #[cfg(test)]
+static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        ffi::OsString,
-        sync::{Mutex, MutexGuard},
-    };
+    use std::{ffi::OsString, sync::MutexGuard};
     use uuid::Uuid;
 
-    const OVERRIDE_ENVIRONMENT: [&str; 10] = [
+    const OVERRIDE_ENVIRONMENT: [&str; 13] = [
         ENV_CONTROLLER_ENDPOINT,
         ENV_HTTP_CONTROLLER_ENDPOINT,
         ENV_CACHE_PATH,
@@ -465,9 +647,10 @@ mod tests {
         ENV_SCAN_ROOTS,
         ENV_COMMAND_SIGNING_KEY,
         ENV_COMMAND_SIGNING_KEY_FILE,
+        ENV_ENROLLMENT_TOKEN,
+        ENV_ENROLLMENT_TOKEN_FILE,
+        ENV_AGENT_CREDENTIALS_FILE,
     ];
-    static ENVIRONMENT_LOCK: Mutex<()> = Mutex::new(());
-
     struct EnvironmentGuard {
         _lock: MutexGuard<'static, ()>,
         original: Vec<(&'static str, Option<OsString>)>,
@@ -475,7 +658,7 @@ mod tests {
 
     impl EnvironmentGuard {
         fn clean() -> Self {
-            let lock = ENVIRONMENT_LOCK.lock().expect("lock environment");
+            let lock = super::TEST_ENV_LOCK.lock().expect("lock environment");
             let original = OVERRIDE_ENVIRONMENT
                 .iter()
                 .map(|name| (*name, env::var_os(name)))
@@ -729,5 +912,130 @@ backup_dir = ".janus-backups"
         assert!(error
             .to_string()
             .contains("read JANUS_COMMAND_SIGNING_KEY_FILE"));
+    }
+}
+
+#[cfg(test)]
+mod enrollment_tests {
+    use super::*;
+
+    fn lock_env() -> std::sync::MutexGuard<'static, ()> {
+        super::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn temp_dir() -> std::path::PathBuf {
+        let dir = env::temp_dir().join(format!("janus-enroll-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn write_config(dir: &std::path::Path, cfg: &AgentConfig) -> std::path::PathBuf {
+        let path = dir.join("agent.toml");
+        fs::write(&path, toml::to_string(cfg).expect("serialize config")).expect("write config");
+        path
+    }
+
+    fn base_config(dir: &std::path::Path) -> AgentConfig {
+        AgentConfig {
+            controller_endpoint: "https://127.0.0.1:29443".to_string(),
+            cache_path: dir.join("state").join("agent.db").display().to_string(),
+            host_uuid_path: dir.join("state").join("host-id").display().to_string(),
+            scan_roots: vec![dir.display().to_string()],
+            command_signing_key: String::new(),
+            ..AgentConfig::default()
+        }
+    }
+
+    #[test]
+    fn credentials_file_allows_missing_shared_signing_key() {
+        let _lock = lock_env();
+        let dir = temp_dir();
+        let cfg = AgentConfig {
+            agent_credentials_path: Some(dir.join("creds.json").display().to_string()),
+            ..base_config(&dir)
+        };
+        cfg.save_agent_credentials(
+            "agent-123",
+            "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+            "acme",
+        )
+        .expect("save credentials");
+        let loaded = AgentConfig::load(write_config(&dir, &cfg)).expect("load config");
+        assert_eq!(loaded.agent_id.as_deref(), Some("agent-123"));
+        assert_eq!(
+            loaded.agent_key.as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+        );
+        assert!(loaded.command_signing_key.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_credentials_path_lives_beside_cache() {
+        let _lock = lock_env();
+        let dir = temp_dir();
+        let cfg = base_config(&dir);
+        let cfg = AgentConfig {
+            agent_id: Some("agent-1".to_string()),
+            agent_key: Some("key".to_string()),
+            ..cfg
+        };
+        cfg.save_agent_credentials("agent-1", "key-material", "default")
+            .expect("save creds");
+        assert!(dir.join("state").join("agent-credentials.json").is_file());
+        let reparsed = AgentConfig {
+            agent_id: None,
+            agent_key: None,
+            ..base_config(&dir)
+        };
+        let loaded = AgentConfig::load(write_config(&dir, &reparsed)).expect("load config");
+        assert_eq!(loaded.agent_id.as_deref(), Some("agent-1"));
+        assert_eq!(loaded.agent_key.as_deref(), Some("key-material"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_signing_key_is_rejected_without_identity_or_token() {
+        let _lock = lock_env();
+        let dir = temp_dir();
+        let cfg = base_config(&dir);
+        let err = AgentConfig::load(write_config(&dir, &cfg)).expect_err("must fail");
+        assert!(err.to_string().contains("command_signing_key is required"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enrollment_token_allows_startup_without_shared_key() {
+        let _lock = lock_env();
+        let dir = temp_dir();
+        let token_file = dir.join("enroll.token");
+        fs::write(&token_file, "one-time-token-value\n").expect("write token");
+        let cfg = AgentConfig {
+            enrollment_token_file: Some(token_file.display().to_string()),
+            ..base_config(&dir)
+        };
+        let loaded = AgentConfig::load(write_config(&dir, &cfg)).expect("load config");
+        assert_eq!(
+            loaded.enrollment_token.as_deref(),
+            Some("one-time-token-value")
+        );
+        assert!(loaded.command_signing_key.is_empty());
+        assert!(!loaded.has_agent_identity());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn partial_identity_requires_companion_or_token() {
+        let _lock = lock_env();
+        let dir = temp_dir();
+        let cfg = AgentConfig {
+            agent_id: Some("agent-only".to_string()),
+            ..base_config(&dir)
+        };
+        let err = AgentConfig::load(write_config(&dir, &cfg)).expect_err("must fail");
+        assert!(err.to_string().contains("agent_id and agent_key"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

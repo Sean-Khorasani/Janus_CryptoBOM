@@ -1,13 +1,92 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/janus-cbom/janus/server/internal/agentauth"
+	"github.com/janus-cbom/janus/server/internal/store"
 )
+
+// hashEnrollmentToken stores only a SHA-256 digest of enrollment tokens.
+func hashEnrollmentToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// agentEnroll serves POST /api/agent/enroll. It is intentionally reachable
+// without a dashboard JWT: the single-use, TTL-bounded enrollment token is the
+// credential. A valid token is atomically consumed and exchanged for a unique
+// derived per-agent identity bound to the supplied host_uuid; the shared
+// signing key never needs to be copied to the host. Tokens are tenant/label
+// scoped, host-bindable, expire, and reject replay/revocation.
+func (a *API) agentEnroll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if len(a.cfg.AgentKeyMaster) == 0 {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "agent enrollment is not configured; set JANUS_AGENT_KEY_MASTER[_FILE] on the server"})
+		return
+	}
+	var req struct {
+		EnrollmentToken string `json:"enrollment_token"`
+		HostUUID        string `json:"host_uuid"`
+		Label           string `json:"label"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	token := strings.TrimSpace(req.EnrollmentToken)
+	hostUUID := strings.TrimSpace(req.HostUUID)
+	if token == "" || hostUUID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enrollment_token and host_uuid are required"})
+		return
+	}
+	if len(token) < 32 || len(token) > 256 || len(hostUUID) > 128 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid enrollment token or host_uuid"})
+		return
+	}
+	agentID := uuid.NewString()
+	key, err := agentauth.DeriveKey(a.cfg.AgentKeyMaster, agentID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not derive agent key"})
+		return
+	}
+	label := strings.TrimSpace(req.Label)
+	if len(label) > 128 {
+		label = label[:128]
+	}
+	tok, err := a.store.RedeemAgentEnrollmentToken(r.Context(), hashEnrollmentToken(token), hostUUID, agentID, label)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid, expired, revoked or already-used enrollment token"})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+		Username: tok.CreatedBy,
+		Action:   "AGENT_ENROLLED",
+		Details:  fmt.Sprintf("agent_id=%s host_uuid=%s tenant=%s token_id=%s", agentID, hostUUID, tok.TenantID, tok.TokenID),
+	})
+	writeJSON(w, http.StatusCreated, map[string]string{
+		"agent_id":  agentID,
+		"agent_key": hex.EncodeToString(key),
+		"host_uuid": hostUUID,
+		"tenant_id": tok.TenantID,
+		"key_mode":  "derived",
+	})
+}
 
 // agentRemoteConfig serves GET /api/agent/config?host_uuid=... - the per-agent
 // scan configuration the dashboard's Configure modal saves through

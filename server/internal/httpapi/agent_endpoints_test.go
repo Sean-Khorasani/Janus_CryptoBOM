@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	pb "github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
@@ -26,6 +27,12 @@ type agentEndpointsMockStore struct {
 	updatedConfig    *store.AgentScanConfig
 	deleted          bool
 	audits           []*store.AuditLog
+	redeemToken      *store.AgentEnrollmentToken
+	redeemErr        error
+	redeemedHash     string
+	redeemedHost     string
+	redeemedAgentID  string
+	redeemedLabel    string
 }
 
 func (m *agentEndpointsMockStore) UpdateAgentScanConfig(_ context.Context, cfg *store.AgentScanConfig) error {
@@ -44,6 +51,17 @@ func (m *agentEndpointsMockStore) DeleteAgentScanConfig(_ context.Context, _ str
 func (m *agentEndpointsMockStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {
 	m.audits = append(m.audits, al)
 	return nil
+}
+
+func (m *agentEndpointsMockStore) RedeemAgentEnrollmentToken(_ context.Context, tokenHash, hostUUID, agentID, fallbackLabel string) (*store.AgentEnrollmentToken, error) {
+	m.redeemedHash, m.redeemedHost, m.redeemedAgentID, m.redeemedLabel = tokenHash, hostUUID, agentID, fallbackLabel
+	if m.redeemErr != nil {
+		return nil, m.redeemErr
+	}
+	if m.redeemToken == nil {
+		return nil, pgx.ErrNoRows
+	}
+	return m.redeemToken, nil
 }
 
 func (m *agentEndpointsMockStore) ClaimAgentCommands(_ context.Context, _ string) ([]*pb.MigrationCommand, error) {
@@ -302,5 +320,90 @@ func TestAgentConfigRollbackAndVersionReturn(t *testing.T) {
 	api.agentConfig(rr, httptest.NewRequest(http.MethodDelete, "/api/agents/host-1/config", nil).WithContext(viewerCtx), "host-1")
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("viewer DELETE status = %d, want 403", rr.Code)
+	}
+}
+
+func TestAgentEnrollExchangesTokenForIdentity(t *testing.T) {
+	m := &agentEndpointsMockStore{redeemToken: &store.AgentEnrollmentToken{
+		TokenID: "tok-1", TenantID: "acme", Label: "", CreatedBy: "alice",
+	}}
+	api := newTestAPI(&handlerMockStore{})
+	api.store = m
+	api.cfg.AgentKeyMaster = []byte("0123456789abcdef0123456789abcdef")
+	token := strings.Repeat("a", 64)
+	body := `{"enrollment_token":"` + token + `","host_uuid":"host-9","label":"web-01"}`
+	rr := httptest.NewRecorder()
+	api.agentEnroll(rr, httptest.NewRequest(http.MethodPost, "/api/agent/enroll", strings.NewReader(body)))
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.String())
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp["agent_id"] == "" || len(resp["agent_key"]) != 64 || resp["tenant_id"] != "acme" || resp["host_uuid"] != "host-9" {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	if resp["agent_id"] != m.redeemedAgentID || m.redeemedHost != "host-9" || m.redeemedLabel != "web-01" {
+		t.Fatalf("store redeem args = %q %q %q", m.redeemedHost, m.redeemedAgentID, m.redeemedLabel)
+	}
+	if m.redeemedHash == token || m.redeemedHash == "" {
+		t.Fatalf("token hash not derived correctly: %q", m.redeemedHash)
+	}
+	if len(m.audits) != 1 || m.audits[0].Action != "AGENT_ENROLLED" || m.audits[0].Username != "alice" {
+		t.Fatalf("audits = %+v", m.audits)
+	}
+}
+
+func TestAgentEnrollRejectsExpiredOrReusedToken(t *testing.T) {
+	m := &agentEndpointsMockStore{redeemErr: pgx.ErrNoRows}
+	api := newTestAPI(&handlerMockStore{})
+	api.store = m
+	api.cfg.AgentKeyMaster = []byte("0123456789abcdef0123456789abcdef")
+	body := `{"enrollment_token":"` + strings.Repeat("b", 64) + `","host_uuid":"host-9"}`
+	rr := httptest.NewRecorder()
+	api.agentEnroll(rr, httptest.NewRequest(http.MethodPost, "/api/agent/enroll", strings.NewReader(body)))
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401: %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "b") && strings.Contains(rr.Body.String(), strings.Repeat("b", 10)) {
+		t.Fatalf("response echoed token: %s", rr.Body.String())
+	}
+}
+
+func TestAgentEnrollRequiresMasterAndValidation(t *testing.T) {
+	m := &agentEndpointsMockStore{}
+	api := newTestAPI(&handlerMockStore{})
+	api.store = m
+	body := `{"enrollment_token":"` + strings.Repeat("c", 64) + `","host_uuid":"host-9"}`
+	rr := httptest.NewRecorder()
+	api.agentEnroll(rr, httptest.NewRequest(http.MethodPost, "/api/agent/enroll", strings.NewReader(body)))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("missing master status = %d, want 503", rr.Code)
+	}
+	api.cfg.AgentKeyMaster = []byte("master-key-material-for-tests-123456")
+	rr = httptest.NewRecorder()
+	api.agentEnroll(rr, httptest.NewRequest(http.MethodPost, "/api/agent/enroll", strings.NewReader(`{"enrollment_token":"short","host_uuid":"h"}`)))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("short token status = %d, want 400", rr.Code)
+	}
+	rr = httptest.NewRecorder()
+	api.agentEnroll(rr, httptest.NewRequest(http.MethodGet, "/api/agent/enroll", nil))
+	if rr.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status = %d, want 405", rr.Code)
+	}
+}
+
+func TestAuthMiddlewareAllowsAgentEnrollWithoutJWT(t *testing.T) {
+	secret := []byte("test-signing-key-aaaaaaaaaaaaaaaa")
+	reached := false
+	guarded := AuthMiddleware(secret, secret, false, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	rr := httptest.NewRecorder()
+	guarded.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/agent/enroll", strings.NewReader(`{}`)))
+	if rr.Code != http.StatusOK || !reached {
+		t.Fatalf("public enrollment status=%d reached=%v", rr.Code, reached)
 	}
 }

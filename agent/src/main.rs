@@ -238,6 +238,44 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     }
 
     let reg = host::registration(&cfg).context("build registration")?;
+    if !cfg.has_agent_identity() {
+        if let Some(token) = cfg
+            .enrollment_token
+            .clone()
+            .filter(|token| !token.trim().is_empty())
+        {
+            logging::info("exchanging one-time enrollment token for per-agent credentials");
+            let enrolled = comms::enroll_agent(
+                &cfg.http_endpoint(),
+                token.trim(),
+                &reg.host_uuid,
+                &reg.hostname,
+                cfg.tls_ca_cert.as_deref(),
+            )
+            .await
+            .context("agent enrollment")?;
+            if !enrolled.host_uuid.is_empty() && enrolled.host_uuid != reg.host_uuid {
+                anyhow::bail!(
+                    "agent enrollment returned host_uuid {} but this host is {}",
+                    enrolled.host_uuid,
+                    reg.host_uuid
+                );
+            }
+            cfg.save_agent_credentials(
+                &enrolled.agent_id,
+                &enrolled.agent_key,
+                &enrolled.tenant_id,
+            )
+            .context("persist enrolled agent credentials")?;
+            cfg.agent_id = Some(enrolled.agent_id.clone());
+            cfg.agent_key = Some(enrolled.agent_key.clone());
+            cfg.enrollment_token = None;
+            logging::info(format!(
+                "agent enrolled: agent_id={} tenant={} key_mode={}",
+                enrolled.agent_id, enrolled.tenant_id, enrolled.key_mode
+            ));
+        }
+    }
     let active = mutation::MutationEngine::new(cfg.clone()).with_command_ledger(db.clone());
 
     // Heartbeat and scan-control loops with cancellation support for --once mode.

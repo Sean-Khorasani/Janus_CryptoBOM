@@ -76,6 +76,10 @@ type Store interface {
 	SetAgentCredentialStatus(ctx context.Context, agentID, status, reason string) error
 	ListAgentCredentials(ctx context.Context) ([]AgentCredential, error)
 	TouchAgentCredential(ctx context.Context, agentID string) error
+	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
+	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
+	RevokeAgentEnrollmentToken(ctx context.Context, tokenID string) error
+	RedeemAgentEnrollmentToken(ctx context.Context, tokenHash, hostUUID, agentID, fallbackLabel string) (*AgentEnrollmentToken, error)
 	CreateComplianceException(ctx context.Context, e *ComplianceException) error
 	ListComplianceExceptions(ctx context.Context) ([]ComplianceException, error)
 	RevokeComplianceException(ctx context.Context, exceptionID string) error
@@ -1160,6 +1164,22 @@ ALTER TABLE agent_scan_configs ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL
 ALTER TABLE agent_scan_configs ADD COLUMN IF NOT EXISTS updated_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_commands ADD COLUMN IF NOT EXISTS output TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_agent_commands_host_status ON agent_commands(host_uuid, status, queued_at);
+`},
+	{44, "One-time agent enrollment tokens", `
+CREATE TABLE IF NOT EXISTS agent_enrollment_tokens (
+  token_id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  label TEXT NOT NULL DEFAULT '',
+  host_uuid TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ,
+  used_by_agent_id TEXT NOT NULL DEFAULT '',
+  revoked_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_agent_enrollment_tokens_expiry ON agent_enrollment_tokens(expires_at);
 `},
 }
 
@@ -2738,6 +2758,38 @@ type AgentCredential struct {
 	RevokedReason string     `json:"revoked_reason,omitempty"`
 }
 
+// AgentEnrollmentToken is a single-use, TTL-bounded, tenant/label/host-scoped
+// credential that lets a new agent exchange a bearer token for its own
+// per-agent identity without copying the shared agent secrets. Only the
+// SHA-256 hash of the token is persisted.
+type AgentEnrollmentToken struct {
+	TokenID       string     `json:"token_id"`
+	TokenHash     string     `json:"-"`
+	TenantID      string     `json:"tenant_id"`
+	Label         string     `json:"label,omitempty"`
+	HostUUID      string     `json:"host_uuid,omitempty"`
+	CreatedBy     string     `json:"created_by,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	UsedAt        *time.Time `json:"used_at,omitempty"`
+	UsedByAgentID string     `json:"used_by_agent_id,omitempty"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+}
+
+// Status reports active/used/revoked/expired for display purposes.
+func (t AgentEnrollmentToken) Status(now time.Time) string {
+	switch {
+	case t.RevokedAt != nil:
+		return "revoked"
+	case t.UsedAt != nil:
+		return "used"
+	case !t.ExpiresAt.After(now):
+		return "expired"
+	default:
+		return "active"
+	}
+}
+
 // ComplianceException is an operator-approved, time-bounded exception that excludes a rule
 // (optionally scoped to one asset) from compliance failure until it expires or is revoked
 // (WP-017). It never deletes findings — it only marks them excepted in compliance scoring.
@@ -2997,6 +3049,92 @@ func (p *Postgres) ListAgentCredentials(ctx context.Context) ([]AgentCredential,
 func (p *Postgres) TouchAgentCredential(ctx context.Context, agentID string) error {
 	_, err := p.pool.Exec(ctx, `UPDATE agent_credentials SET last_auth_at = now() WHERE agent_id = $1`, agentID)
 	return err
+}
+
+// CreateAgentEnrollmentToken persists a hashed one-time enrollment token.
+func (p *Postgres) CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error {
+	if t.TokenID == "" || t.TokenHash == "" {
+		return fmt.Errorf("token_id and token_hash are required")
+	}
+	if t.TenantID == "" {
+		t.TenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `INSERT INTO agent_enrollment_tokens
+(token_id, token_hash, tenant_id, label, host_uuid, created_by, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		t.TokenID, t.TokenHash, t.TenantID, t.Label, t.HostUUID, t.CreatedBy, t.ExpiresAt)
+	return err
+}
+
+// ListAgentEnrollmentTokens returns tokens ordered by newest first (hashes omitted).
+func (p *Postgres) ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error) {
+	rows, err := p.pool.Query(ctx, `SELECT token_id, tenant_id, label, host_uuid, created_by, created_at, expires_at, used_at, used_by_agent_id, revoked_at
+FROM agent_enrollment_tokens ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AgentEnrollmentToken
+	for rows.Next() {
+		var t AgentEnrollmentToken
+		if err := rows.Scan(&t.TokenID, &t.TenantID, &t.Label, &t.HostUUID, &t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.UsedAt, &t.UsedByAgentID, &t.RevokedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// RevokeAgentEnrollmentToken revokes an unused token.
+func (p *Postgres) RevokeAgentEnrollmentToken(ctx context.Context, tokenID string) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE agent_enrollment_tokens SET revoked_at=now() WHERE token_id=$1 AND revoked_at IS NULL AND used_at IS NULL`, tokenID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// RedeemAgentEnrollmentToken atomically consumes a valid token (unused,
+// unrevoked, unexpired, host binding compatible) and enrolls the derived
+// per-agent credential using the token's tenant/label/creator. Returns
+// pgx.ErrNoRows when the token is unknown, expired, revoked, reused, or bound
+// to a different host so callers return a generic error.
+func (p *Postgres) RedeemAgentEnrollmentToken(ctx context.Context, tokenHash, hostUUID, agentID, fallbackLabel string) (*AgentEnrollmentToken, error) {
+	if hostUUID == "" || agentID == "" {
+		return nil, fmt.Errorf("host_uuid and agent_id are required")
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var t AgentEnrollmentToken
+	err = tx.QueryRow(ctx, `UPDATE agent_enrollment_tokens
+SET used_at=now(), used_by_agent_id=$2
+WHERE token_hash=$1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+  AND (host_uuid = '' OR host_uuid = $3)
+RETURNING token_id, token_hash, tenant_id, label, host_uuid, created_by, created_at, expires_at`,
+		tokenHash, agentID, hostUUID).Scan(&t.TokenID, &t.TokenHash, &t.TenantID, &t.Label, &t.HostUUID, &t.CreatedBy, &t.CreatedAt, &t.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	label := t.Label
+	if label == "" {
+		label = fallbackLabel
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_credentials (agent_id, host_uuid, key_mode, status, label, tenant_id, enrolled_by)
+VALUES ($1, $2, 'derived', 'active', $3, $4, $5)`,
+		agentID, hostUUID, label, t.TenantID, "enrollment-token:"+t.CreatedBy); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &t, nil
 }
 
 // CreateComplianceException persists a new compliance exception (WP-017).

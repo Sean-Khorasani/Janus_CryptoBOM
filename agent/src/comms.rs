@@ -301,6 +301,53 @@ fn http_client(ca_cert: Option<&str>) -> reqwest::Client {
     reqwest::Client::new()
 }
 
+#[derive(Debug, Deserialize)]
+pub struct EnrollmentResult {
+    pub agent_id: String,
+    pub agent_key: String,
+    #[serde(default)]
+    pub host_uuid: String,
+    #[serde(default)]
+    pub tenant_id: String,
+    #[serde(default)]
+    pub key_mode: String,
+}
+
+/// Exchange a one-time enrollment token for a unique per-agent identity plus
+/// derived key. Called once at startup when agent_id/agent_key are absent.
+pub async fn enroll_agent(
+    addr: &str,
+    token: &str,
+    host_uuid: &str,
+    label: &str,
+    ca_cert: Option<&str>,
+) -> Result<EnrollmentResult> {
+    let body = serde_json::json!({
+        "enrollment_token": token,
+        "host_uuid": host_uuid,
+        "label": label,
+    });
+    let response = http_client(ca_cert)
+        .post(format!("{}/api/agent/enroll", addr.trim_end_matches('/')))
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let detail = response.text().await.unwrap_or_default();
+        anyhow::bail!(
+            "agent enrollment rejected (HTTP {status}): {}",
+            detail.trim()
+        );
+    }
+    let result: EnrollmentResult = response.json().await?;
+    if result.agent_id.trim().is_empty() || result.agent_key.trim().is_empty() {
+        anyhow::bail!("agent enrollment response did not include agent credentials");
+    }
+    Ok(result)
+}
+
 pub async fn fetch_agent_config(
     addr: &str,
     host_uuid: &str,

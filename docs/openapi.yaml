@@ -664,6 +664,29 @@ paths:
       parameters: [ { name: format, in: query, schema: { type: string, enum: [csv] } } ]
       responses: { '200': { description: Export } }
 
+  /api/agent/enroll:
+    post:
+      tags: [Agent ingest]
+      summary: Exchange a one-time enrollment token for a per-agent identity + derived key (public, rate limited)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enrollment_token, host_uuid]
+              properties:
+                enrollment_token: { type: string }
+                host_uuid: { type: string }
+                label: { type: string }
+      responses:
+        '201':
+          description: Enrolled agent credentials (agent_id, agent_key, host_uuid, tenant_id, key_mode)
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { description: Invalid, expired, revoked, host-mismatched or already-used token }
+        '503': { description: Server has no JANUS_AGENT_KEY_MASTER configured }
+
   /api/agent/heartbeat:
     post:
       tags: [Agent ingest]
