@@ -23,8 +23,10 @@ import (
 	"github.com/janus-cbom/janus/server/internal/store"
 	"github.com/janus-cbom/janus/server/internal/version"
 	"github.com/janus-cbom/janus/server/internal/ws"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 )
 
 // webhookCircuit tracks failure state for circuit-breaking.
@@ -110,12 +112,37 @@ func (s *Server) WaitWebhooks(timeout time.Duration) bool {
 	}
 }
 
+// agentAllowedForHost binds a per-agent gRPC identity to its asset host_uuid and
+// re-checks credential status on every message so revocation terminates an open stream.
+// In legacy shared mode there is no janus-agent-id metadata and calls fall through.
+func (s *Server) agentAllowedForHost(ctx context.Context, hostUUID string) bool {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return true
+	}
+	ids := md.Get("janus-agent-id")
+	if len(ids) == 0 || ids[0] == "" {
+		return true
+	}
+	cred, err := s.store.GetAgentCredential(ctx, ids[0])
+	if err != nil || cred == nil || cred.Status != "active" {
+		return false
+	}
+	if cred.HostUUID == "" || cred.HostUUID != hostUUID {
+		return false
+	}
+	return true
+}
+
 func (s *Server) RegisterAgent(ctx context.Context, reg *pb.AgentRegistration) (*pb.AgentRegistrationAck, error) {
 	if reg.HostUuid == "" || reg.Hostname == "" {
 		return nil, fmt.Errorf("host_uuid and hostname are required")
 	}
 	if reg.HostUuid == "ci-cd-runner" {
 		return nil, fmt.Errorf("ci-cd-runner is a reserved scan identity and cannot register as a managed agent")
+	}
+	if !s.agentAllowedForHost(ctx, reg.HostUuid) {
+		return nil, status.Error(codes.PermissionDenied, "agent credential is not authorized for host_uuid")
 	}
 	observedIP := ""
 	if remote, ok := peer.FromContext(ctx); ok {
@@ -187,6 +214,9 @@ func (s *Server) StreamTelemetry(stream pb.JanusTelemetry_StreamTelemetryServer)
 		}
 		if payload.HostUuid == "" {
 			return fmt.Errorf("payload host_uuid is required")
+		}
+		if !s.agentAllowedForHost(stream.Context(), payload.HostUuid) {
+			return status.Error(codes.PermissionDenied, "agent credential is not authorized for host_uuid")
 		}
 		hostUUID = payload.HostUuid
 		config, _ := s.store.GetAgentScanConfig(stream.Context(), payload.HostUuid)
@@ -281,6 +311,9 @@ func (s *Server) ReportMigrationStatus(stream pb.JanusTelemetry_ReportMigrationS
 			return err
 		}
 		lastCommandID = report.CommandId
+		if !s.agentAllowedForHost(stream.Context(), report.HostUuid) {
+			return status.Error(codes.PermissionDenied, "agent credential is not authorized for host_uuid")
+		}
 		if err := s.store.UpdateMigrationStatus(stream.Context(), report); err != nil {
 			return err
 		}

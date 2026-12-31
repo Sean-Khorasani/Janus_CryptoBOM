@@ -44,7 +44,7 @@ func runAgentCLI(args []string) {
 
 func agentUsage() {
 	fmt.Fprintln(os.Stderr, `usage: janus-server agent <sub> [flags]
-  enroll   --label <name> [--host-uuid <uuid>] [--tenant <id>]   create an identity; prints agent_id + derived key
+  enroll   --label <name> --host-uuid <uuid> [--tenant <id>]   create an identity bound to a host; prints agent_id + derived key
   revoke   --id <agent_id> [--reason <text>]     revoke an agent (instant, isolated)
   disable  --id <agent_id>                        pause an agent (reversible)
   activate --id <agent_id>                        re-enable a disabled agent
@@ -94,9 +94,13 @@ func agentMasterKey() []byte {
 func agentEnroll(args []string) {
 	fs := flag.NewFlagSet("agent enroll", flag.ExitOnError)
 	label := fs.String("label", "", "human label for the agent")
-	hostUUID := fs.String("host-uuid", "", "optional asset host_uuid to bind")
+	hostUUID := fs.String("host-uuid", "", "asset host_uuid to bind (required)")
 	tenant := fs.String("tenant", "default", "tenant the agent's assets belong to (WP-020)")
 	_ = fs.Parse(args)
+	if strings.TrimSpace(*hostUUID) == "" {
+		fmt.Fprintln(os.Stderr, "agent enroll: --host-uuid is required so the credential is bound to one host")
+		os.Exit(2)
+	}
 
 	master := agentMasterKey()
 	agentID := uuid.NewString()
