@@ -75,6 +75,10 @@ version lives in `VERSION.env`.
 - Schema 53 adds composite query indexes for tenant/status/severity/time listing
   paths, and `JANUS_DB_STATEMENT_TIMEOUT_MS` applies a default 30s PostgreSQL
   statement timeout to pooled connections.
+- Operations documentation now maps every Prometheus alert to a runbook section
+  (`scripts/verify-alert-runbooks.py` gates CI), adds missing webhook/ingest-lag/
+  DB-pool/audit-write runbooks, and ships incident severity, rollback, postmortem,
+  on-call handoff and drill-log templates in `docs/INCIDENT_RESPONSE.md`.
 - Server toolchain is pinned to Go 1.26.12 with updated dependencies
   (`pgx` v5.14.1, `grpc` v1.86.0, `x/crypto` v0.62.0, `x/net` v0.65.0,
   `x/text` v0.45.0, `x/sys` v0.51.0, `circl` v1.6.5, `pkcs11` v1.1.2),
