@@ -24,10 +24,11 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
     let mut out = ScanResult::default();
 
     for root in &cfg.scan_roots {
-        for entry in WalkDir::new(root)
-            .into_iter()
-            .filter_entry(|e| include_entry(e.path(), cfg))
-        {
+        let ignore_rules = super::ignore::IgnoreRules::load(Path::new(root));
+        for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
+            include_entry(e.path(), cfg)
+                && !ignore_rules.is_ignored(Path::new(root), e.path(), e.file_type().is_dir())
+        }) {
             let entry = match entry {
                 Ok(e) => e,
                 Err(_) => continue,

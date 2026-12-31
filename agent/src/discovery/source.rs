@@ -308,10 +308,11 @@ pub fn scan(
         None => cfg.scan_roots.clone(),
     };
     for root in &scan_roots {
-        for entry in WalkDir::new(root)
-            .into_iter()
-            .filter_entry(|e| include_entry(e.path(), cfg))
-        {
+        let ignore_rules = super::ignore::IgnoreRules::load(Path::new(root));
+        for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
+            include_entry(e.path(), cfg)
+                && !ignore_rules.is_ignored(Path::new(root), e.path(), e.file_type().is_dir())
+        }) {
             let entry = match entry {
                 Ok(e) => e,
                 Err(_) => continue,

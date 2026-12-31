@@ -2,6 +2,7 @@ pub mod binary;
 pub mod cbom;
 pub(crate) mod config_parse;
 pub mod dependency;
+pub(crate) mod ignore;
 pub(crate) mod network;
 mod plugin;
 mod runtime;

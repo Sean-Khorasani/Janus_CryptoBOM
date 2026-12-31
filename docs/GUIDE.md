@@ -298,10 +298,9 @@ allowed_config_roots = ["."]
 backup_dir = ".janus-backups"
 ```
 
-Agent logging is controlled by `RUST_LOG` (e.g. `RUST_LOG=debug`). On Linux,
-provide `JANUS_CACHE_KEY_FILE` (≥32 bytes) for the SQLite cache key rather than
-relying on the `/etc/machine-id` fallback. mTLS is configured via `tls_client_cert`
-and `tls_client_key`.
+Agent logging is controlled by `RUST_LOG` (`error|warn|info|debug|trace`; structured JSON lines on stderr). On Linux, provide `JANUS_CACHE_KEY_FILE` (≥32 bytes) for the SQLite cache key rather than relying on the `/etc/machine-id` fallback. mTLS is configured via `tls_client_cert` and `tls_client_key`.
+
+Place a `.janusignore` file in a scan root to exclude files/directories from static and side-channel scanning. Each line supports `#` comments, trailing `/` for directories, and `*`/`?` wildcards; patterns without `/` match any path component, while patterns with `/` match paths relative to the root (for example `*.min.js`, `fixtures/`, `**/generated/**`).
 
 ---
 
