@@ -79,7 +79,7 @@ jobs:
             release/stage/agent/
           cp -R policies release/stage/server/
       - name: Include Linux Gate L0 logs and test results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release/evidence/ci
       - name: Create reproducible archives and provenance manifest
