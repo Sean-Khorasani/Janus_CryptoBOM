@@ -1,0 +1,27 @@
+repos:
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt
+        entry: bash -c 'cd server && test -z "$(gofmt -l .)"'
+        language: system
+        pass_filenames: false
+        files: ^server/.*\.go$
+      - id: cargo-fmt
+        name: cargo fmt --check
+        entry: bash -c 'cd agent && cargo fmt --check'
+        language: system
+        pass_filenames: false
+        files: ^agent/.*\.rs$
+      - id: docs-check
+        name: verify public docs/version contract
+        entry: python3 scripts/verify-claims.py
+        language: system
+        pass_filenames: false
+        files: ^(README|SECURITY|SUPPORT|VERSION\.env|docs/).*$
+      - id: secret-scan
+        name: gitleaks
+        entry: gitleaks protect --staged --redact
+        language: system
+        pass_filenames: false
+        files: .*

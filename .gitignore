@@ -73,3 +73,6 @@ remediation*.patch
 !/.dockerignore
 
 !deploy/observability/
+
+!.editorconfig
+!.pre-commit-config.yaml
