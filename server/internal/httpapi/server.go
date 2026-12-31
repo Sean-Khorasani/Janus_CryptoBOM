@@ -104,6 +104,10 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/auth/login", RateLimit(authRateLimitPerMinute, LoginHandler(jwtSecret, cfg.DisableAuth, cfg.Credentials, store)))
 	// Authenticated user changes their own password (AUTH-002).
 	mux.Handle("/api/auth/change-password", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.changePassword)))
+	// Local-user TOTP MFA enrollment and management (authenticated + rate limited).
+	mux.Handle("/api/auth/mfa/enroll", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaEnroll)))
+	mux.Handle("/api/auth/mfa/verify", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaVerify)))
+	mux.Handle("/api/auth/mfa/disable", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaDisable)))
 	mux.HandleFunc("/api/overview", api.overview)
 	mux.HandleFunc("/api/assets", api.assets)
 	mux.HandleFunc("/api/components", api.components)
@@ -178,6 +182,10 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/agility/exercise", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.agilityExercise)))
 	// Release readiness check (WP-025)
 	mux.Handle("/api/admin/release-check", RequireRole([]string{"admin"})(http.HandlerFunc(api.releaseCheck)))
+	// Local-user directory, scoped API tokens (IAM).
+	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
+	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))
+	mux.Handle("/api/admin/api-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokens)))
 	// Migration wave planning (WAVE-01/WP-022)
 	mux.Handle("/api/waves", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlans)))
 	mux.Handle("/api/waves/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlanByID)))
@@ -218,7 +226,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	if cfg.AgentAuthMode == "per-agent" {
 		agentVerify = api.verifyAgentRequest
 	}
-	authWrapper := AuthMiddleware(jwtSecret, cfg.CommandSigningKey, disableAuth, api.revoked.beforeCtx, agentVerify)
+	authWrapper := AuthMiddlewareWithTokens(jwtSecret, cfg.CommandSigningKey, disableAuth, api.revoked.beforeCtx, agentVerify, api.verifyAPIToken)
 	// inner is the application stack; the auth-credential endpoints keep their own stricter
 	// 20/min limiter (wired on the mux above).
 	var inner http.Handler = drainGuard(api, authWrapper(bodyLimit(mux)))

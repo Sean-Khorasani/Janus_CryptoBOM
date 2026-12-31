@@ -88,6 +88,18 @@ type Store interface {
 	SetAgentCredentialStatus(ctx context.Context, agentID, status, reason string) error
 	ListAgentCredentials(ctx context.Context) ([]AgentCredential, error)
 	TouchAgentCredential(ctx context.Context, agentID string) error
+	GetLocalUser(ctx context.Context, username string) (*LocalUser, error)
+	UpsertLocalUser(ctx context.Context, u *LocalUser) error
+	SetLocalUserMFA(ctx context.Context, username, secret string, enabled bool) error
+	DeleteLocalUser(ctx context.Context, username string) error
+	ListLocalUsers(ctx context.Context, tenantID string) ([]LocalUser, error)
+	RecordLoginFailure(ctx context.Context, username string, maxAttempts int, lockDuration time.Duration) (time.Time, error)
+	RecordLoginSuccess(ctx context.Context, username string) error
+	CreateAPIToken(ctx context.Context, t *APIToken) error
+	GetAPITokenByHash(ctx context.Context, tokenHash string) (*APIToken, error)
+	ListAPITokens(ctx context.Context, tenantID string) ([]APIToken, error)
+	RevokeAPIToken(ctx context.Context, tokenID, tenantID string) (bool, error)
+	TouchAPIToken(ctx context.Context, tokenID string) error
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
 	RevokeAgentEnrollmentToken(ctx context.Context, tokenID string) error
@@ -1337,6 +1349,39 @@ ALTER TABLE config_profiles ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEF
 CREATE INDEX IF NOT EXISTS idx_config_profiles_tenant ON config_profiles(tenant_id, name);
 ALTER TABLE fleet_retention_policies ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_policies_tenant ON fleet_retention_policies(tenant_id);
+`},
+	{48, "Local users with MFA, API tokens and login lockout", `
+CREATE TABLE IF NOT EXISTS local_users (
+  user_id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'viewer',
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  status TEXT NOT NULL DEFAULT 'active',
+  mfa_secret TEXT NOT NULL DEFAULT '',
+  mfa_enabled BOOLEAN NOT NULL DEFAULT false,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until TIMESTAMPTZ,
+  last_login_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_local_users_tenant ON local_users(tenant_id, status);
+CREATE TABLE IF NOT EXISTS api_tokens (
+  token_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_prefix TEXT NOT NULL DEFAULT '',
+  token_hash TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL DEFAULT 'viewer',
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  last_used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_tenant ON api_tokens(tenant_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
 `},
 }
 
@@ -2948,6 +2993,42 @@ func (t AgentEnrollmentToken) Status(now time.Time) string {
 	}
 }
 
+// LocalUser is an administrator-managed dashboard account stored in PostgreSQL
+// (distinct from env-seeded/config accounts). PasswordHash and MFASecret are
+// never serialized to clients.
+type LocalUser struct {
+	UserID         string     `json:"user_id"`
+	Username       string     `json:"username"`
+	PasswordHash   string     `json:"-"`
+	Role           string     `json:"role"`
+	TenantID       string     `json:"tenant_id"`
+	Status         string     `json:"status"`
+	MFASecret      string     `json:"-"`
+	MFAEnabled     bool       `json:"mfa_enabled"`
+	FailedAttempts int        `json:"failed_attempts,omitempty"`
+	LockedUntil    *time.Time `json:"locked_until,omitempty"`
+	LastLoginAt    *time.Time `json:"last_login_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+// APIToken is a scoped service-account credential. Only the SHA-256 hash and a
+// short display prefix are persisted; the plaintext token is returned once at
+// creation. Role/tenant scope requests made with the token.
+type APIToken struct {
+	TokenID    string     `json:"token_id"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix,omitempty"`
+	TokenHash  string     `json:"-"`
+	Role       string     `json:"role"`
+	TenantID   string     `json:"tenant_id"`
+	CreatedBy  string     `json:"created_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+}
+
 // ComplianceException is an operator-approved, time-bounded exception that excludes a rule
 // (optionally scoped to one asset) from compliance failure until it expires or is revoked
 // (WP-017). It never deletes findings — it only marks them excepted in compliance scoring.
@@ -3236,6 +3317,195 @@ func (p *Postgres) ListAgentCredentials(ctx context.Context) ([]AgentCredential,
 // TouchAgentCredential bumps last_auth_at after a successful authentication.
 func (p *Postgres) TouchAgentCredential(ctx context.Context, agentID string) error {
 	_, err := p.pool.Exec(ctx, `UPDATE agent_credentials SET last_auth_at = now() WHERE agent_id = $1`, agentID)
+	return err
+}
+
+// GetLocalUser returns an administrator-managed user by username (pgx.ErrNoRows if absent).
+func (p *Postgres) GetLocalUser(ctx context.Context, username string) (*LocalUser, error) {
+	var u LocalUser
+	err := p.pool.QueryRow(ctx, `SELECT user_id, username, password_hash, role, tenant_id, status, mfa_secret, mfa_enabled,
+  failed_attempts, locked_until, last_login_at, created_at, updated_at
+FROM local_users WHERE username=$1`, username).Scan(
+		&u.UserID, &u.Username, &u.PasswordHash, &u.Role, &u.TenantID, &u.Status, &u.MFASecret, &u.MFAEnabled,
+		&u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// UpsertLocalUser creates or updates a local account (preserving user_id and MFA state on update).
+func (p *Postgres) UpsertLocalUser(ctx context.Context, u *LocalUser) error {
+	if u.Username == "" || u.PasswordHash == "" {
+		return fmt.Errorf("username and password_hash are required")
+	}
+	if u.UserID == "" {
+		u.UserID = uuid.NewString()
+	}
+	if u.Role == "" {
+		u.Role = "viewer"
+	}
+	if u.TenantID == "" {
+		u.TenantID = "default"
+	}
+	if u.Status == "" {
+		u.Status = "active"
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO local_users (user_id, username, password_hash, role, tenant_id, status)
+VALUES ($1,$2,$3,$4,$5,$6)
+ON CONFLICT (username) DO UPDATE SET
+  password_hash=EXCLUDED.password_hash,
+  failed_attempts=CASE WHEN local_users.password_hash IS DISTINCT FROM EXCLUDED.password_hash THEN 0 ELSE local_users.failed_attempts END,
+  locked_until=CASE WHEN local_users.password_hash IS DISTINCT FROM EXCLUDED.password_hash THEN NULL ELSE local_users.locked_until END,
+  role=EXCLUDED.role,
+  tenant_id=EXCLUDED.tenant_id,
+  status=EXCLUDED.status,
+  updated_at=now()
+RETURNING user_id, created_at, updated_at`,
+		u.UserID, u.Username, u.PasswordHash, u.Role, u.TenantID, u.Status).Scan(&u.UserID, &u.CreatedAt, &u.UpdatedAt)
+	return err
+}
+
+// SetLocalUserMFA stores the TOTP secret and enabled flag for a local user.
+func (p *Postgres) SetLocalUserMFA(ctx context.Context, username, secret string, enabled bool) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE local_users SET mfa_secret=$2, mfa_enabled=$3, updated_at=now() WHERE username=$1`, username, secret, enabled)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteLocalUser(ctx context.Context, username string) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM local_users WHERE username=$1`, username)
+	if err != nil {
+		return err
+	}
+	// Clear any mirrored session-revocation override for the deleted account.
+	_, err = p.pool.Exec(ctx, `DELETE FROM credential_overrides WHERE username=$1`, username)
+	return err
+}
+
+func (p *Postgres) ListLocalUsers(ctx context.Context, tenantID string) ([]LocalUser, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT user_id, username, password_hash, role, tenant_id, status, mfa_secret, mfa_enabled,
+  failed_attempts, locked_until, last_login_at, created_at, updated_at
+FROM local_users WHERE tenant_id=$1 ORDER BY username`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LocalUser{}
+	for rows.Next() {
+		var u LocalUser
+		if err := rows.Scan(&u.UserID, &u.Username, &u.PasswordHash, &u.Role, &u.TenantID, &u.Status, &u.MFASecret, &u.MFAEnabled,
+			&u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// RecordLoginFailure increments the failed-attempt counter and locks the account
+// until now+lockDuration once maxAttempts is reached. It returns the lock expiry
+// time when locked (zero time when not locked).
+func (p *Postgres) RecordLoginFailure(ctx context.Context, username string, maxAttempts int, lockDuration time.Duration) (time.Time, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	var lockedUntil *time.Time
+	err := p.pool.QueryRow(ctx, `UPDATE local_users
+SET failed_attempts = failed_attempts + 1,
+    locked_until = CASE WHEN failed_attempts + 1 >= $2 THEN now() + make_interval(secs => $3) ELSE locked_until END,
+    updated_at = now()
+WHERE username=$1
+RETURNING locked_until`, username, maxAttempts, lockDuration.Seconds()).Scan(&lockedUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if lockedUntil == nil {
+		return time.Time{}, nil
+	}
+	return *lockedUntil, nil
+}
+
+func (p *Postgres) RecordLoginSuccess(ctx context.Context, username string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE local_users
+SET failed_attempts=0, locked_until=NULL, last_login_at=now(), updated_at=now()
+WHERE username=$1`, username)
+	return err
+}
+
+func (p *Postgres) CreateAPIToken(ctx context.Context, t *APIToken) error {
+	if t.TokenID == "" {
+		t.TokenID = uuid.NewString()
+	}
+	if t.Role == "" {
+		t.Role = "viewer"
+	}
+	if t.TenantID == "" {
+		t.TenantID = "default"
+	}
+	return p.pool.QueryRow(ctx, `INSERT INTO api_tokens
+(token_id, name, token_prefix, token_hash, role, tenant_id, created_by, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+RETURNING created_at`,
+		t.TokenID, t.Name, t.Prefix, t.TokenHash, t.Role, t.TenantID, t.CreatedBy, t.ExpiresAt).Scan(&t.CreatedAt)
+}
+
+func (p *Postgres) GetAPITokenByHash(ctx context.Context, tokenHash string) (*APIToken, error) {
+	var t APIToken
+	err := p.pool.QueryRow(ctx, `SELECT token_id, name, token_prefix, token_hash, role, tenant_id, created_by, created_at, expires_at, revoked_at, last_used_at
+FROM api_tokens WHERE token_hash=$1`, tokenHash).Scan(
+		&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID, &t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.LastUsedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func (p *Postgres) ListAPITokens(ctx context.Context, tenantID string) ([]APIToken, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT token_id, name, token_prefix, token_hash, role, tenant_id, created_by, created_at, expires_at, revoked_at, last_used_at
+FROM api_tokens WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []APIToken{}
+	for rows.Next() {
+		var t APIToken
+		if err := rows.Scan(&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID, &t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.LastUsedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) RevokeAPIToken(ctx context.Context, tokenID, tenantID string) (bool, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE api_tokens SET revoked_at=now() WHERE token_id=$1 AND tenant_id=$2 AND revoked_at IS NULL`, tokenID, tenantID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (p *Postgres) TouchAPIToken(ctx context.Context, tokenID string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE api_tokens SET last_used_at=now() WHERE token_id=$1`, tokenID)
 	return err
 }
 

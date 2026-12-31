@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -17,10 +18,12 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/janus-cbom/janus/server/internal/agentauth"
 	"github.com/janus-cbom/janus/server/internal/config"
 	"github.com/janus-cbom/janus/server/internal/metrics"
 	"github.com/janus-cbom/janus/server/internal/store"
+	"github.com/janus-cbom/janus/server/internal/totp"
 )
 
 type contextKey string
@@ -158,6 +161,16 @@ func VerifyToken(tokenStr string, secret []byte) (string, string, string, int64,
 // means a leaked session secret cannot mint valid agent tokens, and vice-versa; they may
 // be the same value when JANUS_JWT_SECRET is unset.
 func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revokedBefore func(context.Context, string) int64, agentVerify func(*http.Request) bool) func(http.Handler) http.Handler {
+	return AuthMiddlewareWithTokens(secret, agentSecret, disableAuth, revokedBefore, agentVerify, nil)
+}
+
+// SharedTokenVerifier resolves an API token (jn_...) to a scoped identity.
+type SharedTokenVerifier func(ctx context.Context, token string) (username, role, tenant string, ok bool)
+
+// AuthMiddlewareWithTokens is AuthMiddleware plus API service-account token
+// verification. JWTs remain the primary browser session mechanism; tokens with
+// the "jn_" prefix are looked up by hash and carry their own role/tenant scope.
+func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth bool, revokedBefore func(context.Context, string) int64, agentVerify func(*http.Request) bool, tokenVerify SharedTokenVerifier) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if disableAuth {
@@ -217,6 +230,19 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 			if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" {
 				metrics.ObserveAuthFailure("invalid_format")
 				http.Error(w, "invalid authorization format", http.StatusUnauthorized)
+				return
+			}
+
+			if tokenVerify != nil && strings.HasPrefix(parts[1], "jn_") {
+				if tokenUser, tokenRole, tokenTenant, ok := tokenVerify(r.Context(), parts[1]); ok {
+					ctx := context.WithValue(r.Context(), UserContextKey, tokenUser)
+					ctx = context.WithValue(ctx, RoleContextKey, tokenRole)
+					ctx = context.WithValue(ctx, TenantContextKey, tokenTenant)
+					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+				metrics.ObserveAuthFailure("invalid_token")
+				http.Error(w, "unauthorized: invalid or expired API token", http.StatusUnauthorized)
 				return
 			}
 
@@ -347,11 +373,29 @@ func RequireRole(allowedRoles []string) func(http.Handler) http.Handler {
 type LoginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	TOTPCode string `json:"totp_code,omitempty"`
 }
 
 type LoginResponse struct {
 	Token string `json:"token"`
 	Role  string `json:"role"`
+}
+
+func loginAudit(st store.Store, r *http.Request, username string, success bool, reason string) {
+	if st == nil || username == "" {
+		return
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	action := "LOGIN_FAILED"
+	if success {
+		action = "LOGIN_SUCCESS"
+	}
+	_ = st.InsertAuditLog(r.Context(), &store.AuditLog{
+		Username: username, Action: action, Details: "ip=" + host + " reason=" + reason,
+	})
 }
 
 // dummyBcryptHash is a valid bcrypt hash of a random value, compared against when
@@ -381,35 +425,99 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 			}
 			role = "admin"
 		} else {
-			// Credentials come from config (env), bcrypt-hashed — no compiled-in
-			// passwords (S1). Always run one bcrypt compare (against a dummy hash on
-			// miss) to avoid leaking which usernames exist.
-			var matched *config.Credential
-			for i := range creds {
-				if subtle.ConstantTimeCompare([]byte(creds[i].Username), []byte(req.Username)) == 1 {
-					matched = &creds[i]
-					break
+			// Prefer an administrator-managed local user (supports lockout, MFA and
+			// custom roles/tenants) and fall back to env-configured credentials.
+			var local *store.LocalUser
+			if st != nil {
+				if lu, err := st.GetLocalUser(r.Context(), req.Username); err == nil {
+					local = lu
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					// Store outage should not authenticate local users; fall through fail-safe.
+					local = nil
 				}
 			}
-			hash := dummyBcryptHash
-			if matched != nil {
-				hash = matched.Hash
-				// A runtime password change persists a new hash that supersedes the
-				// env-configured one (AUTH-002).
-				if st != nil {
-					if oh, _, ok, err := st.GetCredentialOverride(r.Context(), matched.Username); err == nil && ok {
-						hash = oh
+			if local != nil {
+				now := time.Now()
+				if local.Status != "active" {
+					loginAudit(st, r, req.Username, false, "account_"+local.Status)
+					metrics.ObserveAuthFailure("login_failed")
+					http.Error(w, "invalid username or password", http.StatusUnauthorized)
+					return
+				}
+				if local.LockedUntil != nil && local.LockedUntil.After(now) {
+					wait := int(time.Until(*local.LockedUntil).Seconds())
+					if wait < 1 {
+						wait = 1
+					}
+					w.Header().Set("Retry-After", strconv.Itoa(wait))
+					loginAudit(st, r, req.Username, false, "locked")
+					metrics.ObserveAuthFailure("login_failed")
+					http.Error(w, "account temporarily locked due to failed login attempts", http.StatusTooManyRequests)
+					return
+				}
+				if err := bcrypt.CompareHashAndPassword([]byte(local.PasswordHash), []byte(req.Password)); err != nil {
+					lockedUntil, _ := st.RecordLoginFailure(r.Context(), local.Username, 5, 15*time.Minute)
+					reason := "bad_password"
+					if !lockedUntil.IsZero() {
+						reason = "bad_password_locked"
+						if wait := int(time.Until(lockedUntil).Seconds()); wait > 0 {
+							w.Header().Set("Retry-After", strconv.Itoa(wait))
+						}
+					}
+					loginAudit(st, r, req.Username, false, reason)
+					metrics.ObserveAuthFailure("login_failed")
+					http.Error(w, "invalid username or password", http.StatusUnauthorized)
+					return
+				}
+				if local.MFAEnabled {
+					if !totp.Verify(local.MFASecret, req.TOTPCode, now, 1) {
+						_, _ = st.RecordLoginFailure(r.Context(), local.Username, 5, 15*time.Minute)
+						loginAudit(st, r, req.Username, false, "invalid_totp")
+						metrics.ObserveAuthFailure("login_failed")
+						http.Error(w, "invalid or missing multi-factor authentication code", http.StatusUnauthorized)
+						return
 					}
 				}
-			}
-			if err := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)); err != nil || matched == nil {
-				metrics.ObserveAuthFailure("login_failed")
-				http.Error(w, "invalid username or password", http.StatusUnauthorized)
-				return
-			}
-			role = matched.Role
-			if matched.TenantID != "" {
-				tenant = matched.TenantID
+				_ = st.RecordLoginSuccess(r.Context(), local.Username)
+				loginAudit(st, r, req.Username, true, "local_user")
+				role = local.Role
+				tenant = local.TenantID
+				if tenant == "" {
+					tenant = config.DefaultTenant
+				}
+			} else {
+				// Credentials come from config (env), bcrypt-hashed - no compiled-in
+				// passwords (S1). Always run one bcrypt compare (against a dummy hash on
+				// miss) to avoid leaking which usernames exist.
+				var matched *config.Credential
+				for i := range creds {
+					if subtle.ConstantTimeCompare([]byte(creds[i].Username), []byte(req.Username)) == 1 {
+						matched = &creds[i]
+						break
+					}
+				}
+				hash := dummyBcryptHash
+				if matched != nil {
+					hash = matched.Hash
+					// A runtime password change persists a new hash that supersedes the
+					// env-configured one (AUTH-002).
+					if st != nil {
+						if oh, _, ok, err := st.GetCredentialOverride(r.Context(), matched.Username); err == nil && ok {
+							hash = oh
+						}
+					}
+				}
+				if err := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)); err != nil || matched == nil {
+					loginAudit(st, r, req.Username, false, "bad_password")
+					metrics.ObserveAuthFailure("login_failed")
+					http.Error(w, "invalid username or password", http.StatusUnauthorized)
+					return
+				}
+				loginAudit(st, r, req.Username, true, "env_user")
+				role = matched.Role
+				if matched.TenantID != "" {
+					tenant = matched.TenantID
+				}
 			}
 		}
 

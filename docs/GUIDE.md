@@ -388,12 +388,19 @@ authenticated user:
 > retention policies are tenant-scoped). Scope who may authenticate accordingly
 > until those items are completed.
 
-**Passwords & sessions.** Logins start from env-configured bcrypt hashes
-(`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). An authenticated user can change their own password
+**Passwords, local users & sessions.** Logins start from env-configured bcrypt hashes
+(`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users` and `DELETE /api/admin/users/{username}` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`. An authenticated user can change their own password
 via `POST /api/auth/change-password` (current password required; 12-char minimum; no
-reuse) — the new hash is persisted and supersedes the env hash, and the change
+reuse) — the new hash is persisted and supersedes the env hash (or updates the local user), and the change
 **invalidates that user's existing tokens**. Session lifetime is the JWT TTL
 (`JANUS_JWT_TTL`, default 24h); there is no idle/inactivity timeout.
+
+**Scoped API tokens.** Admins can mint tenant-scoped service-account tokens via
+`POST /api/admin/api-tokens` (`name`, `role`, optional `expires_in_hours`). The
+plaintext `jn_…` token is shown once; only its SHA-256 hash and a display prefix are
+stored. Send it as `Authorization: Bearer jn_…`; it acts with its role and tenant
+scope on every JWT-protected endpoint, and `GET/DELETE /api/admin/api-tokens` list or
+revoke tokens (tenant-scoped, audit-logged).
 
 **Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +

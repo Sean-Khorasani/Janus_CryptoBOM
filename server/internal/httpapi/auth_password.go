@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
@@ -134,16 +136,37 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve the current hash: a prior override supersedes the env-configured hash.
+	// Resolve the current hash: an administrator-managed local user takes
+	// precedence, then a prior override, then the env-configured hash.
+	if strings.HasPrefix(username, "api-token:") {
+		http.Error(w, "password change is not available for this account", http.StatusBadRequest)
+		return
+	}
 	var currentHash []byte
-	for i := range a.creds {
-		if a.creds[i].Username == username {
-			currentHash = a.creds[i].Hash
-			break
+	var local *store.LocalUser
+	if a.store != nil {
+		var localErr error
+		local, localErr = a.store.GetLocalUser(r.Context(), username)
+		if localErr != nil && !errors.Is(localErr, pgx.ErrNoRows) {
+			http.Error(w, "could not load account", http.StatusInternalServerError)
+			return
 		}
 	}
-	if oh, _, ok, err := a.store.GetCredentialOverride(r.Context(), username); err == nil && ok {
-		currentHash = oh
+	if local != nil {
+		currentHash = []byte(local.PasswordHash)
+	}
+	if currentHash == nil {
+		for i := range a.creds {
+			if a.creds[i].Username == username {
+				currentHash = a.creds[i].Hash
+				break
+			}
+		}
+	}
+	if local == nil {
+		if oh, _, ok, err := a.store.GetCredentialOverride(r.Context(), username); err == nil && ok {
+			currentHash = oh
+		}
 	}
 	if currentHash == nil {
 		// No password is configured for this account (e.g. auth disabled / dev-admin).
@@ -165,10 +188,25 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not process password", http.StatusInternalServerError)
 		return
 	}
-	updated, err := a.store.SetCredentialOverride(r.Context(), username, newHash)
-	if err != nil {
-		http.Error(w, "could not save new password", http.StatusInternalServerError)
-		return
+	var updated time.Time
+	if local != nil {
+		local.PasswordHash = string(newHash)
+		if err := a.store.UpsertLocalUser(r.Context(), local); err != nil {
+			http.Error(w, "could not save new password", http.StatusInternalServerError)
+			return
+		}
+		// Mirror the change into the shared credential-override row so the
+		// session-revocation timestamp propagates across replicas (AUTH-002).
+		updated, err = a.store.SetCredentialOverride(r.Context(), username, newHash)
+		if err != nil {
+			updated = time.Now()
+		}
+	} else {
+		updated, err = a.store.SetCredentialOverride(r.Context(), username, newHash)
+		if err != nil {
+			http.Error(w, "could not save new password", http.StatusInternalServerError)
+			return
+		}
 	}
 
 	// Invalidate this user's existing sessions: tokens with iat < updated are rejected.

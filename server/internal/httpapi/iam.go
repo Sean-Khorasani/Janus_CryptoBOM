@@ -1,0 +1,438 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/janus-cbom/janus/server/internal/config"
+	"github.com/janus-cbom/janus/server/internal/store"
+	"github.com/janus-cbom/janus/server/internal/totp"
+)
+
+var validIAMRoles = map[string]bool{"viewer": true, "operator": true, "admin": true}
+
+// verifyAPIToken resolves a jn_... bearer token by hash for AuthMiddlewareWithTokens.
+func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, string, bool) {
+	if len(raw) < 20 || !strings.HasPrefix(raw, "jn_") {
+		return "", "", "", false
+	}
+	sum := sha256.Sum256([]byte(raw))
+	tok, err := a.store.GetAPITokenByHash(ctx, hex.EncodeToString(sum[:]))
+	if err != nil || tok == nil || tok.RevokedAt != nil {
+		return "", "", "", false
+	}
+	now := time.Now()
+	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now) {
+		return "", "", "", false
+	}
+	if !validIAMRoles[tok.Role] {
+		return "", "", "", false
+	}
+	tenant := tok.TenantID
+	if tenant == "" {
+		tenant = config.DefaultTenant
+	}
+	actor := "api-token:" + tok.Name
+	if tok.Name == "" {
+		actor = "api-token:" + tok.TokenID
+	}
+	go func(tokenID string) {
+		if a.store == nil {
+			return
+		}
+		tctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = a.store.TouchAPIToken(tctx, tokenID)
+	}(tok.TokenID)
+	return actor, tok.Role, tenant, true
+}
+
+// adminUsers handles GET (list local users for caller tenant) and POST
+// (create/update a local user) at /api/admin/users.
+func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
+	username, _ := r.Context().Value(UserContextKey).(string)
+	switch r.Method {
+	case http.MethodGet:
+		users, err := a.store.ListLocalUsers(r.Context(), tenant)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, users)
+	case http.MethodPost:
+		var req struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+			Role     string `json:"role"`
+			Status   string `json:"status"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+			return
+		}
+		req.Username = strings.TrimSpace(req.Username)
+		req.Role = strings.ToLower(strings.TrimSpace(req.Role))
+		req.Status = strings.ToLower(strings.TrimSpace(req.Status))
+		if req.Username == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username is required"})
+			return
+		}
+		if !validIAMRoles[req.Role] {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be viewer, operator or admin"})
+			return
+		}
+		if req.Status == "" {
+			req.Status = "active"
+		}
+		if req.Status != "active" && req.Status != "disabled" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "status must be active or disabled"})
+			return
+		}
+		existing, err := a.store.GetLocalUser(r.Context(), req.Username)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, err)
+			return
+		}
+		user := &store.LocalUser{Username: req.Username, Role: req.Role, Status: req.Status, TenantID: tenant}
+		action := "IAM_USER_CREATE"
+		if existing != nil {
+			if existing.TenantID != tenant {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+				return
+			}
+			if existing.Role == "admin" && existing.Status == "active" && (req.Role != "admin" || req.Status != "active") {
+				if users, err := a.store.ListLocalUsers(r.Context(), tenant); err == nil {
+					admins := 0
+					for _, u := range users {
+						if u.Role == "admin" && u.Status == "active" && u.Username != existing.Username {
+							admins++
+						}
+					}
+					if admins == 0 {
+						writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot deactivate or demote the last active admin for this tenant"})
+						return
+					}
+				}
+			}
+			action = "IAM_USER_UPDATE"
+			user.UserID = existing.UserID
+			user.PasswordHash = existing.PasswordHash
+		}
+		if req.Password != "" {
+			if len(req.Password) < minPasswordLength {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 12 characters"})
+				return
+			}
+			hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			user.PasswordHash = string(hash)
+		}
+		if user.PasswordHash == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password is required for a new user"})
+			return
+		}
+		if err := a.store.UpsertLocalUser(r.Context(), user); err != nil {
+			writeError(w, err)
+			return
+		}
+		if req.Password != "" {
+			// An administrator password reset ends the target user's existing sessions;
+			// mirror the hash into credential_overrides so replicas observe the cutoff.
+			updated, err := a.store.SetCredentialOverride(r.Context(), user.Username, []byte(user.PasswordHash))
+			if err != nil {
+				updated = user.UpdatedAt
+			}
+			if updated.IsZero() {
+				updated = time.Now()
+			}
+			a.revoked.set(user.Username, updated.Unix())
+		}
+		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+			Username: username, Action: action,
+			Details: "user=" + user.Username + " role=" + user.Role + " tenant=" + tenant + " status=" + user.Status,
+		})
+		writeJSON(w, http.StatusOK, user)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// adminUserByUsername handles DELETE /api/admin/users/{username}.
+func (a *API) adminUserByUsername(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	tenant := TenantFromContext(r.Context())
+	username := strings.TrimPrefix(r.URL.Path, "/api/admin/users/")
+	if username == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username is required"})
+		return
+	}
+	actor, _ := r.Context().Value(UserContextKey).(string)
+	if actor == username {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot delete the currently signed-in account"})
+		return
+	}
+	target, err := a.store.GetLocalUser(r.Context(), username)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	if target.TenantID != tenant {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+		return
+	}
+	if target.Role == "admin" {
+		users, err := a.store.ListLocalUsers(r.Context(), tenant)
+		if err == nil {
+			admins := 0
+			for _, u := range users {
+				if u.Role == "admin" && u.Status == "active" {
+					admins++
+				}
+			}
+			if admins <= 1 {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot delete the last active admin for this tenant"})
+				return
+			}
+		}
+	}
+	if err := a.store.DeleteLocalUser(r.Context(), username); err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: actor, Action: "IAM_USER_DELETE", Details: "user=" + username + " tenant=" + tenant})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "username": username})
+}
+
+// adminAPITokens handles GET/POST/DELETE on /api/admin/api-tokens. Only token
+// metadata + prefix are ever returned after creation; plaintext is shown once.
+func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
+	switch r.Method {
+	case http.MethodGet:
+		tokens, err := a.store.ListAPITokens(r.Context(), tenant)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, tokens)
+	case http.MethodPost:
+		var req struct {
+			Name           string `json:"name"`
+			Role           string `json:"role"`
+			ExpiresInHours int    `json:"expires_in_hours"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+			return
+		}
+		req.Name = strings.TrimSpace(req.Name)
+		req.Role = strings.ToLower(strings.TrimSpace(req.Role))
+		if req.Name == "" || len(req.Name) > 128 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required (max 128 chars)"})
+			return
+		}
+		if req.Role == "" {
+			req.Role = "viewer"
+		}
+		if !validIAMRoles[req.Role] {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be viewer, operator or admin"})
+			return
+		}
+		if req.ExpiresInHours < 0 || req.ExpiresInHours > 24*365*5 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "expires_in_hours must be 0-43800"})
+			return
+		}
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			writeError(w, err)
+			return
+		}
+		plaintext := "jn_" + hex.EncodeToString(raw)
+		sum := sha256.Sum256([]byte(plaintext))
+		actor, _ := r.Context().Value(UserContextKey).(string)
+		tok := &store.APIToken{
+			TokenID: uuid.NewString(), Name: req.Name, Prefix: plaintext[:12],
+			TokenHash: hex.EncodeToString(sum[:]), Role: req.Role, TenantID: tenant,
+			CreatedBy: actor,
+		}
+		if req.ExpiresInHours > 0 {
+			exp := time.Now().Add(time.Duration(req.ExpiresInHours) * time.Hour)
+			tok.ExpiresAt = &exp
+		}
+		if err := a.store.CreateAPIToken(r.Context(), tok); err != nil {
+			writeError(w, err)
+			return
+		}
+		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{
+			Username: actor, Action: "IAM_API_TOKEN_CREATE",
+			Details: "token_id=" + tok.TokenID + " name=" + tok.Name + " role=" + tok.Role + " tenant=" + tenant + " prefix=" + tok.Prefix,
+		})
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"token": plaintext, "token_id": tok.TokenID, "name": tok.Name, "prefix": tok.Prefix,
+			"role": tok.Role, "tenant_id": tenant, "expires_at": tok.ExpiresAt,
+			"note": "store this token now; it is shown only once and only its hash is persisted",
+		})
+	case http.MethodDelete:
+		tokenID := r.URL.Query().Get("id")
+		if tokenID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id is required"})
+			return
+		}
+		revoked, err := a.store.RevokeAPIToken(r.Context(), tokenID, tenant)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if !revoked {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "active API token not found"})
+			return
+		}
+		actor, _ := r.Context().Value(UserContextKey).(string)
+		_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: actor, Action: "IAM_API_TOKEN_REVOKE", Details: "token_id=" + tokenID + " tenant=" + tenant})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "revoked", "token_id": tokenID})
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (a *API) currentLocalUser(w http.ResponseWriter, r *http.Request) (*store.LocalUser, bool) {
+	username, _ := r.Context().Value(UserContextKey).(string)
+	if username == "" || strings.HasPrefix(username, "api-token:") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "MFA management requires a signed-in local user"})
+		return nil, false
+	}
+	u, err := a.store.GetLocalUser(r.Context(), username)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "MFA management requires an administrator-created local user account"})
+			return nil, false
+		}
+		writeError(w, err)
+		return nil, false
+	}
+	return u, true
+}
+
+// mfaEnroll starts TOTP enrollment for the signed-in local user.
+func (a *API) mfaEnroll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	u, ok := a.currentLocalUser(w, r)
+	if !ok {
+		return
+	}
+	if u.MFAEnabled {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "multi-factor authentication is already enabled; disable it first (requires current password and code)"})
+		return
+	}
+	secret, err := totp.GenerateSecret()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := a.store.SetLocalUserMFA(r.Context(), u.Username, secret, false); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"secret":      secret,
+		"otpauth_uri": totp.ProvisioningURI("Janus CryptoBOM", u.Username, secret),
+		"mfa_enabled": false,
+		"note":        "confirm with POST /api/auth/mfa/verify (code + current password) to enable",
+	})
+}
+
+type mfaRequest struct {
+	Code     string `json:"code"`
+	Password string `json:"password"`
+}
+
+// mfaVerify confirms enrollment and enables TOTP MFA.
+func (a *API) mfaVerify(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	u, ok := a.currentLocalUser(w, r)
+	if !ok {
+		return
+	}
+	var req mfaRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if u.MFASecret == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "call /api/auth/mfa/enroll first"})
+		return
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)); err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "password is incorrect"})
+		return
+	}
+	if !totp.Verify(u.MFASecret, req.Code, time.Now(), 1) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid authentication code"})
+		return
+	}
+	if err := a.store.SetLocalUserMFA(r.Context(), u.Username, u.MFASecret, true); err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: u.Username, Action: "MFA_ENABLED", Details: "method=totp"})
+	writeJSON(w, http.StatusOK, map[string]any{"mfa_enabled": true})
+}
+
+// mfaDisable disables TOTP MFA after password (and current code if enabled) verification.
+func (a *API) mfaDisable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	u, ok := a.currentLocalUser(w, r)
+	if !ok {
+		return
+	}
+	var req mfaRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)); err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "password is incorrect"})
+		return
+	}
+	if u.MFAEnabled && !totp.Verify(u.MFASecret, req.Code, time.Now(), 1) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid authentication code"})
+		return
+	}
+	if err := a.store.SetLocalUserMFA(r.Context(), u.Username, "", false); err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = a.store.InsertAuditLog(r.Context(), &store.AuditLog{Username: u.Username, Action: "MFA_DISABLED", Details: "method=totp"})
+	writeJSON(w, http.StatusOK, map[string]any{"mfa_enabled": false})
+}

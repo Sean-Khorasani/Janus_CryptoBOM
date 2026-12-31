@@ -116,8 +116,19 @@ retention policies; cross-tenant IDs return 404. Tenant-scoped config endpoints:
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| POST | `/api/auth/login` | public | `{username,password}` → `{token,role}`; `401` on bad creds |
-| POST | `/api/auth/change-password` | — | `{current_password,new_password}` (new ≥12 chars, ≠ current) → `204`; invalidates the user's prior tokens |
+| POST | `/api/auth/login` | public | `{username,password,totp_code?}` → `{token,role}`; `401` on bad creds/MFA; local users lock for 15 min after 5 failed attempts (`429` + `Retry-After`) |
+| POST | `/api/auth/change-password` | — | `{current_password,new_password}` (new ≥12 chars, ≠ current) → `204`; invalidates the user's prior tokens (env and local users) |
+| POST | `/api/auth/mfa/enroll` | — | local user only: generate a TOTP secret + `otpauth_uri` (not active until verified; `409` if already enabled) |
+| POST | `/api/auth/mfa/verify` | — | `{password,code}` → enable TOTP MFA (`200`); audit-logged `MFA_ENABLED` |
+| POST | `/api/auth/mfa/disable` | — | `{password,code?}` → disable TOTP MFA (`200`; code required when enabled); audit-logged `MFA_DISABLED` |
+
+**Service-account API tokens.** Admins create tenant-scoped `jn_…` tokens with
+`POST /api/admin/api-tokens`; only the SHA-256 hash and a display prefix are stored,
+and the plaintext is returned once. Present a token as `Authorization: Bearer jn_…`
+on any route that accepts a JWT; the token's role and tenant scope the request
+(`viewer`/`operator`/`admin`). Revoke with `DELETE /api/admin/api-tokens?id=…`.
+Expired or revoked tokens return `401`. API-token actors cannot manage their own
+password or MFA (`/api/auth/change-password`, `/api/auth/mfa/*`).
 
 ## Fleet & inventory (read)
 
@@ -248,6 +259,9 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET | `/api/audit-logs/verify` | admin | verify the audit-log hash chain → `{valid, entries_checked, broken_at_log_id?, reason?}` |
 | GET/POST | `/api/tenants` | admin | list / create tenants (WP-020); `id` slug-validated `^[a-z0-9][a-z0-9_-]{0,62}$`, audit-logged |
 | POST | `/api/admin/release-check` | admin | release-evidence gate check |
+| GET/POST | `/api/admin/users` | admin | list / create-or-update local users in caller tenant (`password_hash`/`mfa_secret` never returned; password reset invalidates sessions; last active admin cannot be demoted/deactivated) |
+| DELETE | `/api/admin/users/{username}` | admin | delete a local user in caller tenant (cannot delete self or last active admin) |
+| GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once) / revoke by `?id=` (tenant-scoped) |
 
 ## Exports
 

@@ -11,7 +11,9 @@ info:
     Authentication: most endpoints require a bearer JWT (HS256) obtained from
     `POST /api/auth/login`. A small set of agent-ingest endpoints use per-host or
     per-agent HMAC headers instead (see the `agentAuth` scheme). `public` endpoints
-    need no credentials.
+    need no credentials. Scoped service-account tokens (`jn_` prefix) are accepted
+    as bearer credentials on the same routes as JWTs. Administrator-managed local
+    users (`/api/admin/users`) optionally require a TOTP code at login.
 
     Multi-tenancy (WP-020): the JWT carries a `tenant` claim; the server scopes every
     authoritative read, the migration write path, and WebSocket events to the caller's
@@ -86,6 +88,52 @@ paths:
                 new_password: { type: string, minLength: 12, description: "≥12 chars and ≠ current" }
       responses:
         '204': { description: Password changed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/mfa/enroll:
+    post:
+      tags: [Auth]
+      summary: Start TOTP MFA enrollment for the signed-in local user (returns secret + otpauth URI once)
+      responses:
+        '200':
+          description: Enrollment pending verification
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  otpauth_uri: { type: string }
+                  mfa_enabled: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: MFA is already enabled; disable it first }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/mfa/verify:
+    post:
+      tags: [Auth]
+      summary: Confirm TOTP enrollment (current password + code) and enable MFA
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MFARequest' }
+      responses:
+        '200': { description: MFA enabled }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/mfa/disable:
+    post:
+      tags: [Auth]
+      summary: Disable TOTP MFA (requires password and, when enabled, a current code)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MFARequest' }
+      responses:
+        '200': { description: MFA disabled }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -706,6 +754,96 @@ paths:
       tags: [Admin & governance]
       summary: Release-evidence gate check (admin)
       responses: { '200': { description: Result }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/admin/users:
+    get:
+      tags: [Admin & governance]
+      summary: List local users for the caller's tenant (admin)
+      responses:
+        '200':
+          description: Local users (password hashes and MFA secrets are never returned)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LocalUser' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin & governance]
+      summary: Create or update a local user (admin; tenant-scoped, password ≥12 chars, audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, role]
+              properties:
+                username: { type: string }
+                password: { type: string, minLength: 12, description: Required for new users; optional reset for updates }
+                role: { type: string, enum: [viewer, operator, admin] }
+                status: { type: string, enum: [active, disabled], default: active }
+      responses:
+        '200':
+          description: Local user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocalUser' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Username belongs to another tenant }
+        '409': { description: Cannot deactivate or demote the last active admin for the tenant }
+  /api/admin/users/{username}:
+    delete:
+      tags: [Admin & governance]
+      summary: Delete a local user (admin; tenant-scoped)
+      parameters:
+        - { name: username, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Deleted }
+        '404': { description: User not found in caller tenant }
+        '409': { description: Cannot delete the signed-in account or the last active admin of the tenant }
+  /api/admin/api-tokens:
+    get:
+      tags: [Admin & governance]
+      summary: List API tokens for the caller's tenant (admin; metadata + prefix only)
+      responses:
+        '200':
+          description: Tokens (hashes never returned)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/APIToken' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin & governance]
+      summary: Create a scoped API token (admin); plaintext jn_ token is returned once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 128 }
+                role: { type: string, enum: [viewer, operator, admin], default: viewer }
+                expires_in_hours: { type: integer, minimum: 0, maximum: 43800, description: 0 = no expiry }
+      responses:
+        '201':
+          description: Created; includes plaintext once, token_id, prefix and scope
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Admin & governance]
+      summary: Revoke an API token by id (admin; tenant-scoped)
+      parameters:
+        - { name: id, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Revoked }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Active token not found in caller tenant }
 
   /api/export/cyclonedx:
     get:
@@ -1005,11 +1143,45 @@ components:
       properties:
         username: { type: string }
         password: { type: string }
+        totp_code: { type: string, description: Six-digit TOTP code, required when MFA is enabled on a local user }
     LoginResponse:
       type: object
       properties:
         token: { type: string }
         role: { type: string, enum: [admin, operator, viewer] }
+    MFARequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string }
+        code: { type: string, description: Six-digit TOTP code (required to enable, and to disable an enabled factor) }
+    LocalUser:
+      type: object
+      properties:
+        user_id: { type: string }
+        username: { type: string }
+        role: { type: string, enum: [viewer, operator, admin] }
+        tenant_id: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        mfa_enabled: { type: boolean }
+        failed_attempts: { type: integer }
+        locked_until: { type: string, format: date-time, nullable: true }
+        last_login_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    APIToken:
+      type: object
+      properties:
+        token_id: { type: string }
+        name: { type: string }
+        prefix: { type: string, description: First characters of the token for identification }
+        role: { type: string, enum: [viewer, operator, admin] }
+        tenant_id: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        last_used_at: { type: string, format: date-time, nullable: true }
     Overview:
       type: object
       properties:
