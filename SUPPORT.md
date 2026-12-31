@@ -11,7 +11,7 @@ Janus CryptoBOM features are governed by a four-tier product maturity system. **
 | **Supported** | Stable interfaces; breaking changes require a major version bump and 90-day deprecation notice; security patches provided | Suitable for production use |
 | **Certified** | All release gates passed; external review completed; benchmark corpus published; interoperability matrix verified | Suitable for regulated or high-assurance deployments |
 
-**Current overall status (v0.14.x):** The platform is **experimental**. All five capability dimensions sit at Level 2–3 on the 0–4 scale defined in [`docs/GUIDE.md`](docs/GUIDE.md) §9. Because the overall maturity is the minimum across all dimensions (GUIDE.md §9), the platform is experimental across the board, regardless of individual dimensions that have reached Level 3.
+**Current overall status (current `0.x` release line):** The platform is **experimental**. All five capability dimensions sit at Level 2-3 on the 0-4 scale defined in [`docs/GUIDE.md`](docs/GUIDE.md) §9. Because the overall maturity is the minimum across all dimensions (GUIDE.md §9), the platform is experimental across the board, regardless of individual dimensions that have reached Level 3.
 
 | Capability dimension | Current level | Tier |
 |---|---|---|
@@ -27,13 +27,13 @@ Definitions and advancement criteria for each dimension are in [`docs/GUIDE.md`]
 
 | Version | Status | Notes |
 |---|---|---|
-| 0.14.x (current) | Active development; best-effort support | Latest release line |
-| < 0.14 | End of life — no updates | Upgrade to 0.14.x |
+| Current `0.x` line (see `VERSION.env`) | Active development; best-effort support | Latest release line |
+| Older `0.x` lines | End of life - no updates | Upgrade to the current line |
 | 1.0+ | Not yet released | Planned first stable release |
 
 There are no long-term support (LTS) branches at this time. Security and bug fixes are applied only to the current release line. No backports are made to prior 0.x versions.
 
-Pre-1.0 minor version bumps (e.g., 0.14 → 0.15) may introduce breaking changes to the HTTP API, protobuf contract, config schema, or database schema. The migration path will be documented in the release notes and the `IMPLEMENTATION_PLAN.md` entry for the relevant work package.
+Pre-1.0 minor version bumps (for example `x.y` to `x.(y+1)`) may introduce breaking changes to the HTTP API, protobuf contract, config schema, or database schema. The migration path will be documented in the release notes and [`CHANGELOG.md`](CHANGELOG.md).
 
 The protobuf contract version is tracked separately as `JANUS_AGENT_PROTOCOL_VERSION` in `VERSION.env`.
 
@@ -45,7 +45,7 @@ Operator-facing interfaces — HTTP API endpoints, environment variable names, c
 
 ### How deprecation is communicated
 
-1. **`IMPLEMENTATION_PLAN.md`:** The work package entry for the change notes the deprecation, the removal target version, and the replacement.
+1. **Public backlog/roadmap and changelog:** the deprecation is recorded in [`CHANGELOG.md`](CHANGELOG.md) (and tracked in the public roadmap/issues) with the replacement and planned removal version.
 2. **Release notes / CHANGELOG:** Each release that advances a deprecation includes the interface name, the planned removal version, and migration instructions.
 3. **HTTP response headers:** Where technically feasible, deprecated API endpoints return a `Deprecation` response header with the planned removal date.
 4. **Breaking changes in major versions:** Once the project reaches 1.0, breaking changes to stable interfaces require a major version bump. Pre-1.0, breaking changes may occur in minor versions but must still be announced 90 days in advance.

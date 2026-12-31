@@ -49,26 +49,65 @@ for path in [
 ]:
     read(path)
 
-# --- placeholder / wrong-org guard ---------------------------------------
-public_text = {}
-for path in [
+# Public documentation roots. Internal planning/analysis directories are excluded
+# and must never be referenced from public docs.
+PUBLIC_ROOT_FILES = [
     "README.md",
     "SECURITY.md",
     "SUPPORT.md",
-    "docs/QUICKSTART.md",
-    "docs/GUIDE.md",
-    "docs/ARCHITECTURE.md",
-    "docs/API_REFERENCE.md",
-    "docs/TROUBLESHOOTING.md",
-    "docs/PLUGIN_GUIDE.md",
-]:
-    public_text[path] = read(path)
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "GOVERNANCE.md",
+    "MAINTAINERS.md",
+    "CHANGELOG.md",
+    "TRADEMARKS.md",
+]
+INTERNAL_DOC_DIRS = {
+    "docs/analysis",
+    "docs/funding-opportunities",
+    "docs/internal",
+    "research",
+    "dev",
+}
+INTERNAL_DOC_NAMES = [
+    "IMPLEMENTATION_PLAN.md",
+    "TASKS.md",
+    "JOURNAL.md",
+    "ONBOARDING.md",
+]
 
+
+def collect_public_docs():
+    docs = []
+    for name in PUBLIC_ROOT_FILES:
+        p = ROOT / name
+        if p.is_file():
+            docs.append(p.relative_to(ROOT).as_posix())
+    docs_root = ROOT / "docs"
+    if docs_root.is_dir():
+        for p in sorted(docs_root.rglob("*.md")):
+            rel = p.relative_to(ROOT).as_posix()
+            if any(rel == d or rel.startswith(d + "/") for d in INTERNAL_DOC_DIRS):
+                continue
+            docs.append(rel)
+    return docs
+
+
+# --- placeholder / wrong-org / privacy / internal-leak guard --------------
+public_docs = collect_public_docs()
+public_text = {path: read(path) for path in public_docs}
+
+local_path_re = re.compile(r"(?:[A-Za-z]:\\Users\\|[A-Za-z]:\\src\\|/mnt/[a-z]/|/home/[^/\s]+/)")
 for path, text in public_text.items():
     check("security@janus-cbom.example" not in text, f"{path}: placeholder security email")
     check("janus-cbom/janus" not in text, f"{path}: wrong GitHub repository URL")
     check("TODO" not in re.sub(r"TODO-verify", "", text) or path != "SECURITY.md",
           f"{path}: unresolved maintainer TODO")
+    check(not local_path_re.search(text), f"{path}: contains a local machine path")
+    for internal_name in INTERNAL_DOC_NAMES:
+        check(internal_name not in text, f"{path}: references internal document {internal_name}")
+    check("docs/analysis" not in text and "docs/funding-opportunities" not in text,
+          f"{path}: references an internal docs directory")
 
 # --- license metadata -----------------------------------------------------
 openapi = read("docs/openapi.yaml")
@@ -109,6 +148,15 @@ version_go = read("server/internal/version/version.go")
 m = re.search(r'Version\s*=\s*"([^"]+)"', version_go)
 check(m is not None and m.group(1) == base_version,
       f"server version default {m.group(1) if m else None} != VERSION.env {base_version}")
+
+# Generic public docs must not hardcode the current version; CHANGELOG is
+# release-specific and allowed to name released versions.
+if base_version:
+    for path, text in public_text.items():
+        if path == "CHANGELOG.md":
+            continue
+        check(base_version not in text,
+              f"{path}: hardcoded current version {base_version} (derive from VERSION.env or use x.y.z)")
 
 # --- local Markdown link existence ---------------------------------------
 link_re = re.compile(r"\[[^\]]*\]\((?!https?://|mailto:|#)([^)#\s]+)(?:#[^)]*)?\)")

@@ -6,8 +6,8 @@ Janus CryptoBOM is currently pre-1.0 research software. Security updates are pro
 
 | Version range | Security update status |
 |---|---|
-| 0.14.x (current) | Best-effort security updates |
-| < 0.14 | No updates — upgrade to current |
+| Current `0.x` line (see `VERSION.env`) | Best-effort security updates |
+| Older `0.x` lines | No updates - upgrade to current |
 | 1.0 and above | Not yet released |
 
 The overall capability maturity of this platform across all five dimensions sits at **Level 2–3 (Planned/Agile)**, which maps to the **experimental** product tier. See [`docs/GUIDE.md`](docs/GUIDE.md) §9 for the per-dimension breakdown. No component is claimed as production-certified at this time.
