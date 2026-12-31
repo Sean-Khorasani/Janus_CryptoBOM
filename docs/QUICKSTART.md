@@ -5,9 +5,9 @@ ways to deploy**, in order of how quickly you can get going:
 
 | # | Method | Best for | PostgreSQL | UI hosting |
 |---|--------|----------|------------|-----------|
-| **A** | [Docker Compose](#a-docker-compose) | evaluation, a one-host demo | **auto** (in the compose stack) | served by a container |
-| **B** | [Portable bundles](#b-portable-bundles) | a host without Docker, air-gapped installs | **you provide** (`setup-postgres`) | host the static `ui/` yourself |
-| **C** | [Native / local install](#c-native--local-install) | production-style hosts, systemd/Windows service | **you provide** (`setup-postgres`) | serve `ui/` with nginx/IIS/etc. |
+| **A** | [Docker Compose](#a-docker-compose) | evaluation, a one-host demo | **auto** (in the compose stack) | served by the server (`JANUS_UI_DIR=/ui/dist` in the image) |
+| **B** | [Portable bundles](#b-portable-bundles) | a host without Docker, air-gapped installs | **you provide** (`setup-postgres`) | bundled `ui/` served by the server (`JANUS_UI_DIR=ui` by default in `janus.env`) |
+| **C** | [Native / local install](#c-native--local-install) | production-style hosts, systemd/Windows service | **you provide** (`setup-postgres`) | set `JANUS_UI_DIR=/path/to/ui/dist` or host `ui/` with Arremon/nginx/IIS |
 
 All three need **one shared signing key** and (for B and C) a **PostgreSQL** instance —
 both covered once below, then referenced per method.
@@ -86,11 +86,14 @@ The compose `postgres` service auto-creates the `janus` role/db from its `POSTGR
 env; the server waits for it (healthcheck) and migrates on start. Ports: HTTP/REST/WS
 **:8080**, gRPC **:9443**, PostgreSQL **:5432**.
 
-The server serves the **API/gRPC only** — see [§ Serving the dashboard](#serving-the-dashboard)
-to bring up the UI. Then jump to [First results](#first-results).
+The server image sets `JANUS_UI_DIR=/ui/dist`, so `http://localhost:8080/` serves the
+dashboard directly alongside the API/WebSocket on the same origin. (To host the UI
+separately, unset `JANUS_UI_DIR` and see [§ Serving the dashboard](#serving-the-dashboard).)
+Then jump to [First results](#first-results).
 
 To set dashboard passwords, add `JANUS_ADMIN_PASSWORD=…` (etc.) to the `janus-server`
-service environment (there are no default credentials).
+service environment (there are no default credentials; without any password login is
+disabled and fails closed).
 
 ---
 
@@ -111,7 +114,8 @@ notepad janus.env     # Linux: $EDITOR janus.env
 #   set JANUS_COMMAND_SIGNING_KEY=<key from §0.1>
 #   set JANUS_DATABASE_URL=postgres://janus:<pw>@<host>:5432/janus?sslmode=disable
 #   set JANUS_ADMIN_PASSWORD=<pick one>   (no default credentials)
-.\run.ps1             # Linux: ./run.sh   — starts API/gRPC, runs migrations
+#   JANUS_UI_DIR="ui" is the default in janus.env (serves the bundled dashboard)
+.\run.ps1             # Linux: ./run.sh   — starts API/gRPC + UI, runs migrations
 ```
 
 ### B.2 Agent
@@ -174,17 +178,36 @@ agent's `janus-agent.toml` to set `command_signing_key` (the shared key) and
 
 ## Serving the dashboard
 
-The server serves the **API/gRPC only** — the dashboard is static files in `ui/` (built by
-`npm run build` / shipped in the server+UI bundle). Host them with any SPA-capable static
-server (one that falls back to `index.html`):
+The dashboard is a static SPA built into `ui/dist` (`npm run build`) and shipped in the
+server+UI bundle and Docker image. There are two supported ways to serve it:
+
+**1. Built into the server (standalone, same origin).** Set `JANUS_UI_DIR` to the built
+bundle directory (`ui/dist`). The server serves `index.html`/`assets/` for non-API GET
+requests with SPA history fallback, while `/api/*`, `/api/ws` and `/metrics` remain the
+API. The UI is public (like any frontend) while API auth still applies. No CORS setup is
+needed because the dashboard and API share an origin:
 
 ```bash
-npx --yes serve -s ui -l 5173          # quick: dashboard at http://127.0.0.1:5173
+JANUS_UI_DIR=/opt/janus/ui/dist ./janus-server
+# then open http://127.0.0.1:8080/
+```
+
+The Docker image already sets `JANUS_UI_DIR=/ui/dist`; the portable bundle's `janus.env`
+defaults to `JANUS_UI_DIR="ui"`. For static-only deployment leave `JANUS_UI_DIR` unset and
+serve the API/gRPC only.
+
+**2. Separate static server or reverse proxy.** Leave `JANUS_UI_DIR` empty and host
+`ui/dist` with any SPA-capable static server (one that falls back to `index.html`):
+
+```bash
+npx --yes serve -s ui/dist -l 5173     # quick: dashboard at http://127.0.0.1:5173
 # or nginx:  location / { try_files $uri /index.html; }
 ```
 
 Then set `JANUS_CORS_ORIGIN` to that origin (e.g. `http://127.0.0.1:5173`) and restart the
-server so the browser can call the API.
+server so the browser can call the API. A reverse proxy can also front the SPA and proxy
+`/api` (including `/api/ws` WebSocket upgrades) to Janus — see the Arremon integration
+example: <https://github.com/Sean-Khorasani/Arremon/tree/main/examples/janus>.
 
 ---
 
@@ -222,7 +245,8 @@ Upload `janus-findings.sarif` to GitHub code scanning with
 - **Server exits immediately** → `JANUS_COMMAND_SIGNING_KEY` is unset (it's required).
 - **Agent won't start** → empty `command_signing_key` in its TOML/`janus.env`.
 - **DB connection refused** → check `JANUS_DATABASE_URL`; for B/C run [§0.2](#02-postgresql-methods-b-and-c-only--docker-does-this-for-you).
-- **Dashboard can't reach the API (CORS)** → set `JANUS_CORS_ORIGIN` to the UI origin.
+- **Dashboard can't reach the API (CORS)** → either set `JANUS_UI_DIR` so the server
+  serves the UI on the same origin, or set `JANUS_CORS_ORIGIN` to your separate UI origin.
 - Production hardening, roles, wave planning, maintenance: **[GUIDE.md](GUIDE.md)**. Full
   endpoint reference: **[API_REFERENCE.md](API_REFERENCE.md)**. Writing plugins:
   **[PLUGIN_GUIDE.md](PLUGIN_GUIDE.md)**.

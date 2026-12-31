@@ -20,6 +20,7 @@ const (
 	DefaultDatabaseURL             = "postgres://janus:janus@localhost:5432/janus?sslmode=disable"
 	DefaultGRPCAddr                = "127.0.0.1:9443"
 	DefaultHTTPAddr                = "127.0.0.1:8080"
+	DefaultUIDir                   = ""
 	DefaultCORSOrigin              = "http://localhost:5173"
 	DefaultLogLevel                = "info"
 	DefaultDBMaxConns              = 25
@@ -136,9 +137,13 @@ func validateLLMBaseURL(rawURL string) error {
 }
 
 type Config struct {
-	DatabaseURL       string
-	GRPCAddr          string
-	HTTPAddr          string
+	DatabaseURL string
+	GRPCAddr    string
+	HTTPAddr    string
+	// UIDir optionally points at a built dashboard bundle (index.html + assets).
+	// When set, the HTTP server serves the SPA for non-/api GET requests so the
+	// server can run standalone without a separate static file server.
+	UIDir             string
 	TLSCertFile       string
 	TLSKeyFile        string
 	ClientCAFile      string
@@ -307,6 +312,7 @@ func FromEnv() Config {
 		DatabaseURL:             env("JANUS_DATABASE_URL", DefaultDatabaseURL),
 		GRPCAddr:                env("JANUS_GRPC_ADDR", DefaultGRPCAddr),
 		HTTPAddr:                env("JANUS_HTTP_ADDR", DefaultHTTPAddr),
+		UIDir:                   env("JANUS_UI_DIR", DefaultUIDir),
 		TLSCertFile:             getStr("JANUS_TLS_CERT_FILE"),
 		TLSKeyFile:              getStr("JANUS_TLS_KEY_FILE"),
 		ClientCAFile:            getStr("JANUS_CLIENT_CA_FILE"),

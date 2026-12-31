@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -40,7 +42,6 @@ type API struct {
 	jwtSecret  []byte
 	creds      []config.Credential
 	revoked    *revocationCache // session invalidation on password change (AUTH-002)
-	wsTickets  *wsTicketStore   // short-lived single-use tickets for /api/ws (SEC: keeps the session JWT out of URLs)
 	// shutdownCtx is cancelled when draining begins so detached background work
 	// (e.g. LLM batch jobs) stops promptly on SIGTERM instead of running on an
 	// uncancellable context.Background() (OPS-001 / REM-2).
@@ -76,7 +77,6 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 		jwtSecret:  jwtSecret,
 		creds:      cfg.Credentials,
 		revoked:    newRevocationCache(),
-		wsTickets:  newWSTicketStore(),
 	}
 	api.shutdownCtx, api.shutdownCancel = context.WithCancel(context.Background())
 	// Seed the session-revocation cache from persisted password changes so a restart
@@ -203,10 +203,29 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	if cfg.APIRateLimitPerMin > 0 {
 		inner = RateLimit(cfg.APIRateLimitPerMin, inner)
 	}
+	// Optional built-in dashboard hosting: when JANUS_UI_DIR points at a built
+	// ui/dist bundle, serve it with SPA history fallback for non-API GET requests.
+	// Mounted outside the API auth/rate-limit stack so static assets are public
+	// (like any web frontend) and do not consume REST request budgets. /api/* and
+	// /metrics always go through the API stack (and unknown API paths stay 404s
+	// after auth, never index.html).
+	var root http.Handler = inner
+	if cfg.UIDir != "" {
+		ui := spaHandler(cfg.UIDir)
+		root = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p := r.URL.Path
+			if p == "/api" || strings.HasPrefix(p, "/api/") ||
+				p == "/metrics" || strings.HasPrefix(p, "/metrics/") {
+				inner.ServeHTTP(w, r)
+				return
+			}
+			ui.ServeHTTP(w, r)
+		})
+	}
 	// correlationMiddleware is outermost so every layer (logger, handlers, writeError)
 	// shares one request ID (OPS-004). The limiter sits inside the logger so 429s are still
 	// logged with a correlation ID.
-	return correlationMiddleware(requestLogger(cors(cfg.CORSOrigin, inner))), api
+	return correlationMiddleware(requestLogger(cors(cfg.CORSOrigin, root))), api
 }
 
 // drainGuard rejects new requests with 503 while the server is draining during
@@ -227,24 +246,30 @@ func drainGuard(api *API, next http.Handler) http.Handler {
 }
 
 // spaHandler serves a React SPA from root. Static assets in root are served
-// directly; all other GET requests receive index.html for client-side routing.
+// directly; all other GET/HEAD requests receive index.html for client-side
+// routing. Paths are cleaned and joined under root so traversal cannot escape it.
 func spaHandler(root string) http.Handler {
+	cleanRoot := filepath.Clean(root)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)
 			return
 		}
-		fi, err := os.Stat(root)
+		fi, err := os.Stat(cleanRoot)
 		if err != nil || !fi.IsDir() {
 			http.NotFound(w, r)
 			return
 		}
-		candidate := root + r.URL.Path
-		if _, err := os.Stat(candidate); err == nil {
+		rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if rel == "." {
+			rel = ""
+		}
+		candidate := filepath.Join(cleanRoot, filepath.FromSlash(rel))
+		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
 			http.ServeFile(w, r, candidate)
 			return
 		}
-		http.ServeFile(w, r, root+"/index.html")
+		http.ServeFile(w, r, filepath.Join(cleanRoot, "index.html"))
 	})
 }
 

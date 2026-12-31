@@ -122,6 +122,8 @@ Janus ships three supported deployment paths — **Docker Compose**, **portable 
 
 Pick a path and follow it end to end in [`docs/QUICKSTART.md`](docs/QUICKSTART.md) — §0 *Prerequisites*, §A *Docker Compose*, §B *Portable bundles*, §C *Native / local install*, *Serving the dashboard*, and *Use Janus in CI*. For production deployment topologies, installation playbooks, and the complete settings/environment-variable reference, see [`docs/GUIDE.md`](docs/GUIDE.md) §2–§4. Building from source (MSBuild on Windows, `make` on Linux/macOS) is covered in [`docs/QUICKSTART.md`](docs/QUICKSTART.md) §C *Native / local install*.
 
+The server can serve the dashboard itself when `JANUS_UI_DIR` points at the built `ui/dist` bundle (the Docker image and portable launcher enable this by default); leave it unset to serve API/gRPC only. For a production front door with TLS/HSM termination, SPA hosting, a multi-replica API/WebSocket pool and failover checks, see the Arremon integration example: [`examples/janus/`](https://github.com/Sean-Khorasani/Arremon/tree/main/examples/janus).
+
 ---
 
 ## Safety Model & Security Controls

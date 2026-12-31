@@ -32,7 +32,7 @@ technical/architecture reference, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 Janus CryptoBOM has four components connected by one protobuf contract:
 
 - **Go server** (`janus-server`) — gRPC ingest (:9443) + HTTP/REST/WS API (:8080), PostgreSQL-backed, policy engine, orchestrator, HSM, sandbox simulator.
-- **React dashboard** (`ui/`) — static SPA; nine tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis); dark mode, i18n (en/fa/zh/es), WCAG 2.1 AA.
+- **React dashboard** (`ui/`) — static SPA built to `ui/dist`; nine tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis); dark mode, i18n (en/fa/zh/es), WCAG 2.1 AA. Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
 - **Rust agent** (`janus-agent`) — endpoint scanner + active migration engine; passive by default; CLI `--once`, daemon, and `check` (CI gate) modes.
 - **Interceptor** (`janus_interceptor`) — optional OpenSSL hook cdylib.
 
@@ -44,8 +44,13 @@ keys, TLS private keys, databases, logs, and generated endpoint identity/state.
 The current capability posture is **Level 3** across most maturity dimensions
 (see §9) — suitable for evaluation and controlled deployments. Row-level
 multi-tenancy (WP-020) isolates tenant data across reads, the migration write
-path, and real-time events, but the control plane is still single-replica
-(no HA/failover) and lacks an external penetration test.
+path, and real-time events. Multi-replica deployments behind a load balancer
+now share PostgreSQL state, serialize schema migrations with an advisory lock,
+and store single-use WebSocket tickets in PostgreSQL; however real-time
+WebSocket hub broadcasts are still per-process (events ingested by one replica
+are not fanned out to WebSocket clients connected to another), so the control
+plane is not fully HA/active-active release-verified and lacks an external
+penetration test.
 
 ---
 
@@ -72,8 +77,17 @@ path, and real-time events, but the control plane is still single-replica
                           [PostgreSQL Primary → Replica]
 ```
 
-> Note: HA/failover coordination is not yet release-verified — run multi-replica
-> setups as evaluation deployments and validate failover in your environment.
+> Note: replicas share PostgreSQL, command/JWT keys and WebSocket tickets
+> (PostgreSQL-backed, atomic single-use), and schema migrations acquire a
+> PostgreSQL advisory lock so simultaneous startup is safe. WebSocket event
+> fan-out remains per-process (a client connected to replica B does not receive
+> broadcasts triggered by telemetry ingested by replica A; the dashboard's
+> polling fallback refreshes state). Full HA/failover coordination is not yet
+> release-verified — run multi-replica setups as evaluation deployments and
+> validate failover in your environment. The Arremon example
+> (`examples/janus/` in <https://github.com/Sean-Khorasani/Arremon>)
+> demonstrates a two-replica pool with TLS, WebSocket pass-through and failover
+> checks.
 
 ### 2.3 Kubernetes (Helm)
 
@@ -99,7 +113,7 @@ elevated example (that would over-privilege the server).
 ### 3.1 Portable bundle (no package manager)
 
 Unzip → edit `janus.env` → run the launcher. See the README inside each bundle.
-- Server+UI: `run.ps1` / `run.sh` starts the API/gRPC server (it does **not** serve the UI — host `ui/` with any SPA-capable static server).
+- Server+UI: `run.ps1` / `run.sh` starts the server and serves the bundled dashboard itself (`JANUS_UI_DIR=ui` is set in `janus.env` by default). To separate the UI, set `JANUS_UI_DIR` empty and host `ui/` with any SPA-capable static server or Arremon/nginx.
 - Agent: `run.ps1` / `run.sh` renders `janus-agent.toml` from the template on first run, then launches the agent.
 
 ### 3.2 Docker Compose
@@ -190,6 +204,7 @@ env > file > default chain — so a single config file can fully configure the s
 | `JANUS_DATABASE_URL` | `postgres://janus:janus@localhost:5432/janus?sslmode=disable` | PostgreSQL DSN |
 | `JANUS_GRPC_ADDR` | `127.0.0.1:9443` | gRPC listen address |
 | `JANUS_HTTP_ADDR` | `127.0.0.1:8080` | HTTP/REST/WS listen address |
+| `JANUS_UI_DIR` | — (unset) | Built dashboard directory (`ui/dist`): when set, the HTTP server serves the SPA for non-API GET requests with history fallback, so the server can run standalone. Unset = API/gRPC only; host the UI separately or via a reverse proxy such as Arremon |
 | `JANUS_TLS_CERT_FILE` / `JANUS_TLS_KEY_FILE` | — | Enable TLS for gRPC (both required together) |
 | `JANUS_CLIENT_CA_FILE` | — | Enable mTLS (client CA; empty allowed for dev) |
 | `JANUS_REQUIRE_TLS` | `false` | Fail startup unless gRPC TLS cert+key are configured (AUTH-01) |
@@ -719,7 +734,7 @@ observability:
 
 ### 13.2 Real-time & metrics
 
-- **WebSocket** `ws://HOST:8080/api/ws`: `telemetry_update`, `finding_status`, `migration_enqueued`, `migration_status`, `policy_switched`, `lab_simulation`. 15 s ping keepalive; UI falls back to 10 s polling.
+- **WebSocket** `ws://HOST:8080/api/ws`: `telemetry_update`, `finding_status`, `migration_enqueued`, `migration_status`, `policy_switched`, `lab_simulation`. 15 s ping keepalive; UI falls back to 10 s polling. Connections authorize with a short-lived single-use `?ticket=` from `POST /api/ws/ticket`; tickets are stored in PostgreSQL so any replica can redeem them (broadcasts remain per-process).
 - **Prometheus** `GET /metrics`: `janus_assets_total`, `janus_components_total`, `janus_findings_total`, `janus_critical_findings_total`, `janus_high_findings_total`, `janus_open_migrations_total`, plus LLM usage (`janus_llm_calls_total`, `janus_llm_tokens_total`, `janus_llm_avg_latency_ms`, `janus_llm_jobs_total` — by model/status), HTTP request counters + latency histogram, webhook-dispatch outcomes + dispatch-duration summary, migration-duration summary (by terminal state), and DB-pool gauges.
 - **Agent health:** 5 s heartbeats carry scan progress, CPU, memory, phase; agents with `last_seen > JANUS_AGENT_STALL_SECONDS` count as stalled in `/api/overview`. The diagnostics buffer is capped and cleared after successful upload.
 - **Quantum-readiness score** (`/api/overview` + compliance report): `100 − (critical×18 + high×8 + stalled×15) + remediation_bonus`.
@@ -739,7 +754,7 @@ observability:
 | Server exits immediately at startup | `JANUS_COMMAND_SIGNING_KEY` unset — it is required, no default |
 | Agent refuses to start | `command_signing_key` empty in TOML/`janus.env` — set it (`openssl rand -hex 32`) |
 | `503` from `/api/llm/analyze` (or other `/api/llm/*`) | LLM disabled (`JANUS_LLM_BASE_URL` unset) — expected unless LLM features are enabled |
-| Dashboard can't reach API (CORS) | Set `JANUS_CORS_ORIGIN` to the origin hosting `ui/` |
+| Dashboard can't reach API (CORS) | Set `JANUS_UI_DIR` to serve UI same-origin, or set `JANUS_CORS_ORIGIN` to the origin hosting `ui/` |
 | Agent shows offline | Heartbeat older than `JANUS_AGENT_STALL_SECONDS`; check network path to the HTTP endpoint |
 | gRPC bind error "address in use" | Another server is on :9443; stop it or change `JANUS_GRPC_ADDR` |
 | PQC migration "downgraded to classical" | Peer lacks the hybrid group — assert post-handshake; see §11 failure modes |

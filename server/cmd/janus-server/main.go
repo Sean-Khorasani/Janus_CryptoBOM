@@ -197,6 +197,9 @@ func main() {
 
 	// Session tokens use the (separable) JWT secret, not the command-signing key (AUTH-03).
 	httpHandler, api := httpapi.New(pg, orch, engine, cfg.JWTSecret, cfg.DisableAuth, wsHub, cfg)
+	if cfg.UIDir != "" {
+		slog.Info("serving dashboard UI", "dir", cfg.UIDir)
+	}
 
 	// Optional dedicated metrics listener (OPS-006) — lets operators isolate Prometheus
 	// scraping from the API surface. /metrics also remains on the main HTTP server.

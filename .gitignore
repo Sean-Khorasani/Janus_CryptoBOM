@@ -59,6 +59,8 @@ release-evidence/
 /docs/pqc-migration-research-report.md
 /docs/feature-inventory.md
 /docs/analysis/
+# Internal business/strategy research (award programs, funding, grants) — never published
+/docs/funding-opportunities/
 # Internal developer deployment / manual-test tooling
 /dev/
 # Local SoftHSM2 developer setup (not required to build the product)

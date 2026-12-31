@@ -85,6 +85,9 @@ func (m *handlerMockStore) ListComplianceExceptions(_ context.Context) ([]store.
 func (m *handlerMockStore) RevokeComplianceException(_ context.Context, _ string) error { return nil }
 func (m *handlerMockStore) CreateTenant(_ context.Context, _ *store.Tenant) error       { return nil }
 func (m *handlerMockStore) ListTenants(_ context.Context) ([]store.Tenant, error)       { return nil, nil }
+func (m *handlerMockStore) ListCredentialOverrides(_ context.Context) (map[string]time.Time, error) {
+	return map[string]time.Time{}, nil
+}
 
 func newTestAPI(mock *handlerMockStore) *API {
 	return &API{store: mock}

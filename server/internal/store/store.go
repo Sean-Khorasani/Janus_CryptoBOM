@@ -26,6 +26,11 @@ type Store interface {
 	GetCredentialOverride(ctx context.Context, username string) ([]byte, time.Time, bool, error)
 	SetCredentialOverride(ctx context.Context, username string, passwordHash []byte) (time.Time, error)
 	ListCredentialOverrides(ctx context.Context) (map[string]time.Time, error)
+	// IssueWSTicket stores a short-lived single-use WebSocket ticket in the shared
+	// database so any replica behind a load balancer can redeem it. ConsumeWSTicket
+	// atomically deletes and returns the ticket's identity if it has not expired.
+	IssueWSTicket(ctx context.Context, ticketID, username, role, tenant string, expires time.Time) error
+	ConsumeWSTicket(ctx context.Context, ticketID string, now time.Time) (username, role, tenant string, ok bool, err error)
 	UpsertAgent(context.Context, *pb.AgentRegistration, string, string) error
 	InsertTelemetry(context.Context, *pb.CbomTelemetryPayload) error
 	InsertMigrationCommand(context.Context, *pb.MigrationCommand) error
@@ -1096,6 +1101,16 @@ ALTER TABLE agent_credentials ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL D
 	{39, "Wave-plan tenant scoping (WP-020)", `
 ALTER TABLE wave_plans ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
 CREATE INDEX IF NOT EXISTS idx_wave_plans_tenant ON wave_plans(tenant_id);
+`},
+	{40, "Shared single-use WebSocket tickets for HA replicas", `
+CREATE TABLE IF NOT EXISTS ws_tickets (
+  ticket_id   TEXT PRIMARY KEY,
+  username    TEXT NOT NULL,
+  role        TEXT NOT NULL,
+  tenant      TEXT NOT NULL DEFAULT 'default',
+  expires_at  TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ws_tickets_expires ON ws_tickets(expires_at);
 `},
 }
 

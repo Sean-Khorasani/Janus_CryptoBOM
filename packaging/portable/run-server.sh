@@ -2,9 +2,9 @@
 # Janus Server portable launcher.
 # Usage: edit janus.env, then ./run.sh   (extra args are passed to the server)
 #
-# NOTE: this starts the API/gRPC server only. The dashboard UI in ./ui is a set
-# of static files; the server does NOT serve them. Host ./ui with any static
-# file server that has SPA history-fallback (see the hint printed on startup).
+# By default the server also serves the bundled dashboard from ./ui (SPA
+# history fallback) via JANUS_UI_DIR=ui. Set JANUS_UI_DIR="" in janus.env to
+# serve API/gRPC only and host ./ui with another SPA-capable web server.
 set -euo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -20,17 +20,28 @@ fi
 
 : "${JANUS_HTTP_ADDR:=127.0.0.1:8080}"
 
+# Default to serving the bundled dashboard when JANUS_UI_DIR is not set at
+# all (an explicit empty value in janus.env disables built-in UI serving).
+if [[ ! -v JANUS_UI_DIR && -d ui ]]; then
+    export JANUS_UI_DIR="ui"
+fi
+
 if [[ -z "${JANUS_COMMAND_SIGNING_KEY:-}" && -z "${JANUS_COMMAND_SIGNING_KEY_FILE:-}" ]]; then
     echo "ERROR: set JANUS_COMMAND_SIGNING_KEY in $ENV_FILE (openssl rand -hex 32)." >&2
     exit 1
 fi
 
 cat <<EOF
-Janus API/gRPC starting (HTTP: ${JANUS_HTTP_ADDR}, gRPC: ${JANUS_GRPC_ADDR:-127.0.0.1:9443}).
-The dashboard UI is static files in ./ui — the server does not serve them.
-Serve them with any SPA-capable static server, for example:
-    npx --yes serve -s ui -l 5173
-Then set JANUS_CORS_ORIGIN in $ENV_FILE to that origin and restart.
+Janus starting (HTTP: ${JANUS_HTTP_ADDR}, gRPC: ${JANUS_GRPC_ADDR:-127.0.0.1:9443}).
 EOF
+if [[ -n "${JANUS_UI_DIR:-}" ]]; then
+    echo "Dashboard UI: http://${JANUS_HTTP_ADDR}/ (built-in static SPA from ${JANUS_UI_DIR})."
+else
+    cat <<EOF
+Dashboard UI: not served by the server (JANUS_UI_DIR is empty).
+Host ./ui with any SPA-capable static server (for example: npx --yes serve -s ui -l 5173)
+and set JANUS_CORS_ORIGIN in $ENV_FILE to that origin.
+EOF
+fi
 
 exec ./bin/janus-server "$@"
