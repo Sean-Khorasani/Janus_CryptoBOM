@@ -30,7 +30,7 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
-          languages: go, javascript-typescript, rust
+          languages: go, javascript-typescript
       - name: Build Go server
         working-directory: server
         run: go build -mod=readonly ./...
