@@ -35,7 +35,10 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
 
             super::status::update_progress("Side-Channel Analysis", entry.path());
 
-            if !entry.file_type().is_file() || !is_source(entry.path()) {
+            if !entry.file_type().is_file()
+                || !is_source(entry.path())
+                || is_test_path(entry.path())
+            {
                 continue;
             }
 
@@ -147,12 +150,14 @@ fn build_side_patterns() -> Result<Vec<SidePattern>> {
             "NonConstantTime-Memcmp",
             "Use of memory comparison function that may not execute in constant time (e.g. memcmp, strcmp).",
         ),
-        // HIGH — equality comparison with early return / branch (single-line pattern)
+        // HIGH - equality comparison of a secret-derived value with early exit (single-line pattern).
+        // Require a cryptographic identifier in the condition so ordinary UI/control logic
+        // comparisons are not reported as timing side-channel findings.
         (
-            r"(?i)\bif\b[^{;{]*==[^{;{]*\b(return|break)\b",
+            r"(?i)\bif\s*\(?[^;\n]*(key|secret|mac|hmac|tag|auth_tag|signature|digest|computed_hash|expected_hash|ciphertext|plaintext|password|token)[^;\n]*(==|!=)[^;\n]*\b(return|break)\b",
             RiskSeverity::High,
             "EarlyExit-Compare",
-            "Comparison with early exit on the result — a classic non-constant-time timing leak vector.",
+            "Comparison of a secret/cryptographic value with early exit - a classic non-constant-time timing leak vector.",
         ),
         // MEDIUM — table lookup indexed by secret data
         (
@@ -192,6 +197,28 @@ fn build_side_patterns() -> Result<Vec<SidePattern>> {
 // ---------------------------------------------------------------------------
 // File filtering helpers (mirror source.rs)
 // ---------------------------------------------------------------------------
+
+fn is_test_path(path: &Path) -> bool {
+    let name = path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if path.components().any(|c| {
+        let c = c.as_os_str().to_string_lossy().to_ascii_lowercase();
+        matches!(
+            c.as_str(),
+            "test" | "tests" | "__tests__" | "testdata" | "test_fixtures" | "spec" | "specs"
+        )
+    }) {
+        return true;
+    }
+    name.ends_with("_test")
+        || name.starts_with("test_")
+        || name.ends_with(".test")
+        || name.ends_with(".spec")
+        || name.contains("_test_")
+}
 
 fn include_entry(path: &Path, cfg: &AgentConfig) -> bool {
     !path.components().any(|comp| {
@@ -429,6 +456,32 @@ fn sha256_hex(data: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(data);
     hex::encode(h.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_exit_requires_crypto_context() {
+        let patterns = build_side_patterns().unwrap();
+        let early = patterns
+            .iter()
+            .find(|p| p.title == "EarlyExit-Compare")
+            .expect("early exit pattern");
+        assert!(!early.regex.is_match("if (active === true) return false;"));
+        assert!(early
+            .regex
+            .is_match("if (hmac_tag != expected_hash) return 0;"));
+        assert!(early.regex.is_match("if (secret_key == key) break;"));
+    }
+
+    #[test]
+    fn test_paths_are_skipped() {
+        assert!(is_test_path(Path::new("src/components/Foo.test.tsx")));
+        assert!(is_test_path(Path::new("pkg/tests/integration.rs")));
+        assert!(!is_test_path(Path::new("src/components/Foo.tsx")));
+    }
 }
 
 fn now() -> i64 {
