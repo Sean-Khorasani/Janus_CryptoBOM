@@ -1840,7 +1840,7 @@ gates.
 
 | # | Dimension | Measures | Current status |
 |---|---|---|---|
-| 1 | Discovery Coverage | breadth + precision of detection | **Level 3** (regex source + binary + dependency + network, directive-aware config parsing, confidence floors, published precision/recall corpus; Level 4 needs full multi-language AST + field FP budget) |
+| 1 | Discovery Coverage | breadth + precision of detection | **Level 3** (regex source + binary + dependency + network, directive-aware config parsing, confidence floors, test-path classification without findings, inline/baseline suppression, curated language/detector and adversarial policy-finding benchmark corpora run in CI; Level 4 needs full multi-language AST + dataflow and a labeled field FP budget per [ADR 0004](adr/0004-ast-semantic-analysis-roadmap.md)) |
 | 2 | Assessment Accuracy | confidence in severity/compliance | **Level 2–3** (CNSA/NIST rules, context-aware severity, ConfidenceAnalyzer, schema-validated LLM triage; Level 4 needs versioned signed control packs + independent corpus) |
 | 3 | Agility Metrics | measure + act on agility | **Level 3** (all five metrics, per-adapter negotiation harness, dashboard; Level 4 needs live end-to-end drills + CRQC-deadline TTSA) |
 | 4 | Migration Safety | correctness + reversibility | **Level 3** (HMAC + atomic rollback, sandbox simulation, wave state machine + readiness checklist, dependency-graph gating; Level 4 needs canary execution automation + golden repos) |

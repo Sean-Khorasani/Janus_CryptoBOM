@@ -7,6 +7,26 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Detection quality hardening and adversarial corpus (JT-029): test-file matches
+  (`*_test.go`, `test_*.py`, `*.spec.*`, `__tests__/`, `tests/`, ...) remain in
+  the CBOM as `test-only` inventory but no longer produce policy findings in
+  `policy::assess`, aligning `janus-agent check`, daemon findings and benchmark
+  semantics so test fixtures are not reported as actionable vulnerabilities
+  (previously a legacy RSA keygen in `*_test.go` produced a Critical finding).
+  Tightened the RSA source pattern so lowercase matches require a `.` or `::`
+  module/call separator (`rsa.GenerateKey`, `rsa::RsaPrivateKey`,
+  `rsa.generate_private_key`) and no longer fires on JSON/JS object keys
+  (`rsa: "RSA-2048 migration"` in localization files) or snake_case identifiers
+  (`rsa_public_label`). Adds a curated adversarial benchmark
+  (`detection_adversarial_benchmark`) that runs the real `policy::assess` path
+  over 20 cases spanning true positives, config directives, test paths,
+  localization/identifier noise and docs/comments/modern-PQC/suppression, printing
+  per-category precision/recall (8/8 positives found, 0 false positives) and
+  failing CI on any regression; it measures end-to-end policy findings rather
+  than component flags and is labeled as a curated corpus, not a field estimate.
+  Adds `docs/adr/0004-ast-semantic-analysis-roadmap.md` describing the phased
+  regex/structural → tree-sitter AST → bounded dataflow → compiler-aware
+  remediation roadmap and guardrails, linked from the GUIDE capability table.
 - `janus-agent check` structured reports and negative-evidence coverage
   (JT-029/JT-023 docs alignment): adds `--format text|json|sarif|cyclonedx`,
   `--output <path>` (creates parent directories) and `--fail-on

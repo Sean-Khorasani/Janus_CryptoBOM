@@ -45,6 +45,13 @@ fn assess_algorithm(
     component: &CbomComponent,
     alg: &CryptoAlgorithm,
 ) {
+    // Test-file matches stay in the CBOM inventory as "test-only" (so the
+    // dashboard can show test usage) but are not actionable findings: test
+    // fixtures are not shipped attack surface, and `janus-agent check` / the
+    // detection benchmark must agree on what counts as a finding.
+    if alg.status == "test-only" {
+        return;
+    }
     let name = alg.name.to_ascii_uppercase();
     let family = alg.family.to_ascii_uppercase();
     let classical_public_key = contains_any(&name, &["RSA", "ECDSA", "ECDH", "ECDHE", "DH", "DSA"])

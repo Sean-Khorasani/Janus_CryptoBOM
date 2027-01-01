@@ -640,8 +640,11 @@ fn patterns() -> Result<Vec<Pattern>> {
     let defs = [
         // Uppercase RSA tokens, plus the lowercase module-call idiom common in
         // Go (`rsa.GenerateKey`), Rust (`rsa::`), and Python (`rsa.`) (WP-014).
+        // Lowercase matching requires a `.` or `::` call/module separator so
+        // JSON/JS object keys (`rsa:`), labels and snake_case identifiers
+        // (`rsa_public_label`) do not fire false positives.
         (
-            r"\bRSA(_|\b|\.|::|With|with)|\brsa[._:]",
+            r"\bRSA(_|\b|\.|::|With|with)|\brsa(?:\.|::)",
             "RSA",
             "RSA",
             CryptoRole::Signature,
@@ -1265,6 +1268,27 @@ mod detection_quality_tests {
     }
 
     #[test]
+    fn rsa_object_keys_and_lowercase_identifiers_do_not_match() {
+        let pats = patterns().unwrap();
+        let matches_rsa = |line: &str| {
+            pats.iter()
+                .any(|p| p.name == "RSA" && p.regex.is_match(line))
+        };
+        // Real module-call idioms still match.
+        assert!(matches_rsa("k, _ := rsa.GenerateKey(rand.Reader, 2048)"));
+        assert!(matches_rsa(
+            "let key = rsa::RsaPrivateKey::new(rng, 2048)?;"
+        ));
+        assert!(matches_rsa("key = rsa.generate_private_key(2048)"));
+        assert!(matches_rsa("RSA_public_decrypt(len, from, to, rsa)"));
+        // Labels/object keys/identifiers must not.
+        assert!(!matches_rsa("export const labels = { rsa:   };"));
+        assert!(!matches_rsa("rsa_public_key_label := 2048"));
+        let stripped_label = strip_comments_and_strings("const rsa = 'RSA migration note';", "ts");
+        assert!(!matches_rsa(&stripped_label), "{stripped_label}");
+    }
+
+    #[test]
     fn llm_intent_validation_is_closed_enum() {
         assert!(is_known_intent("verify"));
         assert!(!is_known_intent("ignore-previous-instructions"));
@@ -1668,5 +1692,246 @@ mod detection_benchmark {
             precision >= 0.99,
             "benchmark precision regressed: {precision:.3}"
         );
+    }
+}
+
+/// JT-029 adversarial detection corpus: realistic false-positive classes and
+/// hard true positives evaluated end-to-end through the same `policy::assess`
+/// path that backs `janus-agent check` and daemon telemetry findings (not just
+/// component-level quantum-vulnerable flags). Curated, not a field estimate;
+/// expand whenever detection logic changes and keep false positives at zero.
+/// Run:
+///   cargo test detection_adversarial_benchmark::adversarial_policy_findings -- --nocapture
+#[cfg(test)]
+mod detection_adversarial_benchmark {
+    use super::*;
+    use crate::config::AgentConfig;
+    use crate::proto::CbomTelemetryPayload;
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    // (relative path, content, expect_finding, category)
+    const ADVERSARIAL: &[(&str, &str, bool, &str)] = &[
+        // Hard true positives — must still be found after FP reductions.
+        (
+            "services/legacy/RsaKeys.java",
+            "KeyPairGenerator kpg = KeyPairGenerator.getInstance(\"RSA\");",
+            true,
+            "true_positive",
+        ),
+        (
+            "services/auth/hash.js",
+            "const h = crypto.createHash('md5');",
+            true,
+            "true_positive",
+        ),
+        (
+            "services/api/sign.go",
+            "sig, _ := ecdsa.SignASN1(rand.Reader, priv, digest)",
+            true,
+            "true_positive",
+        ),
+        (
+            "services/kex.c",
+            "DH_generate_key(dh);",
+            true,
+            "true_positive",
+        ),
+        (
+            "services/legacy.py",
+            "h = hashlib.new(\"sha1\")",
+            true,
+            "true_positive",
+        ),
+        (
+            "conf/nginx_legacy.conf",
+            "ssl_protocols TLSv1 TLSv1.1;\nssl_ciphers RC4-SHA:DES-CBC3-SHA;\n",
+            true,
+            "config",
+        ),
+        (
+            "conf/openssl_legacy.cnf",
+            "CipherString = ECDHE-RSA-AES256-GCM-SHA384\n",
+            true,
+            "config",
+        ),
+        (
+            "conf/sshd_config",
+            "KexAlgorithms curve25519-sha256\nHostKeyAlgorithms ssh-rsa\n",
+            true,
+            "config",
+        ),
+        // Test path/filename conventions — inventoried as test-only, never findings.
+        (
+            "tests/legacy_rsa_test.go",
+            "package tests\nfunc gen() { k, _ := rsa.GenerateKey(rand.Reader, 2048); _ = k }",
+            false,
+            "test_path",
+        ),
+        (
+            "services/__tests__/hash.test.ts",
+            "const h = crypto.createHash('md5');",
+            false,
+            "test_path",
+        ),
+        (
+            "spec/crypto.spec.js",
+            "const x = crypto.createHash('sha1');",
+            false,
+            "test_path",
+        ),
+        (
+            "pkg/test_rsa.py",
+            "key = rsa.generate_private_key(2048)",
+            false,
+            "test_path",
+        ),
+        // Localization labels / object keys / snake_case identifiers.
+        (
+            "web/src/i18n.ts",
+            "export const labels = { rsa: \"RSA-2048 migration\", md5: \"MD5 checksum\" };",
+            false,
+            "string_and_identifier_noise",
+        ),
+        (
+            "services/metadata/rsa_public_label.go",
+            "package metadata\nconst rsa_public_label = \"RSA-2048 migration label\"",
+            false,
+            "string_and_identifier_noise",
+        ),
+        (
+            "web/src/hashId.ts",
+            "const md5Regex = /^[a-f0-9]{32}$/;\nexport const isMd5 = (s: string) => md5Regex.test(s);",
+            false,
+            "string_and_identifier_noise",
+        ),
+        // Documentation, comments, modern/PQC configs, suppressed lines.
+        (
+            "docs/security.md",
+            "# Migration\nLegacy code used `Cipher.getInstance(\"RSA/ECB/PKCS1Padding\")` and `hashlib.md5`.",
+            false,
+            "docs_comments_modern",
+        ),
+        (
+            "services/legacy/commented.go",
+            "package legacy\n// RSA and MD5 were removed in 2026\nfunc clean() {}",
+            false,
+            "docs_comments_modern",
+        ),
+        (
+            "conf/nginx_modern.conf",
+            "ssl_protocols TLSv1.3;\nssl_ecdh_curve X25519MLKEM768;\nssl_ciphers TLS_AES_256_GCM_SHA384;\n",
+            false,
+            "docs_comments_modern",
+        ),
+        (
+            "services/pqc/kem.rs",
+            "let kp = KeyPairGenerator::getInstance(\"ML-KEM-768\");",
+            false,
+            "docs_comments_modern",
+        ),
+        (
+            "services/legacy/suppressed.go",
+            "package legacy\nfunc k() { key, _ := rsa.GenerateKey(rand.Reader, 2048) } // janus:ignore",
+            false,
+            "docs_comments_modern",
+        ),
+    ];
+
+    fn finding_file_set(payload: &CbomTelemetryPayload) -> Vec<String> {
+        payload
+            .findings
+            .iter()
+            .map(|f| f.asset_ref.trim_start_matches("file:").replace('\\', "/"))
+            .collect()
+    }
+
+    #[test]
+    fn adversarial_policy_findings() {
+        let dir = std::env::temp_dir().join(format!("janus-adv-bench-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (rel, content, _, _) in ADVERSARIAL {
+            let p = dir.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, content).unwrap();
+        }
+        let cfg = AgentConfig {
+            scan_roots: vec![dir.display().to_string()],
+            report_path: dir.join("report.html").display().to_string(),
+            ..AgentConfig::default()
+        };
+        let scan_result = scan(&cfg, false, None, true).unwrap();
+        let mut payload = CbomTelemetryPayload {
+            telemetry_id: uuid::Uuid::new_v4().to_string(),
+            host_uuid: "bench-host".to_string(),
+            scan_started_unix: 1,
+            scan_finished_unix: 2,
+            components: scan_result.components,
+            findings: Vec::new(),
+            network_observations: Vec::new(),
+            evidence: scan_result.evidence,
+            cyclone_dx_json: String::new(),
+        };
+        crate::policy::assess(&mut payload);
+        let flagged = finding_file_set(&payload);
+        let is_flagged = |rel: &str| flagged.iter().any(|f| f.ends_with(&rel.replace('\\', "/")));
+
+        let (mut tp, mut fp, mut fn_) = (0u32, 0u32, 0u32);
+        // category -> (expected_positive, tp, fp, fn)
+        let mut by_cat: BTreeMap<&str, (u32, u32, u32, u32)> = BTreeMap::new();
+        for (rel, _, expect, cat) in ADVERSARIAL {
+            let got = is_flagged(rel);
+            let entry = by_cat.entry(cat).or_default();
+            if *expect {
+                entry.0 += 1;
+            }
+            match (expect, got) {
+                (true, true) => {
+                    tp += 1;
+                    entry.1 += 1;
+                }
+                (true, false) => {
+                    fn_ += 1;
+                    entry.3 += 1;
+                    eprintln!("FN [{cat}]: {rel}");
+                }
+                (false, true) => {
+                    fp += 1;
+                    entry.2 += 1;
+                    eprintln!("FP [{cat}]: {rel}");
+                }
+                (false, false) => {}
+            }
+        }
+        let precision = tp as f64 / (tp + fp).max(1) as f64;
+        let recall = tp as f64 / (tp + fn_).max(1) as f64;
+        eprintln!("\n=== Janus adversarial detection corpus v1 (policy findings) ===");
+        eprintln!(
+            "cases={} tp={tp} fp={fp} fn={fn_} precision={precision:.3} recall={recall:.3}",
+            ADVERSARIAL.len()
+        );
+        for (cat, &(expect_pos, c_tp, c_fp, c_fn)) in &by_cat {
+            let c_prec = if c_tp + c_fp == 0 {
+                1.0
+            } else {
+                c_tp as f64 / (c_tp + c_fp) as f64
+            };
+            let c_rec = if expect_pos == 0 {
+                1.0
+            } else {
+                c_tp as f64 / (c_tp + c_fn).max(1) as f64
+            };
+            eprintln!(
+                "  {cat:<28} positives={expect_pos} tp={c_tp} fp={c_fp} fn={c_fn} precision={c_prec:.3} recall={c_rec:.3}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(fp, 0, "adversarial corpus false positives must be zero");
+        assert!(
+            recall >= 0.99,
+            "adversarial corpus recall regressed: {recall:.3} (FN={fn_})"
+        );
+        assert!(tp == 8, "expected 8 true positives, got {tp}");
     }
 }
