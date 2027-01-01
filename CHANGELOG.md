@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Expanded tenant retention purge (schema 70 index): retention purges now also
+  remove expired historical `scan_runs` (cascading `scan_components` and
+  `finding_occurrences`) and terminal `llm_analysis_jobs` (cascading verdicts,
+  provenance and suggestions) scoped to the tenant and cutoff, in addition to
+  telemetry payloads, progress events and diagnostics; audit logs remain
+  append-only and recent rows/other tenants are untouched, legal hold still
+  returns `ErrTenantLegalHold`. Live Postgres `TestRetentionPurgeExpandedLive`
+  covers expired vs recent rows, cascades, audit retention and legal hold.
 - LLM daily token quotas (schema 69): tenant LLM config adds
   `max_tokens_per_day` and `max_tokens_per_user_per_day` (validated 0-100000000,
   0 = unlimited) plus env defaults `JANUS_LLM_MAX_TOKENS_PER_DAY` /

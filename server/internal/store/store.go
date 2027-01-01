@@ -2051,6 +2051,9 @@ ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS max_tokens_per_day INTEG
 ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS max_tokens_per_user_per_day INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_llm_provenance_created ON llm_provenance(created_at DESC);
 `},
+	{70, "Retention purge index for LLM analysis jobs", `
+CREATE INDEX IF NOT EXISTS idx_llm_analysis_jobs_created ON llm_analysis_jobs(created_at);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -7415,16 +7418,45 @@ func (p *Postgres) PurgeOldTelemetryForTenant(ctx context.Context, tenantID stri
 		return 0, ErrTenantLegalHold
 	}
 	cutoff := time.Now().AddDate(0, 0, -days)
+	var total int64
+	// Delete expired terminal LLM analysis jobs before telemetry/finding cascade
+	// removal; verdicts, provenance and suggestions cascade from the job.
+	if tag, err := p.pool.Exec(ctx, `DELETE FROM llm_analysis_jobs j
+USING crypto_findings cf, assets a
+WHERE j.finding_id = cf.finding_id AND cf.host_uuid = a.host_uuid
+  AND a.tenant_id = $2 AND j.created_at < $1
+  AND j.status IN ('completed', 'failed', 'cancelled')`, cutoff, tenantID); err != nil {
+		return 0, err
+	} else {
+		total += tag.RowsAffected()
+	}
+	// Historical scan runs (components and occurrence rows cascade).
+	if tag, err := p.pool.Exec(ctx, `DELETE FROM scan_runs sr
+USING assets a
+WHERE sr.host_uuid = a.host_uuid AND a.tenant_id = $2 AND sr.scan_finished < $1`, cutoff, tenantID); err != nil {
+		return 0, err
+	} else {
+		total += tag.RowsAffected()
+	}
 	tag, err := p.pool.Exec(ctx, `DELETE FROM telemetry_payloads
 WHERE received_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID)
 	if err != nil {
 		return 0, err
 	}
-	_, _ = p.pool.Exec(ctx, `DELETE FROM agent_progress_events
-WHERE recorded_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID)
-	_, _ = p.pool.Exec(ctx, `DELETE FROM agent_diagnostics
-WHERE updated_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID)
-	return tag.RowsAffected(), nil
+	total += tag.RowsAffected()
+	if tag, err := p.pool.Exec(ctx, `DELETE FROM agent_progress_events
+WHERE recorded_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID); err != nil {
+		return 0, err
+	} else {
+		total += tag.RowsAffected()
+	}
+	if tag, err := p.pool.Exec(ctx, `DELETE FROM agent_diagnostics
+WHERE updated_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID); err != nil {
+		return 0, err
+	} else {
+		total += tag.RowsAffected()
+	}
+	return total, nil
 }
 
 func (p *Postgres) PurgeOldTelemetry(ctx context.Context, days int) (int64, error) {
