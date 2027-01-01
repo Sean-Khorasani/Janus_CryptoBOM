@@ -1103,6 +1103,40 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/TLSCertificate' }
         '400': { $ref: '#/components/responses/BadRequest' }
+  /api/certificates/issue:
+    post:
+      tags: [Certificates]
+      summary: Sign a PEM CSR through the tenant's configured Vault PKI mount/role (operator/admin; audit PKI_ISSUE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csr_pem]
+              properties:
+                csr_pem: { type: string, description: PEM-encoded signed certificate request max 64 KiB }
+      responses:
+        '200':
+          description: Issued certificate verified to match the CSR public key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  certificate: { type: string }
+                  issuing_ca: { type: string }
+                  ca_chain:
+                    type: array
+                    items: { type: string }
+                  serial_number: { type: string }
+                  common_name: { type: string }
+                  not_before: { type: string, format: date-time }
+                  not_after: { type: string, format: date-time }
+                  issued_at: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { description: Vault HTTP/fetch error, invalid response or certificate public-key mismatch }
   /api/certificates/csr:
     post:
       tags: [Certificates]
@@ -1431,6 +1465,49 @@ paths:
         '200': { description: Revoked; returns status, username, revoked_before and invalid_before cutoff }
         '404': { description: User not found in caller tenant }
         '405': { description: Method not allowed }
+  /api/admin/pki:
+    get:
+      tags: [Admin & governance]
+      summary: Get caller-tenant external PKI configuration (admin; token masked)
+      responses:
+        '200':
+          description: Configuration view with configured/token_configured and last issue metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PKIConfig' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Admin & governance]
+      summary: Save caller-tenant external PKI configuration (admin; token encrypted/masked; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, base_url, role]
+              properties:
+                provider: { type: string, enum: [vault] }
+                base_url: { type: string, description: HTTPS or localhost HTTP URL without query/fragment }
+                mount: { type: string, default: pki }
+                role: { type: string }
+                namespace: { type: string }
+                token: { type: string, description: Encrypted at rest; required when creating; blank preserves existing }
+                clear_token: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Saved configuration view (token masked)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PKIConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete caller-tenant external PKI configuration (admin; audit-logged)
+      responses:
+        '200': { description: Deleted }
+        '404': { description: Configuration not found }
   /api/admin/cmdb:
     get:
       tags: [Admin & governance]
@@ -3557,6 +3634,24 @@ components:
         algorithm: { type: string, enum: [ed25519] }
         key_id: { type: string }
         public_key: { type: string, description: Base64 Ed25519 public key }
+    PKIConfig:
+      type: object
+      properties:
+        configured: { type: boolean }
+        tenant_id: { type: string }
+        provider: { type: string, enum: [vault] }
+        base_url: { type: string }
+        mount: { type: string }
+        role: { type: string }
+        namespace: { type: string }
+        token_configured: { type: boolean }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        last_issued_at: { type: string, format: date-time, nullable: true }
+        last_issued_serial: { type: string }
+        last_issued_common_name: { type: string }
+        last_issue_status: { type: string }
+        last_issue_error: { type: string }
     CMDBConfig:
       type: object
       properties:

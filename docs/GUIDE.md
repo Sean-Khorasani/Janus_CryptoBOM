@@ -739,6 +739,26 @@ Credentials are encrypted at rest, stripped from DSAR exports, and configs are
 purged with the tenant. Settings & Admin adds a CMDB inventory sync panel for
 config, sync, last-sync visibility and deletion.
 
+**External PKI issuance (HashiCorp Vault).** Admins configure a tenant-scoped
+Vault PKI signing connector via `GET/PUT/DELETE /api/admin/pki` (`provider:
+vault`, HTTPS or localhost-HTTP `base_url`, safe `mount` path default `pki`,
+`role`, optional Vault `namespace`, and encrypted `token` masked as
+`token_configured`, preserved when blank and removable with `clear_token`).
+Operators/admins submit a PEM certificate request to `POST
+/api/certificates/issue` (`{csr_pem}`): Janus parses and signature-checks the
+CSR, calls Vault `POST /v1/{mount}/sign/{role}` with `X-Vault-Token` (and
+optional `X-Vault-Namespace`) through the SSRF-safe client, and verifies the
+returned certificate parses and carries the same public key as the CSR before
+returning `{certificate, issuing_ca, ca_chain, serial_number, common_name,
+not_before, not_after, issued_at}`. Issuance failures or mismatched public keys
+record `last_issue_status=error`/`last_issue_error` on the config, audit
+`PKI_ISSUE` with success/error and serial/common-name metadata, and never log
+the Vault token; config changes audit `PKI_CONFIG_UPDATE`/`PKI_CONFIG_DELETE`.
+Vault tokens are stripped from DSAR exports and configs are purged with the
+tenant. Settings & Admin adds an External PKI issuance panel for config,
+deletion, CSR submission and issued-certificate display. Keyfactor/Venafi/KMS
+connectors and external certificate inventory sync remain future work.
+
 In the dashboard, opening an agent from **Fleet Command → Agent Inventory**
 shows an **Asset Metadata** panel (owner, business service, criticality, comma-
 separated tags, lifecycle status, decommission reason) with **Save metadata** /

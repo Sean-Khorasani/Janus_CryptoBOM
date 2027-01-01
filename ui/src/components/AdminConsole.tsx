@@ -13,6 +13,7 @@ import { AdminFeatureFlagsPanel } from "./AdminFeatureFlagsPanel";
 import { AdminDemoDataPanel } from "./AdminDemoDataPanel";
 import { AdminPolicyGitPanel } from "./AdminPolicyGitPanel";
 import { AdminCMDBPanel } from "./AdminCMDBPanel";
+import { AdminPKIPanel } from "./AdminPKIPanel";
 
 type Health = { status?: string; db?: string; api_version?: string };
 type ReleaseCheck = { release_ready?: boolean; checks?: { name: string; status: string; detail: string }[] };
@@ -756,6 +757,7 @@ export function AdminConsole() {
           <AdminSecurityHealthPanel />
           <AdminPolicyGitPanel />
           <AdminCMDBPanel />
+          <AdminPKIPanel />
 
           <div className={cardClass} aria-labelledby="admin-users-heading">
             <h3 id="admin-users-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">

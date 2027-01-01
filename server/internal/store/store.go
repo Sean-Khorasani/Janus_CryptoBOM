@@ -150,6 +150,10 @@ type Store interface {
 	UpsertTenantCMDBConfig(ctx context.Context, c *TenantCMDBConfig) (*TenantCMDBConfig, error)
 	DeleteTenantCMDBConfig(ctx context.Context, tenantID string) (bool, error)
 	RecordTenantCMDBSync(ctx context.Context, tenantID, status, errMsg string, matched, updated, unmatched, skipped int, syncedAt time.Time) error
+	GetTenantPKIConfig(ctx context.Context, tenantID string) (*TenantPKIConfig, error)
+	UpsertTenantPKIConfig(ctx context.Context, c *TenantPKIConfig) (*TenantPKIConfig, error)
+	DeleteTenantPKIConfig(ctx context.Context, tenantID string) (bool, error)
+	RecordTenantPKIIssue(ctx context.Context, tenantID, status, errMsg, serial, commonName string, issuedAt time.Time) error
 	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
 	GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error)
 	UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error
@@ -2489,6 +2493,24 @@ CREATE TABLE IF NOT EXISTS tenant_cmdb_configs (
   last_updated        INTEGER NOT NULL DEFAULT 0,
   last_unmatched      INTEGER NOT NULL DEFAULT 0,
   last_skipped        INTEGER NOT NULL DEFAULT 0
+);
+`},
+	{96, "Tenant external PKI issuance configuration", `
+CREATE TABLE IF NOT EXISTS tenant_pki_configs (
+  tenant_id               TEXT PRIMARY KEY,
+  provider                TEXT NOT NULL CHECK (provider IN ('vault')),
+  base_url                TEXT NOT NULL,
+  mount                   TEXT NOT NULL DEFAULT 'pki',
+  role                    TEXT NOT NULL,
+  token_ciphertext        TEXT NOT NULL DEFAULT '',
+  namespace               TEXT NOT NULL DEFAULT '',
+  updated_by              TEXT NOT NULL DEFAULT '',
+  updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_issued_at          TIMESTAMPTZ,
+  last_issued_serial      TEXT NOT NULL DEFAULT '',
+  last_issued_common_name TEXT NOT NULL DEFAULT '',
+  last_issue_status       TEXT NOT NULL DEFAULT '',
+  last_issue_error        TEXT NOT NULL DEFAULT ''
 );
 `},
 }
@@ -7050,6 +7072,7 @@ type TenantDataExport struct {
 	TenantFeatureFlags     json.RawMessage `json:"tenant_feature_flags"`
 	TenantPolicyGitConfigs json.RawMessage `json:"tenant_policy_git_configs"`
 	TenantCMDBConfigs      json.RawMessage `json:"tenant_cmdb_configs"`
+	TenantPKIConfigs       json.RawMessage `json:"tenant_pki_configs"`
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
@@ -7149,6 +7172,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.TenantFeatureFlags, `SELECT * FROM tenant_feature_flags WHERE tenant_id=$1`, nil},
 		{&out.TenantPolicyGitConfigs, `SELECT * FROM tenant_policy_git_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
 		{&out.TenantCMDBConfigs, `SELECT * FROM tenant_cmdb_configs WHERE tenant_id=$1`, []string{"password_ciphertext"}},
+		{&out.TenantPKIConfigs, `SELECT * FROM tenant_pki_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
 		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
@@ -7312,6 +7336,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_settings", `DELETE FROM tenant_settings WHERE tenant_id=$1`},
 		{"tenant_policy_git_configs", `DELETE FROM tenant_policy_git_configs WHERE tenant_id=$1`},
 		{"tenant_cmdb_configs", `DELETE FROM tenant_cmdb_configs WHERE tenant_id=$1`},
+		{"tenant_pki_configs", `DELETE FROM tenant_pki_configs WHERE tenant_id=$1`},
 		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
 		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},

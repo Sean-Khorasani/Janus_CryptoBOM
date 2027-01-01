@@ -51,6 +51,7 @@ type API struct {
 	disableAuth     bool
 	policyGitClient *http.Client
 	cmdbClient      *http.Client
+	pkiClient       *http.Client
 	creds           []config.Credential
 	revoked         *revocationCache // session invalidation on password change (AUTH-002)
 	tracer          *telemetry.Tracer
@@ -174,6 +175,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/certificates", api.certificates)
 	// CSR generation is operator/admin-only (AUTH-003): certificate issuance must stay under operator control.
 	mux.Handle("/api/certificates/csr", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.createCSR)))
+	mux.Handle("/api/certificates/issue", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.issueCertificate)))
 
 	// Require operator or admin role to enqueue migrations; active (non-dry-run)
 	// migrations require MFA step-up inside the handler.
@@ -274,6 +276,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/policy-git/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPolicyGitSync)))
 	mux.Handle("/api/admin/cmdb", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminCMDB)))
 	mux.Handle("/api/admin/cmdb/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminCMDBSync)))
+	mux.Handle("/api/admin/pki", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPKI)))
 	mux.Handle("/api/admin/break-glass", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodPost)(http.HandlerFunc(api.adminBreakGlass))))
 	mux.Handle("/api/admin/break-glass/", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodDelete)(http.HandlerFunc(api.adminBreakGlassItem))))
 	mux.HandleFunc("/api/auth/memberships", api.authMemberships)

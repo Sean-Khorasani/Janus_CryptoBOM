@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- HashiCorp Vault PKI signing connector (migration 96): admins configure a
+  tenant-scoped Vault PKI source via `GET/PUT/DELETE /api/admin/pki`
+  (`provider`, HTTPS/localhost-HTTP `base_url`, `mount`, `role`, optional
+  `namespace`, encrypted `token` masked/preserved/`clear_token`) with last
+  issue metadata and DSAR export/purge. Operators/admins submit a PEM CSR to
+  `POST /api/certificates/issue`; Janus validates the CSR signature, calls
+  Vault `/v1/{mount}/sign/{role}` through the SSRF-safe client, verifies the
+  returned certificate parses and matches the CSR public key, audits
+  `PKI_ISSUE`/`PKI_CONFIG_UPDATE`/`PKI_CONFIG_DELETE`, and returns the
+  certificate, CA chain and serial. Settings & Admin adds a Vault PKI panel
+  for config, CSR issuance and result display. Handler/store/live Postgres
+  tests and Playwright `pki-vault` coverage added.
 - CMDB inventory sync (migration 95): tenant-scoped ServiceNow CMDB or Device42
   connector configuration (`GET/PUT/DELETE /api/admin/cmdb`) with safe base
   URL/resource/query/field-mapping validation, encrypted Basic-auth password
