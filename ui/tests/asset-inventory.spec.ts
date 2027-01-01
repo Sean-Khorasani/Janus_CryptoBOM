@@ -17,6 +17,7 @@ type Metadata = {
   tags: string[];
   lifecycle_status: string;
   decommission_reason?: string;
+  department_id?: string;
 };
 
 type HistoryEntry = {
@@ -32,7 +33,7 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
   let savedPayload: Record<string, unknown> | null = null;
   let metadata: Metadata = {
     host_uuid: "agent-1", owner: "alice", business_service: "payments", criticality: "high",
-    tags: ["prod", "pci"], lifecycle_status: "active", decommission_reason: ""
+    tags: ["prod", "pci"], lifecycle_status: "active", decommission_reason: "", department_id: "dept-eng"
   };
   let history: HistoryEntry[] = [{
     history_id: 1, host_uuid: "agent-1", action: "updated", snapshot: { ...metadata, tags: [...metadata.tags] },
@@ -49,6 +50,15 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
     }
     if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
     if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "1" }, json: [agent] });
+    if (path === "/api/departments") {
+      return route.fulfill({
+        status: 200,
+        json: [
+          { department_id: "dept-eng", code: "eng", name: "Engineering", path: "Engineering", depth: 0 },
+          { department_id: "dept-sec", code: "sec", name: "Security", path: "Security", depth: 0 },
+        ],
+      });
+    }
     if (path === "/api/agents/agent-1/scans") return route.fulfill({ status: 200, json: [] });
     if (path === "/api/agents/agent-1/connections") return route.fulfill({ status: 200, json: [] });
     if (path === "/api/reports/scan-1/findings") return route.fulfill({ status: 200, json: [] });
@@ -68,6 +78,7 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
         tags: Array.isArray(savedPayload.tags) ? (savedPayload.tags as string[]) : [],
         lifecycle_status: String(savedPayload.lifecycle_status || "active"),
         decommission_reason: String(savedPayload.lifecycle_status === "decommissioned" ? (savedPayload.decommission_reason || "") : ""),
+        department_id: String(savedPayload.department_id || ""),
       };
       history = [{
         history_id: serial++, host_uuid: "agent-1", action: "updated",
@@ -77,7 +88,7 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
     }
     if (path === "/api/assets/metadata/agent-1" && request.method() === "DELETE") {
       const prior = { ...metadata, tags: [...metadata.tags] };
-      metadata = { host_uuid: "agent-1", owner: "", business_service: "", criticality: "medium", tags: [], lifecycle_status: "active", decommission_reason: "" };
+      metadata = { host_uuid: "agent-1", owner: "", business_service: "", criticality: "medium", tags: [], lifecycle_status: "active", decommission_reason: "", department_id: "" };
       history = [{
         history_id: serial++, host_uuid: "agent-1", action: "deleted", snapshot: prior,
         changed_by: "admin", changed_at: "2026-06-11T12:05:00Z"
@@ -91,7 +102,9 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
   await page.waitForFunction(() => document.getElementById("tab-fleet") !== null);
   await page.evaluate(() => document.getElementById("tab-fleet")?.click());
   await expect(page.getByText("Agent Inventory")).toBeVisible();
-  await page.getByText("finance-linux-01").first().click();
+  const agentRow = page.getByRole("row").filter({ hasText: "finance-linux-01" }).first();
+  await expect(agentRow).toBeVisible();
+  await agentRow.click();
 
   const dialog = page.getByRole("dialog", { name: "Agent details finance-linux-01" });
   await expect(dialog).toBeVisible();
@@ -100,8 +113,10 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
   await expect(dialog.getByLabel("Business service")).toHaveValue("payments");
   await expect(dialog.getByLabel("Criticality")).toHaveValue("high");
   await expect(dialog.getByLabel("Tags (comma separated)")).toHaveValue("prod, pci");
+  await expect(dialog.getByLabel("Department")).toHaveValue("dept-eng");
   await expect(dialog.getByRole("list", { name: "Metadata history" })).toContainText("owner=alice");
 
+  await dialog.getByLabel("Department").selectOption("dept-sec");
   await dialog.getByLabel("Owner").fill("bob");
   await dialog.getByLabel("Business service").fill("risk");
   await dialog.getByLabel("Criticality").selectOption("critical");
@@ -114,9 +129,11 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
   await expect(dialog.getByText("Metadata saved")).toBeVisible();
   expect(savedPayload).toMatchObject({
     owner: "bob", business_service: "risk", criticality: "critical",
-    tags: ["PCI", "prod"], lifecycle_status: "decommissioned", decommission_reason: "retired"
+    tags: ["PCI", "prod"], lifecycle_status: "decommissioned", decommission_reason: "retired",
+    department_id: "dept-sec"
   });
   await expect(dialog.getByLabel("Owner")).toHaveValue("bob");
+  await expect(dialog.getByLabel("Department")).toHaveValue("dept-sec");
   await expect(dialog.getByRole("list", { name: "Metadata history" })).toContainText("owner=bob");
   await expect(dialog.getByRole("list", { name: "Metadata history" })).toContainText("lifecycle=decommissioned (retired)");
 
@@ -124,6 +141,7 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
   await expect(dialog.getByText("Metadata cleared")).toBeVisible();
   await expect(dialog.getByLabel("Owner")).toHaveValue("");
   await expect(dialog.getByLabel("Lifecycle status")).toHaveValue("active");
+  await expect(dialog.getByLabel("Department")).toHaveValue("");
   await expect(dialog.getByRole("list", { name: "Metadata history" })).toContainText("deleted by admin");
   await expect(dialog.getByRole("list", { name: "Metadata history" })).toContainText("owner=bob");
 });

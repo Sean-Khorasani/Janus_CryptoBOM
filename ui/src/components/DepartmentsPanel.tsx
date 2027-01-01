@@ -16,6 +16,20 @@ type Department = {
   updated_at: string;
 };
 
+type DepartmentRollup = {
+  department_id: string;
+  direct_assets: number;
+  total_assets: number;
+  total_open_findings: number;
+  total_critical_findings: number;
+  total_high_findings: number;
+};
+
+type UnassignedRollup = {
+  assets: number;
+  open_findings: number;
+};
+
 function authHeaders(extra: Record<string, string> = {}) {
   const token = localStorage.getItem("janus_token");
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
@@ -52,6 +66,8 @@ export function DepartmentsPanel() {
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [pendingDelete, setPendingDelete] = useState("");
+  const [rollups, setRollups] = useState<Record<string, DepartmentRollup>>({});
+  const [unassigned, setUnassigned] = useState<UnassignedRollup | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const canManage = ["admin", "dev-admin"].includes(role());
@@ -70,7 +86,22 @@ export function DepartmentsPanel() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  const loadRollup = useCallback(async () => {
+    try {
+      const res = await fetch("/api/org/rollup", { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json() as { departments?: DepartmentRollup[]; unassigned?: UnassignedRollup };
+      if (!Array.isArray(data?.departments)) return;
+      const next: Record<string, DepartmentRollup> = {};
+      for (const item of data.departments) next[item.department_id] = item;
+      setRollups(next);
+      setUnassigned(data.unassigned && typeof data.unassigned.assets === "number" ? data.unassigned : null);
+    } catch {
+      // Rollup counts are optional; the hierarchy table still renders.
+    }
+  }, []);
+
+  useEffect(() => { void load(); void loadRollup(); }, [load, loadRollup]);
 
   const resetForm = () => {
     setCode("");
@@ -122,6 +153,7 @@ export function DepartmentsPanel() {
       setStatus(editingID ? `Department "${saved.name}" updated.` : `Department "${saved.name}" created.`);
       resetForm();
       await load();
+      await loadRollup();
     } catch (err) {
       setError(`Save failed: ${err instanceof Error ? err.message : "request failed"}`);
     } finally {
@@ -162,6 +194,7 @@ export function DepartmentsPanel() {
       setDepartments(prev => prev.filter(item => item.department_id !== department.department_id));
       if (editingID === department.department_id) resetForm();
       setStatus(`Department "${department.name}" deleted.`);
+      void loadRollup();
     } catch (err) {
       setError(`Delete failed: ${err instanceof Error ? err.message : "request failed"}`);
     } finally {
@@ -183,6 +216,11 @@ export function DepartmentsPanel() {
 
       {status && <p role="status" className="mb-3 rounded border border-[#cfe3d4] bg-[#eef7f0] px-3 py-2 text-xs text-[#287243] dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]">{status}</p>}
       {error && <p role="alert" className="mb-3 rounded border border-[#efb7a5] bg-[#fff4ee] px-3 py-2 text-xs text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{error}</p>}
+      {unassigned && (
+        <p className="mb-3 text-xs text-[#4d594f] dark:text-[#a8bbab]" data-testid="departments-unassigned">
+          Unassigned assets: {unassigned.assets} ({unassigned.open_findings} open findings)
+        </p>
+      )}
 
       {canManage ? (
         <form onSubmit={(event) => void saveDepartment(event)} className="mb-4 grid gap-3 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30] md:grid-cols-3" aria-label="Department form">
@@ -237,14 +275,16 @@ export function DepartmentsPanel() {
         <table aria-label="Departments" className="w-full min-w-[900px] text-left text-xs">
           <thead>
             <tr className="border-b border-[#dfe5dc] dark:border-[#2a3a30]">
-              <th className="p-2">Department</th><th className="p-2">Code</th><th className="p-2">Path</th><th className="p-2">Manager</th><th className="p-2">Cost center</th><th className="p-2">Description</th>
+              <th className="p-2">Department</th><th className="p-2">Code</th><th className="p-2">Path</th><th className="p-2">Manager</th><th className="p-2">Cost center</th><th className="p-2">Assets (direct / total)</th><th className="p-2">Open findings (total)</th><th className="p-2">Description</th>
               {canManage && <th className="p-2">Actions</th>}
             </tr>
           </thead>
           <tbody>
             {departments.length === 0 ? (
-              <tr><td colSpan={canManage ? 7 : 6} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">{loading ? "Loading departments..." : "No departments configured."}</td></tr>
-            ) : departments.map(dept => (
+              <tr><td colSpan={canManage ? 9 : 8} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">{loading ? "Loading departments..." : "No departments configured."}</td></tr>
+            ) : departments.map(dept => {
+              const rollup = rollups[dept.department_id];
+              return (
               <tr key={dept.department_id} className="border-b border-[#edf1ea] dark:border-[#2a3a30]" data-testid={`department-${dept.department_id}`}>
                 <td className="p-2">
                   <span className="font-medium dark:text-[#e8ede9]" style={{ paddingLeft: `${(dept.depth || 0) * 16}px` }}>
@@ -255,6 +295,8 @@ export function DepartmentsPanel() {
                 <td className="p-2">{dept.path || dept.name}</td>
                 <td className="p-2">{dept.manager || "-"}</td>
                 <td className="p-2">{dept.cost_center || "-"}</td>
+                <td className="p-2" data-testid={`department-assets-${dept.department_id}`}>{rollup ? `${rollup.direct_assets} / ${rollup.total_assets}` : "-"}</td>
+                <td className="p-2" data-testid={`department-findings-${dept.department_id}`} title={rollup ? `Critical ${rollup.total_critical_findings}, high ${rollup.total_high_findings}` : undefined}>{rollup ? rollup.total_open_findings : "-"}</td>
                 <td className="p-2 max-w-64">{dept.description || "-"}</td>
                 {canManage && (
                   <td className="p-2">
@@ -275,7 +317,8 @@ export function DepartmentsPanel() {
                   </td>
                 )}
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

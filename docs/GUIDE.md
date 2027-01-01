@@ -732,8 +732,16 @@ reject cycles and hierarchy deeper than 8 levels, conflict on duplicate codes,
 refuse deleting departments that have children (`409`), audit
 `DEPARTMENT_CREATE`/`UPDATE`/`DELETE`, and participate in DSAR export/purge.
 The **Organization** tab renders a hierarchy table with indented department
-names, code/path/manager/cost-center columns and an admin create/edit/delete
-form (read-only for non-admin roles).
+names, code/path/manager/cost-center columns, direct/total asset and rolled-up
+open-finding counts and an admin create/edit/delete form (read-only for
+non-admin roles). Asset metadata accepts an optional `department_id` (validated
+against same-tenant departments in `PUT /api/assets/metadata/{host_uuid}` and
+registry import; exposed by registry export and filterable via
+`department_id` or `unassigned` in the metadata list). `GET /api/org/rollup`
+returns department hierarchy entries with direct and descendant-aggregated
+asset/open/critical/high finding counts plus an `unassigned` bucket; the
+Organization tab displays the asset/finding rollup columns and unassigned
+summary. Migration 86 adds `asset_metadata.department_id`.
 
 **Async export jobs.** Beside the synchronous `/api/export/*` endpoints,
 `POST /api/exports` with `{"format":"cyclonedx|csv|sarif|siem"}` queues a

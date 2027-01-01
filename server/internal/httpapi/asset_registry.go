@@ -21,6 +21,7 @@ type assetRegistryImportItem struct {
 	Tags               *[]string `json:"tags"`
 	LifecycleStatus    *string   `json:"lifecycle_status"`
 	DecommissionReason *string   `json:"decommission_reason"`
+	DepartmentID       *string   `json:"department_id"`
 }
 
 func (it assetRegistryImportItem) input() assetMetadataInput {
@@ -31,6 +32,7 @@ func (it assetRegistryImportItem) input() assetMetadataInput {
 		Tags:               it.Tags,
 		LifecycleStatus:    it.LifecycleStatus,
 		DecommissionReason: it.DecommissionReason,
+		DepartmentID:       it.DepartmentID,
 	}
 }
 
@@ -52,6 +54,7 @@ func registryMetadataEqual(a, b *store.AssetMetadata) bool {
 		a.Criticality == b.Criticality &&
 		a.LifecycleStatus == b.LifecycleStatus &&
 		a.DecommissionReason == b.DecommissionReason &&
+		a.DepartmentID == b.DepartmentID &&
 		slices.Equal(a.Tags, b.Tags)
 }
 
@@ -161,6 +164,16 @@ func (a *API) assetRegistryImport(w http.ResponseWriter, r *http.Request) {
 		if msg := normalizeAssetMetadata(&candidate); msg != "" {
 			importErrs = append(importErrs, registryImportError{Index: i, HostUUID: hostUUID, Error: msg})
 			continue
+		}
+		if candidate.DepartmentID != "" {
+			if _, err := a.store.GetDepartment(ctx, tenant, candidate.DepartmentID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					importErrs = append(importErrs, registryImportError{Index: i, HostUUID: hostUUID, Error: "unknown department_id for tenant"})
+					continue
+				}
+				writeError(w, err)
+				return
+			}
 		}
 		plans = append(plans, plannedChange{
 			index: i, hostUUID: hostUUID, prevState: prevLifecycle, candidate: candidate,

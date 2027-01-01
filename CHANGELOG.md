@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Asset department assignment and organization rollups (migration 86): asset
+  metadata gains optional `department_id` validated against same-tenant
+  departments on `PUT /api/assets/metadata/{host_uuid}` and registry import,
+  exposed in registry export and metadata list filters (`department_id` or
+  `unassigned`). `GET /api/org/rollup` returns hierarchy-ordered departments
+  with direct and descendant-aggregated asset/open/critical/high finding
+  counts plus an unassigned bucket. Asset Metadata panel adds a Department
+  selector; Organization tab shows asset/finding rollup columns and unassigned
+  summary. Handler/store/live Postgres tests and Playwright
+  asset-inventory/departments specs updated.
 - OCSF and CEF SIEM export formats: `GET /api/export/ocsf` streams
   caller-tenant findings as OCSF v1.3 Detection Finding NDJSON (class_uid
   2004/type_uid 200401 with severity mapping, product metadata, device,

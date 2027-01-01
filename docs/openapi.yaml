@@ -1711,6 +1711,7 @@ paths:
         - { name: criticality, in: query, schema: { type: string, enum: [low, medium, high, critical] } }
         - { name: owner, in: query, schema: { type: string } }
         - { name: business_service, in: query, schema: { type: string } }
+        - { name: department_id, in: query, schema: { type: string }, description: Exact tenant department UUID, or unassigned/none }
         - { name: tag, in: query, schema: { type: string } }
         - { name: q, in: query, schema: { type: string } }
       responses:
@@ -2518,6 +2519,16 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Department not found in caller tenant }
         '409': { description: Department has child departments }
+  /api/org/rollup:
+    get:
+      tags: [Fleet & inventory]
+      summary: Tenant department hierarchy with direct and descendant-rolled-up asset/open/critical/high finding counts plus unassigned bucket
+      responses:
+        '200':
+          description: Organization rollup (X-Total-Count = department count)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrgRollupResponse' }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -3256,6 +3267,37 @@ components:
         updated_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    OrgRollupResponse:
+      type: object
+      properties:
+        departments:
+          type: array
+          items: { $ref: '#/components/schemas/DepartmentRollup' }
+        unassigned:
+          type: object
+          properties:
+            assets: { type: integer }
+            open_findings: { type: integer }
+            critical_findings: { type: integer }
+            high_findings: { type: integer }
+    DepartmentRollup:
+      type: object
+      properties:
+        department_id: { type: string, format: uuid }
+        parent_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        description: { type: string }
+        manager: { type: string }
+        cost_center: { type: string }
+        path: { type: string }
+        depth: { type: integer }
+        direct_assets: { type: integer }
+        total_assets: { type: integer }
+        direct_open_findings: { type: integer }
+        total_open_findings: { type: integer }
+        total_critical_findings: { type: integer }
+        total_high_findings: { type: integer }
     Department:
       type: object
       properties:
@@ -3350,6 +3392,7 @@ components:
         tags: { type: array, items: { type: string } }
         lifecycle_status: { type: string, enum: [active, quarantined, decommissioned] }
         decommission_reason: { type: string }
+        department_id: { type: string, format: uuid }
     AssetRegistryImportRequest:
       type: object
       required: [assets]
@@ -3370,6 +3413,7 @@ components:
               tags: { type: array, maxItems: 32, items: { type: string, maxLength: 64 } }
               lifecycle_status: { type: string, enum: [active, quarantined, decommissioned] }
               decommission_reason: { type: string, maxLength: 256 }
+              department_id: { type: string, format: uuid, description: Optional same-tenant department assignment }
     AssetRegistryImportResult:
       type: object
       properties:
@@ -3406,6 +3450,7 @@ components:
         tags: { type: array, maxItems: 32, items: { type: string, maxLength: 64 } }
         lifecycle_status: { type: string, enum: [active, quarantined, decommissioned], default: active }
         decommission_reason: { type: string, maxLength: 256 }
+        department_id: { type: string, format: uuid, description: Optional same-tenant department assignment }
         updated_by: { type: string, readOnly: true }
         updated_at: { type: string, format: date-time, readOnly: true }
     AgentUpdatePolicy:

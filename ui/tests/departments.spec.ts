@@ -50,6 +50,18 @@ test("Organization tab manages department hierarchy", async ({ page }) => {
     if (path === "/api/departments" && method === "GET") {
       return route.fulfill({ status: 200, headers: { "X-Total-Count": String(departments.length) }, json: departments });
     }
+    if (path === "/api/org/rollup" && method === "GET") {
+      return route.fulfill({
+        status: 200,
+        json: {
+          departments: [
+            { department_id: "dept-root", direct_assets: 1, total_assets: 3, total_open_findings: 4, total_critical_findings: 1, total_high_findings: 2 },
+            { department_id: "dept-child", direct_assets: 1, total_assets: 2, total_open_findings: 2, total_critical_findings: 1, total_high_findings: 1 },
+          ],
+          unassigned: { assets: 1, open_findings: 1, critical_findings: 0, high_findings: 1 },
+        },
+      });
+    }
     if (path === "/api/departments" && method === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
       captured.create = body;
@@ -116,6 +128,9 @@ test("Organization tab manages department hierarchy", async ({ page }) => {
   await expect(childRow).toContainText("Platform");
   await expect(childRow).toContainText("Engineering / Platform");
   await expect(childRow).toContainText("bob");
+  await expect(page.getByTestId("department-assets-dept-root")).toHaveText("1 / 3");
+  await expect(page.getByTestId("department-findings-dept-root")).toHaveText("4");
+  await expect(page.getByTestId("departments-unassigned")).toContainText("Unassigned assets: 1 (1 open findings)");
 
   await page.getByLabel("Department code").fill("security");
   await page.getByLabel("Department name").fill("Security");

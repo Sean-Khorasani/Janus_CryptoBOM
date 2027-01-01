@@ -76,6 +76,7 @@ type assetMetadataInput struct {
 	Tags               *[]string `json:"tags"`
 	LifecycleStatus    *string   `json:"lifecycle_status"`
 	DecommissionReason *string   `json:"decommission_reason"`
+	DepartmentID       *string   `json:"department_id"`
 }
 
 func applyAssetMetadataInput(current *store.AssetMetadata, in assetMetadataInput) {
@@ -96,6 +97,9 @@ func applyAssetMetadataInput(current *store.AssetMetadata, in assetMetadataInput
 	}
 	if in.DecommissionReason != nil {
 		current.DecommissionReason = *in.DecommissionReason
+	}
+	if in.DepartmentID != nil {
+		current.DepartmentID = *in.DepartmentID
 	}
 }
 
@@ -130,7 +134,24 @@ func normalizeAssetMetadata(m *store.AssetMetadata) string {
 	if m.LifecycleStatus != "decommissioned" {
 		m.DecommissionReason = ""
 	}
+	m.DepartmentID = strings.TrimSpace(m.DepartmentID)
+	if len(m.DepartmentID) > 128 {
+		return "department_id must be at most 128 characters"
+	}
 	return ""
+}
+
+func (a *API) validateAssetDepartment(r *http.Request, tenant, departmentID string) (int, string) {
+	if departmentID == "" {
+		return 0, ""
+	}
+	if _, err := a.store.GetDepartment(r.Context(), tenant, departmentID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return http.StatusBadRequest, "unknown department_id for tenant"
+		}
+		return http.StatusInternalServerError, "failed to validate department_id"
+	}
+	return 0, ""
 }
 
 func (a *API) auditAssetMetadataChange(r *http.Request, actor, tenant, hostUUID, prevLifecycle string, current *store.AssetMetadata, source string) {
@@ -163,6 +184,15 @@ func assetMetadataMatches(m store.AssetMetadata, q url.Values) bool {
 	}
 	if v := strings.ToLower(strings.TrimSpace(q.Get("business_service"))); v != "" && !strings.Contains(strings.ToLower(m.BusinessService), v) {
 		return false
+	}
+	if v := strings.TrimSpace(q.Get("department_id")); v != "" {
+		if strings.EqualFold(v, "unassigned") || strings.EqualFold(v, "none") {
+			if m.DepartmentID != "" {
+				return false
+			}
+		} else if m.DepartmentID != v {
+			return false
+		}
 	}
 	if tag := strings.ToLower(strings.TrimSpace(q.Get("tag"))); tag != "" {
 		found := false
@@ -281,6 +311,10 @@ func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
 		applyAssetMetadataInput(current, in)
 		if msg := normalizeAssetMetadata(current); msg != "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+			return
+		}
+		if status, problem := a.validateAssetDepartment(r, tenant, current.DepartmentID); problem != "" {
+			writeJSON(w, status, map[string]string{"error": problem})
 			return
 		}
 		current.HostUUID = hostUUID

@@ -9,8 +9,16 @@ type AssetMetadata = {
   tags: string[];
   lifecycle_status: string;
   decommission_reason?: string;
+  department_id?: string;
   updated_by?: string;
   updated_at?: string;
+};
+
+type DepartmentOption = {
+  department_id: string;
+  code: string;
+  name: string;
+  path?: string;
 };
 
 type AssetMetadataHistoryEntry = {
@@ -46,6 +54,8 @@ export function AssetMetadataPanel({ hostUuid }: { hostUuid: string }) {
   const [tags, setTags] = useState("");
   const [lifecycleStatus, setLifecycleStatus] = useState("active");
   const [decommissionReason, setDecommissionReason] = useState("");
+  const [departmentID, setDepartmentID] = useState("");
+  const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -58,6 +68,7 @@ export function AssetMetadataPanel({ hostUuid }: { hostUuid: string }) {
     setTags((value.tags || []).join(", "));
     setLifecycleStatus(value.lifecycle_status || "active");
     setDecommissionReason(value.decommission_reason || "");
+    setDepartmentID(value.department_id || "");
   }, []);
 
   const load = useCallback(async () => {
@@ -73,6 +84,17 @@ export function AssetMetadataPanel({ hostUuid }: { hostUuid: string }) {
         setHistory(Array.isArray(rows) ? rows : []);
       } else {
         setHistory([]);
+      }
+      try {
+        const departmentsResponse = await fetch("/api/departments", { headers: authHeaders() });
+        if (departmentsResponse.ok) {
+          const rows = (await departmentsResponse.json()) as DepartmentOption[];
+          setDepartments(Array.isArray(rows) ? rows : []);
+        } else {
+          setDepartments([]);
+        }
+      } catch {
+        setDepartments([]);
       }
     } catch (error) {
       setStatus(`Metadata unavailable: ${error instanceof Error ? error.message : "request failed"}`);
@@ -102,6 +124,7 @@ export function AssetMetadataPanel({ hostUuid }: { hostUuid: string }) {
           tags: tags.split(",").map(tag => tag.trim()).filter(Boolean),
           lifecycle_status: lifecycleStatus,
           decommission_reason: decommissionReason,
+          department_id: departmentID,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -166,6 +189,17 @@ export function AssetMetadataPanel({ hostUuid }: { hostUuid: string }) {
               <option value="active">active</option>
               <option value="quarantined">quarantined</option>
               <option value="decommissioned">decommissioned</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 sm:col-span-2">
+            <span className="font-medium">Department</span>
+            <select aria-label="Department" value={departmentID} onChange={event => setDepartmentID(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+              <option value="">Unassigned</option>
+              {departments.map(dept => (
+                <option key={dept.department_id} value={dept.department_id}>
+                  {dept.path || dept.name} ({dept.code})
+                </option>
+              ))}
             </select>
           </label>
           <label className="flex flex-col gap-1 sm:col-span-2">

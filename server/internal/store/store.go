@@ -223,6 +223,7 @@ type Store interface {
 	DeleteAssetMetadata(ctx context.Context, hostUUID, deletedBy string) (bool, error)
 	ListAssetMetadataForTenant(ctx context.Context, tenantID string) ([]AssetMetadata, error)
 	ListAssetMetadataHistory(ctx context.Context, hostUUID string) ([]AssetMetadataHistory, error)
+	AssetDepartmentCounts(ctx context.Context, tenantID string) ([]DepartmentAssetCount, error)
 	ListRegistryAssetsForTenant(ctx context.Context, tenantID string) ([]AssetRegistryEntry, error)
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
 	UpdateAgentDiagnostics(ctx context.Context, hostUUID, logs string) error
@@ -2336,6 +2337,11 @@ CREATE TABLE IF NOT EXISTS departments (
 );
 CREATE INDEX IF NOT EXISTS idx_departments_tenant_parent
   ON departments(tenant_id, parent_id, name);
+`},
+	{86, "Asset metadata department assignment and rollups", `
+ALTER TABLE asset_metadata ADD COLUMN IF NOT EXISTS department_id UUID REFERENCES departments(department_id);
+CREATE INDEX IF NOT EXISTS idx_asset_metadata_department
+  ON asset_metadata(department_id);
 `},
 }
 
@@ -5687,8 +5693,19 @@ type AssetMetadata struct {
 	Tags               []string  `json:"tags"`
 	LifecycleStatus    string    `json:"lifecycle_status"`
 	DecommissionReason string    `json:"decommission_reason,omitempty"`
+	DepartmentID       string    `json:"department_id,omitempty"`
 	UpdatedBy          string    `json:"updated_by,omitempty"`
 	UpdatedAt          time.Time `json:"updated_at,omitempty"`
+}
+
+// DepartmentAssetCount is the direct asset/finding tally used by the
+// organization rollup endpoint (descendants are aggregated in the handler).
+type DepartmentAssetCount struct {
+	DepartmentID     string `json:"department_id,omitempty"`
+	Assets           int64  `json:"assets"`
+	OpenFindings     int64  `json:"open_findings"`
+	CriticalFindings int64  `json:"critical_findings"`
+	HighFindings     int64  `json:"high_findings"`
 }
 
 // AssetRegistryEntry is one tenant asset exported/imported by the asset
@@ -5707,6 +5724,7 @@ type AssetRegistryEntry struct {
 	Tags               []string `json:"tags"`
 	LifecycleStatus    string   `json:"lifecycle_status"`
 	DecommissionReason string   `json:"decommission_reason,omitempty"`
+	DepartmentID       string   `json:"department_id,omitempty"`
 }
 
 // AssetMetadataHistory is one metadata snapshot recorded when metadata is
@@ -5735,11 +5753,11 @@ func (p *Postgres) GetAssetMetadata(ctx context.Context, hostUUID string) (*Asse
 	var updatedBy string
 	var updatedAt time.Time
 	err := p.pool.QueryRow(ctx, `SELECT COALESCE(a.hostname,''), m.owner, m.business_service, m.criticality, m.tags,
-  m.lifecycle_status, m.decommission_reason, m.updated_by, m.updated_at
+  m.lifecycle_status, m.decommission_reason, COALESCE(m.department_id::text,''), m.updated_by, m.updated_at
 FROM asset_metadata m LEFT JOIN assets a ON a.host_uuid = m.host_uuid
 WHERE m.host_uuid=$1`, hostUUID).Scan(
 		&m.Hostname, &m.Owner, &m.BusinessService, &m.Criticality, &m.Tags,
-		&m.LifecycleStatus, &m.DecommissionReason, &updatedBy, &updatedAt)
+		&m.LifecycleStatus, &m.DecommissionReason, &m.DepartmentID, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return m, nil
 	}
@@ -5764,8 +5782,8 @@ func (p *Postgres) UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, up
 	}
 	defer tx.Rollback(ctx)
 	err = tx.QueryRow(ctx, `INSERT INTO asset_metadata
-(host_uuid, owner, business_service, criticality, tags, lifecycle_status, decommission_reason, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+(host_uuid, owner, business_service, criticality, tags, lifecycle_status, decommission_reason, department_id, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid,$9,now())
 ON CONFLICT (host_uuid) DO UPDATE SET
   owner=EXCLUDED.owner,
   business_service=EXCLUDED.business_service,
@@ -5773,11 +5791,12 @@ ON CONFLICT (host_uuid) DO UPDATE SET
   tags=EXCLUDED.tags,
   lifecycle_status=EXCLUDED.lifecycle_status,
   decommission_reason=EXCLUDED.decommission_reason,
+  department_id=EXCLUDED.department_id,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING updated_at`,
 		m.HostUUID, m.Owner, m.BusinessService, m.Criticality, m.Tags,
-		m.LifecycleStatus, m.DecommissionReason, updatedBy).Scan(&m.UpdatedAt)
+		m.LifecycleStatus, m.DecommissionReason, m.DepartmentID, updatedBy).Scan(&m.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -5803,11 +5822,11 @@ func (p *Postgres) DeleteAssetMetadata(ctx context.Context, hostUUID, deletedBy 
 	var updatedBy string
 	var updatedAt time.Time
 	err = tx.QueryRow(ctx, `SELECT COALESCE(a.hostname,''), m.owner, m.business_service, m.criticality, m.tags,
-  m.lifecycle_status, m.decommission_reason, m.updated_by, m.updated_at
+  m.lifecycle_status, m.decommission_reason, COALESCE(m.department_id::text,''), m.updated_by, m.updated_at
 FROM asset_metadata m LEFT JOIN assets a ON a.host_uuid = m.host_uuid
 WHERE m.host_uuid=$1`, hostUUID).Scan(
 		&m.Hostname, &m.Owner, &m.BusinessService, &m.Criticality, &m.Tags,
-		&m.LifecycleStatus, &m.DecommissionReason, &updatedBy, &updatedAt)
+		&m.LifecycleStatus, &m.DecommissionReason, &m.DepartmentID, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -5873,7 +5892,7 @@ func (p *Postgres) ListAssetMetadataForTenant(ctx context.Context, tenantID stri
 		tenantID = "default"
 	}
 	rows, err := p.pool.Query(ctx, `SELECT m.host_uuid, COALESCE(a.hostname,''), m.owner, m.business_service,
-  m.criticality, m.tags, m.lifecycle_status, m.decommission_reason, m.updated_by, m.updated_at
+  m.criticality, m.tags, m.lifecycle_status, m.decommission_reason, COALESCE(m.department_id::text,''), m.updated_by, m.updated_at
 FROM asset_metadata m JOIN assets a ON a.host_uuid = m.host_uuid
 WHERE a.tenant_id=$1 ORDER BY a.hostname, m.host_uuid`, tenantID)
 	if err != nil {
@@ -5884,7 +5903,7 @@ WHERE a.tenant_id=$1 ORDER BY a.hostname, m.host_uuid`, tenantID)
 	for rows.Next() {
 		var m AssetMetadata
 		if err := rows.Scan(&m.HostUUID, &m.Hostname, &m.Owner, &m.BusinessService, &m.Criticality,
-			&m.Tags, &m.LifecycleStatus, &m.DecommissionReason, &m.UpdatedBy, &m.UpdatedAt); err != nil {
+			&m.Tags, &m.LifecycleStatus, &m.DecommissionReason, &m.DepartmentID, &m.UpdatedBy, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if m.Tags == nil {
@@ -5905,7 +5924,8 @@ func (p *Postgres) ListRegistryAssetsForTenant(ctx context.Context, tenantID str
   COALESCE(a.os_name,''), COALESCE(a.os_version,''), COALESCE(a.arch,''),
   COALESCE(a.observed_ip,''), COALESCE(a.dns_name,''),
   COALESCE(m.owner,''), COALESCE(m.business_service,''), COALESCE(m.criticality,'medium'),
-  COALESCE(m.tags,'{}'::text[]), COALESCE(m.lifecycle_status,'active'), COALESCE(m.decommission_reason,'')
+  COALESCE(m.tags,'{}'::text[]), COALESCE(m.lifecycle_status,'active'), COALESCE(m.decommission_reason,''),
+  COALESCE(m.department_id::text,'')
 FROM assets a LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
 WHERE a.tenant_id=$1
 ORDER BY a.hostname, a.host_uuid`, tenantID)
@@ -5918,13 +5938,45 @@ ORDER BY a.hostname, a.host_uuid`, tenantID)
 		var e AssetRegistryEntry
 		if err := rows.Scan(&e.HostUUID, &e.Hostname, &e.OSName, &e.OSVersion, &e.Arch,
 			&e.ObservedIP, &e.DNSName, &e.Owner, &e.BusinessService, &e.Criticality,
-			&e.Tags, &e.LifecycleStatus, &e.DecommissionReason); err != nil {
+			&e.Tags, &e.LifecycleStatus, &e.DecommissionReason, &e.DepartmentID); err != nil {
 			return nil, err
 		}
 		if e.Tags == nil {
 			e.Tags = []string{}
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// AssetDepartmentCounts returns direct asset and open-finding counts grouped
+// by asset metadata department (empty department_id is the unassigned bucket).
+func (p *Postgres) AssetDepartmentCounts(ctx context.Context, tenantID string) ([]DepartmentAssetCount, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT COALESCE(m.department_id::text,''),
+  COUNT(DISTINCT a.host_uuid),
+  COUNT(DISTINCT cf.finding_id) FILTER (WHERE COALESCE(cf.status,'open')='open'),
+  COUNT(DISTINCT cf.finding_id) FILTER (WHERE COALESCE(cf.status,'open')='open' AND cf.severity >= 5),
+  COUNT(DISTINCT cf.finding_id) FILTER (WHERE COALESCE(cf.status,'open')='open' AND cf.severity = 4)
+FROM assets a
+LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
+LEFT JOIN crypto_findings cf ON cf.host_uuid = a.host_uuid
+WHERE a.tenant_id=$1
+GROUP BY COALESCE(m.department_id::text,'')
+ORDER BY COALESCE(m.department_id::text,'')`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DepartmentAssetCount{}
+	for rows.Next() {
+		var c DepartmentAssetCount
+		if err := rows.Scan(&c.DepartmentID, &c.Assets, &c.OpenFindings, &c.CriticalFindings, &c.HighFindings); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

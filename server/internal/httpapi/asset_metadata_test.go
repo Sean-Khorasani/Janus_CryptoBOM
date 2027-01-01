@@ -9,14 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
 type assetMetadataMockStore struct {
 	*handlerMockStore
-	meta    map[string]*store.AssetMetadata
-	audits  []store.AuditLog
-	history map[string][]store.AssetMetadataHistory
+	meta        map[string]*store.AssetMetadata
+	audits      []store.AuditLog
+	history     map[string][]store.AssetMetadataHistory
+	departments map[string]string // department_id -> tenant_id
 }
 
 func newAssetMetadataMockStore() *assetMetadataMockStore {
@@ -24,7 +27,15 @@ func newAssetMetadataMockStore() *assetMetadataMockStore {
 		handlerMockStore: &handlerMockStore{hostTenants: map[string]string{}},
 		meta:             map[string]*store.AssetMetadata{},
 		history:          map[string][]store.AssetMetadataHistory{},
+		departments:      map[string]string{},
 	}
+}
+
+func (m *assetMetadataMockStore) GetDepartment(_ context.Context, tenantID, departmentID string) (*store.Department, error) {
+	if owner, ok := m.departments[departmentID]; ok && owner == tenantID {
+		return &store.Department{DepartmentID: departmentID, TenantID: tenantID}, nil
+	}
+	return nil, pgx.ErrNoRows
 }
 
 func (m *assetMetadataMockStore) AssetTenant(_ context.Context, hostUUID string) (string, error) {
@@ -110,6 +121,7 @@ func (m *assetMetadataMockStore) ListRegistryAssetsForTenant(_ context.Context, 
 			Arch: "x86_64", Owner: meta.Owner, BusinessService: meta.BusinessService,
 			Criticality: meta.Criticality, Tags: append([]string(nil), meta.Tags...),
 			LifecycleStatus: meta.LifecycleStatus, DecommissionReason: meta.DecommissionReason,
+			DepartmentID: meta.DepartmentID,
 		})
 	}
 	return out, nil
@@ -405,6 +417,75 @@ func TestAssetMetadataHistoryScopeAndSnapshots(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Fatalf("%s history %s as %s/%s: got %d, want %d (%s)", tc.method, tc.host, tc.tenant, tc.user, rec.Code, tc.want, rec.Body.String())
 		}
+	}
+}
+
+func TestAssetMetadataDepartmentAssignmentFilterAndRegistry(t *testing.T) {
+	st := newAssetMetadataMockStore()
+	st.hostTenants["host-a1"] = "tenant-a"
+	st.hostTenants["host-a2"] = "tenant-a"
+	st.departments["dept-a"] = "tenant-a"
+	st.departments["dept-b"] = "tenant-b"
+	st.meta["host-a1"] = &store.AssetMetadata{
+		HostUUID: "host-a1", Hostname: "web-a1", Criticality: "high",
+		Tags: []string{}, LifecycleStatus: "active", DepartmentID: "dept-a",
+	}
+	st.meta["host-a2"] = &store.AssetMetadata{
+		HostUUID: "host-a2", Hostname: "api-a2", Criticality: "medium",
+		Tags: []string{}, LifecycleStatus: "active",
+	}
+	api := &API{store: st, revoked: newRevocationCache()}
+
+	// List department filters include exact and unassigned buckets.
+	rec := httptest.NewRecorder()
+	api.assetMetadataList(rec, iamCtxRequest(http.MethodGet, "/api/assets/metadata?department_id=dept-a", "", "viewer", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "host-a1") || strings.Contains(rec.Body.String(), "host-a2") {
+		t.Fatalf("department filter = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.assetMetadataList(rec, iamCtxRequest(http.MethodGet, "/api/assets/metadata?department_id=unassigned", "", "viewer", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "host-a2") || strings.Contains(rec.Body.String(), "host-a1") {
+		t.Fatalf("unassigned filter = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Cross-tenant/unknown department rejected; same-tenant assignment saved.
+	rec = httptest.NewRecorder()
+	api.assetMetadataItem(rec, iamCtxRequest(http.MethodPut, "/api/assets/metadata/host-a2", `{"department_id":"dept-b"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown department_id for tenant") {
+		t.Fatalf("cross-tenant department PUT = %d %s", rec.Code, rec.Body.String())
+	}
+	if st.meta["host-a2"].DepartmentID != "" {
+		t.Fatalf("rejected assignment mutated metadata: %+v", st.meta["host-a2"])
+	}
+	rec = httptest.NewRecorder()
+	api.assetMetadataItem(rec, iamCtxRequest(http.MethodPut, "/api/assets/metadata/host-a2", `{"department_id":"dept-a"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"department_id":"dept-a"`) {
+		t.Fatalf("department PUT = %d %s", rec.Code, rec.Body.String())
+	}
+	if st.meta["host-a2"].DepartmentID != "dept-a" {
+		t.Fatalf("assignment not persisted: %+v", st.meta["host-a2"])
+	}
+	rec = httptest.NewRecorder()
+	api.assetMetadataItem(rec, iamCtxRequest(http.MethodPut, "/api/assets/metadata/host-a2", `{"department_id":""}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"department_id":"dept-a"`) {
+		t.Fatalf("clear department PUT = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Registry export includes department_id and import validates same-tenant departments.
+	rec = httptest.NewRecorder()
+	api.assetRegistryExport(rec, iamCtxRequest(http.MethodGet, "/api/assets/registry/export", "", "viewer", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"department_id":"dept-a"`) {
+		t.Fatalf("registry export = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.assetRegistryImport(rec, iamCtxRequest(http.MethodPost, "/api/assets/registry/import", `{"assets":[{"host_uuid":"host-a2","department_id":"dept-b"}]}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown department_id for tenant") {
+		t.Fatalf("import cross-tenant department = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.assetRegistryImport(rec, iamCtxRequest(http.MethodPost, "/api/assets/registry/import", `{"assets":[{"host_uuid":"host-a2","department_id":"dept-a"}]}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"applied":1`) || st.meta["host-a2"].DepartmentID != "dept-a" {
+		t.Fatalf("import department = %d %s meta=%+v", rec.Code, rec.Body.String(), st.meta["host-a2"])
 	}
 }
 
