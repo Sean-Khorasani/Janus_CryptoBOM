@@ -470,7 +470,10 @@ sessions only (API tokens/environment sessions rejected `403`, target archived
 tenants rejected, audit `TENANT_SWITCH`). The dashboard header shows a
 **Switch tenant** selector whenever the signed-in user has more than one
 tenant scope; switching stores the new token/role and reloads the dashboard.
-Memberships are included in tenant DSAR export/purge.
+Settings & Admin includes a **Tenant Memberships** panel for admins to list
+current grants, grant a membership by username/role, change a member's role
+inline and revoke memberships (read-only notice for non-admins). Memberships
+are included in tenant DSAR export/purge.
 
 An authenticated user can change their own password via `POST /api/auth/change-password` (current password required; 12-char minimum; no
 reuse) — the new hash is persisted and supersedes the env hash (or updates the local user), and the change

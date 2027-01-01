@@ -10,6 +10,7 @@ import { ComplianceMatrix } from "./components/ComplianceMatrix";
 import { ComplianceExceptions } from "./components/ComplianceExceptions";
 import { CasesPanel } from "./components/CasesPanel";
 import { DepartmentsPanel } from "./components/DepartmentsPanel";
+import { TenantMembershipsPanel } from "./components/TenantMembershipsPanel";
 import { FindingBaselinesPanel } from "./components/FindingBaselinesPanel";
 import { PolicyStudio } from "./components/PolicyStudio";
 import { FleetManagement } from "./components/FleetManagement";
@@ -310,6 +311,7 @@ function App() {
             {tab === "admin" && (
               <div role="tabpanel" id="tabpanel-admin" aria-labelledby="tab-admin">
                 <AdminConsole />
+                <div className="mt-4"><TenantMembershipsPanel /></div>
               </div>
             )}
             {tab === "waves" && (

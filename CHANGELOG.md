@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant memberships admin UI: Settings & Admin adds a **Tenant
+  Memberships** panel for admins to list grants, grant an active local user a
+  role in the caller tenant, update a membership role inline and revoke
+  memberships, with inline status/error feedback and a read-only notice for
+  non-admin roles. Playwright `tenant-memberships.spec.ts` covers grant,
+  role update, revoke and non-admin behavior; GUIDE updated.
 - Multi-tenant memberships and tenant switcher (migration 88):
   `tenant_memberships` grants an active local user a scoped role in an
   additional tenant; admin CRUD under `/api/admin/tenant-memberships` with
