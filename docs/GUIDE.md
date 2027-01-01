@@ -295,6 +295,8 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_LLM_MAX_CONCURRENT` | `4` | LLM concurrent requests (1-32) |
 | `JANUS_LLM_BATCH_WORKER_INTERVAL` | `2s` | Poll interval for the durable LLM batch worker (`<=0` disables; queued items resume on restart) |
 | `JANUS_LLM_BATCH_TTL` | `168h` | Retention before completed/expired batch metadata and items are pruned (7 days) |
+| `JANUS_WEBHOOK_WORKER_INTERVAL` | `2s` | Poll interval for durable signed webhook delivery/retry/DLQ worker (`<=0` disables; queued deliveries resume on restart) |
+| `JANUS_WEBHOOK_RETRY_BASE` | `5s` | Base delay for exponential webhook retry backoff (attempts 1-4, capped at 1h; 5th failure moves to DLQ) |
 
 ### 4.2 Agent configuration (`janus-agent.toml`)
 
@@ -1033,7 +1035,7 @@ observability:
 
 - **Server:** JSON via `log/slog`; level `JANUS_LOG_LEVEL`.
 - **Agent:** structured JSON operational logs on stderr, level via `RUST_LOG` (`error|warn|info|debug|trace`, default `info`).
-- **SIEM:** `GET /api/export/siem` streams JSON-lines; webhook dispatch has a circuit breaker (3 retries, 5-failure → 60 s cooldown); audit export at `GET /api/export/audit?format=csv`.
+- **SIEM / signed webhooks:** `GET /api/export/siem` streams JSON-lines. Critical findings enqueue durable tenant-scoped signed webhook deliveries (`webhook_deliveries`, schema 64): each request carries `X-Janus-Event`, `X-Janus-Delivery-ID`, `X-Janus-Event-ID`, optional `X-Janus-Token` and `X-Janus-Signature: sha256=<HMAC-SHA256(raw body, secret_token)>`; a background worker (`JANUS_WEBHOOK_WORKER_INTERVAL`, default 2s) retries failures with exponential backoff from `JANUS_WEBHOOK_RETRY_BASE` (default 5s, capped at 1h) up to 5 attempts then moves to `dlq`. Operators inspect history via `GET /api/webhooks/deliveries[/{id}]`, redrive with `POST /api/webhooks/deliveries/{id}/retry` (audit `WEBHOOK_DELIVERY_RETRY`), send synthetic signed test events with `POST /api/webhooks/test` (audit `WEBHOOK_TEST_SEND`), and read the event/signing catalog at `GET /api/webhooks/events`. Deliveries survive restarts/replicas via `FOR UPDATE SKIP LOCKED` claims. Audit export at `GET /api/export/audit?format=csv`.
 
 ### 13.2 Real-time & metrics
 

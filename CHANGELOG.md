@@ -7,6 +7,25 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Durable signed webhook integration hub slice (schema migration 64
+  `webhook_deliveries`): critical findings enqueue per-webhook deliveries
+  instead of fire-and-forget sends; background worker
+  (`JANUS_WEBHOOK_WORKER_INTERVAL`, default 2s) claims due rows with
+  `FOR UPDATE SKIP LOCKED`, POSTs with `X-Janus-Event`,
+  `X-Janus-Delivery-ID`, `X-Janus-Event-ID`, optional `X-Janus-Token` and
+  `X-Janus-Signature: sha256=<HMAC-SHA256>`, retries with exponential backoff
+  from `JANUS_WEBHOOK_RETRY_BASE` (default 5s, cap 1h) up to 5 attempts then
+  `dlq`, and prunes old terminal rows. New tenant-scoped APIs: event/signing
+  catalog `GET /api/webhooks/events`, synthetic signed `POST /api/webhooks/test`
+  (audit `WEBHOOK_TEST_SEND`), delivery list/detail
+  `GET /api/webhooks/deliveries[/{id}]`, and operator redrive
+  `POST /api/webhooks/deliveries/{id}/retry` (audit `WEBHOOK_DELIVERY_RETRY`,
+  409 delivered, 404 cross-tenant). Deliveries included in DSAR export/purge;
+  Fleet Command webhook console adds optional signing secret, Send test,
+  recent deliveries with status/attempts/error and Retry; Playwright coverage
+  plus unit/live Postgres verification (signed delivery, 5-attempt DLQ,
+  operator retry, restart durability — WEBHOOK-LIVE-OK); OpenAPI/API
+  reference/architecture/guide updated.
 - Dashboard **Settings & Admin** tab: role-aware admin console showing system
   health/API/dashboard versions and release-check results, local-user
   create/update/delete, scoped API-token creation with one-time plaintext

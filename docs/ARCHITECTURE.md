@@ -255,7 +255,9 @@ per-agent HMAC token.
 | POST | `/api/llm/proxy` | — | Raw LLM proxy passthrough |
 | POST/GET | `/api/agent/heartbeat`, `/api/agent/config`, `/api/agent/config-ack`, `/api/agent/scan-command`, `/api/agent/command-ack` | agent | Agent heartbeat/config/command + version/ack (host-bound token + host_uuid) |
 | POST/GET | `/api/agent/diagnostics` | agent / - | Diagnostics upload (agent auth) and tenant-scoped dashboard read |
-| GET | `/api/agent/upgrade` | — | Agent version + download info |
+| GET/POST/DELETE | `/api/webhooks`; GET `/api/webhooks/events`; POST `/api/webhooks/test` | - / op/admin | Tenant signed SIEM webhooks, event catalog, synthetic test delivery enqueue |
+| GET | `/api/webhooks/deliveries`, `/api/webhooks/deliveries/{id}`; POST `/api/webhooks/deliveries/{id}/retry` | - / op/admin | Durable signed webhook delivery history incl. retries/DLQ errors and operator redrive |
+| GET | `/api/agent/upgrade` | - | Agent version + download info |
 | POST | `/api/admin/release-check` | admin | Release-evidence gate check |
 | GET | `/api/export/cyclonedx`, `/csv`, `/sarif`, `/siem` | — | CBOM / findings exports |
 | POST | `/api/ws/ticket` | — | Mint a short-lived, single-use WebSocket ticket (bearer JWT in header) |

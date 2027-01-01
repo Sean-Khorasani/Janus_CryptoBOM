@@ -33,6 +33,8 @@ const (
 	DefaultExportWorkerInterval    = 2 * time.Second
 	DefaultLLMBatchWorkerInterval  = 2 * time.Second
 	DefaultLLMBatchTTL             = 7 * 24 * time.Hour
+	DefaultWebhookWorkerInterval   = 2 * time.Second
+	DefaultWebhookRetryBase        = 5 * time.Second
 	DefaultGRPCMaxRecvBytes        = 32 * 1024 * 1024
 	DefaultGracefulShutdownSeconds = 30
 	// DefaultAPIRateLimitPerMin caps requests per client IP per minute across the whole
@@ -167,6 +169,12 @@ type Config struct {
 	// LLMBatchTTL is how long durable LLM batch metadata/items are retained
 	// before pruning (JANUS_LLM_BATCH_TTL; default 7 days).
 	LLMBatchTTL time.Duration
+	// WebhookWorkerInterval controls how often the durable signed webhook
+	// worker claims due deliveries (JANUS_WEBHOOK_WORKER_INTERVAL; <=0 disables).
+	WebhookWorkerInterval time.Duration
+	// WebhookRetryBase is the base delay for exponential webhook retry backoff
+	// (JANUS_WEBHOOK_RETRY_BASE; default 5s).
+	WebhookRetryBase time.Duration
 	// AgentUpdateDir optionally holds signed-update artifacts named
 	// janus-agent-<linux|windows>-<amd64|arm64>[.exe]; its hashes/sizes are
 	// advertised in the signed update manifest and downloadable by agents.
@@ -360,6 +368,8 @@ func FromEnv() Config {
 		ExportWorkerInterval:    durationEnv("JANUS_EXPORT_WORKER_INTERVAL", DefaultExportWorkerInterval),
 		LLMBatchWorkerInterval:  durationEnv("JANUS_LLM_BATCH_WORKER_INTERVAL", DefaultLLMBatchWorkerInterval),
 		LLMBatchTTL:             durationEnv("JANUS_LLM_BATCH_TTL", DefaultLLMBatchTTL),
+		WebhookWorkerInterval:   durationEnv("JANUS_WEBHOOK_WORKER_INTERVAL", DefaultWebhookWorkerInterval),
+		WebhookRetryBase:        durationEnv("JANUS_WEBHOOK_RETRY_BASE", DefaultWebhookRetryBase),
 		AgentUpdateDir:          getStr("JANUS_AGENT_UPDATE_DIR"),
 		AgentUpdateVersion:      getStr("JANUS_AGENT_UPDATE_VERSION"),
 		AgentAuthMode:           env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),

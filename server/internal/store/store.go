@@ -177,8 +177,16 @@ type Store interface {
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
 	UpdateAgentDiagnostics(ctx context.Context, hostUUID, logs string) error
 	GetWebhooks(ctx context.Context, tenantID string) ([]Webhook, error)
+	GetWebhookByID(ctx context.Context, webhookID string) (*Webhook, error)
 	InsertWebhook(ctx context.Context, wh *Webhook) error
 	DeleteWebhook(ctx context.Context, webhookID, tenantID string) error
+	InsertWebhookDelivery(ctx context.Context, d *WebhookDelivery) error
+	GetWebhookDelivery(ctx context.Context, tenantID, deliveryID string) (*WebhookDelivery, error)
+	ListWebhookDeliveries(ctx context.Context, tenantID, status, webhookID string, limit int) ([]WebhookDelivery, error)
+	ClaimDueWebhookDeliveries(ctx context.Context, limit int) ([]WebhookDelivery, error)
+	RecordWebhookDeliveryResult(ctx context.Context, deliveryID, status string, httpStatus int, errMsg string, nextAttemptAt *time.Time) error
+	RetryWebhookDelivery(ctx context.Context, tenantID, deliveryID string) (*WebhookDelivery, error)
+	PruneWebhookDeliveries(ctx context.Context, before time.Time) error
 	ListNotificationRoutes(ctx context.Context, tenantID string) ([]NotificationRoute, error)
 	GetNotificationRoute(ctx context.Context, tenantID, routeID string) (*NotificationRoute, error)
 	InsertNotificationRoute(ctx context.Context, route *NotificationRoute) error
@@ -707,6 +715,26 @@ type Webhook struct {
 	SecretToken string    `json:"secret_token"`
 	Active      bool      `json:"active"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// WebhookDelivery is one durable signed webhook attempt for a tenant webhook.
+// Status flows pending -> delivering -> delivered, or retrying with exponential
+// backoff, eventually dlq after max attempts (operator redrive resets it).
+type WebhookDelivery struct {
+	DeliveryID     string          `json:"delivery_id"`
+	WebhookID      string          `json:"webhook_id"`
+	TenantID       string          `json:"tenant_id,omitempty"`
+	EventType      string          `json:"event_type"`
+	EventID        string          `json:"event_id,omitempty"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
+	Status         string          `json:"status"`
+	Attempts       int             `json:"attempts"`
+	LastHTTPStatus int             `json:"last_http_status,omitempty"`
+	LastError      string          `json:"last_error,omitempty"`
+	NextAttemptAt  *time.Time      `json:"next_attempt_at,omitempty"`
+	DeliveredAt    *time.Time      `json:"delivered_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
 // NotificationRoute is an operator-configured, tenant-scoped alert delivery
@@ -1884,6 +1912,27 @@ CREATE TABLE IF NOT EXISTS llm_batch_items (
   PRIMARY KEY (batch_id, finding_id)
 );
 CREATE INDEX IF NOT EXISTS idx_llm_batch_items_status ON llm_batch_items(status, created_at);
+`},
+	{64, "Durable signed webhook deliveries with retry/backoff and DLQ", `
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  delivery_id       TEXT PRIMARY KEY,
+  webhook_id        TEXT NOT NULL,
+  tenant_id         TEXT NOT NULL DEFAULT 'default',
+  event_type        TEXT NOT NULL DEFAULT '',
+  event_id          TEXT NOT NULL DEFAULT '',
+  payload           JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status            TEXT NOT NULL DEFAULT 'pending',
+  attempts          INT NOT NULL DEFAULT 0,
+  last_http_status  INT NOT NULL DEFAULT 0,
+  last_error        TEXT NOT NULL DEFAULT '',
+  next_attempt_at   TIMESTAMPTZ,
+  delivered_at      TIMESTAMPTZ,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due ON webhook_deliveries(status, next_attempt_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_tenant ON webhook_deliveries(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_webhook ON webhook_deliveries(webhook_id, created_at DESC);
 `},
 }
 
@@ -5947,6 +5996,7 @@ type TenantDataExport struct {
 	AssetMetadata          json.RawMessage `json:"asset_metadata"`
 	AssetMetadataHistory   json.RawMessage `json:"asset_metadata_history"`
 	ExportJobs             json.RawMessage `json:"export_jobs"`
+	WebhookDeliveries      json.RawMessage `json:"webhook_deliveries"`
 	LLMBatches             json.RawMessage `json:"llm_batches"`
 	LLMBatchItems          json.RawMessage `json:"llm_batch_items"`
 	ScanRuns               json.RawMessage `json:"scan_runs"`
@@ -6029,6 +6079,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.ExportJobs, `SELECT job_id, tenant_id, format, requested_by, status, filename, content_type,
   COALESCE(octet_length(body),0) AS size, error, created_at, started_at, completed_at, expires_at
 FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
+		{&out.WebhookDeliveries, `SELECT * FROM webhook_deliveries WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.LLMBatches, `SELECT * FROM llm_batches WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.LLMBatchItems, `SELECT i.* FROM llm_batch_items i JOIN llm_batches b ON b.batch_id=i.batch_id WHERE b.tenant_id=$1 ORDER BY i.created_at, i.finding_id`, nil},
 		{&out.ScanRuns, `SELECT * FROM scan_runs WHERE host_uuid IN (` + assetTenant + `) ORDER BY scan_finished DESC`, nil},
@@ -6126,6 +6177,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"asset_metadata_history", `DELETE FROM asset_metadata_history WHERE host_uuid IN (` + assetTenant + `)`},
 		{"asset_metadata", `DELETE FROM asset_metadata WHERE host_uuid IN (` + assetTenant + `)`},
 		{"assets", `DELETE FROM assets WHERE tenant_id=$1`},
+		{"webhook_deliveries", `DELETE FROM webhook_deliveries WHERE tenant_id=$1`},
 		{"notification_deliveries", `DELETE FROM notification_deliveries WHERE tenant_id=$1`},
 		{"notification_routes", `DELETE FROM notification_routes WHERE tenant_id=$1`},
 		{"fleet_webhooks", `DELETE FROM fleet_webhooks WHERE tenant_id=$1`},
@@ -6237,6 +6289,207 @@ func (p *Postgres) DeleteWebhook(ctx context.Context, webhookID, tenantID string
 		tenantID = "default"
 	}
 	_, err := p.pool.Exec(ctx, `DELETE FROM fleet_webhooks WHERE webhook_id = $1 AND tenant_id = $2`, webhookID, tenantID)
+	return err
+}
+
+// GetWebhookByID loads one webhook including its signing secret for delivery
+// workers; callers must never serialize the returned record to API clients.
+func (p *Postgres) GetWebhookByID(ctx context.Context, webhookID string) (*Webhook, error) {
+	var w Webhook
+	var activeInt int
+	err := p.pool.QueryRow(ctx, `SELECT webhook_id, url, secret_token, active, tenant_id, created_at
+FROM fleet_webhooks WHERE webhook_id = $1`, webhookID).Scan(
+		&w.WebhookID, &w.URL, &w.SecretToken, &activeInt, &w.TenantID, &w.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	w.Active = activeInt == 1
+	return &w, nil
+}
+
+func (p *Postgres) InsertWebhookDelivery(ctx context.Context, d *WebhookDelivery) error {
+	if d == nil {
+		return errors.New("nil webhook delivery")
+	}
+	if d.DeliveryID == "" {
+		d.DeliveryID = uuid.NewString()
+	}
+	if d.TenantID == "" {
+		d.TenantID = "default"
+	}
+	if d.Status == "" {
+		d.Status = "pending"
+	}
+	payload := d.Payload
+	if len(payload) == 0 {
+		payload = json.RawMessage(`{}`)
+	}
+	var next *time.Time
+	if d.NextAttemptAt != nil {
+		next = d.NextAttemptAt
+	} else if d.Status == "pending" || d.Status == "retrying" {
+		now := time.Now()
+		next = &now
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO webhook_deliveries
+(delivery_id, webhook_id, tenant_id, event_type, event_id, payload, status, next_attempt_at)
+VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8)
+RETURNING created_at, updated_at`,
+		d.DeliveryID, d.WebhookID, d.TenantID, d.EventType, d.EventID, []byte(payload), d.Status, next).
+		Scan(&d.CreatedAt, &d.UpdatedAt)
+	return err
+}
+
+const webhookDeliveryColumns = `delivery_id, webhook_id, tenant_id, event_type, event_id,
+  status, attempts, last_http_status, last_error, next_attempt_at, delivered_at, created_at, updated_at`
+
+func scanWebhookDelivery(sc rowScanner, withPayload bool) (*WebhookDelivery, error) {
+	var d WebhookDelivery
+	var raw []byte
+	var err error
+	if withPayload {
+		err = sc.Scan(&d.DeliveryID, &d.WebhookID, &d.TenantID, &d.EventType, &d.EventID,
+			&raw, &d.Status, &d.Attempts, &d.LastHTTPStatus, &d.LastError,
+			&d.NextAttemptAt, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt)
+	} else {
+		err = sc.Scan(&d.DeliveryID, &d.WebhookID, &d.TenantID, &d.EventType, &d.EventID,
+			&d.Status, &d.Attempts, &d.LastHTTPStatus, &d.LastError,
+			&d.NextAttemptAt, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if withPayload && len(raw) > 0 {
+		d.Payload = json.RawMessage(raw)
+	}
+	return &d, nil
+}
+
+func (p *Postgres) GetWebhookDelivery(ctx context.Context, tenantID, deliveryID string) (*WebhookDelivery, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	row := p.pool.QueryRow(ctx, `SELECT delivery_id, webhook_id, tenant_id, event_type, event_id, payload,
+  status, attempts, last_http_status, last_error, next_attempt_at, delivered_at, created_at, updated_at
+FROM webhook_deliveries WHERE tenant_id=$1 AND delivery_id=$2`, tenantID, deliveryID)
+	return scanWebhookDelivery(row, true)
+}
+
+func (p *Postgres) ListWebhookDeliveries(ctx context.Context, tenantID, status, webhookID string, limit int) ([]WebhookDelivery, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	args := []any{tenantID}
+	where := " WHERE tenant_id=$1"
+	if status != "" {
+		args = append(args, status)
+		where += " AND status=$" + fmt.Sprint(len(args))
+	}
+	if webhookID != "" {
+		args = append(args, webhookID)
+		where += " AND webhook_id=$" + fmt.Sprint(len(args))
+	}
+	args = append(args, limit)
+	rows, err := p.pool.Query(ctx, `SELECT `+webhookDeliveryColumns+`
+FROM webhook_deliveries`+where+` ORDER BY created_at DESC, delivery_id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WebhookDelivery{}
+	for rows.Next() {
+		d, err := scanWebhookDelivery(rows, false)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
+// ClaimDueWebhookDeliveries atomically leases due deliveries across replicas
+// with SKIP LOCKED. A delivery stuck in 'delivering' for five minutes is
+// reclaimed so a crashed worker does not strand it.
+func (p *Postgres) ClaimDueWebhookDeliveries(ctx context.Context, limit int) ([]WebhookDelivery, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	rows, err := p.pool.Query(ctx, `WITH due AS (
+  SELECT delivery_id FROM webhook_deliveries
+  WHERE (
+          (status IN ('pending','retrying') AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
+          OR (status='delivering' AND updated_at < now() - interval '5 minutes')
+        )
+  ORDER BY created_at ASC, delivery_id ASC
+  LIMIT $1
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE webhook_deliveries d
+SET status='delivering', updated_at=now()
+FROM due WHERE d.delivery_id=due.delivery_id
+RETURNING d.delivery_id, d.webhook_id, d.tenant_id, d.event_type, d.event_id, d.payload,
+          d.status, d.attempts, d.last_http_status, d.last_error,
+          d.next_attempt_at, d.delivered_at, d.created_at, d.updated_at`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WebhookDelivery
+	for rows.Next() {
+		var d WebhookDelivery
+		var raw []byte
+		if err := rows.Scan(&d.DeliveryID, &d.WebhookID, &d.TenantID, &d.EventType, &d.EventID,
+			&raw, &d.Status, &d.Attempts, &d.LastHTTPStatus, &d.LastError,
+			&d.NextAttemptAt, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+			return nil, err
+		}
+		d.Payload = json.RawMessage(raw)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// RecordWebhookDeliveryResult stores the outcome of one delivery attempt and
+// increments attempts for terminal/retry outcomes.
+func (p *Postgres) RecordWebhookDeliveryResult(ctx context.Context, deliveryID, status string, httpStatus int, errMsg string, nextAttemptAt *time.Time) error {
+	_, err := p.pool.Exec(ctx, `UPDATE webhook_deliveries
+SET status=$2,
+    attempts=attempts + CASE WHEN $2 IN ('delivered','retrying','dlq') THEN 1 ELSE 0 END,
+    last_http_status=$3, last_error=$4, next_attempt_at=$5,
+    delivered_at=CASE WHEN $2='delivered' THEN now() ELSE delivered_at END,
+    updated_at=now()
+WHERE delivery_id=$1`, deliveryID, status, httpStatus, errMsg, nextAttemptAt)
+	return err
+}
+
+// RetryWebhookDelivery resets a tenant delivery for operator redrive. Globally
+// invoked workers then pick it up on the next poll.
+func (p *Postgres) RetryWebhookDelivery(ctx context.Context, tenantID, deliveryID string) (*WebhookDelivery, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE webhook_deliveries
+SET status='pending', attempts=0, last_http_status=0, last_error='',
+    next_attempt_at=now(), delivered_at=NULL, updated_at=now()
+WHERE tenant_id=$1 AND delivery_id=$2 AND status <> 'delivered'`, tenantID, deliveryID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, pgx.ErrNoRows
+	}
+	return p.GetWebhookDelivery(ctx, tenantID, deliveryID)
+}
+
+func (p *Postgres) PruneWebhookDeliveries(ctx context.Context, before time.Time) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM webhook_deliveries
+WHERE status IN ('delivered','dlq') AND updated_at < $1`, before)
 	return err
 }
 

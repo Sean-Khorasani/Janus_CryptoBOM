@@ -733,8 +733,64 @@ paths:
       responses: { '200': { description: Webhooks } }
     post:
       tags: [Admin & governance]
-      summary: Create a tenant-scoped SIEM webhook (URL SSRF-validated; operator/admin)
+      summary: Create a tenant-scoped SIEM webhook (URL SSRF-validated; operator/admin; optional secret_token for HMAC signing)
       responses: { '201': { description: Created } }
+  /api/webhooks/events:
+    get:
+      tags: [Admin & governance]
+      summary: Webhook event catalog with signing header/format and delivery/retry/DLQ semantics
+      responses: { '200': { description: Event catalog } }
+  /api/webhooks/test:
+    post:
+      tags: [Admin & governance]
+      summary: Enqueue a synthetic signed janus.webhook.test delivery for a tenant webhook (operator/admin; audited)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [webhook_id]
+              properties:
+                webhook_id: { type: string }
+      responses:
+        '202': { description: Delivery queued }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Webhook is disabled }
+  /api/webhooks/deliveries:
+    get:
+      tags: [Admin & governance]
+      summary: List tenant signed webhook deliveries (status/webhook_id/limit filters; payload omitted from list)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, delivering, retrying, delivered, dlq] } }
+        - { name: webhook_id, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 200 } }
+      responses:
+        '200':
+          description: Deliveries
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/webhooks/deliveries/{id}:
+    get:
+      tags: [Admin & governance]
+      summary: Get one tenant signed webhook delivery including payload and last error
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Delivery }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/webhooks/deliveries/{id}/retry:
+    post:
+      tags: [Admin & governance]
+      summary: Redrive a DLQ/retrying/failed tenant webhook delivery (operator/admin; audited; 409 delivered)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Requeued delivery }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Delivery was already delivered }
 
   /api/notifications/routes:
     get:

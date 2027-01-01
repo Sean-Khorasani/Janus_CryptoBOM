@@ -36,6 +36,9 @@ export function FleetManagement({
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [webhooks, setWebhooks] = useState<any[]>([]);
   const [newWebhook, setNewWebhook] = useState("");
+  const [newWebhookSecret, setNewWebhookSecret] = useState("");
+  const [webhookDeliveries, setWebhookDeliveries] = useState<any[]>([]);
+  const [webhookStatus, setWebhookStatus] = useState("");
   const [retentionDays, setRetentionDays] = useState(90);
   const [autoPurge, setAutoPurge] = useState(true);
 
@@ -64,6 +67,13 @@ export function FleetManagement({
       .then(res => res.ok ? res.json() : [])
       .then(data => setWebhooks(data || []))
       .catch(err => console.error("Error loading webhooks:", err));
+  };
+
+  const loadWebhookDeliveries = () => {
+    fetch("/api/webhooks/deliveries?limit=5", { headers: getAuthHeaders() })
+      .then(res => res.ok ? res.json() : [])
+      .then(data => setWebhookDeliveries(Array.isArray(data) ? data : []))
+      .catch(err => console.error("Error loading webhook deliveries:", err));
   };
 
   const loadRetention = () => {
@@ -102,6 +112,7 @@ export function FleetManagement({
 
   useEffect(() => {
     loadWebhooks();
+    loadWebhookDeliveries();
     loadRetention();
     loadProfiles();
     loadMappings();
@@ -112,12 +123,16 @@ export function FleetManagement({
     fetch("/api/webhooks", {
       method: "POST",
       headers: getAuthHeaders({ "content-type": "application/json" }),
-      body: JSON.stringify({ url: newWebhook })
+      body: JSON.stringify({
+        url: newWebhook,
+        ...(newWebhookSecret ? { secret_token: newWebhookSecret } : {})
+      })
     })
       .then(res => {
         if (res.ok) {
           showToast("Webhook added successfully");
           setNewWebhook("");
+          setNewWebhookSecret("");
           loadWebhooks();
         }
       });
@@ -134,6 +149,36 @@ export function FleetManagement({
           loadWebhooks();
         }
       });
+  };
+
+  const handleTestWebhook = (id: string) => {
+    setWebhookStatus("");
+    fetch("/api/webhooks/test", {
+      method: "POST",
+      headers: getAuthHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ webhook_id: id })
+    })
+      .then(async res => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        setWebhookStatus(`Test event queued (delivery ${data.delivery_id}); signed delivery worker retries failures with backoff/DLQ.`);
+        loadWebhookDeliveries();
+      })
+      .catch(error => setWebhookStatus(`Test webhook failed: ${error instanceof Error ? error.message : "request failed"}`));
+  };
+
+  const handleRetryWebhookDelivery = (deliveryId: string) => {
+    setWebhookStatus("");
+    fetch(`/api/webhooks/deliveries/${encodeURIComponent(deliveryId)}/retry`, {
+      method: "POST",
+      headers: getAuthHeaders()
+    })
+      .then(async res => {
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        setWebhookStatus(`Delivery ${deliveryId} requeued for retry.`);
+        loadWebhookDeliveries();
+      })
+      .catch(error => setWebhookStatus(`Retry failed: ${error instanceof Error ? error.message : "request failed"}`));
   };
 
   const handleSaveRetention = () => {
@@ -902,25 +947,65 @@ export function FleetManagement({
                   Add
                 </button>
               </div>
+              <input
+                type="password"
+                placeholder="Signing secret (optional; HMAC-SHA256 X-Janus-Signature)"
+                value={newWebhookSecret}
+                onChange={e => setNewWebhookSecret(e.target.value)}
+                className="w-full rounded border border-[#dfe5dc] px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#17211c] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9] dark:placeholder-[#6b7e6f]"
+                aria-label="New webhook signing secret"
+              />
               <ul className="divide-y divide-[#dfe5dc] max-h-40 overflow-y-auto dark:divide-[#2a3a30]">
                 {webhooks.length === 0 ? (
                   <li className="py-2 text-[11px] text-[#697469] text-center dark:text-[#8fa991]">No alert webhooks configured.</li>
                 ) : (
                   webhooks.map(wh => (
-                    <li key={wh.webhook_id} className="py-2 flex items-center justify-between text-xs">
+                    <li key={wh.webhook_id} className="py-2 flex items-center justify-between gap-2 text-xs">
                       <span className="truncate max-w-[150px] font-mono text-[10px] dark:text-[#8fa991]" title={wh.url}>{wh.url}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteWebhook(wh.webhook_id)}
-                        className="text-red-600 hover:text-red-800 text-[10px] font-semibold dark:text-red-400 dark:hover:text-red-300"
-                        aria-label={`Delete webhook ${wh.url}`}
-                      >
-                        Delete
-                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleTestWebhook(wh.webhook_id)}
+                          className="text-[10px] font-semibold text-[#17603a] hover:text-[#0f4227] dark:text-[#4ade80] dark:hover:text-[#86efac]"
+                          aria-label={`Send test webhook ${wh.url}`}
+                        >
+                          Send test
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteWebhook(wh.webhook_id)}
+                          className="text-red-600 hover:text-red-800 text-[10px] font-semibold dark:text-red-400 dark:hover:text-red-300"
+                          aria-label={`Delete webhook ${wh.url}`}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </li>
                   ))
                 )}
               </ul>
+              {webhookStatus && <div role="status" className="rounded bg-[#edf1ea] px-2 py-1 text-[11px] dark:bg-[#22302a]">{webhookStatus}</div>}
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-[#4d594f] dark:text-[#8fa991]">
+                  <span>Recent webhook deliveries</span>
+                  <button type="button" onClick={loadWebhookDeliveries} className="text-[10px] underline">Refresh</button>
+                </div>
+                {webhookDeliveries.length === 0 ? (
+                  <p className="text-[10px] text-[#697469] dark:text-[#8fa991]">No deliveries yet.</p>
+                ) : (
+                  <ul className="space-y-1" aria-label="Recent webhook deliveries">
+                    {webhookDeliveries.map(d => (
+                      <li key={d.delivery_id} className="flex items-center justify-between gap-2 rounded border border-[#edf1ea] px-2 py-1 text-[10px] dark:border-[#22302a]">
+                        <span className="font-mono">{d.event_type}</span>
+                        <span>{d.status} (attempts {d.attempts}){d.last_error ? ` - ${d.last_error}` : ""}</span>
+                        {(d.status === "dlq" || d.status === "retrying") && (
+                          <button type="button" onClick={() => handleRetryWebhookDelivery(d.delivery_id)} className="underline" aria-label={`Retry webhook delivery ${d.delivery_id}`}>Retry</button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </section>
 

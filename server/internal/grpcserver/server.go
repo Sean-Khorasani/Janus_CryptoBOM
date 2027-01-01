@@ -1,23 +1,17 @@
 package grpcserver
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
 	"github.com/janus-cbom/janus/server/internal/metrics"
-	"github.com/janus-cbom/janus/server/internal/netguard"
 	"github.com/janus-cbom/janus/server/internal/notify"
 	"github.com/janus-cbom/janus/server/internal/orchestrator"
 	"github.com/janus-cbom/janus/server/internal/pb"
@@ -25,6 +19,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/store"
 	"github.com/janus-cbom/janus/server/internal/telemetry"
 	"github.com/janus-cbom/janus/server/internal/version"
+	"github.com/janus-cbom/janus/server/internal/webhooksign"
 	"github.com/janus-cbom/janus/server/internal/ws"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -405,16 +400,15 @@ func redactURL(raw string) string {
 // keyed by the per-webhook secret, so receivers can verify authenticity and integrity
 // (HTTP-02). Empty secret yields an empty signature (no header is sent).
 func signWebhookBody(secret string, body []byte) string {
-	if secret == "" {
-		return ""
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return webhooksign.Sign(secret, body)
 }
 
+// dispatchWebhooks enqueues durable signed webhook deliveries for critical
+// findings. A background worker (httpapi.RunWebhookWorker) owns retries with
+// exponential backoff, DLQ state and operator-visible attempts.
 func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload, tenant string) {
-	webhooks, err := s.store.GetWebhooks(context.Background(), tenant)
+	ctx := context.Background()
+	webhooks, err := s.store.GetWebhooks(ctx, tenant)
 	if err != nil {
 		slog.Error("failed to load webhooks for alerts", "error", err)
 		return
@@ -424,8 +418,13 @@ func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload, tenant strin
 	}
 
 	// Collect critical findings and build one SIEM event per finding.
-	prof := s.activeProfileForTenant(context.Background(), tenant)
-	var events [][]byte
+	prof := s.activeProfileForTenant(ctx, tenant)
+	type pendingEvent struct {
+		eventType string
+		eventID   string
+		body      []byte
+	}
+	var events []pendingEvent
 	for _, f := range payload.Findings {
 		if f.Severity < 5 {
 			continue
@@ -436,76 +435,41 @@ func (s *Server) dispatchWebhooks(payload *pb.CbomTelemetryPayload, tenant strin
 			slog.Warn("failed to marshal SIEM event", "finding_id", f.FindingId, "error", err)
 			continue
 		}
-		events = append(events, body)
+		events = append(events, pendingEvent{
+			eventType: "janus.finding.critical",
+			eventID:   f.FindingId,
+			body:      body,
+		})
 	}
 	if len(events) == 0 {
 		return
 	}
 
-	client := netguard.NewSafeClient(10 * time.Second)
-
+	now := time.Now()
+	enqueued := 0
 	for _, wh := range webhooks {
 		if !wh.Active {
 			continue
 		}
-		// Circuit breaker check
-		if s.circuit.isOpen(wh.URL) {
-			slog.Warn("webhook circuit open, skipping dispatch", "url", redactURL(wh.URL), "host_uuid", payload.HostUuid, "telemetry_id", payload.TelemetryId)
-			metrics.ObserveWebhook("skipped")
-			continue
-		}
-
-		// Dispatch one request per critical finding event.
-		for _, body := range events {
-			// Retry up to 3 times with exponential backoff
-			start := time.Now()
-			var lastErr error
-			success := false
-			for attempt := 0; attempt < 3; attempt++ {
-				if attempt > 0 {
-					backoff := time.Duration(1<<uint(attempt-1)) * time.Second
-					time.Sleep(backoff)
-				}
-
-				req, reqErr := http.NewRequestWithContext(context.Background(), "POST", wh.URL, bytes.NewReader(body))
-				if reqErr != nil {
-					lastErr = reqErr
-					continue
-				}
-				req.Header.Set("Content-Type", "application/json")
-				if wh.SecretToken != "" {
-					req.Header.Set("X-Janus-Token", wh.SecretToken)
-					// Sign the body so receivers can verify it wasn't forged/altered
-					// (HTTP-02). Static token kept for backward compatibility.
-					req.Header.Set("X-Janus-Signature", signWebhookBody(wh.SecretToken, body))
-				}
-
-				resp, respErr := client.Do(req)
-				if respErr != nil {
-					lastErr = respErr
-					continue
-				}
-				// Drain body for connection reuse
-				io.Copy(io.Discard, resp.Body)
-				resp.Body.Close()
-
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-					success = true
-					break
-				}
-				lastErr = fmt.Errorf("webhook returned status %d", resp.StatusCode)
+		for _, ev := range events {
+			d := &store.WebhookDelivery{
+				WebhookID:     wh.WebhookID,
+				TenantID:      tenant,
+				EventType:     ev.eventType,
+				EventID:       ev.eventID,
+				Payload:       append([]byte(nil), ev.body...),
+				Status:        "pending",
+				NextAttemptAt: &now,
 			}
-
-			if success {
-				s.circuit.recordSuccess(wh.URL)
-				metrics.ObserveWebhook("success")
-			} else {
-				slog.Error("failed to send webhook after 3 attempts", "url", redactURL(wh.URL), "error", lastErr, "host_uuid", payload.HostUuid, "telemetry_id", payload.TelemetryId)
-				s.circuit.recordFailure(wh.URL)
-				metrics.ObserveWebhook("failed")
+			if err := s.store.InsertWebhookDelivery(ctx, d); err != nil {
+				slog.Error("failed to enqueue webhook delivery", "webhook_id", wh.WebhookID, "url", redactURL(wh.URL), "error", err)
+				continue
 			}
-			metrics.ObserveWebhookLatency(time.Since(start).Seconds())
+			enqueued++
 		}
+	}
+	if enqueued > 0 {
+		metrics.ObserveWebhook("queued")
 	}
 }
 

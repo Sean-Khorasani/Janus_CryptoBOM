@@ -94,6 +94,27 @@ func TestLLMBatchWorkerAndTTLConfig(t *testing.T) {
 	}
 }
 
+func TestWebhookWorkerConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+	t.Setenv("JANUS_WEBHOOK_WORKER_INTERVAL", "")
+	t.Setenv("JANUS_WEBHOOK_RETRY_BASE", "")
+	cfg := FromEnv()
+	if cfg.WebhookWorkerInterval != DefaultWebhookWorkerInterval || cfg.WebhookRetryBase != DefaultWebhookRetryBase {
+		t.Fatalf("webhook defaults = %v/%v", cfg.WebhookWorkerInterval, cfg.WebhookRetryBase)
+	}
+	t.Setenv("JANUS_WEBHOOK_WORKER_INTERVAL", "3s")
+	t.Setenv("JANUS_WEBHOOK_RETRY_BASE", "250ms")
+	cfg = FromEnv()
+	if cfg.WebhookWorkerInterval != 3*time.Second || cfg.WebhookRetryBase != 250*time.Millisecond {
+		t.Fatalf("webhook explicit = %v/%v", cfg.WebhookWorkerInterval, cfg.WebhookRetryBase)
+	}
+	t.Setenv("JANUS_WEBHOOK_WORKER_INTERVAL", "0s")
+	if got := FromEnv().WebhookWorkerInterval; got != 0 {
+		t.Fatalf("disabled WebhookWorkerInterval = %v", got)
+	}
+}
+
 func TestGRPCMaxRecvBytesIsBoundedAndConfigurable(t *testing.T) {
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")

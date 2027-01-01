@@ -183,6 +183,10 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// limited per source IP; the token itself is the single-use credential.
 	mux.Handle("/api/agent/enroll", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.agentEnroll)))
 	mux.HandleFunc("/api/webhooks", api.webhooks)
+	mux.HandleFunc("/api/webhooks/events", api.webhookEvents)
+	mux.HandleFunc("/api/webhooks/test", api.webhookTest)
+	mux.HandleFunc("/api/webhooks/deliveries", api.webhookDeliveries)
+	mux.HandleFunc("/api/webhooks/deliveries/", api.webhookDeliveryByID)
 	mux.HandleFunc("/api/notifications/", api.notificationsDispatch)
 	mux.HandleFunc("/api/retention", api.retention)
 	mux.HandleFunc("/api/export/siem", api.exportSIEM)
@@ -1276,6 +1280,7 @@ func normalizePath(p string) string {
 	for _, prefix := range []string{
 		"/api/findings/", "/api/hosts/", "/api/agents/", "/api/reports/",
 		"/api/llm/jobs/", "/api/llm/verdicts/", "/api/llm/suggestions/", "/api/llm/provenance/", "/api/llm/batches/",
+		"/api/webhooks/deliveries/",
 		"/api/waves/", "/api/policy/rules/", "/api/fleet/profiles/", "/api/compliance/exceptions/",
 	} {
 		if strings.HasPrefix(p, prefix) && len(p) > len(prefix) {

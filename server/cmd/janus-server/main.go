@@ -333,6 +333,10 @@ func main() {
 		go httpapi.RunLLMBatchWorker(ctx, api, cfg.LLMBatchWorkerInterval)
 		slog.Info("durable LLM batch worker enabled", "interval", cfg.LLMBatchWorkerInterval.String(), "ttl", cfg.LLMBatchTTL.String())
 	}
+	if cfg.WebhookWorkerInterval > 0 {
+		go httpapi.RunWebhookWorker(ctx, api, cfg.WebhookWorkerInterval)
+		slog.Info("durable webhook worker enabled", "interval", cfg.WebhookWorkerInterval.String(), "retry_base", cfg.WebhookRetryBase.String())
+	}
 	if cfg.UIDir != "" {
 		slog.Info("serving dashboard UI", "dir", cfg.UIDir)
 	}
