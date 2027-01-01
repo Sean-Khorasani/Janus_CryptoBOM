@@ -146,8 +146,12 @@ available under `/scim/v2` (see below); LDAP/AD sync remains future work.
 and the plaintext is returned once. Present a token as `Authorization: Bearer jn_…`
 on any route that accepts a JWT; the token's role and tenant scope the request
 (`viewer`/`operator`/`admin`). Revoke with `DELETE /api/admin/api-tokens?id=…`.
-Expired or revoked tokens return `401`. API-token actors cannot manage their own
-password or MFA (`/api/auth/change-password`, `/api/auth/mfa/*`).
+Rotate an active token with `POST /api/admin/api-tokens/{token_id}/rotate`: hash
+and prefix are replaced in place (name/role/tenant/expiry preserved), the new
+plaintext is returned once, the previous token stops authenticating immediately,
+`IAM_API_TOKEN_ROTATE` is audited, and revoked/expired/cross-tenant tokens
+return `404`. Expired or revoked tokens return `401`. API-token actors cannot
+manage their own password or MFA (`/api/auth/change-password`, `/api/auth/mfa/*`).
 
 ## Fleet & inventory (read)
 
@@ -325,6 +329,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | PUT | `/api/admin/tenant-memberships/{username}` | admin | update role for an existing membership in caller tenant (`{role}`); `200`, audit `TENANT_MEMBERSHIP_UPDATE`, `404` unknown/cross-tenant membership |
 | DELETE | `/api/admin/tenant-memberships/{username}` | admin | revoke a membership in caller tenant; `200`, audit `TENANT_MEMBERSHIP_REVOKE`, `404` unknown/cross-tenant membership |
 | GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once) / revoke by `?id=` (tenant-scoped) |
+| POST | `/api/admin/api-tokens/{token_id}/rotate` | admin | rotate an active, non-expired `jn_` API token in the caller tenant: replaces hash/prefix in place (preserving name/role/tenant/expiry), returns new plaintext once, immediately invalidates the previous token, audits `IAM_API_TOKEN_ROTATE`; `404` for missing/revoked/expired/cross-tenant tokens |
 | GET/PUT/DELETE | `/api/admin/oidc-config` | admin | per-tenant OIDC provider config (`issuer_url`, `client_id`, masked `client_secret`, `redirect_url`, scopes, allowed domains, group claim/mappings, default role); masked secret echoed back is preserved; audit-logged |
 | GET/PUT/DELETE | `/api/tenant/llm-config` | admin | caller-tenant LLM configuration: `enabled`, `capability_mode` (`disabled`/`analysis_only`/`suggest_remediation`), SSRF-validated `base_url`, write-only `api_key` (AES-256-GCM encrypted at rest with `JANUS_SECRET_ENCRYPTION_KEY`/`_FILE`, defaults to command signing key; blank update preserves key, `clear_api_key` clears it), `model_analysis`/`model_remediation`, `max_requests_per_minute` (0-10000), `max_tokens_per_request` (0-1000000), `max_tokens_per_day` (0-100000000, per-tenant daily token quota), `max_tokens_per_user_per_day` (0-100000000, per-creator quota; both enforced against `llm_provenance` since UTC midnight before provider calls, fail closed, 0 = unlimited), `input_cost_per_million_usd`/`output_cost_per_million_usd`/`max_cost_usd_per_day` (0-1000000; per-tenant daily USD budget computed from input/output tokens since UTC midnight; setting a budget requires at least one non-zero token price; fail closed before provider calls, 0 = unlimited), `provider_region` (optional 1-64 chars `[A-Za-z0-9_.:-]`; empty inherits `JANUS_LLM_PROVIDER_REGION`/env; when the tenant sets `data_region`, LLM analyze/batch/proxy and queued batch items fail closed with `403 data_residency_mismatch` unless the effective provider region matches case-insensitively), `timeout_seconds` (5-300); responses mask the key (`api_key_configured` + `config_source` `tenant`/`env`), reads/updates/deletes audited (`TENANT_LLM_CONFIG_UPDATE`/`TENANT_LLM_CONFIG_DELETE`); tenant config overrides env for analyze/analyze-batch/proxy/test-connection and batch workers, disabled/unreadable tenant configs fail closed |
 | GET/PUT | `/api/tenant/feature-flags` | admin | caller-tenant feature flag overrides (`flags` maps `llm_analysis`, `scheduled_reports`, `async_exports`, `scim_provisioning` to booleans; defaults all true, partial PUT merges existing overrides, unknown keys/non-booleans rejected; audits `TENANT_FEATURE_FLAGS_UPDATE` with sorted overrides). Disabled flags return `403` with `code:"feature_disabled"` on LLM analyze/batch/proxy, scheduled-report create/update/run, `POST /api/exports`, and SCIM `/scim/v2/*`; `/api/llm/status` includes `feature_enabled`. Existing `GET`/storeless deployments default enabled |

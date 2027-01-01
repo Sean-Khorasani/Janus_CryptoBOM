@@ -119,6 +119,7 @@ type Store interface {
 	CreateAPIToken(ctx context.Context, t *APIToken) error
 	GetAPITokenByHash(ctx context.Context, tokenHash string) (*APIToken, error)
 	ListAPITokens(ctx context.Context, tenantID string) ([]APIToken, error)
+	RotateAPIToken(ctx context.Context, tokenID, tenantID, newHash, newPrefix string) (*APIToken, error)
 	RevokeAPIToken(ctx context.Context, tokenID, tenantID string) (bool, error)
 	TouchAPIToken(ctx context.Context, tokenID string) error
 	CountAPITokensForTenant(ctx context.Context, tenantID string) (int, error)
@@ -4824,6 +4825,27 @@ FROM api_tokens WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// RotateAPIToken replaces an active, non-expired token's hash/prefix in place
+// so the previous plaintext stops authenticating immediately.
+func (p *Postgres) RotateAPIToken(ctx context.Context, tokenID, tenantID, newHash, newPrefix string) (*APIToken, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var t APIToken
+	err := p.pool.QueryRow(ctx, `UPDATE api_tokens
+SET token_hash=$3, token_prefix=$4, last_used_at=NULL
+WHERE token_id=$1 AND tenant_id=$2 AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > now())
+RETURNING token_id, name, token_prefix, token_hash, role, tenant_id, created_by, created_at, expires_at, revoked_at, last_used_at`,
+		tokenID, tenantID, newHash, newPrefix).Scan(
+		&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID,
+		&t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.LastUsedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
 }
 
 func (p *Postgres) RevokeAPIToken(ctx context.Context, tokenID, tenantID string) (bool, error) {

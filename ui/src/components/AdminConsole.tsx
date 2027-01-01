@@ -299,6 +299,22 @@ export function AdminConsole() {
     }
   };
 
+  const rotateToken = async (token: APIToken) => {
+    setTokenStatus("");
+    setIssuedToken("");
+    try {
+      const rotated = await requestJSON<APIToken & { token: string }>(
+        `/api/admin/api-tokens/${encodeURIComponent(token.token_id)}/rotate`,
+        { method: "POST" }
+      );
+      setIssuedToken(rotated.token);
+      setTokenStatus(`Rotated API token ${token.name}; the previous token is immediately invalid.`);
+      await loadTokens();
+    } catch (error) {
+      setTokenStatus(`API token rotation failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
   const revokeToken = async (token: APIToken) => {
     setTokenStatus("");
     try {
@@ -594,9 +610,14 @@ export function AdminConsole() {
                         {token.revoked_at ? (
                           <StatusBadge value="revoked" />
                         ) : (
-                          <button type="button" className={buttonClass} aria-label={`Revoke API token ${token.name}`} onClick={() => void revokeToken(token)}>
-                            Revoke
-                          </button>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button type="button" className={buttonClass} aria-label={`Rotate API token ${token.name}`} onClick={() => void rotateToken(token)}>
+                              Rotate
+                            </button>
+                            <button type="button" className={buttonClass} aria-label={`Revoke API token ${token.name}`} onClick={() => void revokeToken(token)}>
+                              Revoke
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>

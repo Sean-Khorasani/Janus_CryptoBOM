@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -381,6 +382,54 @@ func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// adminAPITokenByID handles POST /api/admin/api-tokens/{token_id}/rotate.
+func (a *API) adminAPITokenByID(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireAdminRole(w, r) {
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/api/admin/api-tokens/")
+	if !strings.HasSuffix(rest, "/rotate") {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "API token not found"})
+		return
+	}
+	tokenID, err := url.PathUnescape(strings.TrimSuffix(rest, "/rotate"))
+	if err != nil || strings.TrimSpace(tokenID) == "" || strings.Contains(tokenID, "/") || len(tokenID) > 128 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "API token not found"})
+		return
+	}
+	tenant := TenantFromContext(r.Context())
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		writeError(w, err)
+		return
+	}
+	plaintext := "jn_" + hex.EncodeToString(raw)
+	sum := sha256.Sum256([]byte(plaintext))
+	rotated, err := a.store.RotateAPIToken(r.Context(), tokenID, tenant, hex.EncodeToString(sum[:]), plaintext[:12])
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "active API token not found"})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	actor, _ := r.Context().Value(UserContextKey).(string)
+	a.insertAudit(r, &store.AuditLog{
+		Username: actor, Action: "IAM_API_TOKEN_ROTATE",
+		Details: "token_id=" + rotated.TokenID + " name=" + rotated.Name + " role=" + rotated.Role + " tenant=" + tenant + " prefix=" + rotated.Prefix,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token": plaintext, "token_id": rotated.TokenID, "name": rotated.Name, "prefix": rotated.Prefix,
+		"role": rotated.Role, "tenant_id": rotated.TenantID, "expires_at": rotated.ExpiresAt,
+		"note": "store this rotated token now; the previous token is immediately invalid and only the new hash is persisted",
+	})
 }
 
 func (a *API) currentLocalUser(w http.ResponseWriter, r *http.Request) (*store.LocalUser, bool) {

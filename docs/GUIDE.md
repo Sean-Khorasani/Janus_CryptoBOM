@@ -557,7 +557,10 @@ secrets are masked on reads. LDAP/AD sync is not yet implemented; SCIM 2.0
 provisioning is available under `/scim/v2` (see below).
 
 Admins can mint tenant-scoped service-account tokens via
-`POST /api/admin/api-tokens` (`name`, `role`, optional `expires_in_hours`). The
+`POST /api/admin/api-tokens` (`name`, `role`, optional `expires_in_hours`) and
+rotate active tokens with `POST /api/admin/api-tokens/{token_id}/rotate` (new
+plaintext shown once, previous token invalidated, `IAM_API_TOKEN_ROTATE` audit).
+The
 plaintext `jn_…` token is shown once; only its SHA-256 hash and a display prefix are
 stored. Send it as `Authorization: Bearer jn_…`; it acts with its role and tenant
 scope on every JWT-protected endpoint, and `GET/DELETE /api/admin/api-tokens` list or

@@ -263,6 +263,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// SCIM 2.0 provisioning (tenant-scoped admin bearer credential).
 	mux.Handle("/scim/v2/", RequireRole([]string{"admin"})(http.HandlerFunc(api.scimDispatch)))
 	mux.Handle("/api/admin/api-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokens)))
+	mux.Handle("/api/admin/api-tokens/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokenByID)))
 	mux.Handle("/api/admin/oidc-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOIDCConfig)))
 	mux.Handle("/api/admin/enrollment-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminEnrollmentTokens)))
 	mux.HandleFunc("/api/tenant/settings", api.tenantSettings)

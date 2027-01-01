@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- API token rotation: `POST /api/admin/api-tokens/{token_id}/rotate` replaces
+  an active non-expired caller-tenant token's SHA-256 hash and display prefix
+  in place, preserving name/role/tenant/expiry, returns the new plaintext once,
+  immediately invalidates the old token, audits `IAM_API_TOKEN_ROTATE` and
+  returns `404` for revoked/expired/cross-tenant tokens. Admin Console adds a
+  Rotate button for active tokens. Handler/store/live Postgres tests and
+  admin-console Playwright coverage added.
 - Jira and ServiceNow ITSM notification channels: tenant notification
   routes accept `jira` (validated base URL, required `email`/masked
   `api_token`/`project_key`, optional `issue_type`; POSTs `/rest/api/3/issue`

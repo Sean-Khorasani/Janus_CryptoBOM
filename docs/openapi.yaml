@@ -1497,6 +1497,17 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Active token not found in caller tenant }
+  /api/admin/api-tokens/{token_id}/rotate:
+    post:
+      tags: [Admin & governance]
+      summary: Rotate an active API token in the caller tenant (admin; new plaintext returned once; audit-logged)
+      parameters:
+        - { name: token_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Rotated; includes new plaintext once, token_id, prefix, role, tenant_id and expiry }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Active non-expired token not found in caller tenant }
+        '405': { description: Method not allowed }
   /api/admin/oidc-config:
     get:
       tags: [Admin & governance]

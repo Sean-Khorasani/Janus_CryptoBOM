@@ -68,6 +68,17 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
         return route.fulfill({ status: 200, json: { status: "revoked" } });
       }
     }
+    if (path.startsWith("/api/admin/api-tokens/") && path.endsWith("/rotate") && method === "POST") {
+      const tokenId = decodeURIComponent(path.slice("/api/admin/api-tokens/".length, -"/rotate".length));
+      captured.rotateTokenId = tokenId;
+      return route.fulfill({
+        status: 200,
+        json: {
+          token: "jn_rotated-token-value", token_id: tokenId, name: "existing-ci", prefix: "jn_rotated1",
+          role: "viewer", tenant_id: "default", expires_at: null,
+        },
+      });
+    }
     if (path === "/api/tenants") {
       if (method === "GET") return route.fulfill({ status: 200, json: tenants });
       if (method === "POST") {
@@ -130,6 +141,10 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await page.getByRole("button", { name: "Revoke API token automation" }).click();
   await expect(page.getByText("Revoked API token automation")).toBeVisible();
   expect(captured.revokeTokenId).toBe("tok-new");
+  await page.getByRole("button", { name: "Rotate API token existing-ci" }).click();
+  await expect(page.getByText("jn_rotated-token-value")).toBeVisible();
+  await expect(page.getByText("Rotated API token existing-ci; the previous token is immediately invalid.")).toBeVisible();
+  expect(captured.rotateTokenId).toBe("tok-existing");
 
   await page.getByLabel("New tenant id").fill("team-alpha");
   await page.getByLabel("New tenant name").fill("Team Alpha");
