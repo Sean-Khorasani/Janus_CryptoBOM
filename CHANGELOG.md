@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Posture analytics (schema 59 `posture_snapshots`): `POST
+  /api/analytics/snapshot` (operator/admin, audit `POSTURE_SNAPSHOT_CAPTURE`)
+  stores tenant fleet/readiness snapshots; `GET /api/analytics/trends`
+  returns chronological points with configurable `days`/`limit` and
+  first-to-last deltas; `GET /api/analytics/scan-diff` compares two scans (or
+  the latest two) for a host, reporting component new/removed/changed and
+  finding new/resolved/regressed (severity increase)/persisting with
+  tenant-scoped host/scan validation; handler tests, full Go suite/vet and
+  claims/OpenAPI checks pass, live Postgres snapshot/trend/diff flow verified.
 - Dashboard **Asset Metadata** panel in the agent detail drawer
   (`ui/src/components/AssetMetadataPanel.tsx`): view/edit owner, business
   service, criticality, tags, lifecycle status and decommission reason,

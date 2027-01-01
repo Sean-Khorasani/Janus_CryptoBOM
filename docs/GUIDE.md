@@ -555,6 +555,19 @@ severity 5 for expired certificates, 4 within 30 days and 3 within 90 days,
 with stable finding ids `cert-expiry:<cert_id>:<state>` so repeated scans are
 deduplicated per route.
 
+**Trends and scan diffs.** `POST /api/analytics/snapshot` (operator/admin)
+records a tenant posture point (fleet/component/finding severity counts, open
+migrations, stalled agents, readiness score/breakdown and algorithm
+histogram) into `posture_snapshots` (schema 59). `GET /api/analytics/trends`
+returns snapshots within `days` (default 30, 1-365) and computes
+first-to-last deltas when at least two points exist. `GET
+/api/analytics/scan-diff?host_uuid=...` compares two scans (`from`/`to`) or the
+host's latest two scans: components are reported as new/removed/changed
+(version, algorithms, dependencies, reachability or metadata changes) with an
+unchanged count, and finding occurrences as new/resolved/regressed (severity
+increase) plus persisting count. All analytics endpoints are tenant-scoped and
+viewer-readable except snapshot capture.
+
 **Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +

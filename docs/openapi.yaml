@@ -1414,6 +1414,59 @@ paths:
       summary: Deleting fixed role groups is not supported
       responses:
         '405': { description: SCIM error (mutability) }
+  /api/analytics/snapshot:
+    post:
+      tags: [Fleet & inventory]
+      summary: Capture a tenant posture snapshot (operator/admin; audit-logged)
+      responses:
+        '201':
+          description: Captured snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostureSnapshot' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/analytics/trends:
+    get:
+      tags: [Fleet & inventory]
+      summary: Chronological tenant posture snapshots with first-to-last deltas
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 365, default: 30 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
+      responses:
+        '200':
+          description: Posture trend
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant_id: { type: string }
+                  days: { type: integer }
+                  since: { type: string, format: date-time }
+                  until: { type: string, format: date-time }
+                  points:
+                    type: array
+                    items: { $ref: '#/components/schemas/PostureSnapshot' }
+                  deltas:
+                    allOf: [{ $ref: '#/components/schemas/PostureDelta' }]
+                    nullable: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/analytics/scan-diff:
+    get:
+      tags: [Fleet & inventory]
+      summary: Compare two scans for a caller-tenant host (latest two when from/to omitted)
+      parameters:
+        - { name: host_uuid, in: query, required: true, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string } }
+        - { name: to, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Scan diff
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScanDiff' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { description: Host or scan not found in caller tenant }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -1917,6 +1970,78 @@ components:
         scan_id: { type: string }
         state: { type: string, enum: [expired, expiring_30d, expiring_90d, valid, unknown] }
         days_until_expiry: { type: integer, nullable: true }
+    PostureSnapshot:
+      type: object
+      properties:
+        snapshot_id: { type: integer }
+        tenant_id: { type: string }
+        captured_at: { type: string, format: date-time }
+        assets: { type: integer }
+        components: { type: integer }
+        findings: { type: integer }
+        critical_findings: { type: integer }
+        high_findings: { type: integer }
+        medium_findings: { type: integer }
+        low_findings: { type: integer }
+        open_migrations: { type: integer }
+        stalled_agents: { type: integer }
+        readiness_score: { type: integer }
+        readiness_breakdown: { type: object, additionalProperties: { type: integer } }
+        algorithm_histogram: { type: object, additionalProperties: { type: integer } }
+    PostureDelta:
+      type: object
+      properties:
+        assets: { type: integer }
+        components: { type: integer }
+        findings: { type: integer }
+        critical_findings: { type: integer }
+        high_findings: { type: integer }
+        medium_findings: { type: integer }
+        low_findings: { type: integer }
+        open_migrations: { type: integer }
+        stalled_agents: { type: integer }
+        readiness_score: { type: integer }
+    ScanRun:
+      type: object
+      properties:
+        scan_id: { type: string }
+        host_uuid: { type: string }
+        hostname: { type: string }
+        agent_version: { type: string }
+        os_name: { type: string }
+        os_version: { type: string }
+        observed_ip: { type: string }
+        scan_started: { type: string, format: date-time }
+        scan_finished: { type: string, format: date-time }
+        received_at: { type: string, format: date-time }
+        status: { type: string }
+        component_count: { type: integer }
+        finding_count: { type: integer }
+        critical_count: { type: integer }
+        high_count: { type: integer }
+        max_severity: { type: integer }
+        network_observation_count: { type: integer }
+    ScanDiff:
+      type: object
+      properties:
+        host_uuid: { type: string }
+        hostname: { type: string }
+        from_scan: { $ref: '#/components/schemas/ScanRun' }
+        to_scan: { $ref: '#/components/schemas/ScanRun' }
+        components:
+          type: object
+          properties:
+            new: { type: array, items: { type: object } }
+            removed: { type: array, items: { type: object } }
+            changed: { type: array, items: { type: object } }
+            unchanged: { type: integer }
+        findings:
+          type: object
+          properties:
+            new: { type: array, items: { type: object } }
+            resolved: { type: array, items: { type: object } }
+            regressed: { type: array, items: { type: object } }
+            persisting: { type: integer }
     SearchHit:
       type: object
       properties:

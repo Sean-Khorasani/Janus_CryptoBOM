@@ -42,6 +42,25 @@ func (m *handlerMockStore) SearchTenant(_ context.Context, _ string, query strin
 		Components: []store.SearchHit{}, Certificates: []store.SearchHit{},
 	}, nil
 }
+func (m *handlerMockStore) CapturePostureSnapshot(_ context.Context, tenantID string) (*store.PostureSnapshot, error) {
+	return &store.PostureSnapshot{TenantID: tenantID}, nil
+}
+func (m *handlerMockStore) ListPostureSnapshots(_ context.Context, _ string, _ time.Time, _ int) ([]store.PostureSnapshot, error) {
+	return []store.PostureSnapshot{}, nil
+}
+func (m *handlerMockStore) ScanDiff(_ context.Context, _, hostUUID, _, _ string) (*store.ScanDiff, error) {
+	return &store.ScanDiff{
+		HostUUID: hostUUID,
+		Components: store.ScanComponentDiff{
+			New: []store.ScanComponentSummary{}, Removed: []store.ScanComponentSummary{},
+			Changed: []store.ScanComponentChange{},
+		},
+		Findings: store.ScanFindingDiff{
+			New: []store.ScanFindingSummary{}, Resolved: []store.ScanFindingSummary{},
+			Regressed: []store.ScanFindingChange{},
+		},
+	}, nil
+}
 func (m *handlerMockStore) AssetTenant(_ context.Context, hostUUID string) (string, error) {
 	if t := m.hostTenants[hostUUID]; t != "" {
 		return t, nil

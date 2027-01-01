@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -146,6 +147,9 @@ type Store interface {
 	GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*AgentUpdatePolicy, error)
 	UpsertAgentUpdatePolicy(ctx context.Context, tenantID string, p *AgentUpdatePolicy, updatedBy string) error
 	SearchTenant(ctx context.Context, tenantID, query string, limit int) (*SearchResults, error)
+	CapturePostureSnapshot(ctx context.Context, tenantID string) (*PostureSnapshot, error)
+	ListPostureSnapshots(ctx context.Context, tenantID string, since time.Time, limit int) ([]PostureSnapshot, error)
+	ScanDiff(ctx context.Context, tenantID, hostUUID, fromScanID, toScanID string) (*ScanDiff, error)
 	GetAssetMetadata(ctx context.Context, hostUUID string) (*AssetMetadata, error)
 	UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, updatedBy string) error
 	DeleteAssetMetadata(ctx context.Context, hostUUID, deletedBy string) (bool, error)
@@ -219,6 +223,117 @@ type CertHealth struct {
 	Expiring30   int `json:"expiring_30_days"`
 	Expiring90   int `json:"expiring_90_days"`
 	TotalTracked int `json:"total_tracked"`
+}
+
+var (
+	// ErrNotEnoughScans means a scan diff was requested for a host with fewer
+	// than two recorded scans and no explicit scan ids.
+	ErrNotEnoughScans = errors.New("at least two scans are required")
+	// ErrScanNotFound means a requested scan does not belong to the host/tenant.
+	ErrScanNotFound = errors.New("scan not found")
+)
+
+// PostureSnapshot is one tenant posture/risk point-in-time snapshot used for
+// trend charts and delta reporting.
+type PostureSnapshot struct {
+	SnapshotID         int64            `json:"snapshot_id"`
+	TenantID           string           `json:"tenant_id,omitempty"`
+	CapturedAt         time.Time        `json:"captured_at"`
+	Assets             int64            `json:"assets"`
+	Components         int64            `json:"components"`
+	Findings           int64            `json:"findings"`
+	CriticalFindings   int64            `json:"critical_findings"`
+	HighFindings       int64            `json:"high_findings"`
+	MediumFindings     int64            `json:"medium_findings"`
+	LowFindings        int64            `json:"low_findings"`
+	OpenMigrations     int64            `json:"open_migrations"`
+	StalledAgents      int64            `json:"stalled_agents"`
+	ReadinessScore     int              `json:"readiness_score"`
+	ReadinessBreakdown map[string]int   `json:"readiness_breakdown,omitempty"`
+	AlgorithmHistogram map[string]int64 `json:"algorithm_histogram,omitempty"`
+}
+
+// PostureDelta is the change between the first and last snapshot in a trend.
+type PostureDelta struct {
+	Assets           int64 `json:"assets"`
+	Components       int64 `json:"components"`
+	Findings         int64 `json:"findings"`
+	CriticalFindings int64 `json:"critical_findings"`
+	HighFindings     int64 `json:"high_findings"`
+	MediumFindings   int64 `json:"medium_findings"`
+	LowFindings      int64 `json:"low_findings"`
+	OpenMigrations   int64 `json:"open_migrations"`
+	StalledAgents    int64 `json:"stalled_agents"`
+	ReadinessScore   int   `json:"readiness_score"`
+}
+
+// ScanComponentSummary is a component entry in a scan-to-scan diff.
+type ScanComponentSummary struct {
+	BomRef        string          `json:"bom_ref"`
+	Name          string          `json:"name"`
+	Version       string          `json:"version"`
+	ComponentType string          `json:"component_type,omitempty"`
+	FilePath      string          `json:"file_path,omitempty"`
+	Language      string          `json:"language,omitempty"`
+	Algorithms    json.RawMessage `json:"algorithms,omitempty"`
+	Dependencies  json.RawMessage `json:"dependencies,omitempty"`
+	Reachable     bool            `json:"reachable"`
+}
+
+// ScanComponentChange is a component present in both scans with changed
+// version/algorithms/dependencies/reachability/metadata.
+type ScanComponentChange struct {
+	Key      string                `json:"key"`
+	Name     string                `json:"name"`
+	FilePath string                `json:"file_path,omitempty"`
+	From     *ScanComponentSummary `json:"from,omitempty"`
+	To       *ScanComponentSummary `json:"to,omitempty"`
+}
+
+// ScanComponentDiff groups component changes between two scans.
+type ScanComponentDiff struct {
+	New       []ScanComponentSummary `json:"new"`
+	Removed   []ScanComponentSummary `json:"removed"`
+	Changed   []ScanComponentChange  `json:"changed"`
+	Unchanged int                    `json:"unchanged"`
+}
+
+// ScanFindingSummary is a finding occurrence entry in a scan diff.
+type ScanFindingSummary struct {
+	FindingID        string  `json:"finding_id"`
+	Severity         int32   `json:"severity"`
+	Title            string  `json:"title"`
+	Description      string  `json:"description"`
+	AssetRef         string  `json:"asset_ref"`
+	Algorithm        string  `json:"algorithm"`
+	PolicyRuleID     string  `json:"policy_rule_id"`
+	MigrationProfile string  `json:"migration_profile"`
+	Confidence       float64 `json:"confidence"`
+}
+
+// ScanFindingChange is a persisting finding whose severity increased.
+type ScanFindingChange struct {
+	Key  string              `json:"key"`
+	From *ScanFindingSummary `json:"from,omitempty"`
+	To   *ScanFindingSummary `json:"to,omitempty"`
+}
+
+// ScanFindingDiff groups finding changes between two scans.
+type ScanFindingDiff struct {
+	New        []ScanFindingSummary `json:"new"`
+	Resolved   []ScanFindingSummary `json:"resolved"`
+	Regressed  []ScanFindingChange  `json:"regressed"`
+	Persisting int                  `json:"persisting"`
+}
+
+// ScanDiff is a tenant-scoped scan-to-scan comparison for one host.
+type ScanDiff struct {
+	HostUUID   string            `json:"host_uuid"`
+	Hostname   string            `json:"hostname,omitempty"`
+	FromScan   ScanRun           `json:"from_scan"`
+	ToScan     ScanRun           `json:"to_scan"`
+	Components ScanComponentDiff `json:"components"`
+	Findings   ScanFindingDiff   `json:"findings"`
 }
 
 // TLSCertificate is one discovered TLS certificate for tenant inventory views.
@@ -1617,6 +1732,26 @@ CREATE TABLE IF NOT EXISTS asset_metadata_history (
   changed_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_asset_metadata_history_host ON asset_metadata_history(host_uuid, changed_at DESC);
+`},
+	{59, "Tenant posture snapshots for trend and delta analytics", `
+CREATE TABLE IF NOT EXISTS posture_snapshots (
+  snapshot_id          BIGSERIAL PRIMARY KEY,
+  tenant_id            TEXT NOT NULL DEFAULT 'default',
+  captured_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  assets               INTEGER NOT NULL DEFAULT 0,
+  components           INTEGER NOT NULL DEFAULT 0,
+  findings             INTEGER NOT NULL DEFAULT 0,
+  critical_findings    INTEGER NOT NULL DEFAULT 0,
+  high_findings        INTEGER NOT NULL DEFAULT 0,
+  medium_findings      INTEGER NOT NULL DEFAULT 0,
+  low_findings         INTEGER NOT NULL DEFAULT 0,
+  open_migrations      INTEGER NOT NULL DEFAULT 0,
+  stalled_agents       INTEGER NOT NULL DEFAULT 0,
+  readiness_score      INTEGER NOT NULL DEFAULT 0,
+  readiness_breakdown  JSONB NOT NULL DEFAULT '{}'::jsonb,
+  algorithm_histogram  JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_posture_snapshots_tenant_time ON posture_snapshots(tenant_id, captured_at DESC);
 `},
 }
 
@@ -4773,6 +4908,349 @@ ORDER BY a.hostname, a.host_uuid`, tenantID)
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// CapturePostureSnapshot computes the tenant's current overview counts and
+// persists a snapshot for trend reporting.
+func (p *Postgres) CapturePostureSnapshot(ctx context.Context, tenantID string) (*PostureSnapshot, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	ov, err := p.Overview(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	breakdown, err := json.Marshal(ov.ReadinessBreakdown)
+	if err != nil {
+		return nil, err
+	}
+	histogram, err := json.Marshal(ov.AlgorithmHistogram)
+	if err != nil {
+		return nil, err
+	}
+	snap := &PostureSnapshot{
+		TenantID:           tenantID,
+		Assets:             ov.Assets,
+		Components:         ov.Components,
+		Findings:           ov.Findings,
+		CriticalFindings:   ov.CriticalFindings,
+		HighFindings:       ov.HighFindings,
+		MediumFindings:     ov.MediumFindings,
+		LowFindings:        ov.LowFindings,
+		OpenMigrations:     ov.OpenMigrations,
+		StalledAgents:      ov.StalledAgents,
+		ReadinessScore:     ov.ReadinessScore,
+		ReadinessBreakdown: ov.ReadinessBreakdown,
+		AlgorithmHistogram: ov.AlgorithmHistogram,
+	}
+	err = p.pool.QueryRow(ctx, `INSERT INTO posture_snapshots
+(tenant_id, assets, components, findings, critical_findings, high_findings, medium_findings, low_findings,
+ open_migrations, stalled_agents, readiness_score, readiness_breakdown, algorithm_histogram)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb)
+RETURNING snapshot_id, captured_at`,
+		snap.TenantID, snap.Assets, snap.Components, snap.Findings, snap.CriticalFindings, snap.HighFindings,
+		snap.MediumFindings, snap.LowFindings, snap.OpenMigrations, snap.StalledAgents, snap.ReadinessScore,
+		string(breakdown), string(histogram)).Scan(&snap.SnapshotID, &snap.CapturedAt)
+	if err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+// ListPostureSnapshots returns tenant snapshots captured at or after since in
+// chronological order, capped at limit (default 200, max 1000).
+func (p *Postgres) ListPostureSnapshots(ctx context.Context, tenantID string, since time.Time, limit int) ([]PostureSnapshot, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	args := []any{tenantID}
+	query := `SELECT snapshot_id, tenant_id, captured_at, assets, components, findings,
+  critical_findings, high_findings, medium_findings, low_findings, open_migrations,
+  stalled_agents, readiness_score, readiness_breakdown, algorithm_histogram
+FROM posture_snapshots WHERE tenant_id=$1`
+	if !since.IsZero() {
+		args = append(args, since)
+		query += fmt.Sprintf(" AND captured_at >= $%d", len(args))
+	}
+	args = append(args, limit)
+	query += fmt.Sprintf(" ORDER BY captured_at ASC, snapshot_id ASC LIMIT $%d", len(args))
+	rows, err := p.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PostureSnapshot{}
+	for rows.Next() {
+		var s PostureSnapshot
+		var breakdown, histogram []byte
+		if err := rows.Scan(&s.SnapshotID, &s.TenantID, &s.CapturedAt, &s.Assets, &s.Components,
+			&s.Findings, &s.CriticalFindings, &s.HighFindings, &s.MediumFindings, &s.LowFindings,
+			&s.OpenMigrations, &s.StalledAgents, &s.ReadinessScore, &breakdown, &histogram); err != nil {
+			return nil, err
+		}
+		s.ReadinessBreakdown = map[string]int{}
+		s.AlgorithmHistogram = map[string]int64{}
+		if len(breakdown) > 0 {
+			if err := json.Unmarshal(breakdown, &s.ReadinessBreakdown); err != nil {
+				return nil, err
+			}
+		}
+		if len(histogram) > 0 {
+			if err := json.Unmarshal(histogram, &s.AlgorithmHistogram); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+const scanRunSelectCols = `sr.scan_id, sr.host_uuid, COALESCE(a.hostname,''), sr.agent_version,
+  sr.os_name, sr.os_version, sr.observed_ip, sr.scan_started, sr.scan_finished, sr.received_at,
+  sr.status, sr.component_count, sr.finding_count, sr.critical_count, sr.high_count,
+  sr.max_severity, sr.network_observation_count`
+
+func scanScanRun(row pgx.Row) (*ScanRun, error) {
+	var s ScanRun
+	err := row.Scan(&s.ScanID, &s.HostUUID, &s.Hostname, &s.AgentVersion, &s.OSName, &s.OSVersion,
+		&s.ObservedIP, &s.ScanStarted, &s.ScanFinished, &s.ReceivedAt, &s.Status,
+		&s.ComponentCount, &s.FindingCount, &s.CriticalCount, &s.HighCount, &s.MaxSeverity,
+		&s.NetworkObservationCount)
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func scanSummaryEqual(a, b ScanComponentSummary) bool {
+	return a.Version == b.Version &&
+		a.ComponentType == b.ComponentType &&
+		a.Language == b.Language &&
+		a.Reachable == b.Reachable &&
+		string(a.Algorithms) == string(b.Algorithms) &&
+		string(a.Dependencies) == string(b.Dependencies)
+}
+
+func scanComponentKey(c ScanComponentSummary) string {
+	key := c.Name + "\x00" + c.FilePath
+	if c.Name == "" {
+		key = c.BomRef
+	}
+	return key
+}
+
+func scanFindingKey(f ScanFindingSummary) string {
+	if f.FindingID != "" {
+		return f.FindingID
+	}
+	return f.PolicyRuleID + "\x00" + f.AssetRef + "\x00" + f.Algorithm
+}
+
+// ScanDiff compares two scans for a host (both ids empty = latest two scans,
+// newest as to_scan) and reports component and finding changes.
+func (p *Postgres) ScanDiff(ctx context.Context, tenantID, hostUUID, fromScanID, toScanID string) (*ScanDiff, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if hostUUID == "" {
+		return nil, pgx.ErrNoRows
+	}
+	var hostname string
+	err := p.pool.QueryRow(ctx, `SELECT hostname FROM assets WHERE host_uuid=$1 AND tenant_id=$2`,
+		hostUUID, tenantID).Scan(&hostname)
+	if err != nil {
+		return nil, err
+	}
+	loadScan := func(scanID string) (*ScanRun, error) {
+		row := p.pool.QueryRow(ctx, `SELECT `+scanRunSelectCols+`
+FROM scan_runs sr JOIN assets a ON a.host_uuid = sr.host_uuid
+WHERE sr.scan_id=$1 AND sr.host_uuid=$2 AND a.tenant_id=$3`, scanID, hostUUID, tenantID)
+		s, err := scanScanRun(row)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrScanNotFound
+		}
+		return s, err
+	}
+	var fromScan, toScan *ScanRun
+	if fromScanID == "" && toScanID == "" {
+		rows, err := p.pool.Query(ctx, `SELECT `+scanRunSelectCols+`
+FROM scan_runs sr JOIN assets a ON a.host_uuid = sr.host_uuid
+WHERE sr.host_uuid=$1 AND a.tenant_id=$2
+ORDER BY sr.scan_finished DESC, sr.scan_id DESC LIMIT 2`, hostUUID, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		runs := []*ScanRun{}
+		for rows.Next() {
+			s, err := scanScanRun(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			runs = append(runs, s)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		if len(runs) < 2 {
+			return nil, ErrNotEnoughScans
+		}
+		toScan, fromScan = runs[0], runs[1]
+	} else {
+		if fromScanID == "" || toScanID == "" {
+			return nil, ErrNotEnoughScans
+		}
+		fromScan, err = loadScan(fromScanID)
+		if err != nil {
+			return nil, err
+		}
+		toScan, err = loadScan(toScanID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	loadComponents := func(scanID string) (map[string]ScanComponentSummary, error) {
+		rows, err := p.pool.Query(ctx, `SELECT bom_ref, name, version, component_type, file_path,
+  language, algorithms, dependencies, reachable
+FROM scan_components WHERE scan_id=$1 AND host_uuid=$2`, scanID, hostUUID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := map[string]ScanComponentSummary{}
+		for rows.Next() {
+			var c ScanComponentSummary
+			var algorithms, dependencies []byte
+			if err := rows.Scan(&c.BomRef, &c.Name, &c.Version, &c.ComponentType, &c.FilePath,
+				&c.Language, &algorithms, &dependencies, &c.Reachable); err != nil {
+				return nil, err
+			}
+			if len(algorithms) > 0 {
+				c.Algorithms = append(json.RawMessage(nil), algorithms...)
+			}
+			if len(dependencies) > 0 {
+				c.Dependencies = append(json.RawMessage(nil), dependencies...)
+			}
+			out[scanComponentKey(c)] = c
+		}
+		return out, rows.Err()
+	}
+	loadFindings := func(scanID string) (map[string]ScanFindingSummary, error) {
+		rows, err := p.pool.Query(ctx, `SELECT finding_id, severity, title, description, asset_ref,
+  algorithm, policy_rule_id, migration_profile, confidence
+FROM finding_occurrences WHERE scan_id=$1 AND host_uuid=$2`, scanID, hostUUID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := map[string]ScanFindingSummary{}
+		for rows.Next() {
+			var f ScanFindingSummary
+			if err := rows.Scan(&f.FindingID, &f.Severity, &f.Title, &f.Description, &f.AssetRef,
+				&f.Algorithm, &f.PolicyRuleID, &f.MigrationProfile, &f.Confidence); err != nil {
+				return nil, err
+			}
+			out[scanFindingKey(f)] = f
+		}
+		return out, rows.Err()
+	}
+	fromComps, err := loadComponents(fromScan.ScanID)
+	if err != nil {
+		return nil, err
+	}
+	toComps, err := loadComponents(toScan.ScanID)
+	if err != nil {
+		return nil, err
+	}
+	diff := &ScanDiff{
+		HostUUID: hostUUID,
+		Hostname: hostname,
+		FromScan: *fromScan,
+		ToScan:   *toScan,
+		Components: ScanComponentDiff{
+			New: []ScanComponentSummary{}, Removed: []ScanComponentSummary{},
+			Changed: []ScanComponentChange{},
+		},
+		Findings: ScanFindingDiff{
+			New: []ScanFindingSummary{}, Resolved: []ScanFindingSummary{},
+			Regressed: []ScanFindingChange{},
+		},
+	}
+	for key, toC := range toComps {
+		fromC, ok := fromComps[key]
+		if !ok {
+			diff.Components.New = append(diff.Components.New, toC)
+			continue
+		}
+		if scanSummaryEqual(fromC, toC) {
+			diff.Components.Unchanged++
+			continue
+		}
+		fromCopy, toCopy := fromC, toC
+		diff.Components.Changed = append(diff.Components.Changed, ScanComponentChange{
+			Key: key, Name: toC.Name, FilePath: toC.FilePath, From: &fromCopy, To: &toCopy,
+		})
+	}
+	for key, fromC := range fromComps {
+		if _, ok := toComps[key]; !ok {
+			diff.Components.Removed = append(diff.Components.Removed, fromC)
+		}
+	}
+	sort.Slice(diff.Components.New, func(i, j int) bool {
+		return scanComponentKey(diff.Components.New[i]) < scanComponentKey(diff.Components.New[j])
+	})
+	sort.Slice(diff.Components.Removed, func(i, j int) bool {
+		return scanComponentKey(diff.Components.Removed[i]) < scanComponentKey(diff.Components.Removed[j])
+	})
+	sort.Slice(diff.Components.Changed, func(i, j int) bool {
+		return diff.Components.Changed[i].Key < diff.Components.Changed[j].Key
+	})
+	fromFindings, err := loadFindings(fromScan.ScanID)
+	if err != nil {
+		return nil, err
+	}
+	toFindings, err := loadFindings(toScan.ScanID)
+	if err != nil {
+		return nil, err
+	}
+	for key, toF := range toFindings {
+		fromF, ok := fromFindings[key]
+		if !ok {
+			diff.Findings.New = append(diff.Findings.New, toF)
+			continue
+		}
+		if toF.Severity > fromF.Severity {
+			fromCopy, toCopy := fromF, toF
+			diff.Findings.Regressed = append(diff.Findings.Regressed, ScanFindingChange{
+				Key: key, From: &fromCopy, To: &toCopy,
+			})
+		} else {
+			diff.Findings.Persisting++
+		}
+	}
+	for key, fromF := range fromFindings {
+		if _, ok := toFindings[key]; !ok {
+			diff.Findings.Resolved = append(diff.Findings.Resolved, fromF)
+		}
+	}
+	sort.Slice(diff.Findings.New, func(i, j int) bool {
+		return scanFindingKey(diff.Findings.New[i]) < scanFindingKey(diff.Findings.New[j])
+	})
+	sort.Slice(diff.Findings.Resolved, func(i, j int) bool {
+		return scanFindingKey(diff.Findings.Resolved[i]) < scanFindingKey(diff.Findings.Resolved[j])
+	})
+	sort.Slice(diff.Findings.Regressed, func(i, j int) bool {
+		return diff.Findings.Regressed[i].Key < diff.Findings.Regressed[j].Key
+	})
+	return diff, nil
 }
 
 // AgentUpdatePolicy is the per-tenant agent auto-update rollout policy:

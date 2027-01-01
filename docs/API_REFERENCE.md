@@ -321,6 +321,14 @@ default floor), and all SCIM operations emit `SCIM_*` audit entries.
 | GET | `/api/export/siem` | — | JSON-lines SIEM stream |
 | GET | `/api/export/audit?format=csv` | admin | tenant-scoped audit log export (JSON by default, `format=csv` supported) |
 
+## Analytics & reporting
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| POST | `/api/analytics/snapshot` | op/admin | capture a tenant posture snapshot (assets/components/findings/severity counts, open migrations, stalled agents, readiness score + breakdown, algorithm histogram); `201`, audit `POSTURE_SNAPSHOT_CAPTURE` |
+| GET | `/api/analytics/trends` | - | chronological tenant posture snapshots (`?days=1..365` default 30, `?limit=1..1000` default 200) with `since`/`until`, `points` newest-last and `deltas` between first and last snapshot (or `null` with fewer than two points) |
+| GET | `/api/analytics/scan-diff` | - | tenant-scoped scan comparison for `?host_uuid=` (required); optional `from`/`to` scan ids (both or neither; omitted compares the host's latest two scans). Returns `from_scan`/`to_scan` summaries, component `new`/`removed`/`changed`/`unchanged` and finding `new`/`resolved`/`regressed`/`persisting`; `400` when fewer than two scans or invalid scan arguments, `404` for unknown/cross-tenant hosts or scans |
+
 ## Agent ingest
 
 | Method | Path | Role | Purpose |
