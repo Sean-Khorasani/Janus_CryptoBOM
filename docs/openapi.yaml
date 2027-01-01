@@ -1059,6 +1059,13 @@ paths:
       responses:
         '200': { description: Checks, warnings and rotation guide }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/onboarding-status:
+    get:
+      tags: [Admin & governance]
+      summary: Caller-tenant setup checklist status for database, secrets, TLS, OIDC, agents and audit integrity (admin; no secrets)
+      responses:
+        '200': { description: Setup steps with status, detail, optional anchor action and ready/completed/total summary }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/admin/users:
     get:
       tags: [Admin & governance]

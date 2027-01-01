@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Admin guided setup checklist: `GET /api/admin/onboarding-status`
+  (admin-only, caller tenant) computes steps for database reachability, secret
+  hygiene (command signing/JWT/tenant KEK), TLS/mTLS enforcement, optional
+  OIDC configuration, managed agent enrollment and audit-chain verification,
+  returning `ready/completed/total` plus per-step `status/detail/action` section
+  anchors without secret values or raw store errors. Settings & Admin renders
+  the checklist with status badges, optional markers, section links and a
+  refresh action; Go handler tests cover healthy/warning/error states, RBAC,
+  method guard and redaction; Playwright `admin-setup.spec.ts` covers rendering
+  and refresh. API_REFERENCE/OpenAPI/GUIDE/ARCHITECTURE updated.
 - Inline agent finding suppression: source scanners (static regex/string
   analysis and side-channel analysis) recognize comment-scoped
   `janus:ignore` / `janus:ignore-line` markers on a line and

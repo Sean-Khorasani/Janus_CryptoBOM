@@ -226,6 +226,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/release-check", RequireRole([]string{"admin"})(http.HandlerFunc(api.releaseCheck)))
 	// Secret configuration / rotation health (no secret material exposed).
 	mux.Handle("/api/admin/security-health", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminSecurityHealth)))
+	// Guided onboarding checklist status for Settings & Admin (no secret material).
+	mux.Handle("/api/admin/onboarding-status", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOnboardingStatus)))
 	// Local-user directory, scoped API tokens (IAM).
 	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))

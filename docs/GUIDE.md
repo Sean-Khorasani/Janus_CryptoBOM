@@ -682,7 +682,10 @@ archive/restore, DSAR data export and PostgreSQL backup/restore command
 reference), security & secret rotation health (`GET /api/admin/security-health`
 checks command-signing/JWT/encryption/agent-master keys, TLS/mTLS, metrics
 token exposure and LLM key state without returning secret values, with
-warnings and a rotation-procedure reference), OIDC SSO provider configuration,
+warnings and a rotation-procedure reference), guided setup checklist
+(`GET /api/admin/onboarding-status` covering database, secret hygiene,
+TLS/mTLS, optional OIDC, enrolled agents and audit-chain verification with
+section anchors), OIDC SSO provider configuration,
 audit-log filter/verify/export,
 agent enrollment tokens, documentation/setup links, and tenant-scoped agent
 diagnostics download; admin-only sections are hidden with an access notice for
