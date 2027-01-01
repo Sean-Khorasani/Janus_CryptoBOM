@@ -488,6 +488,21 @@ the append-only `audit_logs` trail is kept as the tamper-evident compliance
 record so the purge itself remains auditable. Both endpoints require the
 `admin` role and are scoped to the caller's tenant.
 
+**Asset lifecycle metadata.** Operators/admins can organize and retire assets
+via `GET/PUT/DELETE /api/assets/metadata/{host_uuid}` and the tenant-scoped
+`GET /api/assets/metadata` list (filters: `lifecycle_status`, `criticality`,
+`owner`, `business_service`, `tag`, `q`). Metadata fields are `owner`,
+`business_service`, `criticality` (`low`/`medium`/`high`/`critical`), free-form
+`tags` (trimmed, deduplicated, sorted; max 32), `lifecycle_status`
+(`active`/`quarantined`/`decommissioned`) and `decommission_reason`. Reads
+default to `criticality=medium`/`lifecycle_status=active`/empty tags; writes
+require operator/admin and are tenant-isolated (`404` for assets in another
+tenant). Audit entries are `ASSET_METADATA_UPDATE`, `ASSET_DECOMMISSION` when
+transitioning into `decommissioned`, and `ASSET_RECOMMISSION` when returning to
+an active/quarantined state. Decommissioned assets are excluded from
+`/api/overview` fleet counts and readiness scoring, and asset metadata is
+included in tenant DSAR exports and purges.
+
 **Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +

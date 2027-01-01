@@ -154,7 +154,9 @@ password or MFA (`/api/auth/change-password`, `/api/auth/mfa/*`).
 | GET | `/api/health` | public | `{status,api_version,...}`; `status:"draining"` during shutdown |
 | GET | `/api/overview` | — | fleet counts, readiness-v2 score + formula/config/breakdown, stalled agents, algorithm histogram |
 | GET/PUT | `/api/readiness/config` | — / op/admin | per-tenant readiness-v2 scoring weights, remediation bonus cap and grace period (validated; audit-logged) |
-| GET | `/api/assets` | — | `Asset[]` — agents + heartbeat (incl. `total_files_scanned`, `files_skipped`) |
+| GET | `/api/assets` | - | `Asset[]` - agents + heartbeat (incl. `total_files_scanned`, `files_skipped`) |
+| GET | `/api/assets/metadata` | - | tenant-scoped asset metadata list (`owner`, `business_service`, `criticality`, `tags`, `lifecycle_status`); optional filters `lifecycle_status`, `criticality`, `owner`, `business_service`, `tag`, `q` |
+| GET/PUT/DELETE | `/api/assets/metadata/{host_uuid}` | - / operator/admin | read (defaults when unset) / partial-update owner, business_service, criticality (`low\|medium\|high\|critical`), tags (max 32, deduped, ≤64 chars each), lifecycle (`active\|quarantined\|decommissioned`, optional `decommission_reason`) / delete metadata. Validates asset belongs to caller tenant (`404` cross-tenant); operator/admin writes; audit `ASSET_METADATA_UPDATE`, `ASSET_DECOMMISSION` (entering decommissioned) or `ASSET_RECOMMISSION` (leaving) |
 | GET | `/api/agents/{id}/...` | — / op/admin | per-agent detail, scans, connections; scan-control commands (op/admin) |
 | GET | `/api/components` | — | paginated CBOM components (`X-Total-Count`) |
 | GET | `/api/findings` | — | paginated findings |

@@ -144,6 +144,10 @@ type Store interface {
 	PurgeTenantData(ctx context.Context, tenantID string) (map[string]int64, error)
 	GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*AgentUpdatePolicy, error)
 	UpsertAgentUpdatePolicy(ctx context.Context, tenantID string, p *AgentUpdatePolicy, updatedBy string) error
+	GetAssetMetadata(ctx context.Context, hostUUID string) (*AssetMetadata, error)
+	UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, updatedBy string) error
+	DeleteAssetMetadata(ctx context.Context, hostUUID string) (bool, error)
+	ListAssetMetadataForTenant(ctx context.Context, tenantID string) ([]AssetMetadata, error)
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
 	UpdateAgentDiagnostics(ctx context.Context, hostUUID, logs string) error
 	GetWebhooks(ctx context.Context, tenantID string) ([]Webhook, error)
@@ -1540,6 +1544,20 @@ CREATE TABLE IF NOT EXISTS agent_update_policies (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 `},
+	{57, "Asset lifecycle metadata (owner, service, criticality, tags, decommission)", `
+CREATE TABLE IF NOT EXISTS asset_metadata (
+  host_uuid          TEXT PRIMARY KEY REFERENCES assets(host_uuid) ON DELETE CASCADE,
+  owner              TEXT NOT NULL DEFAULT '',
+  business_service   TEXT NOT NULL DEFAULT '',
+  criticality        TEXT NOT NULL DEFAULT 'medium',
+  tags               TEXT[] NOT NULL DEFAULT '{}',
+  lifecycle_status   TEXT NOT NULL DEFAULT 'active',
+  decommission_reason TEXT NOT NULL DEFAULT '',
+  updated_by         TEXT NOT NULL DEFAULT '',
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_asset_metadata_lifecycle ON asset_metadata(lifecycle_status);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -2004,12 +2022,15 @@ func (p *Postgres) Overview(ctx context.Context, tenantID string) (*Overview, er
 	// in that tenant. `assetWhere`/`assetAnd` filter the assets table directly; `hostIn`
 	// filters child tables (findings, telemetry, migrations) by their host_uuid. With an
 	// empty tenant the clauses are blank and the original fleet-wide queries run unchanged.
-	assetAnd, hostIn := "", ""
+	// Decommissioned assets (asset_metadata.lifecycle_status='decommissioned')
+	// are excluded from fleet/readiness scoring.
+	assetAnd := " AND host_uuid NOT IN (SELECT host_uuid FROM asset_metadata WHERE lifecycle_status='decommissioned')"
+	hostIn := " AND host_uuid NOT IN (SELECT host_uuid FROM asset_metadata WHERE lifecycle_status='decommissioned')"
 	args := []any{}
 	if tenantID != "" {
 		args = append(args, tenantID)
-		assetAnd = " AND tenant_id=$1"
-		hostIn = " AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id=$1)"
+		assetAnd = " AND tenant_id=$1 AND host_uuid NOT IN (SELECT host_uuid FROM asset_metadata WHERE lifecycle_status='decommissioned')"
+		hostIn = " AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id=$1 AND host_uuid NOT IN (SELECT host_uuid FROM asset_metadata WHERE lifecycle_status='decommissioned'))"
 	}
 	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM assets WHERE managed_agent`+assetAnd, args...).Scan(&out.Assets); err != nil {
 		return nil, err
@@ -4260,6 +4281,118 @@ func (p *Postgres) CreateTenant(ctx context.Context, t *Tenant) error {
 }
 
 // ListTenants returns all tenants, newest first.
+// AssetMetadata holds tenant-scoped inventory/lifecycle attributes for an
+// asset: ownership, business service, criticality, free-form tags and
+// lifecycle status (active | quarantined | decommissioned). Decommissioned
+// assets are excluded from Overview/readiness scoring.
+type AssetMetadata struct {
+	HostUUID           string    `json:"host_uuid"`
+	Hostname           string    `json:"hostname,omitempty"`
+	Owner              string    `json:"owner"`
+	BusinessService    string    `json:"business_service"`
+	Criticality        string    `json:"criticality"`
+	Tags               []string  `json:"tags"`
+	LifecycleStatus    string    `json:"lifecycle_status"`
+	DecommissionReason string    `json:"decommission_reason,omitempty"`
+	UpdatedBy          string    `json:"updated_by,omitempty"`
+	UpdatedAt          time.Time `json:"updated_at,omitempty"`
+}
+
+// DefaultAssetMetadata returns metadata defaults for an asset without a row.
+func DefaultAssetMetadata(hostUUID string) *AssetMetadata {
+	return &AssetMetadata{
+		HostUUID:        hostUUID,
+		Criticality:     "medium",
+		Tags:            []string{},
+		LifecycleStatus: "active",
+	}
+}
+
+func (p *Postgres) GetAssetMetadata(ctx context.Context, hostUUID string) (*AssetMetadata, error) {
+	m := DefaultAssetMetadata(hostUUID)
+	var updatedBy string
+	var updatedAt time.Time
+	err := p.pool.QueryRow(ctx, `SELECT COALESCE(a.hostname,''), m.owner, m.business_service, m.criticality, m.tags,
+  m.lifecycle_status, m.decommission_reason, m.updated_by, m.updated_at
+FROM asset_metadata m LEFT JOIN assets a ON a.host_uuid = m.host_uuid
+WHERE m.host_uuid=$1`, hostUUID).Scan(
+		&m.Hostname, &m.Owner, &m.BusinessService, &m.Criticality, &m.Tags,
+		&m.LifecycleStatus, &m.DecommissionReason, &updatedBy, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if m.Tags == nil {
+		m.Tags = []string{}
+	}
+	m.UpdatedBy = updatedBy
+	m.UpdatedAt = updatedAt
+	return m, nil
+}
+
+func (p *Postgres) UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, updatedBy string) error {
+	if m.Tags == nil {
+		m.Tags = []string{}
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO asset_metadata
+(host_uuid, owner, business_service, criticality, tags, lifecycle_status, decommission_reason, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+ON CONFLICT (host_uuid) DO UPDATE SET
+  owner=EXCLUDED.owner,
+  business_service=EXCLUDED.business_service,
+  criticality=EXCLUDED.criticality,
+  tags=EXCLUDED.tags,
+  lifecycle_status=EXCLUDED.lifecycle_status,
+  decommission_reason=EXCLUDED.decommission_reason,
+  updated_by=EXCLUDED.updated_by,
+  updated_at=now()
+RETURNING updated_at`,
+		m.HostUUID, m.Owner, m.BusinessService, m.Criticality, m.Tags,
+		m.LifecycleStatus, m.DecommissionReason, updatedBy).Scan(&m.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	m.UpdatedBy = updatedBy
+	return nil
+}
+
+func (p *Postgres) DeleteAssetMetadata(ctx context.Context, hostUUID string) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `DELETE FROM asset_metadata WHERE host_uuid=$1`, hostUUID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (p *Postgres) ListAssetMetadataForTenant(ctx context.Context, tenantID string) ([]AssetMetadata, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT m.host_uuid, COALESCE(a.hostname,''), m.owner, m.business_service,
+  m.criticality, m.tags, m.lifecycle_status, m.decommission_reason, m.updated_by, m.updated_at
+FROM asset_metadata m JOIN assets a ON a.host_uuid = m.host_uuid
+WHERE a.tenant_id=$1 ORDER BY a.hostname, m.host_uuid`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AssetMetadata{}
+	for rows.Next() {
+		var m AssetMetadata
+		if err := rows.Scan(&m.HostUUID, &m.Hostname, &m.Owner, &m.BusinessService, &m.Criticality,
+			&m.Tags, &m.LifecycleStatus, &m.DecommissionReason, &m.UpdatedBy, &m.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if m.Tags == nil {
+			m.Tags = []string{}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // AgentUpdatePolicy is the per-tenant agent auto-update rollout policy:
 // agents only receive update artifacts when their update channel matches,
 // rollouts are not paused, and (for staged rollouts) their deterministic
@@ -4350,6 +4483,7 @@ type TenantDataExport struct {
 	EnrollmentTokens       json.RawMessage `json:"agent_enrollment_tokens"`
 	AgentCredentials       json.RawMessage `json:"agent_credentials"`
 	Assets                 json.RawMessage `json:"assets"`
+	AssetMetadata          json.RawMessage `json:"asset_metadata"`
 	ScanRuns               json.RawMessage `json:"scan_runs"`
 	TelemetrySummary       json.RawMessage `json:"telemetry_summary"`
 	Findings               json.RawMessage `json:"crypto_findings"`
@@ -4425,6 +4559,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.EnrollmentTokens, `SELECT * FROM agent_enrollment_tokens WHERE tenant_id=$1 ORDER BY created_at`, []string{"token_hash"}},
 		{&out.AgentCredentials, `SELECT * FROM agent_credentials WHERE tenant_id=$1 ORDER BY enrolled_at`, []string{"key_enc"}},
 		{&out.Assets, `SELECT * FROM assets WHERE tenant_id=$1 ORDER BY host_uuid`, nil},
+		{&out.AssetMetadata, `SELECT m.* FROM asset_metadata m JOIN assets a ON a.host_uuid=m.host_uuid WHERE a.tenant_id=$1 ORDER BY m.host_uuid`, nil},
 		{&out.ScanRuns, `SELECT * FROM scan_runs WHERE host_uuid IN (` + assetTenant + `) ORDER BY scan_finished DESC`, nil},
 		{&out.TelemetrySummary, `SELECT telemetry_id, host_uuid, scan_started, scan_finished, component_count, finding_count, network_observation_count, received_at FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `) ORDER BY received_at DESC`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
@@ -4507,6 +4642,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"migration_transactions", `DELETE FROM migration_transactions WHERE host_uuid IN (` + assetTenant + `)`},
 		{"tls_certificates", `DELETE FROM tls_certificates WHERE host_uuid IN (` + assetTenant + `)`},
 		{"agent_credentials", `DELETE FROM agent_credentials WHERE tenant_id=$1`},
+		{"asset_metadata", `DELETE FROM asset_metadata WHERE host_uuid IN (` + assetTenant + `)`},
 		{"assets", `DELETE FROM assets WHERE tenant_id=$1`},
 		{"notification_deliveries", `DELETE FROM notification_deliveries WHERE tenant_id=$1`},
 		{"notification_routes", `DELETE FROM notification_routes WHERE tenant_id=$1`},

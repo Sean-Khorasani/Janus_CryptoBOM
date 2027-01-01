@@ -141,6 +141,23 @@ func (m *handlerMockStore) UpsertAgentUpdatePolicy(_ context.Context, tenantID s
 	return nil
 }
 
+func (m *handlerMockStore) GetAssetMetadata(_ context.Context, hostUUID string) (*store.AssetMetadata, error) {
+	return store.DefaultAssetMetadata(hostUUID), nil
+}
+
+func (m *handlerMockStore) UpsertAssetMetadata(_ context.Context, meta *store.AssetMetadata, updatedBy string) error {
+	meta.UpdatedBy = updatedBy
+	return nil
+}
+
+func (m *handlerMockStore) DeleteAssetMetadata(_ context.Context, _ string) (bool, error) {
+	return true, nil
+}
+
+func (m *handlerMockStore) ListAssetMetadataForTenant(_ context.Context, _ string) ([]store.AssetMetadata, error) {
+	return []store.AssetMetadata{}, nil
+}
+
 func newTestAPI(mock *handlerMockStore) *API {
 	return &API{store: mock}
 }

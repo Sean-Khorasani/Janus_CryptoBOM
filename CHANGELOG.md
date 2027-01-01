@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Asset lifecycle metadata (schema 57 `asset_metadata`): tenant-scoped
+  `GET /api/assets/metadata` list with lifecycle/criticality/owner/service/tag/
+  full-text filters and `GET/PUT/DELETE /api/assets/metadata/{host_uuid}` for
+  `owner`, `business_service`, `criticality`, deduplicated/sorted `tags` (max
+  32), `lifecycle_status` (`active`/`quarantined`/`decommissioned`) and
+  `decommission_reason`; validation, operator/admin write gating, tenant
+  isolation, `ASSET_METADATA_UPDATE`/`ASSET_DECOMMISSION`/`ASSET_RECOMMISSION`/
+  `ASSET_METADATA_DELETE` audit; decommissioned assets excluded from Overview
+  fleet/readiness scoring; metadata included in tenant DSAR export/purge.
+  Handler tests cover defaults, filtering, isolation, validation, role gates,
+  lifecycle transitions and audits; live Postgres migration/API/overview
+  exclusion verified.
 - Per-tenant agent update rollout policy (schema 56
   `agent_update_policies`): `GET/PUT /api/tenant/update-policy` with
   `channel` (default `stable`), `rollout_percent` (0-100) and `paused`, admin
