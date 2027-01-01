@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Developer environment and repository hygiene doctor (JT-076):
+  `scripts/dev-doctor.sh` (`make doctor`) checks required/optional toolchains,
+  git identity and branch state, dirty/untracked hints, that internal planning
+  docs and generated/binary artifacts are not tracked, tracked files over 5 MiB
+  outside image/press directories (warning), Go formatting, and the
+  docs/OpenAPI/runbook contract scripts; prints PASS/WARN/FAIL with remediation
+  hints and exits non-zero on failures. `CONTRIBUTING.md` documents `make
+  doctor`, the pre-commit hooks in `.pre-commit-config.yaml` and the ADR folder.
+  Shellcheck clean and run locally against the repository.
 - Air-gapped LLM endpoints and per-user USD cost budgets (JT-049; migration
   115 adds `tenant_llm_configs.max_cost_usd_per_user_per_day` and
   `air_gapped`). `max_cost_usd_per_user_per_day` (env

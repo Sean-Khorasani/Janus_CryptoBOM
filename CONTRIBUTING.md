@@ -23,8 +23,19 @@ make ui            # dashboard production build
 make test          # all three suites
 make fmt-check     # gofmt + cargo fmt --check
 make lint          # go vet + clippy + shellcheck
+make doctor        # environment + repo hygiene check (tools, git identity, tracked artifacts, doc contracts)
 make linux-gate    # full local gate on Linux (see Makefile)
 ```
+
+`make doctor` runs `scripts/dev-doctor.sh`, which checks required and optional
+toolchains, git identity and branch state, that internal planning docs and
+generated artifacts are not tracked, Go formatting, and the docs/OpenAPI/runbook
+contract scripts. It prints PASS/WARN/FAIL lines plus remediation hints and exits
+non-zero on blocking problems. Optional pre-commit hooks (gofmt, `cargo fmt
+--check`, docs/OpenAPI validation and a staged-change gitleaks scan) are defined
+in `.pre-commit-config.yaml`; install them with `pre-commit install` after
+installing pre-commit. Architectural decisions are recorded under
+[`docs/adr/`](docs/adr/).
 
 On Windows use `win-build.ps1` (bootstraps the toolchains under `.tools/`) or run
 the underlying `go test`, `cargo test`, and `npm run build` commands directly.
