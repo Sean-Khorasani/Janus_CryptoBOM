@@ -694,6 +694,12 @@ through the normal telemetry/component inventory pipeline and audited as
 `SBOM_IMPORT`. This lets CI or external scanners feed inventory without an
 installed agent.
 
+**Component catalog pagination.** The CBOM component table is server-paginated
+in 12-row pages against `GET /api/components`, sending `limit`/`offset`,
+search (`name`, `file_path`, `bom_ref`) and name/type/path sort order to the
+API and showing the server `X-Total-Count` total. Responses without
+`X-Total-Count` fall back to the locally loaded component list.
+
 **Finding triage ergonomics.** The findings table is server-paginated in
 25-row pages against `GET /api/findings`, sending `limit`/`offset`, search,
 severity sort, `min_confidence` and `sla_breached` filters to the API and

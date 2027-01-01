@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- CBOM component catalog server-side pagination (JT-019): the component table
+  now requests 12-row pages from `GET /api/components` with server search and
+  name/type/path sort, displays the `X-Total-Count` total with previous/next
+  controls, and falls back to the bounded local list when responses omit the
+  header. Playwright `components-server-pagination.spec.ts` and GUIDE/CHANGELOG
+  updates included.
 - Findings dashboard server-side pagination (JT-019): `GET /api/findings` adds
   `status`, `severity_gte`/`severity_lte`, `min_confidence` and `sla_breached`
   filters with `400` validation for invalid confidence/SLA values; the
