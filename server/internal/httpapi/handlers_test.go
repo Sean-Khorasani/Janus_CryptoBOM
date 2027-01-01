@@ -112,6 +112,20 @@ func (m *handlerMockStore) UpsertTenantPolicyProfile(_ context.Context, _, _, _,
 func (m *handlerMockStore) DeleteTenantPolicyProfile(_ context.Context, _, _ string) error {
 	return nil
 }
+func (m *handlerMockStore) CountAPITokensForTenant(_ context.Context, _ string) (int, error) {
+	return 0, nil
+}
+func (m *handlerMockStore) CountLocalUsersForTenant(_ context.Context, _ string) (int, error) {
+	return 0, nil
+}
+func (m *handlerMockStore) GetTenantSettings(_ context.Context, tenantID string) (*store.TenantSettings, error) {
+	return store.DefaultTenantSettings(tenantID), nil
+}
+func (m *handlerMockStore) UpsertTenantSettings(_ context.Context, tenantID string, s *store.TenantSettings, updatedBy string) error {
+	s.TenantID = tenantID
+	s.UpdatedBy = updatedBy
+	return nil
+}
 
 func newTestAPI(mock *handlerMockStore) *API {
 	return &API{store: mock}

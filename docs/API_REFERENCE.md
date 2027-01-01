@@ -281,6 +281,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | DELETE | `/api/admin/users/{username}` | admin | delete a local user in caller tenant (cannot delete self or last active admin) |
 | GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once) / revoke by `?id=` (tenant-scoped) |
 | GET/PUT/DELETE | `/api/admin/oidc-config` | admin | per-tenant OIDC provider config (`issuer_url`, `client_id`, masked `client_secret`, `redirect_url`, scopes, allowed domains, group claim/mappings, default role); masked secret echoed back is preserved; audit-logged |
+| GET/PUT | `/api/tenant/settings` | — / admin | caller-tenant branding (`display_name`, `primary_color` `#RRGGBB`), support contacts (`support_email`, `support_url` https) and quotas (`max_api_tokens`, `max_local_users`; 0 = unlimited). Read is any authenticated user; update is admin-only, tenant-scoped and audit-logged |
 | GET/POST/DELETE | `/api/admin/enrollment-tokens` | admin | tenant-scoped one-time agent enrollment tokens: list metadata + computed `status` (active/used/expired/revoked), mint `{label?,host_uuid?,expires_in_minutes?}` returning the `jen_…` plaintext once (hash stored only; requires `JANUS_AGENT_KEY_MASTER`), revoke unused by `?id=` |
 
 ## Exports

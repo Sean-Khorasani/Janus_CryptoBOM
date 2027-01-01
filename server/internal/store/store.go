@@ -111,6 +111,10 @@ type Store interface {
 	ListAPITokens(ctx context.Context, tenantID string) ([]APIToken, error)
 	RevokeAPIToken(ctx context.Context, tokenID, tenantID string) (bool, error)
 	TouchAPIToken(ctx context.Context, tokenID string) error
+	CountAPITokensForTenant(ctx context.Context, tenantID string) (int, error)
+	CountLocalUsersForTenant(ctx context.Context, tenantID string) (int, error)
+	GetTenantSettings(ctx context.Context, tenantID string) (*TenantSettings, error)
+	UpsertTenantSettings(ctx context.Context, tenantID string, s *TenantSettings, updatedBy string) error
 	GetTenantPolicyState(ctx context.Context, tenantID string) (*TenantPolicyState, error)
 	SetTenantPolicyState(ctx context.Context, tenantID, activeVersion, updatedBy string) error
 	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
@@ -1496,6 +1500,19 @@ CREATE INDEX IF NOT EXISTS idx_findings_host_status_created ON crypto_findings(h
 CREATE INDEX IF NOT EXISTS idx_finding_occurrences_host_created ON finding_occurrences(host_uuid, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scan_components_scan_id ON scan_components(scan_id);
 CREATE INDEX IF NOT EXISTS idx_agent_diagnostics_updated ON agent_diagnostics(updated_at DESC);
+`},
+	{54, "Tenant settings: branding, support contacts and quotas", `
+CREATE TABLE IF NOT EXISTS tenant_settings (
+  tenant_id       TEXT PRIMARY KEY,
+  display_name    TEXT NOT NULL DEFAULT '',
+  primary_color   TEXT NOT NULL DEFAULT '#11845b',
+  support_email   TEXT NOT NULL DEFAULT '',
+  support_url     TEXT NOT NULL DEFAULT '',
+  max_api_tokens  INTEGER NOT NULL DEFAULT 0,
+  max_local_users INTEGER NOT NULL DEFAULT 0,
+  updated_by      TEXT NOT NULL DEFAULT '',
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `},
 }
 
@@ -3192,6 +3209,27 @@ type TenantPolicyProfile struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// TenantSettings holds tenant-scoped branding, support contacts and quotas.
+type TenantSettings struct {
+	TenantID      string    `json:"tenant_id"`
+	DisplayName   string    `json:"display_name"`
+	PrimaryColor  string    `json:"primary_color"`
+	SupportEmail  string    `json:"support_email"`
+	SupportURL    string    `json:"support_url"`
+	MaxAPITokens  int       `json:"max_api_tokens"`
+	MaxLocalUsers int       `json:"max_local_users"`
+	UpdatedBy     string    `json:"updated_by,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at,omitempty"`
+}
+
+// DefaultTenantSettings returns tenant settings defaults for tenants without a row.
+func DefaultTenantSettings(tenantID string) *TenantSettings {
+	return &TenantSettings{
+		TenantID:     tenantID,
+		PrimaryColor: "#11845b",
+	}
+}
+
 // OIDCAuthState is a short-lived, single-use authorization-code state binding
 // the browser session (PKCE verifier, nonce, redirect URI) to a tenant.
 type OIDCAuthState struct {
@@ -3719,6 +3757,82 @@ func (p *Postgres) RevokeAPIToken(ctx context.Context, tokenID, tenantID string)
 func (p *Postgres) TouchAPIToken(ctx context.Context, tokenID string) error {
 	_, err := p.pool.Exec(ctx, `UPDATE api_tokens SET last_used_at=now() WHERE token_id=$1`, tokenID)
 	return err
+}
+
+// CountAPITokensForTenant counts non-revoked API tokens for quota checks.
+func (p *Postgres) CountAPITokensForTenant(ctx context.Context, tenantID string) (int, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var n int
+	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM api_tokens WHERE tenant_id=$1 AND revoked_at IS NULL`, tenantID).Scan(&n)
+	return n, err
+}
+
+// CountLocalUsersForTenant counts local users for quota checks.
+func (p *Postgres) CountLocalUsersForTenant(ctx context.Context, tenantID string) (int, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var n int
+	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM local_users WHERE tenant_id=$1`, tenantID).Scan(&n)
+	return n, err
+}
+
+// GetTenantSettings returns the tenant's branding/quota settings, returning
+// defaults when the tenant has not customized them.
+func (p *Postgres) GetTenantSettings(ctx context.Context, tenantID string) (*TenantSettings, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	s := DefaultTenantSettings(tenantID)
+	var updatedBy string
+	var updatedAt time.Time
+	err := p.pool.QueryRow(ctx, `SELECT display_name, primary_color, support_email, support_url,
+  max_api_tokens, max_local_users, updated_by, updated_at
+FROM tenant_settings WHERE tenant_id=$1`, tenantID).Scan(
+		&s.DisplayName, &s.PrimaryColor, &s.SupportEmail, &s.SupportURL,
+		&s.MaxAPITokens, &s.MaxLocalUsers, &updatedBy, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.UpdatedBy = updatedBy
+	s.UpdatedAt = updatedAt
+	return s, nil
+}
+
+// UpsertTenantSettings creates or updates tenant settings.
+func (p *Postgres) UpsertTenantSettings(ctx context.Context, tenantID string, s *TenantSettings, updatedBy string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if s.PrimaryColor == "" {
+		s.PrimaryColor = "#11845b"
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO tenant_settings
+(tenant_id, display_name, primary_color, support_email, support_url, max_api_tokens, max_local_users, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+ON CONFLICT (tenant_id) DO UPDATE SET
+  display_name=EXCLUDED.display_name,
+  primary_color=EXCLUDED.primary_color,
+  support_email=EXCLUDED.support_email,
+  support_url=EXCLUDED.support_url,
+  max_api_tokens=EXCLUDED.max_api_tokens,
+  max_local_users=EXCLUDED.max_local_users,
+  updated_by=EXCLUDED.updated_by,
+  updated_at=now()
+RETURNING updated_at`,
+		tenantID, s.DisplayName, s.PrimaryColor, s.SupportEmail, s.SupportURL,
+		s.MaxAPITokens, s.MaxLocalUsers, updatedBy).Scan(&s.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	s.TenantID = tenantID
+	s.UpdatedBy = updatedBy
+	return nil
 }
 
 // GetTenantPolicyState returns the tenant's active policy binding (pgx.ErrNoRows if unset).

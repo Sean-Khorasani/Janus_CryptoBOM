@@ -105,6 +105,14 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		if existing == nil {
+			if settings, sErr := a.store.GetTenantSettings(r.Context(), tenant); sErr == nil && settings != nil && settings.MaxLocalUsers > 0 {
+				if count, cErr := a.store.CountLocalUsersForTenant(r.Context(), tenant); cErr == nil && count >= settings.MaxLocalUsers {
+					writeJSON(w, http.StatusConflict, map[string]string{"error": "tenant local-user quota reached"})
+					return
+				}
+			}
+		}
 		user := &store.LocalUser{Username: req.Username, Role: req.Role, Status: req.Status, TenantID: tenant}
 		action := "IAM_USER_CREATE"
 		if existing != nil {
@@ -263,6 +271,12 @@ func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
 		if req.ExpiresInHours < 0 || req.ExpiresInHours > 24*365*5 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "expires_in_hours must be 0-43800"})
 			return
+		}
+		if settings, sErr := a.store.GetTenantSettings(r.Context(), tenant); sErr == nil && settings != nil && settings.MaxAPITokens > 0 {
+			if count, cErr := a.store.CountAPITokensForTenant(r.Context(), tenant); cErr == nil && count >= settings.MaxAPITokens {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "tenant API-token quota reached"})
+				return
+			}
 		}
 		raw := make([]byte, 32)
 		if _, err := rand.Read(raw); err != nil {

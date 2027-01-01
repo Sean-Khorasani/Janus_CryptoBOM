@@ -415,6 +415,17 @@ reuse) — the new hash is persisted and supersedes the env hash (or updates the
 **invalidates that user's existing tokens**. Session lifetime is the JWT TTL
 (`JANUS_JWT_TTL`, default 24h); there is no idle/inactivity timeout.
 
+**Tenant settings.** Each tenant has its own branding, support contacts and
+quotas via `GET /api/tenant/settings` (any authenticated user in that tenant)
+and `PUT /api/tenant/settings` (admin-only, audit-logged): `display_name`,
+`primary_color` (`#RRGGBB`, default `#11845b`), `support_email`,
+`support_url` (validated http/https via the SSRF-safe URL policy), and
+`max_api_tokens` / `max_local_users` quotas (`0` = unlimited). Setting a quota
+causes minting API tokens or creating local users beyond the limit to return
+`409 Conflict`; revoking a token or updating an existing user frees/respects
+quota accordingly. Settings default when never configured and never cross
+tenants.
+
 **Agent enrollment tokens.** Admins can create, list and revoke tenant-scoped one-time enrollment tokens via `GET/POST/DELETE /api/admin/enrollment-tokens` in addition to the CLI. `POST` accepts optional `label`, `host_uuid` (binds the token to one host) and `expires_in_minutes` (default 60, max 10080), returns the `jen_…` plaintext once, and stores only its SHA-256 hash; minting requires `JANUS_AGENT_KEY_MASTER[_FILE]`. List responses include a computed `status` and never expose token material. Revoking a token from another tenant returns `404`; audit entries record create/revoke without the raw token.
 
 **OIDC SSO & API tokens.** Admins can configure per-tenant OpenID Connect SSO via

@@ -1,0 +1,99 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/janus-cbom/janus/server/internal/netguard"
+	"github.com/janus-cbom/janus/server/internal/store"
+)
+
+var hexColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// validateTenantSettings validates branding/support/quota fields and normalizes
+// whitespace. Returns a user-facing error string on validation failure.
+func validateTenantSettings(s *store.TenantSettings) string {
+	s.DisplayName = strings.TrimSpace(s.DisplayName)
+	s.PrimaryColor = strings.TrimSpace(s.PrimaryColor)
+	s.SupportEmail = strings.TrimSpace(s.SupportEmail)
+	s.SupportURL = strings.TrimSpace(s.SupportURL)
+	if len(s.DisplayName) > 120 {
+		return "display_name must be at most 120 characters"
+	}
+	if s.PrimaryColor == "" {
+		s.PrimaryColor = "#11845b"
+	}
+	if !hexColorPattern.MatchString(s.PrimaryColor) {
+		return "primary_color must be a #RRGGBB hex color"
+	}
+	if len(s.SupportEmail) > 254 || (s.SupportEmail != "" && (!strings.Contains(s.SupportEmail, "@") || strings.ContainsAny(s.SupportEmail, " \t\r\n"))) {
+		return "support_email must be a valid email address (max 254 chars)"
+	}
+	if s.SupportURL != "" {
+		if len(s.SupportURL) > 512 {
+			return "support_url must be at most 512 characters"
+		}
+		if err := netguard.ValidateURL(s.SupportURL); err != nil {
+			return "support_url: " + err.Error()
+		}
+	}
+	if s.MaxAPITokens < 0 || s.MaxAPITokens > 10000 {
+		return "max_api_tokens must be between 0 and 10000 (0 = unlimited)"
+	}
+	if s.MaxLocalUsers < 0 || s.MaxLocalUsers > 10000 {
+		return "max_local_users must be between 0 and 10000 (0 = unlimited)"
+	}
+	return ""
+}
+
+// tenantSettings handles GET/PUT /api/tenant/settings for the caller's tenant.
+// GET is available to any authenticated caller; PUT requires admin (route gate).
+func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
+	actor := auditActor(r)
+	switch r.Method {
+	case http.MethodGet:
+		s, err := a.store.GetTenantSettings(r.Context(), tenant)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, err)
+			return
+		}
+		if s == nil {
+			s = store.DefaultTenantSettings(tenant)
+		}
+		s.TenantID = tenant
+		writeJSON(w, http.StatusOK, s)
+	case http.MethodPut:
+		if role, _ := r.Context().Value(RoleContextKey).(string); role != "admin" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "changing tenant settings requires admin role"})
+			return
+		}
+		var s store.TenantSettings
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<15)).Decode(&s); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+			return
+		}
+		if msg := validateTenantSettings(&s); msg != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+			return
+		}
+		s.TenantID = tenant
+		if err := a.store.UpsertTenantSettings(r.Context(), tenant, &s, actor); err != nil {
+			writeError(w, err)
+			return
+		}
+		a.insertAudit(r, &store.AuditLog{
+			Username: actor,
+			Action:   "TENANT_SETTINGS_UPDATE",
+			Details:  "display_name=" + s.DisplayName + " max_api_tokens=" + intStr(int64(s.MaxAPITokens)) + " max_local_users=" + intStr(int64(s.MaxLocalUsers)),
+		})
+		writeJSON(w, http.StatusOK, s)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}

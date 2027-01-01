@@ -1,0 +1,222 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/janus-cbom/janus/server/internal/store"
+)
+
+type tenantSettingsMockStore struct {
+	*iamMockStore
+	settings map[string]*store.TenantSettings
+}
+
+func newTenantSettingsMockStore() *tenantSettingsMockStore {
+	return &tenantSettingsMockStore{iamMockStore: newIAMMockStore(), settings: map[string]*store.TenantSettings{}}
+}
+
+func (m *tenantSettingsMockStore) GetTenantSettings(_ context.Context, tenantID string) (*store.TenantSettings, error) {
+	if s, ok := m.settings[tenantID]; ok {
+		c := *s
+		return &c, nil
+	}
+	return store.DefaultTenantSettings(tenantID), nil
+}
+
+func (m *tenantSettingsMockStore) UpsertTenantSettings(_ context.Context, tenantID string, s *store.TenantSettings, updatedBy string) error {
+	c := *s
+	c.TenantID = tenantID
+	c.UpdatedBy = updatedBy
+	c.UpdatedAt = time.Now()
+	m.settings[tenantID] = &c
+	*s = c
+	return nil
+}
+
+func (m *tenantSettingsMockStore) CountAPITokensForTenant(_ context.Context, tenantID string) (int, error) {
+	m.iamMockStore.mu.Lock()
+	defer m.iamMockStore.mu.Unlock()
+	n := 0
+	for _, tok := range m.iamMockStore.tokensByID {
+		if tok.TenantID == tenantID && tok.RevokedAt == nil {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *tenantSettingsMockStore) CountLocalUsersForTenant(_ context.Context, tenantID string) (int, error) {
+	m.iamMockStore.mu.Lock()
+	defer m.iamMockStore.mu.Unlock()
+	n := 0
+	for _, u := range m.iamMockStore.users {
+		if u.TenantID == tenantID {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
+	st := newTenantSettingsMockStore()
+	api := &API{store: st, revoked: newRevocationCache()}
+
+	// GET defaults for any authenticated caller.
+	rec := httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodGet, "/api/tenant/settings", "", "viewer", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default settings: %d %s", rec.Code, rec.Body.String())
+	}
+	var defaults store.TenantSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &defaults); err != nil {
+		t.Fatal(err)
+	}
+	if defaults.TenantID != "tenant-a" || defaults.PrimaryColor != "#11845b" || defaults.MaxAPITokens != 0 {
+		t.Fatalf("default settings = %+v", defaults)
+	}
+
+	// Viewer/operator cannot update.
+	for _, role := range []string{"viewer", "operator"} {
+		rec = httptest.NewRecorder()
+		api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings",
+			`{"display_name":"Acme SOC","primary_color":"#2f6fed"}`, "u", role, "tenant-a"))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s update: got %d, want 403", role, rec.Code)
+		}
+	}
+
+	// Admin updates tenant-a branding + quota; tenant-b stays default.
+	rec = httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings",
+		`{"display_name":" Acme SOC ","primary_color":"#2f6fed","support_email":"soc@acme.example","support_url":"https://support.acme.example","max_api_tokens":2,"max_local_users":1}`,
+		"admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin update: %d %s", rec.Code, rec.Body.String())
+	}
+	var saved store.TenantSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.DisplayName != "Acme SOC" || saved.PrimaryColor != "#2f6fed" || saved.MaxAPITokens != 2 || saved.MaxLocalUsers != 1 || saved.UpdatedBy != "admin-a" || saved.TenantID != "tenant-a" {
+		t.Fatalf("saved settings = %+v", saved)
+	}
+	rec = httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodGet, "/api/tenant/settings", "", "viewer-b", "viewer", "tenant-b"))
+	var other store.TenantSettings
+	_ = json.Unmarshal(rec.Body.Bytes(), &other)
+	if other.TenantID != "tenant-b" || other.DisplayName != "" || other.PrimaryColor != "#11845b" || other.MaxAPITokens != 0 {
+		t.Fatalf("tenant-b leaked tenant-a settings: %+v", other)
+	}
+
+	// Validation failures do not overwrite saved state.
+	badBodies := []string{
+		`{"primary_color":"red"}`,
+		`{"primary_color":"#12345"}`,
+		`{"display_name":"` + strings.Repeat("a", 121) + `"}`,
+		`{"support_email":"not-an-email"}`,
+		`{"support_url":"javascript:alert(1)"}`,
+		`{"support_url":"http://remote.example/x"}`,
+		`{"max_api_tokens":-1}`,
+		`{"max_local_users":10001}`,
+		`not-json`,
+	}
+	for _, body := range badBodies {
+		rec = httptest.NewRecorder()
+		api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings", body, "admin-a", "admin", "tenant-a"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid body %q: got %d, want 400 (%s)", body, rec.Code, rec.Body.String())
+		}
+	}
+	rec = httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodGet, "/api/tenant/settings", "", "admin-a", "admin", "tenant-a"))
+	var after store.TenantSettings
+	_ = json.Unmarshal(rec.Body.Bytes(), &after)
+	if after.DisplayName != "Acme SOC" || after.MaxAPITokens != 2 {
+		t.Fatalf("invalid updates changed settings: %+v", after)
+	}
+
+	// Audit entry is scoped to the tenant.
+	st.iamMockStore.mu.Lock()
+	defer st.iamMockStore.mu.Unlock()
+	found := false
+	for _, al := range st.iamMockStore.audit {
+		if al.Action == "TENANT_SETTINGS_UPDATE" && al.TenantID == "tenant-a" && al.Username == "admin-a" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing TENANT_SETTINGS_UPDATE audit entry: %+v", st.iamMockStore.audit)
+	}
+}
+
+func TestTenantQuotasEnforcedForUsersAndTokens(t *testing.T) {
+	st := newTenantSettingsMockStore()
+	st.settings["tenant-a"] = &store.TenantSettings{TenantID: "tenant-a", PrimaryColor: "#11845b", MaxLocalUsers: 1, MaxAPITokens: 1}
+	api := &API{store: st, revoked: newRevocationCache()}
+
+	// First local user succeeds, second exceeds max_local_users=1.
+	rec := httptest.NewRecorder()
+	api.adminUsers(rec, iamCtxRequest(http.MethodPost, "/api/admin/users",
+		`{"username":"user-a1","password":"correct-horse-battery","role":"viewer"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first user: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.adminUsers(rec, iamCtxRequest(http.MethodPost, "/api/admin/users",
+		`{"username":"user-a2","password":"correct-horse-battery","role":"viewer"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second user over quota: got %d, want 409 (%s)", rec.Code, rec.Body.String())
+	}
+	// Updating the existing user is not blocked by the user-count quota.
+	rec = httptest.NewRecorder()
+	api.adminUsers(rec, iamCtxRequest(http.MethodPost, "/api/admin/users",
+		`{"username":"user-a1","role":"operator"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update existing user at quota: %d %s", rec.Code, rec.Body.String())
+	}
+	// Tenant-b has no quota and can still create users.
+	rec = httptest.NewRecorder()
+	api.adminUsers(rec, iamCtxRequest(http.MethodPost, "/api/admin/users",
+		`{"username":"user-b1","password":"correct-horse-battery","role":"viewer"}`, "admin-b", "admin", "tenant-b"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tenant-b user: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// API token quota: first token created, second rejected with 409.
+	rec = httptest.NewRecorder()
+	api.adminAPITokens(rec, iamCtxRequest(http.MethodPost, "/api/admin/api-tokens",
+		`{"name":"ci-1","role":"viewer"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first token: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.adminAPITokens(rec, iamCtxRequest(http.MethodPost, "/api/admin/api-tokens",
+		`{"name":"ci-2","role":"viewer"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second token over quota: got %d, want 409 (%s)", rec.Code, rec.Body.String())
+	}
+	// Revoking a token frees quota for a new one.
+	rec = httptest.NewRecorder()
+	api.adminAPITokens(rec, iamCtxRequest(http.MethodGet, "/api/admin/api-tokens", "", "admin-a", "admin", "tenant-a"))
+	var list []store.APIToken
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 1 {
+		t.Fatalf("token list = %+v err=%v", list, err)
+	}
+	rec = httptest.NewRecorder()
+	api.adminAPITokens(rec, iamCtxRequest(http.MethodDelete, "/api/admin/api-tokens?id="+list[0].TokenID, "", "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke token: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.adminAPITokens(rec, iamCtxRequest(http.MethodPost, "/api/admin/api-tokens",
+		`{"name":"ci-2","role":"viewer"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("token after revoke: %d %s", rec.Code, rec.Body.String())
+	}
+}

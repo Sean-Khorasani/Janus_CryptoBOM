@@ -86,6 +86,11 @@ version lives in `VERSION.env`.
 - CI now enforces critical Go package coverage floors and uploads coverage
   profiles/artifacts; a scheduled nightly workflow runs the full Linux gate, Go
   policy fuzz smoke and agent regression tests.
+- Tenant settings API (schema 54, `GET/PUT /api/tenant/settings`): per-tenant
+  branding (`display_name`, `primary_color`), support contacts (`support_email`,
+  `support_url` with SSRF-safe URL validation) and `max_api_tokens` /
+  `max_local_users` quotas enforced when minting API tokens or creating local
+  users; admin-only writes, tenant-isolated reads, audit-logged.
 - Admin enrollment-token API (`GET/POST/DELETE /api/admin/enrollment-tokens`)
   mints, lists and revokes tenant-scoped one-time agent tokens (`jen_…`,
   SHA-256 hash stored only, optional host binding/TTL, computed status,
