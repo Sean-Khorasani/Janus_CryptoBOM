@@ -86,6 +86,11 @@ version lives in `VERSION.env`.
 - CI now enforces critical Go package coverage floors and uploads coverage
   profiles/artifacts; a scheduled nightly workflow runs the full Linux gate, Go
   policy fuzz smoke and agent regression tests.
+- Admin enrollment-token API (`GET/POST/DELETE /api/admin/enrollment-tokens`)
+  mints, lists and revokes tenant-scoped one-time agent tokens (`jen_…`,
+  SHA-256 hash stored only, optional host binding/TTL, computed status,
+  audit-logged without raw token); viewer access is forbidden and cross-tenant
+  revoke returns 404.
 - Added dependency-free OTLP/HTTP JSON tracing (`JANUS_OTLP_ENDPOINT`,
   `JANUS_TRACES_SAMPLE_RATIO`): W3C traceparent continuation + response header,
   spans for HTTP routes and gRPC unary/stream RPCs with status/duration/tenant

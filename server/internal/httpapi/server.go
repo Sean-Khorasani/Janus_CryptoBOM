@@ -200,6 +200,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))
 	mux.Handle("/api/admin/api-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokens)))
 	mux.Handle("/api/admin/oidc-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOIDCConfig)))
+	mux.Handle("/api/admin/enrollment-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminEnrollmentTokens)))
 	// Migration wave planning (WAVE-01/WP-022)
 	mux.Handle("/api/waves", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlans)))
 	mux.Handle("/api/waves/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlanByID)))

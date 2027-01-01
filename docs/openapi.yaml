@@ -937,6 +937,48 @@ paths:
         '200': { description: Deleted }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /api/admin/enrollment-tokens:
+    get:
+      tags: [Admin & governance]
+      summary: List tenant enrollment tokens with computed status (admin; no hashes/raw tokens)
+      responses:
+        '200':
+          description: Enrollment tokens
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/EnrollmentToken' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin & governance]
+      summary: Mint a one-time tenant enrollment token (admin; plaintext returned once)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label: { type: string, maxLength: 128 }
+                host_uuid: { type: string, maxLength: 128, description: Bind the token to one host UUID }
+                expires_in_minutes: { type: integer, minimum: 1, maximum: 10080, default: 60 }
+      responses:
+        '201':
+          description: Created; includes plaintext jen_ token once, token_id, tenant_id, expiry and status
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: Server has no JANUS_AGENT_KEY_MASTER configured }
+    delete:
+      tags: [Admin & governance]
+      summary: Revoke an unused enrollment token by id (admin; tenant-scoped)
+      parameters:
+        - { name: id, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Revoked }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Active enrollment token not found in caller tenant }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -1305,6 +1347,20 @@ components:
         grace_period_days: { type: integer, minimum: 0, maximum: 365 }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
+    EnrollmentToken:
+      type: object
+      properties:
+        token_id: { type: string }
+        tenant_id: { type: string }
+        label: { type: string }
+        host_uuid: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        used_at: { type: string, format: date-time, nullable: true }
+        used_by_agent_id: { type: string }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [active, used, expired, revoked] }
     OIDCConfig:
       type: object
       properties:

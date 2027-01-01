@@ -281,6 +281,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | DELETE | `/api/admin/users/{username}` | admin | delete a local user in caller tenant (cannot delete self or last active admin) |
 | GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once) / revoke by `?id=` (tenant-scoped) |
 | GET/PUT/DELETE | `/api/admin/oidc-config` | admin | per-tenant OIDC provider config (`issuer_url`, `client_id`, masked `client_secret`, `redirect_url`, scopes, allowed domains, group claim/mappings, default role); masked secret echoed back is preserved; audit-logged |
+| GET/POST/DELETE | `/api/admin/enrollment-tokens` | admin | tenant-scoped one-time agent enrollment tokens: list metadata + computed `status` (active/used/expired/revoked), mint `{label?,host_uuid?,expires_in_minutes?}` returning the `jen_…` plaintext once (hash stored only; requires `JANUS_AGENT_KEY_MASTER`), revoke unused by `?id=` |
 
 ## Exports
 
@@ -297,7 +298,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | POST | `/api/agent/heartbeat` | agent | scan progress, CPU/mem, phase, `files_skipped` (auth + `?host_uuid=`) |
-| POST | `/api/agent/enroll` | enrollment token | exchange a one-time TTL/host/tenant-scoped token for `agent_id` + derived `agent_key` (public + rate limited; replay/expired/revoked rejected) |
+| POST | `/api/agent/enroll` | enrollment token | exchange a one-time TTL/host/tenant-scoped token for `agent_id` + derived `agent_key` (public + rate limited; replay/expired/revoked rejected). Tokens can be minted/listed/revoked per tenant via `/api/admin/enrollment-tokens` or the `janus-server agent token` CLI |
 | GET | `/api/agent/config` | agent | versioned scan config (HMAC token + `?host_uuid=`); includes `version`, `applied_version`, `updated_at`, `last_error`; `configured:false` means keep local TOML |
 | POST | `/api/agent/config-ack` | agent | report applied config `version` or validation `error` (host-bound) |
 | GET | `/api/agent/scan-command` | agent | atomically claim queued scan-control verbs (`scan-now`, `scan-target`, `scan-pause`, `scan-resume`, `scan-cancel`); 204 when none |

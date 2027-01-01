@@ -119,7 +119,9 @@ type Store interface {
 	DeleteTenantPolicyProfile(ctx context.Context, tenantID, version string) error
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
+	ListAgentEnrollmentTokensForTenant(ctx context.Context, tenantID string) ([]AgentEnrollmentToken, error)
 	RevokeAgentEnrollmentToken(ctx context.Context, tokenID string) error
+	RevokeAgentEnrollmentTokenForTenant(ctx context.Context, tokenID, tenantID string) error
 	RedeemAgentEnrollmentToken(ctx context.Context, tokenHash, hostUUID, agentID, fallbackLabel string) (*AgentEnrollmentToken, error)
 	CreateComplianceException(ctx context.Context, e *ComplianceException) error
 	ListComplianceExceptions(ctx context.Context) ([]ComplianceException, error)
@@ -3833,6 +3835,46 @@ FROM agent_enrollment_tokens ORDER BY created_at DESC`)
 // RevokeAgentEnrollmentToken revokes an unused token.
 func (p *Postgres) RevokeAgentEnrollmentToken(ctx context.Context, tokenID string) error {
 	tag, err := p.pool.Exec(ctx, `UPDATE agent_enrollment_tokens SET revoked_at=now() WHERE token_id=$1 AND revoked_at IS NULL AND used_at IS NULL`, tokenID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// ListAgentEnrollmentTokensForTenant returns tenant-scoped enrollment tokens
+// ordered by newest first (hashes omitted).
+func (p *Postgres) ListAgentEnrollmentTokensForTenant(ctx context.Context, tenantID string) ([]AgentEnrollmentToken, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT token_id, tenant_id, label, host_uuid, created_by, created_at, expires_at, used_at, used_by_agent_id, revoked_at
+FROM agent_enrollment_tokens WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AgentEnrollmentToken{}
+	for rows.Next() {
+		var t AgentEnrollmentToken
+		if err := rows.Scan(&t.TokenID, &t.TenantID, &t.Label, &t.HostUUID, &t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.UsedAt, &t.UsedByAgentID, &t.RevokedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// RevokeAgentEnrollmentTokenForTenant revokes an unused token only when it
+// belongs to tenantID; returns pgx.ErrNoRows otherwise.
+func (p *Postgres) RevokeAgentEnrollmentTokenForTenant(ctx context.Context, tokenID, tenantID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE agent_enrollment_tokens SET revoked_at=now()
+WHERE token_id=$1 AND tenant_id=$2 AND revoked_at IS NULL AND used_at IS NULL`, tokenID, tenantID)
 	if err != nil {
 		return err
 	}
