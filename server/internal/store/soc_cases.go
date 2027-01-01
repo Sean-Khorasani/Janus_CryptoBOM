@@ -374,13 +374,14 @@ func (p *Postgres) ClaimOverdueSOCCases(ctx context.Context, now, olderThan time
 	}
 	rows, err := p.pool.Query(ctx, `
 WITH due AS (
-  SELECT case_id FROM soc_cases
-  WHERE status NOT IN ('resolved','closed')
-    AND due_at IS NOT NULL AND due_at <= $1
-    AND (escalated_at IS NULL OR escalated_at <= $2)
-  ORDER BY due_at ASC, case_id ASC
+  SELECT c.case_id FROM soc_cases c
+  LEFT JOIN case_sla_policies p ON p.tenant_id = c.tenant_id AND p.priority = c.priority
+  WHERE c.status NOT IN ('resolved','closed')
+    AND c.due_at IS NOT NULL AND c.due_at <= $1
+    AND (c.escalated_at IS NULL OR c.escalated_at <= COALESCE($1 - make_interval(mins => p.escalation_cooldown_minutes), $2))
+  ORDER BY c.due_at ASC, c.case_id ASC
   LIMIT $3
-  FOR UPDATE SKIP LOCKED
+  FOR UPDATE OF c SKIP LOCKED
 )
 UPDATE soc_cases c SET
   escalated_at = $1, escalation_count = c.escalation_count + 1, updated_at = now()

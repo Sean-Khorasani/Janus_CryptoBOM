@@ -201,6 +201,18 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		slaApplied := false
+		if entry.DueAt == nil {
+			policy, pErr := a.store.GetCaseSLAPolicy(r.Context(), tenant, entry.Priority)
+			if pErr == nil && policy != nil && policy.ResolutionHours > 0 {
+				due := time.Now().UTC().Add(time.Duration(policy.ResolutionHours) * time.Hour)
+				entry.DueAt = &due
+				slaApplied = true
+			} else if pErr != nil && !errors.Is(pErr, pgx.ErrNoRows) {
+				writeError(w, pErr)
+				return
+			}
+		}
 		actor := auditActor(r)
 		entry.TenantID = tenant
 		entry.CreatedBy = actor
@@ -210,9 +222,13 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		details := fmt.Sprintf("case_id=%s priority=%s status=%s queue=%s", saved.CaseID, saved.Priority, saved.Status, saved.Queue)
+		if slaApplied {
+			details += " sla_policy=true"
+		}
 		a.insertAudit(r, &store.AuditLog{
 			Action:  "CASE_CREATE",
-			Details: fmt.Sprintf("case_id=%s priority=%s status=%s queue=%s", saved.CaseID, saved.Priority, saved.Status, saved.Queue),
+			Details: details,
 		})
 		writeJSON(w, http.StatusCreated, saved)
 	default:

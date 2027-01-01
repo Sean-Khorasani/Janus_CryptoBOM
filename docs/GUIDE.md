@@ -952,12 +952,24 @@ export/purge. The **Cases** tab provides create/edit/delete, inline status
 updates, server-side status/priority filters, viewer read-only mode and
 overdue indicators. The background SLA escalation worker
 (`JANUS_CASE_SLA_INTERVAL`, default 5m; `0` disables) atomically claims overdue
-open cases past a 4-hour per-case cooldown with `FOR UPDATE SKIP LOCKED`,
-increments `escalation_count`, records `escalated_at`, dispatches
-priority-mapped alerts (`critical`=5, `high`=4, `medium`=3, `low`=2) through
-each tenant's enabled notification routes using finding id
-`case-sla:<case_id>:<escalation_count>`, and appends `CASE_SLA_ESCALATE` audit
-entries. Cases display an `Escalated <n>x` badge when escalated. Approval
+open cases using each priority's configured escalation cooldown (default 4h)
+with `FOR UPDATE SKIP LOCKED`, increments `escalation_count`, records
+`escalated_at`, dispatches priority-mapped alerts (`critical`=5, `high`=4,
+`medium`=3, `low`=2) through each tenant's enabled notification routes using
+finding id `case-sla:<case_id>:<escalation_count>`, and appends
+`CASE_SLA_ESCALATE` audit entries. Cases display an `Escalated <n>x` badge when
+escalated. Tenant SLA policies (migration 105 `case_sla_policies`) configure
+per-priority `resolution_hours` (1-720) and `escalation_cooldown_minutes`
+(5-1440): `GET /api/cases/sla-policies` returns all four priorities with
+effective defaults (`resolution_hours=0` means automatic due dates are off;
+default cooldown 240 minutes), while admins use `PUT
+/api/cases/sla-policies/{priority}` to upsert (`CASE_SLA_POLICY_UPDATE` audit)
+and `DELETE` to reset (`CASE_SLA_POLICY_DELETE`); `GET .../{priority}` returns
+one effective policy. `POST /api/cases` without an explicit `due_at` applies
+the matching priority policy (`due_at = now + resolution_hours`, audit details
+include `sla_policy=true`); explicit `due_at` values override the policy. SLA
+policies are tenant-scoped, included in DSAR export/purge, and shown in the
+Cases tab for admin editing (read-only for viewers). Approval
 workflow: `POST /api/cases/{case_id}/approval` (admin-only, distinct from the
 case creator) approves or rejects a `pending_approval` case with an optional
 note; approval sets status `resolved` and `approval_decision=approved`,

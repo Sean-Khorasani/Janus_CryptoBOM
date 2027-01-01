@@ -32,6 +32,15 @@ type TicketRouteOption = {
   channel: string;
 };
 
+type CaseSLAPolicy = {
+  priority: string;
+  resolution_hours: number;
+  escalation_cooldown_minutes: number;
+  configured: boolean;
+  updated_by?: string;
+  updated_at?: string;
+};
+
 type SOCCase = {
   case_id: string;
   title: string;
@@ -122,6 +131,11 @@ export function CasesPanel() {
   const [pendingTicket, setPendingTicket] = useState("");
   const [ticketStatusMsg, setTicketStatusMsg] = useState("");
   const [ticketError, setTicketError] = useState("");
+  const [slaPolicies, setSlaPolicies] = useState<CaseSLAPolicy[]>([]);
+  const [slaEdits, setSlaEdits] = useState<Record<string, { resolution_hours: string; escalation_cooldown_minutes: string }>>({});
+  const [slaStatus, setSlaStatus] = useState("");
+  const [slaError, setSlaError] = useState("");
+  const [pendingSla, setPendingSla] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const roleValue = role();
@@ -148,6 +162,73 @@ export function CasesPanel() {
   }, [priorityFilter, statusFilter]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const loadSlaPolicies = useCallback(async () => {
+    try {
+      const res = await fetch("/api/cases/sla-policies", { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json() as CaseSLAPolicy[];
+      const rows = Array.isArray(data) ? data : [];
+      setSlaPolicies(rows);
+      const next: Record<string, { resolution_hours: string; escalation_cooldown_minutes: string }> = {};
+      for (const row of rows) {
+        next[row.priority] = {
+          resolution_hours: row.resolution_hours ? String(row.resolution_hours) : "",
+          escalation_cooldown_minutes: String(row.escalation_cooldown_minutes ?? 240)
+        };
+      }
+      setSlaEdits(next);
+    } catch {
+      setSlaPolicies([]);
+    }
+  }, []);
+
+  useEffect(() => { void loadSlaPolicies(); }, [loadSlaPolicies]);
+
+  const saveSlaPolicy = async (priority: string) => {
+    setSlaStatus("");
+    setSlaError("");
+    setPendingSla(priority);
+    try {
+      const edit = slaEdits[priority];
+      const res = await fetch(`/api/cases/sla-policies/${encodeURIComponent(priority)}`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          resolution_hours: Number(edit?.resolution_hours || 0),
+          escalation_cooldown_minutes: Number(edit?.escalation_cooldown_minutes || 0)
+        })
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setSlaStatus(`SLA policy saved for ${priority}.`);
+      await loadSlaPolicies();
+    } catch (err) {
+      setSlaError(err instanceof Error ? err.message : "SLA policy save failed");
+    } finally {
+      setPendingSla("");
+    }
+  };
+
+  const resetSlaPolicy = async (priority: string) => {
+    setSlaStatus("");
+    setSlaError("");
+    setPendingSla(priority);
+    try {
+      const res = await fetch(`/api/cases/sla-policies/${encodeURIComponent(priority)}`, {
+        method: "DELETE",
+        headers: authHeaders()
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setSlaStatus(`SLA policy reset for ${priority}.`);
+      await loadSlaPolicies();
+    } catch (err) {
+      setSlaError(err instanceof Error ? err.message : "SLA policy reset failed");
+    } finally {
+      setPendingSla("");
+    }
+  };
 
   const resetForm = () => {
     setTitle("");
@@ -704,6 +785,88 @@ export function CasesPanel() {
         <p className="mb-4 rounded border border-[#edf1ea] p-3 text-xs text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">
           Operator or admin role is required to create, update or delete cases.
         </p>
+      )}
+
+      {slaPolicies.length > 0 && (
+        <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-sla-policies-panel" aria-labelledby="case-sla-policies-title">
+          <h3 id="case-sla-policies-title" className="font-semibold dark:text-[#e8ede9]">Case SLA policies</h3>
+          <p className="mt-1 text-[11px] text-[#697469] dark:text-[#8fa991]">
+            Per-priority resolution timers set due_at automatically when a case is created without an explicit due time; escalation cooldown controls how often overdue cases are re-escalated (default 240 minutes).
+          </p>
+          {slaStatus && <p role="status" className="mt-2 rounded bg-[#eef7f0] px-2 py-1 text-[#287243] dark:bg-[#16281e] dark:text-[#4ade80]">{slaStatus}</p>}
+          {slaError && <p role="alert" className="mt-2 rounded bg-[#fff4ee] px-2 py-1 text-[#8b2d16] dark:bg-[#2a1512] dark:text-[#f87171]">{slaError}</p>}
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full text-left text-[11px]" aria-label="Case SLA policies">
+              <thead className="text-[#697469] dark:text-[#8fa991]">
+                <tr><th className="py-1">Priority</th><th>Resolution hours</th><th>Escalation cooldown (min)</th><th>Status</th><th>Actions</th></tr>
+              </thead>
+              <tbody>
+                {slaPolicies.map(policy => {
+                  const edit = slaEdits[policy.priority] || { resolution_hours: "", escalation_cooldown_minutes: String(policy.escalation_cooldown_minutes) };
+                  return (
+                    <tr key={policy.priority} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1.5 font-medium">{policy.priority}</td>
+                      <td>
+                        {isAdmin ? (
+                          <input
+                            aria-label={`SLA resolution hours ${policy.priority}`}
+                            type="number"
+                            min={1}
+                            max={720}
+                            value={edit.resolution_hours}
+                            onChange={event => setSlaEdits(prev => ({ ...prev, [policy.priority]: { ...edit, resolution_hours: event.target.value } }))}
+                            placeholder="auto due off"
+                            className="w-28 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                          />
+                        ) : (policy.resolution_hours ? `${policy.resolution_hours}h` : "not set")}
+                      </td>
+                      <td>
+                        {isAdmin ? (
+                          <input
+                            aria-label={`SLA escalation cooldown minutes ${policy.priority}`}
+                            type="number"
+                            min={5}
+                            max={1440}
+                            value={edit.escalation_cooldown_minutes}
+                            onChange={event => setSlaEdits(prev => ({ ...prev, [policy.priority]: { ...edit, escalation_cooldown_minutes: event.target.value } }))}
+                            className="w-24 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                          />
+                        ) : String(policy.escalation_cooldown_minutes)}
+                      </td>
+                      <td>{policy.configured ? "configured" : "default"}</td>
+                      <td>
+                        {isAdmin ? (
+                          <div className="flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              disabled={pendingSla === policy.priority}
+                              aria-label={`Save SLA policy ${policy.priority}`}
+                              onClick={() => void saveSlaPolicy(policy.priority)}
+                              className="rounded border border-[#dfe5dc] px-2 py-0.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                            >
+                              Save
+                            </button>
+                            {policy.configured && (
+                              <button
+                                type="button"
+                                disabled={pendingSla === policy.priority}
+                                aria-label={`Reset SLA policy ${policy.priority}`}
+                                onClick={() => void resetSlaPolicy(policy.priority)}
+                                className="rounded border border-[#dfe5dc] px-2 py-0.5 disabled:opacity-50 dark:border-[#2a3a30]"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                        ) : <span className="text-[#697469] dark:text-[#8fa991]">-</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       <div className="mb-3 flex flex-wrap items-end gap-3 text-xs">

@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant SOC case SLA policies (migration 105): `case_sla_policies` stores
+  per-priority `resolution_hours` (1-720) and
+  `escalation_cooldown_minutes` (5-1440). `GET /api/cases/sla-policies` returns
+  effective policies for low/medium/high/critical with defaults (0 hours =
+  no automatic due date, 240-minute cooldown); `GET/PUT/DELETE
+  /api/cases/sla-policies/{priority}` reads, upserts (admin; audit
+  `CASE_SLA_POLICY_UPDATE`) or resets (admin; `CASE_SLA_POLICY_DELETE`).
+  `POST /api/cases` without `due_at` applies the priority policy due time
+  (`CASE_CREATE` audit includes `sla_policy=true`); the SLA escalation worker
+  uses the per-priority cooldown with the existing 4-hour fallback. Policies
+  participate in DSAR export/purge. The Cases tab adds a Case SLA policies
+  table editable by admins and read-only for viewers. Handler/live Postgres
+  tests and Playwright `case-sla-policies` coverage added.
 - Department-scoped permission groups (migration 104): `permission_groups`
   gains an optional `department_id` FK (`ON DELETE RESTRICT`) to a same-tenant
   department. `GET/POST/PUT /api/admin/permission-groups` accepts/validates

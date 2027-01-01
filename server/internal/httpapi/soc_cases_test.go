@@ -18,6 +18,7 @@ import (
 type socCaseMockStore struct {
 	*handlerMockStore
 	cases    map[string][]store.SOCCase
+	policies map[string]map[string]store.CaseSLAPolicy
 	findings map[string]map[string]bool
 	nextID   int
 	audits   []store.AuditLog
@@ -27,8 +28,47 @@ func newSOCCaseMockStore() *socCaseMockStore {
 	return &socCaseMockStore{
 		handlerMockStore: &handlerMockStore{},
 		cases:            map[string][]store.SOCCase{},
+		policies:         map[string]map[string]store.CaseSLAPolicy{},
 		findings:         map[string]map[string]bool{},
 	}
+}
+
+func (m *socCaseMockStore) ListCaseSLAPolicies(_ context.Context, tenantID string) ([]store.CaseSLAPolicy, error) {
+	out := []store.CaseSLAPolicy{}
+	for _, priority := range socCaseSLAPriorityOrder {
+		if policy, ok := m.policies[tenantID][priority]; ok {
+			out = append(out, policy)
+		}
+	}
+	return out, nil
+}
+
+func (m *socCaseMockStore) GetCaseSLAPolicy(_ context.Context, tenantID, priority string) (*store.CaseSLAPolicy, error) {
+	if policy, ok := m.policies[tenantID][priority]; ok {
+		copied := policy
+		return &copied, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *socCaseMockStore) UpsertCaseSLAPolicy(_ context.Context, p *store.CaseSLAPolicy) (*store.CaseSLAPolicy, error) {
+	if m.policies[p.TenantID] == nil {
+		m.policies[p.TenantID] = map[string]store.CaseSLAPolicy{}
+	}
+	saved := *p
+	now := time.Now().UTC()
+	saved.UpdatedAt = &now
+	m.policies[p.TenantID][p.Priority] = saved
+	copied := saved
+	return &copied, nil
+}
+
+func (m *socCaseMockStore) DeleteCaseSLAPolicy(_ context.Context, tenantID, priority string) (bool, error) {
+	if _, ok := m.policies[tenantID][priority]; !ok {
+		return false, nil
+	}
+	delete(m.policies[tenantID], priority)
+	return true, nil
 }
 
 func (m *socCaseMockStore) caseOverdue(c store.SOCCase) bool {
