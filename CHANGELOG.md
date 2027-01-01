@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- OCSF and CEF SIEM export formats: `GET /api/export/ocsf` streams
+  caller-tenant findings as OCSF v1.3 Detection Finding NDJSON (class_uid
+  2004/type_uid 200401 with severity mapping, product metadata, device,
+  observables and unmapped fields) and `GET /api/export/cef` emits ArcSight
+  CEF lines with escaped header/extension values and 2-10 severity mapping.
+  Async export jobs (`POST /api/exports`) and scheduled reports accept `ocsf`
+  and `cef` formats with `/api/exports/{id}/download` filenames and content
+  types; Scheduled reports UI adds format options. Handler/export-job tests,
+  OpenAPI/API_REFERENCE/GUIDE updates included.
 - Tenant organization hierarchy (migration 85): `GET/POST /api/departments`
   and `GET/PUT/DELETE /api/departments/{department_id}` add tenant-scoped
   department/business-unit nodes with unique lowercase code, name, description,

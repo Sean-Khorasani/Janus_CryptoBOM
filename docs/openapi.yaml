@@ -1147,7 +1147,7 @@ paths:
               required: [name, webhook_url]
               properties:
                 name: { type: string, maxLength: 120 }
-                format: { type: string, enum: [json, csv, sarif, cyclonedx, siem], default: json }
+                format: { type: string, enum: [json, csv, sarif, cyclonedx, siem, ocsf, cef], default: json }
                 interval_hours: { type: integer, minimum: 1, maximum: 720, default: 24 }
                 webhook_url: { type: string }
                 secret_token: { type: string, maxLength: 256, writeOnly: true }
@@ -2538,10 +2538,20 @@ paths:
       tags: [Exports]
       summary: JSON-lines SIEM stream
       responses: { '200': { description: NDJSON } }
+  /api/export/ocsf:
+    get:
+      tags: [Exports]
+      summary: OCSF v1.3 Detection Finding NDJSON stream (tenant-scoped)
+      responses: { '200': { description: OCSF events as newline-delimited JSON } }
+  /api/export/cef:
+    get:
+      tags: [Exports]
+      summary: ArcSight CEF finding stream (tenant-scoped)
+      responses: { '200': { description: CEF lines } }
   /api/exports:
     post:
       tags: [Exports]
-      summary: Queue an asynchronous tenant export job (cyclonedx/csv/sarif/siem)
+      summary: Queue an asynchronous tenant export job (cyclonedx/csv/sarif/siem/ocsf/cef)
       requestBody:
         required: true
         content:
@@ -2550,7 +2560,7 @@ paths:
               type: object
               required: [format]
               properties:
-                format: { type: string, enum: [cyclonedx, csv, sarif, siem] }
+                format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef] }
       responses:
         '202':
           description: Queued export job
@@ -3289,7 +3299,7 @@ components:
       properties:
         job_id: { type: string }
         tenant_id: { type: string }
-        format: { type: string, enum: [cyclonedx, csv, sarif, siem] }
+        format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef] }
         requested_by: { type: string }
         status: { type: string, enum: [pending, running, completed, failed] }
         filename: { type: string }

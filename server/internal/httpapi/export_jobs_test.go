@@ -302,7 +302,7 @@ func TestExportJobWorkerProcessesFormatsAndFailures(t *testing.T) {
 	api := &API{store: st, revoked: newRevocationCache()}
 	ctx := context.Background()
 
-	formats := []string{"cyclonedx", "csv", "sarif", "siem"}
+	formats := []string{"cyclonedx", "csv", "sarif", "siem", "ocsf", "cef"}
 	for _, format := range formats {
 		if _, err := st.CreateExportJob(ctx, "tenant-a", format, "op-a"); err != nil {
 			t.Fatal(err)
@@ -319,7 +319,7 @@ func TestExportJobWorkerProcessesFormatsAndFailures(t *testing.T) {
 	st.mu.Lock()
 	jobs := append([]store.ExportJob(nil), func() []store.ExportJob {
 		out := []store.ExportJob{}
-		for _, id := range []string{"job-1", "job-2", "job-3", "job-4"} {
+		for _, id := range []string{"job-1", "job-2", "job-3", "job-4", "job-5", "job-6"} {
 			out = append(out, *cloneExportJob(st.jobs[id]))
 		}
 		return out
@@ -350,6 +350,14 @@ func TestExportJobWorkerProcessesFormatsAndFailures(t *testing.T) {
 	if !strings.Contains(string(jobs[3].Body), `"finding_id":"finding-1"`) ||
 		jobs[3].ContentType != "application/x-json-stream" {
 		t.Fatalf("siem metadata/body = %+v %s", jobs[3], jobs[3].Body)
+	}
+	if !strings.Contains(string(jobs[4].Body), `"class_uid":2004`) ||
+		jobs[4].ContentType != "application/x-ndjson" || jobs[4].Filename != "janus-ocsf.jsonl" {
+		t.Fatalf("ocsf metadata/body = %+v %s", jobs[4], jobs[4].Body)
+	}
+	if !strings.Contains(string(jobs[5].Body), "CEF:0|Janus|CryptoBOM|") ||
+		jobs[5].ContentType != "text/plain; charset=utf-8" || jobs[5].Filename != "janus-findings.cef" {
+		t.Fatalf("cef metadata/body = %+v %s", jobs[5], jobs[5].Body)
 	}
 
 	// Generation failure marks the job failed with the error message.

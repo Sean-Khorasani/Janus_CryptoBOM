@@ -76,6 +76,8 @@ test("Analytics tab manages scheduled webhook reports", async ({ page }) => {
   await page.evaluate(() => document.getElementById("tab-analytics")?.click());
 
   await expect(page.getByRole("heading", { name: "Scheduled reports" })).toBeVisible();
+  await expect(page.getByLabel("Report schedule format").locator('option[value="ocsf"]')).toHaveCount(1);
+  await expect(page.getByLabel("Report schedule format").locator('option[value="cef"]')).toHaveCount(1);
   await expect(page.getByRole("table", { name: "Report schedules" })).toContainText("Weekly export");
   await expect(page.getByRole("table", { name: "Report schedules" })).toContainText("signed");
 

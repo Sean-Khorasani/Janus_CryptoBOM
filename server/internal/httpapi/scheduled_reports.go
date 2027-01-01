@@ -29,6 +29,8 @@ var reportScheduleFormats = map[string]bool{
 	"sarif":     true,
 	"cyclonedx": true,
 	"siem":      true,
+	"ocsf":      true,
+	"cef":       true,
 }
 
 type reportScheduleInput struct {
@@ -58,7 +60,7 @@ func normalizeReportScheduleInput(in *reportScheduleInput, existing *store.Repor
 		}
 	}
 	if !reportScheduleFormats[format] {
-		return nil, "format must be json, csv, sarif, cyclonedx or siem"
+		return nil, "format must be json, csv, sarif, cyclonedx, siem, ocsf or cef"
 	}
 	interval := in.IntervalHours
 	if interval == 0 && existing != nil {

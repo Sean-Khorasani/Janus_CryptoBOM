@@ -295,6 +295,8 @@ export function ReportSchedulesPanel() {
                 <option value="sarif">sarif</option>
                 <option value="cyclonedx">cyclonedx</option>
                 <option value="siem">siem</option>
+                <option value="ocsf">ocsf</option>
+                <option value="cef">cef</option>
               </select>
             </label>
             <label className="flex flex-col gap-1">

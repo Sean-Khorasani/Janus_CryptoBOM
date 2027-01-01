@@ -22,6 +22,8 @@ var validExportJobFormats = map[string]bool{
 	"csv":       true,
 	"sarif":     true,
 	"siem":      true,
+	"ocsf":      true,
+	"cef":       true,
 }
 
 func exportJobDefaultType(format string) (filename, contentType string) {
@@ -34,6 +36,10 @@ func exportJobDefaultType(format string) (filename, contentType string) {
 		return "janus-findings.sarif", "application/sarif+json"
 	case "siem":
 		return "janus-siem.jsonl", "application/x-ndjson"
+	case "ocsf":
+		return "janus-ocsf.jsonl", "application/x-ndjson"
+	case "cef":
+		return "janus-findings.cef", "text/plain; charset=utf-8"
 	default:
 		return "janus-export.bin", "application/octet-stream"
 	}
@@ -56,7 +62,7 @@ func (a *API) exports(w http.ResponseWriter, r *http.Request) {
 		}
 		format := strings.ToLower(strings.TrimSpace(body.Format))
 		if !validExportJobFormats[format] {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be cyclonedx, csv, sarif or siem"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be cyclonedx, csv, sarif, siem, ocsf or cef"})
 			return
 		}
 		tenant := TenantFromContext(r.Context())
@@ -201,6 +207,10 @@ func (a *API) generateExportJob(ctx context.Context, job *store.ExportJob) ([]by
 		a.exportSARIF(rec, req)
 	case "siem":
 		a.exportSIEM(rec, req)
+	case "ocsf":
+		a.exportOCSF(rec, req)
+	case "cef":
+		a.exportCEF(rec, req)
 	default:
 		return nil, "", "", fmt.Errorf("unsupported export format %q", job.Format)
 	}

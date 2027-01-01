@@ -211,6 +211,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/notifications/", api.notificationsDispatch)
 	mux.HandleFunc("/api/retention", api.retention)
 	mux.HandleFunc("/api/export/siem", api.exportSIEM)
+	mux.HandleFunc("/api/export/ocsf", api.exportOCSF)
+	mux.HandleFunc("/api/export/cef", api.exportCEF)
 	// Tenant-scoped scheduled reports delivered to signed webhooks (JT-044).
 	mux.Handle("/api/reports/schedules", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.reportSchedules)))
 	mux.Handle("/api/reports/schedules/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.reportScheduleItem)))
