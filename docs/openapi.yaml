@@ -311,15 +311,17 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Order'
       responses:
         '200':
-          description: Components
+          description: Components (limit clamped to 1-500; X-Total-Count always set)
           headers:
             X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
   /api/findings:
     get:
       tags: [Findings]
-      summary: Paginated findings (tenant-scoped)
+      summary: Paginated findings (tenant-scoped; limit default 200 without params or 50 paginated, clamped to 500; X-Total-Count always set)
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
@@ -328,7 +330,7 @@ paths:
         - $ref: '#/components/parameters/Order'
       responses:
         '200':
-          description: Findings
+          description: Findings ordered with deterministic finding_id tie-break
           headers:
             X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
           content:

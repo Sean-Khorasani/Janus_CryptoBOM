@@ -3280,8 +3280,10 @@ LIMIT $1`, args...)
 }
 
 func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([]Finding, int64, error) {
-	if params.Limit <= 0 || params.Limit > 500 {
+	if params.Limit <= 0 {
 		params.Limit = 50
+	} else if params.Limit > 500 {
+		params.Limit = 500
 	}
 	if params.Offset < 0 {
 		params.Offset = 0
@@ -3289,13 +3291,14 @@ func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([
 	allowedSort := map[string]string{
 		"severity": "severity", "algorithm": "algorithm", "asset_ref": "asset_ref",
 		"policy_rule_id": "policy_rule_id", "created_at": "created_at", "status": "status",
+		"hostname": "a.hostname", "host_uuid": "cf.host_uuid",
 	}
 	sortCol, ok := allowedSort[params.Sort]
 	if !ok {
 		sortCol = "severity"
 	}
 	order := "DESC"
-	if params.Order == "asc" {
+	if strings.EqualFold(params.Order, "asc") {
 		order = "ASC"
 	}
 	where := " WHERE 1=1"
@@ -3333,11 +3336,15 @@ func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([
 	countArgs := append([]any(nil), args...)
 	args = append(args, params.Limit, params.Offset)
 	lp, op := "$"+fmt.Sprint(len(args)-1), "$"+fmt.Sprint(len(args))
+	orderCol := "cf." + sortCol
+	if strings.HasPrefix(sortCol, "a.") || strings.HasPrefix(sortCol, "cf.") {
+		orderCol = sortCol
+	}
 	query := `SELECT cf.finding_id, cf.host_uuid, cf.severity, cf.title, cf.description, cf.asset_ref, cf.algorithm, cf.policy_rule_id, cf.migration_profile,
 				 COALESCE(cf.status,'open'), COALESCE(cf.updated_by,''), COALESCE(cf.updated_at, cf.created_at), cf.created_at, cf.confidence,
 				 cf.telemetry_id, a.hostname, a.agent_version, tp.scan_finished
 			  FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid JOIN telemetry_payloads tp ON tp.telemetry_id=cf.telemetry_id` + where +
-		` ORDER BY cf.` + sortCol + ` ` + order + ` LIMIT ` + lp + ` OFFSET ` + op
+		` ORDER BY ` + orderCol + ` ` + order + `, cf.finding_id ASC LIMIT ` + lp + ` OFFSET ` + op
 	rows, err := p.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
@@ -3367,8 +3374,26 @@ func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([
 }
 
 func (p *Postgres) ComponentsPaginated(ctx context.Context, params QueryParams) ([]Component, int64, error) {
-	if params.Limit <= 0 || params.Limit > 500 {
+	if params.Limit <= 0 {
 		params.Limit = 100
+	} else if params.Limit > 500 {
+		params.Limit = 500
+	}
+	if params.Offset < 0 {
+		params.Offset = 0
+	}
+	allowedSort := map[string]string{
+		"name": "name", "version": "version", "component_type": "component_type",
+		"file_path": "file_path", "language": "language", "bom_ref": "bom_ref",
+		"host_uuid": "host_uuid", "scan_finished": "scan_finished",
+	}
+	sortCol, ok := allowedSort[params.Sort]
+	if !ok {
+		sortCol = "scan_finished"
+	}
+	order := "DESC"
+	if strings.EqualFold(params.Order, "asc") {
+		order = "ASC"
 	}
 	args := []any{}
 	where := " WHERE 1=1"
@@ -3406,7 +3431,7 @@ func (p *Postgres) ComponentsPaginated(ctx context.Context, params QueryParams) 
 	args = append(args, params.Limit, max(params.Offset, 0))
 	lp, op := "$"+fmt.Sprint(len(args)-1), "$"+fmt.Sprint(len(args))
 	rows, err := p.pool.Query(ctx, `SELECT host_uuid,scan_id,bom_ref,name,version,component_type,file_path,language,algorithms,dependencies,reachable,extract(epoch from scan_finished)::bigint
-FROM scan_components`+where+` ORDER BY scan_finished DESC LIMIT `+lp+` OFFSET `+op, args...)
+FROM scan_components`+where+` ORDER BY `+sortCol+` `+order+`, host_uuid ASC, bom_ref ASC, scan_id ASC LIMIT `+lp+` OFFSET `+op, args...)
 	if err != nil {
 		return nil, 0, err
 	}

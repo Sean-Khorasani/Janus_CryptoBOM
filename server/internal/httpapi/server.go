@@ -498,25 +498,26 @@ func (a *API) components(w http.ResponseWriter, r *http.Request) {
 	// Always tenant-scoped (WP-020): components are read through ComponentsPaginated so the
 	// caller's tenant filter applies on both the paginated and default paths.
 	paginated := r.URL.Query().Has("limit") || r.URL.Query().Has("offset") || r.URL.Query().Has("search")
+	limit := intParam(r, "limit", 100)
+	if !paginated {
+		limit = 500
+	} else if limit > 500 {
+		limit = 500
+	}
 	params := store.QueryParams{
-		Limit:    intParam(r, "limit", 100),
+		Limit:    limit,
 		Offset:   intParam(r, "offset", 0),
 		Sort:     r.URL.Query().Get("sort"),
 		Order:    r.URL.Query().Get("order"),
 		Search:   r.URL.Query().Get("search"),
 		TenantID: TenantFromContext(r.Context()),
 	}
-	if !paginated {
-		params.Limit = 500
-	}
 	comps, total, err := a.store.ComponentsPaginated(r.Context(), params)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if paginated {
-		w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
-	}
+	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
 	writeJSON(w, http.StatusOK, comps)
 }
 
@@ -524,25 +525,26 @@ func (a *API) findings(w http.ResponseWriter, r *http.Request) {
 	// Always tenant-scoped (WP-020): findings are read through FindingsPaginated so the
 	// caller's tenant filter applies on both the paginated and default paths.
 	paginated := r.URL.Query().Has("limit") || r.URL.Query().Has("offset") || r.URL.Query().Has("search")
+	limit := intParam(r, "limit", 50)
+	if !paginated {
+		limit = 200
+	} else if limit > 500 {
+		limit = 500
+	}
 	params := store.QueryParams{
-		Limit:    intParam(r, "limit", 50),
+		Limit:    limit,
 		Offset:   intParam(r, "offset", 0),
 		Sort:     r.URL.Query().Get("sort"),
 		Order:    r.URL.Query().Get("order"),
 		Search:   r.URL.Query().Get("search"),
 		TenantID: TenantFromContext(r.Context()),
 	}
-	if !paginated {
-		params.Limit = 200
-	}
 	findings, total, err := a.store.FindingsPaginated(r.Context(), params)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if paginated {
-		w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
-	}
+	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
 	writeJSON(w, http.StatusOK, findings)
 }
 

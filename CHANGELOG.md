@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Pagination contract cleanup (JT-019/JT-020): `/api/components` and
+  `/api/findings` now always return `X-Total-Count` including the default
+  no-params path, clamp oversized `limit` values to the maximum 500 instead of
+  resetting to 50/100, and components gain validated `sort`/`order`
+  (`name`, `version`, `component_type`, `file_path`, `language`, `bom_ref`,
+  `host_uuid`, `scan_finished`) while findings add `hostname`/`host_uuid` sort;
+  both queries add deterministic tie-breakers. Handler tests and a live
+  Postgres pagination/sort test pass; API_REFERENCE/OpenAPI/GUIDE updated.
 - CycloneDX SBOM/CBOM import (JT-051): `POST /api/imports/cyclonedx`
   (operator/admin, ≤8 MiB, validated `bomFormat: CycloneDX` + `specVersion`,
   up to 5000 components including nested components) imports components and
