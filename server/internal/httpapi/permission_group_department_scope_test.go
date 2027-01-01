@@ -49,7 +49,7 @@ func TestPermissionGroupDepartmentValidationAndTokenScope(t *testing.T) {
 		body string
 		want string
 	}{
-		{`{"name":"Bad Perm","department_id":"dept-root","permissions":["cases:read"]}`, "only support inventory:read, inventory:write, findings:read and findings:write"},
+		{`{"name":"Bad Perm","department_id":"dept-root","permissions":["policies:read"]}`, "only support inventory:read, inventory:write, findings:read, findings:write, cases:read and cases:write"},
 		{`{"name":"Missing Dept","department_id":"dept-missing","permissions":["inventory:read"]}`, "unknown department_id"},
 		{`{"name":"Cross Tenant","department_id":"dept-b","permissions":["inventory:read"]}`, "unknown department_id"},
 	} {
@@ -81,9 +81,9 @@ func TestPermissionGroupDepartmentValidationAndTokenScope(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	api.adminPermissionGroupItem(w, iamCtxRequest(http.MethodPut, "/api/admin/permission-groups/"+group.GroupID,
-		`{"name":"Inventory Platform","department_id":"dept-root","permissions":["inventory:read","cases:read"]}`,
+		`{"name":"Inventory Platform","department_id":"dept-root","permissions":["inventory:read","policies:read"]}`,
 		"root", "admin", "tenant-a"))
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "only support inventory:read, inventory:write, findings:read and findings:write") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "only support inventory:read, inventory:write, findings:read, findings:write, cases:read and cases:write") {
 		t.Fatalf("bad scoped update = %d %s", w.Code, w.Body.String())
 	}
 

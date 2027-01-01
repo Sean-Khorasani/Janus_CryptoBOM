@@ -868,7 +868,7 @@ export function AdminConsole() {
               <Shield size={16} aria-hidden="true" /> Permission groups
             </h3>
             <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-              Tenant-scoped custom roles. Assigning a group to a local user restricts their JWT session to the selected resource permissions; admin routes remain admin-only. Optional department scope restricts the group to inventory and findings permissions for assets/findings in that department subtree; leave tenant-wide for other resources.
+              Tenant-scoped custom roles. Assigning a group to a local user restricts their JWT session to the selected resource permissions; admin routes remain admin-only. Optional department scope restricts the group to inventory, findings and cases permissions for data in that department subtree; leave tenant-wide for other resources.
             </p>
             {groupsError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{groupsError}</div>}
             <div className="mt-3 overflow-x-auto">
@@ -922,7 +922,7 @@ export function AdminConsole() {
               </label>
               {groupForm.department_id && (
                 <p className="text-[11px] text-[#697469] dark:text-[#8fa991] sm:col-span-3">
-                  Department-scoped groups support inventory:read, inventory:write, findings:read and findings:write only.
+                  Department-scoped groups support inventory:read, inventory:write, findings:read, findings:write, cases:read and cases:write only.
                 </p>
               )}
               <div className="flex items-end gap-2 sm:col-span-3">

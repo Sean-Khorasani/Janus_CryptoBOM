@@ -371,12 +371,8 @@ func fetchTicketStatusForLink(ctx context.Context, client *http.Client, route *s
 func (a *API) caseTickets(w http.ResponseWriter, r *http.Request, caseID string) {
 	tenant := TenantFromContext(r.Context())
 	tenant = normalizeTenant(tenant)
-	if _, err := a.store.GetSOCCase(r.Context(), tenant, caseID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-			return
-		}
-		writeError(w, err)
+	current, ok := a.getSOCCaseScoped(w, r, tenant, caseID)
+	if !ok {
 		return
 	}
 	switch r.Method {
@@ -428,15 +424,7 @@ func (a *API) caseTickets(w http.ResponseWriter, r *http.Request, caseID string)
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		sc, err := a.store.GetSOCCase(r.Context(), tenant, caseID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-				return
-			}
-			writeError(w, err)
-			return
-		}
+		sc := current
 		actor := auditActor(r)
 		action := "CASE_TICKET_CREATE"
 		key := req.ExternalKey
@@ -503,6 +491,9 @@ func (a *API) caseTicketItem(w http.ResponseWriter, r *http.Request, caseID, lin
 		return
 	}
 	tenant := normalizeTenant(TenantFromContext(r.Context()))
+	if _, ok := a.getSOCCaseScoped(w, r, tenant, caseID); !ok {
+		return
+	}
 	deleted, err := a.store.DeleteCaseTicketLink(r.Context(), tenant, caseID, linkID)
 	if err != nil {
 		writeError(w, err)
@@ -613,6 +604,9 @@ func (a *API) caseTicketSync(w http.ResponseWriter, r *http.Request, caseID, lin
 		return
 	}
 	tenant := normalizeTenant(TenantFromContext(r.Context()))
+	if _, ok := a.getSOCCaseScoped(w, r, tenant, caseID); !ok {
+		return
+	}
 	out := a.syncCaseTicketCore(r.Context(), tenant, caseID, linkID, auditActor(r))
 	if out.InternalErr != nil {
 		writeError(w, out.InternalErr)

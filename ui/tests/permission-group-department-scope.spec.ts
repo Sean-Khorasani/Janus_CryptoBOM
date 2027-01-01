@@ -69,21 +69,22 @@ test("settings and admin creates a department-scoped inventory permission group"
   await page.getByLabel("Permission group name").fill("Platform Inventory");
   await page.getByLabel("Permission group description").fill("Scoped to Platform");
   await page.getByLabel("Permission group department").selectOption("dept-child");
-  await expect(page.getByText("Department-scoped groups support inventory:read, inventory:write, findings:read and findings:write only.")).toBeVisible();
+  await expect(page.getByText("Department-scoped groups support inventory:read, inventory:write, findings:read, findings:write, cases:read and cases:write only.")).toBeVisible();
   await page.getByLabel("Permission inventory:read").check();
   await page.getByLabel("Permission inventory:write").check();
   await page.getByLabel("Permission findings:read").check();
+  await page.getByLabel("Permission cases:read").check();
   await page.getByRole("button", { name: "Create permission group" }).click();
   await expect(page.getByText("Created permission group Platform Inventory")).toBeVisible();
   expect(captured.group).toEqual({
     name: "Platform Inventory",
     description: "Scoped to Platform",
-    permissions: ["inventory:read", "inventory:write", "findings:read"],
+    permissions: ["inventory:read", "inventory:write", "findings:read", "cases:read"],
     department_id: "dept-child"
   });
   const createdRow = page.getByRole("row").filter({ hasText: "Platform Inventory" });
   await expect(createdRow).toContainText("Platform");
-  await expect(createdRow).toContainText("inventory:read, inventory:write, findings:read");
+  await expect(createdRow).toContainText("inventory:read, inventory:write, findings:read, cases:read");
 
   await page.getByRole("button", { name: "Edit permission group Platform Inventory" }).click();
   await expect(page.getByLabel("Permission group department")).toHaveValue("dept-child");
@@ -93,7 +94,7 @@ test("settings and admin creates a department-scoped inventory permission group"
   expect(captured.groupUpdate).toEqual({
     name: "Platform Inventory",
     description: "Scoped to Platform",
-    permissions: ["inventory:read", "inventory:write", "findings:read"],
+    permissions: ["inventory:read", "inventory:write", "findings:read", "cases:read"],
     department_id: "dept-root"
   });
   await expect(page.getByRole("row").filter({ hasText: "Platform Inventory" })).toContainText("Engineering");

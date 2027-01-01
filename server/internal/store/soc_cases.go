@@ -45,12 +45,13 @@ type SOCCase struct {
 
 // SOCCaseFilter narrows tenant case listings.
 type SOCCaseFilter struct {
-	Status   string
-	Priority string
-	Queue    string
-	Assignee string
-	Overdue  *bool
-	Query    string
+	Status        string
+	Priority      string
+	Queue         string
+	Assignee      string
+	Overdue       *bool
+	Query         string
+	DepartmentIDs []string
 }
 
 // ErrSOCCaseFindingLimit is returned when merging would exceed 50 linked findings.
@@ -137,6 +138,18 @@ func (p *Postgres) ListSOCCases(ctx context.Context, tenantID string, filter SOC
 			` OR strpos(lower(summary), lower($` + n + `)) > 0` +
 			` OR strpos(lower(queue), lower($` + n + `)) > 0` +
 			` OR strpos(lower(assignee), lower($` + n + `)) > 0)`
+	}
+	if len(filter.DepartmentIDs) > 0 {
+		args = append(args, filter.DepartmentIDs)
+		n := fmt.Sprint(len(args))
+		query += ` AND jsonb_array_length(finding_ids) > 0 AND NOT EXISTS (
+			SELECT 1 FROM jsonb_array_elements_text(soc_cases.finding_ids) AS fid(value)
+			LEFT JOIN crypto_findings cf ON cf.finding_id = fid.value
+			LEFT JOIN assets a ON a.host_uuid = cf.host_uuid AND a.tenant_id = soc_cases.tenant_id
+			LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
+			WHERE cf.finding_id IS NULL OR a.host_uuid IS NULL OR m.department_id IS NULL
+			  OR NOT (m.department_id::text = ANY($` + n + `::text[]))
+		)`
 	}
 	query += ` ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
  due_at ASC NULLS LAST, created_at DESC, case_id ASC`
@@ -530,6 +543,80 @@ RETURNING c.case_id::text, c.tenant_id, c.title, c.summary, c.status, c.priority
 		out = append(out, *c)
 	}
 	return out, rows.Err()
+}
+
+// FindFindingIDsOutsideDepartments returns the input finding IDs that are not
+// findings in the caller tenant with asset metadata department in the provided
+// set (missing, cross-tenant, unassigned and out-of-scope IDs are reported).
+func (p *Postgres) FindFindingIDsOutsideDepartments(ctx context.Context, tenantID string, ids, departmentIDs []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if len(departmentIDs) == 0 {
+		return append([]string(nil), ids...), nil
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `SELECT cf.finding_id
+FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid
+JOIN asset_metadata m ON m.host_uuid=a.host_uuid
+WHERE a.tenant_id=$1 AND cf.finding_id IN (SELECT jsonb_array_elements_text($2::jsonb))
+  AND m.department_id IS NOT NULL AND m.department_id::text = ANY($3::text[])`,
+		tenantID, string(raw), departmentIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	found := make(map[string]bool, len(ids))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		found[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var outside []string
+	for _, id := range ids {
+		if !found[id] {
+			outside = append(outside, id)
+		}
+	}
+	return outside, nil
+}
+
+// CaseInDepartmentScope reports whether a tenant case links at least one
+// finding and every linked finding belongs to an asset whose metadata
+// department is in departmentIDs.
+func (p *Postgres) CaseInDepartmentScope(ctx context.Context, tenantID, caseID string, departmentIDs []string) (bool, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if len(departmentIDs) == 0 {
+		return false, nil
+	}
+	var inScope bool
+	err := p.pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM soc_cases c
+		WHERE c.tenant_id=$1 AND c.case_id::text=$2
+		  AND jsonb_array_length(c.finding_ids) > 0
+		  AND NOT EXISTS (
+			SELECT 1 FROM jsonb_array_elements_text(c.finding_ids) AS fid(value)
+			LEFT JOIN crypto_findings cf ON cf.finding_id = fid.value
+			LEFT JOIN assets a ON a.host_uuid = cf.host_uuid AND a.tenant_id = c.tenant_id
+			LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
+			WHERE cf.finding_id IS NULL OR a.host_uuid IS NULL OR m.department_id IS NULL
+			  OR NOT (m.department_id::text = ANY($3::text[]))
+		  )
+	)`, tenantID, caseID, departmentIDs).Scan(&inScope)
+	return inScope, err
 }
 
 // FindMissingTenantFindingIDs returns the input IDs that are not findings in

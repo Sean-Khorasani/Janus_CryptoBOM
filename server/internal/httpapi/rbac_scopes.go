@@ -112,6 +112,13 @@ func departmentScopeAllowsPath(r *http.Request) bool {
 		return true
 	case strings.HasPrefix(path, "/api/findings/") && strings.HasSuffix(path, "/status") && method == http.MethodPut:
 		return true
+	case path == "/api/cases" && (isReadMethod(method) || method == http.MethodPost):
+		return true
+	case strings.HasPrefix(path, "/api/cases/") &&
+		path != "/api/cases/sla-policies" && !strings.HasPrefix(path, "/api/cases/sla-policies/") &&
+		path != "/api/cases/approval-policy" &&
+		(method == http.MethodGet || method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete):
+		return true
 	default:
 		return false
 	}

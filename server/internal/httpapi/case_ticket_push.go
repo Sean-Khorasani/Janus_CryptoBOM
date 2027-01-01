@@ -243,13 +243,8 @@ func (a *API) caseTicketPush(w http.ResponseWriter, r *http.Request, caseID, lin
 	}
 	tenant := normalizeTenant(TenantFromContext(r.Context()))
 	actor := auditActor(r)
-	sc, err := a.store.GetSOCCase(r.Context(), tenant, caseID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-			return
-		}
-		writeError(w, err)
+	sc, ok := a.getSOCCaseScoped(w, r, tenant, caseID)
+	if !ok {
 		return
 	}
 	link, err := a.store.GetCaseTicketLink(r.Context(), tenant, caseID, linkID)

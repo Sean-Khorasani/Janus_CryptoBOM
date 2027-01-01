@@ -10,8 +10,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/janus-cbom/janus/server/internal/notify"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
@@ -49,16 +47,7 @@ func validCaseUsername(username string) bool {
 }
 
 func (a *API) caseForCollaboration(w http.ResponseWriter, r *http.Request, tenant, caseID string) (*store.SOCCase, bool) {
-	current, err := a.store.GetSOCCase(r.Context(), tenant, caseID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-			return nil, false
-		}
-		writeError(w, err)
-		return nil, false
-	}
-	return current, true
+	return a.getSOCCaseScoped(w, r, tenant, caseID)
 }
 
 // socCaseComments handles GET/POST /api/cases/{case_id}/comments: discussion

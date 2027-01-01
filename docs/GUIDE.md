@@ -512,23 +512,31 @@ missing fail closed.
 
 Permission groups can optionally carry a `department_id` scope (validated
 against caller-tenant departments; department-scoped groups may hold
-`inventory:read`/`inventory:write` and `findings:read`/`findings:write`;
-deleting a department referenced by a permission group returns `409`). Login
-and tenant-switch JWTs include a `dept` claim, scoped API tokens resolve the
-group's department live, and department-scoped sessions are restricted to the
-department subtree across `GET /api/assets`, `GET /api/components`, asset
-metadata list/get/put/delete/history (moving metadata outside the subtree is
-rejected; out-of-scope assets appear as `404`), asset registry export/import,
-`GET /api/findings` (restricted to findings on assets with metadata in the
-department subtree), and finding item operations `GET
-/api/findings/{id}/timeline`, `GET/POST /api/findings/{id}/comments`,
-`GET/POST /api/findings/{id}/assign` and `PUT /api/findings/{id}/status` (out-of-
-scope, unassigned or cross-tenant findings return `404`). Other paths,
-including bulk updates, saved views, baselines, overview, analytics, search and
-host findings routes, are denied for department-scoped sessions; a
-stale/missing scope department fails closed with empty lists/`404`s. Settings &
-Admin adds a Department scope selector and column to the Permission groups
-panel. Scoping for cases and other non-inventory resources remains future work.
+`inventory:read`/`inventory:write`, `findings:read`/`findings:write` and
+`cases:read`/`cases:write`; deleting a department referenced by a permission
+group returns `409`). Login and tenant-switch JWTs include a `dept` claim,
+scoped API tokens resolve the group's department live, and department-scoped
+sessions are restricted to the department subtree across `GET /api/assets`,
+`GET /api/components`, asset metadata list/get/put/delete/history (moving
+metadata outside the subtree is rejected; out-of-scope assets appear as
+`404`), asset registry export/import, `GET /api/findings` (restricted to
+findings on assets with metadata in the department subtree), finding item
+operations `GET /api/findings/{id}/timeline`, `GET/POST
+/api/findings/{id}/comments`, `GET/POST /api/findings/{id}/assign` and `PUT
+/api/findings/{id}/status` (out-of-scope, unassigned or cross-tenant findings
+return `404`), and SOC cases. Department-scoped `GET /api/cases` returns only
+cases that link at least one finding and whose every linked finding belongs to
+an asset in the department subtree; `POST /api/cases` and `PUT
+/api/cases/{case_id}` require at least one in-scope linked finding (out-of-
+scope/empty links return `400`); case detail, approval, merge, evidence,
+tickets, comments and watchers enforce case scope (out-of-scope, unassigned,
+empty or cross-tenant cases return `404`). Case SLA/approval policy config
+routes and `/api/case-evidence/{evidence_id}` deletes are denied for
+department-scoped sessions. Other paths, including bulk updates, saved views,
+baselines, overview, analytics, search and host findings routes, are denied;
+a stale/missing scope department fails closed with empty lists/`404`s/`403`.
+Settings & Admin adds a Department scope selector and column to the Permission
+groups panel. Scoping for other non-inventory resources remains future work.
 
 **Break-glass emergency accounts.** Admins can mint short-lived emergency admin
 accounts through `POST /api/admin/break-glass` with a required non-empty

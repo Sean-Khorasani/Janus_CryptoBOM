@@ -101,9 +101,9 @@ func TestDepartmentScopedFindingPermissionsValidation(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	api.adminPermissionGroups(w, iamCtxRequest(http.MethodPost, "/api/admin/permission-groups",
-		`{"name":"Bad Cases","department_id":"dept-root","permissions":["findings:read","cases:read"]}`,
+		`{"name":"Bad Policy","department_id":"dept-root","permissions":["findings:read","policies:read"]}`,
 		"root", "admin", "tenant-a"))
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "findings:read and findings:write") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "cases:read and cases:write") {
 		t.Fatalf("bad cases scoped group = %d %s", w.Code, w.Body.String())
 	}
 }

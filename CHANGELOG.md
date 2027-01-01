@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Department-scoped SOC case RBAC: department-scoped permission groups may now
+  include `cases:read` and `cases:write`. `GET /api/cases` filters to cases
+  with at least one linked finding where every linked finding's asset
+  department is in the scope subtree (stale scope returns an empty list);
+  case create/update require at least one in-scope linked finding; case
+  detail, approval, merge, evidence, tickets, comments and watchers enforce
+  data scope with `404` outside scope. Case SLA/approval-policy configuration
+  routes and `/api/case-evidence/{evidence_id}` deletion remain denied for
+  department-scoped sessions. Updated permission-group guidance, API/OpenAPI
+  docs, Playwright coverage, handler and live Postgres filtering/scope tests.
 - Department-scoped findings RBAC: department-scoped permission groups may
   now include `findings:read` and `findings:write` in addition to inventory
   permissions. `GET /api/findings` resolves the department subtree and filters

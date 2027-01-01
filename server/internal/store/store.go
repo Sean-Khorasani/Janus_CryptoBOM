@@ -236,6 +236,8 @@ type Store interface {
 	UpsertLDAPUser(ctx context.Context, tenantID string, profile *LDAPUserProfile, role string) (bool, error)
 	DisableLDAPUsersNotIn(ctx context.Context, tenantID string, keep []string) ([]string, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
+	FindFindingIDsOutsideDepartments(ctx context.Context, tenantID string, ids, departmentIDs []string) ([]string, error)
+	CaseInDepartmentScope(ctx context.Context, tenantID, caseID string, departmentIDs []string) (bool, error)
 	ListDepartments(ctx context.Context, tenantID string) ([]Department, error)
 	GetDepartment(ctx context.Context, tenantID, departmentID string) (*Department, error)
 	CreateDepartment(ctx context.Context, d *Department) (*Department, error)

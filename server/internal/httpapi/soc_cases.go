@@ -171,6 +171,19 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 			}
 			filter.Query = raw
 		}
+		scope, err := a.departmentScopeSet(r)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if scope != nil {
+			if len(scope) == 0 {
+				w.Header().Set("X-Total-Count", "0")
+				writeJSON(w, http.StatusOK, []store.SOCCase{})
+				return
+			}
+			filter.DepartmentIDs = departmentScopeSortedIDs(scope)
+		}
 		cases, err := a.store.ListSOCCases(r.Context(), tenant, filter)
 		if err != nil {
 			writeError(w, err)
@@ -200,6 +213,9 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown finding_ids for tenant: %s", strings.Join(missing, ", "))})
 				return
 			}
+		}
+		if !a.checkCaseFindingScope(w, r, tenant, entry.FindingIDs) {
+			return
 		}
 		slaApplied := false
 		if entry.DueAt == nil {
@@ -341,13 +357,8 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		entry, err := a.store.GetSOCCase(r.Context(), tenant, caseID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-				return
-			}
-			writeError(w, err)
+		entry, ok := a.getSOCCaseScoped(w, r, tenant, caseID)
+		if !ok {
 			return
 		}
 		writeJSON(w, http.StatusOK, entry)
@@ -360,12 +371,7 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 			return
 		}
-		if _, err := a.store.GetSOCCase(r.Context(), tenant, caseID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-				return
-			}
-			writeError(w, err)
+		if _, ok := a.getSOCCaseScoped(w, r, tenant, caseID); !ok {
 			return
 		}
 		if len(entry.FindingIDs) > 0 {
@@ -378,6 +384,9 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown finding_ids for tenant: %s", strings.Join(missing, ", "))})
 				return
 			}
+		}
+		if !a.checkCaseFindingScope(w, r, tenant, entry.FindingIDs) {
+			return
 		}
 		entry.TenantID = tenant
 		entry.CaseID = caseID
@@ -398,6 +407,9 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, saved)
 	case http.MethodDelete:
 		if !requireWriteRole(w, r) {
+			return
+		}
+		if _, ok := a.getSOCCaseScoped(w, r, tenant, caseID); !ok {
 			return
 		}
 		deleted, err := a.store.DeleteSOCCase(r.Context(), tenant, caseID)
@@ -453,13 +465,8 @@ func (a *API) socCaseApproval(w http.ResponseWriter, r *http.Request, caseID str
 	if tenant == "" {
 		tenant = "default"
 	}
-	current, err := a.store.GetSOCCase(r.Context(), tenant, caseID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-			return
-		}
-		writeError(w, err)
+	current, ok := a.getSOCCaseScoped(w, r, tenant, caseID)
+	if !ok {
 		return
 	}
 	if current.Status != "pending_approval" {
@@ -541,13 +548,8 @@ func (a *API) socCaseMerge(w http.ResponseWriter, r *http.Request, sourceCaseID 
 	if tenant == "" {
 		tenant = "default"
 	}
-	source, err := a.store.GetSOCCase(r.Context(), tenant, sourceCaseID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-			return
-		}
-		writeError(w, err)
+	source, ok := a.getSOCCaseScoped(w, r, tenant, sourceCaseID)
+	if !ok {
 		return
 	}
 	if source.MergedIntoCaseID != "" {
@@ -558,13 +560,8 @@ func (a *API) socCaseMerge(w http.ResponseWriter, r *http.Request, sourceCaseID 
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "source case is closed"})
 		return
 	}
-	target, err := a.store.GetSOCCase(r.Context(), tenant, targetID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "target case not found"})
-			return
-		}
-		writeError(w, err)
+	target, ok := a.getSOCCaseScoped(w, r, tenant, targetID)
+	if !ok {
 		return
 	}
 	if target.MergedIntoCaseID != "" {

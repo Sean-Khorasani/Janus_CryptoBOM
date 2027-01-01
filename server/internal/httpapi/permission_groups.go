@@ -30,6 +30,8 @@ var departmentScopedPermissions = map[string]bool{
 	"inventory:write": true,
 	"findings:read":   true,
 	"findings:write":  true,
+	"cases:read":      true,
+	"cases:write":     true,
 }
 
 func validateDepartmentScopedPermissions(departmentID string, permissions []string) string {
@@ -38,7 +40,7 @@ func validateDepartmentScopedPermissions(departmentID string, permissions []stri
 	}
 	for _, permission := range permissions {
 		if !departmentScopedPermissions[permission] {
-			return "department-scoped permission groups only support inventory:read, inventory:write, findings:read and findings:write"
+			return "department-scoped permission groups only support inventory:read, inventory:write, findings:read, findings:write, cases:read and cases:write"
 		}
 	}
 	return ""

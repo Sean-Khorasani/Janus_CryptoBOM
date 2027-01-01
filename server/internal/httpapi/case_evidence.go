@@ -2,14 +2,11 @@ package httpapi
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/janus-cbom/janus/server/internal/store"
 )
@@ -55,12 +52,7 @@ func (a *API) socCaseEvidence(w http.ResponseWriter, r *http.Request, caseID str
 	if tenant == "" {
 		tenant = "default"
 	}
-	if _, err := a.store.GetSOCCase(r.Context(), tenant, caseID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-			return
-		}
-		writeError(w, err)
+	if _, ok := a.getSOCCaseScoped(w, r, tenant, caseID); !ok {
 		return
 	}
 	switch r.Method {
