@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case queue assignment rules (migration 110): adds
+  `case_assignment_rules` (tenant+queue key with ordered assignees and an
+  atomic round-robin cursor). Adds `GET /api/cases/assignment-rules` and
+  `GET/PUT/DELETE /api/cases/assignment-rules/{queue}` (admin writes,
+  validation/dedupe, `CASE_ASSIGNMENT_RULE_UPDATE`/`DELETE` audits). Creating a
+  case without an assignee now picks the next round-robin assignee for its
+  queue; `POST /api/cases/{case_id}/auto-assign` assigns on demand for open
+  cases with scope checks and `CASE_AUTO_ASSIGN` audit. Rules participate in
+  DSAR export/purge; department-scoped sessions cannot manage rule config.
+  Cases tab adds a Case assignment rules panel with admin save/edit/delete,
+  read-only viewer table and an Auto-assign action on unassigned open cases.
+  Handler/live Postgres tests and Playwright `case-assignment-rules` coverage
+  added.
 - SCIM 2.0 custom permission groups: `GET /scim/v2/Groups` now lists fixed
   role groups plus tenant custom permission groups, `POST /scim/v2/Groups`
   creates a permission group (`displayName` -> name, optional Janus extension

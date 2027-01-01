@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ type socCaseMockStore struct {
 	policies         map[string]map[string]store.CaseSLAPolicy
 	approvalPolicies map[string]store.CaseApprovalPolicy
 	approvals        map[string]map[string][]store.CaseApproval
+	assignmentRules  map[string]store.CaseAssignmentRule
 	findings         map[string]map[string]bool
 	nextID           int
 	audits           []store.AuditLog
@@ -33,8 +35,76 @@ func newSOCCaseMockStore() *socCaseMockStore {
 		policies:         map[string]map[string]store.CaseSLAPolicy{},
 		approvalPolicies: map[string]store.CaseApprovalPolicy{},
 		approvals:        map[string]map[string][]store.CaseApproval{},
+		assignmentRules:  map[string]store.CaseAssignmentRule{},
 		findings:         map[string]map[string]bool{},
 	}
+}
+
+func (m *socCaseMockStore) ListCaseAssignmentRules(_ context.Context, tenantID string) ([]store.CaseAssignmentRule, error) {
+	out := []store.CaseAssignmentRule{}
+	for _, rule := range m.assignmentRules {
+		if rule.TenantID == tenantID {
+			out = append(out, rule)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Queue < out[j].Queue })
+	return out, nil
+}
+
+func (m *socCaseMockStore) GetCaseAssignmentRule(_ context.Context, tenantID, queue string) (*store.CaseAssignmentRule, error) {
+	if rule, ok := m.assignmentRules[tenantID+"|"+queue]; ok {
+		copied := rule
+		copied.Assignees = append([]string(nil), rule.Assignees...)
+		return &copied, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *socCaseMockStore) UpsertCaseAssignmentRule(_ context.Context, rule *store.CaseAssignmentRule) (*store.CaseAssignmentRule, error) {
+	saved := *rule
+	saved.Assignees = append([]string(nil), rule.Assignees...)
+	saved.NextIndex = 0
+	now := time.Now().UTC()
+	saved.UpdatedAt = &now
+	m.assignmentRules[rule.TenantID+"|"+rule.Queue] = saved
+	copied := saved
+	copied.Assignees = append([]string(nil), saved.Assignees...)
+	return &copied, nil
+}
+
+func (m *socCaseMockStore) DeleteCaseAssignmentRule(_ context.Context, tenantID, queue string) (bool, error) {
+	key := tenantID + "|" + queue
+	if _, ok := m.assignmentRules[key]; !ok {
+		return false, nil
+	}
+	delete(m.assignmentRules, key)
+	return true, nil
+}
+
+func (m *socCaseMockStore) NextCaseAssignment(_ context.Context, tenantID, queue string) (string, bool, error) {
+	key := tenantID + "|" + queue
+	rule, ok := m.assignmentRules[key]
+	if !ok || len(rule.Assignees) == 0 {
+		return "", false, nil
+	}
+	idx := rule.NextIndex % len(rule.Assignees)
+	assignee := rule.Assignees[idx]
+	rule.NextIndex = (idx + 1) % len(rule.Assignees)
+	m.assignmentRules[key] = rule
+	return assignee, true, nil
+}
+
+func (m *socCaseMockStore) AssignSOCCase(_ context.Context, tenantID, caseID, assignee, actor string) (*store.SOCCase, error) {
+	for i := range m.cases[tenantID] {
+		if m.cases[tenantID][i].CaseID == caseID {
+			m.cases[tenantID][i].Assignee = assignee
+			m.cases[tenantID][i].UpdatedBy = actor
+			m.cases[tenantID][i].UpdatedAt = time.Now().UTC()
+			copied := m.cases[tenantID][i]
+			return &copied, nil
+		}
+	}
+	return nil, pgx.ErrNoRows
 }
 
 func (m *socCaseMockStore) GetCaseApprovalPolicy(_ context.Context, tenantID string) (*store.CaseApprovalPolicy, error) {

@@ -57,6 +57,13 @@ type CaseWatcher = {
   created_at: string;
 };
 
+type CaseAssignmentRule = {
+  queue: string;
+  assignees: string[];
+  updated_by?: string;
+  updated_at?: string;
+};
+
 type CaseApproval = {
   approver: string;
   decision: string;
@@ -174,6 +181,13 @@ export function CasesPanel() {
   const [approvalPolicyStatus, setApprovalPolicyStatus] = useState("");
   const [approvalPolicyError, setApprovalPolicyError] = useState("");
   const [pendingApprovalPolicy, setPendingApprovalPolicy] = useState(false);
+  const [assignmentRules, setAssignmentRules] = useState<CaseAssignmentRule[]>([]);
+  const [ruleQueue, setRuleQueue] = useState("");
+  const [ruleAssignees, setRuleAssignees] = useState("");
+  const [ruleStatus, setRuleStatus] = useState("");
+  const [ruleError, setRuleError] = useState("");
+  const [pendingRule, setPendingRule] = useState("");
+  const [pendingAutoAssign, setPendingAutoAssign] = useState("");
   const [discussionCase, setDiscussionCase] = useState<SOCCase | null>(null);
   const [discussionComments, setDiscussionComments] = useState<CaseComment[]>([]);
   const [discussionWatchers, setDiscussionWatchers] = useState<CaseWatcher[]>([]);
@@ -286,6 +300,101 @@ export function CasesPanel() {
       setApprovalPolicyError(err instanceof Error ? err.message : "Approval policy save failed");
     } finally {
       setPendingApprovalPolicy(false);
+    }
+  };
+
+  const loadAssignmentRules = useCallback(async () => {
+    try {
+      const res = await fetch("/api/cases/assignment-rules", { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json() as CaseAssignmentRule[] | unknown;
+      setAssignmentRules(Array.isArray(data) ? data : []);
+    } catch {
+      setAssignmentRules([]);
+    }
+  }, []);
+
+  useEffect(() => { void loadAssignmentRules(); }, [loadAssignmentRules]);
+
+  const saveAssignmentRule = async (event: FormEvent) => {
+    event.preventDefault();
+    setRuleStatus("");
+    setRuleError("");
+    const queue = ruleQueue.trim();
+    const assignees = Array.from(new Set(ruleAssignees.split(",").map(name => name.trim()).filter(Boolean)));
+    if (!queue) {
+      setRuleError("Queue is required.");
+      return;
+    }
+    if (assignees.length === 0) {
+      setRuleError("At least one assignee is required.");
+      return;
+    }
+    setPendingRule(queue);
+    try {
+      const res = await fetch(`/api/cases/assignment-rules/${encodeURIComponent(queue)}`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ assignees })
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setRuleQueue("");
+      setRuleAssignees("");
+      setRuleStatus(`Assignment rule saved for ${queue}.`);
+      await loadAssignmentRules();
+    } catch (err) {
+      setRuleError(err instanceof Error ? err.message : "Assignment rule save failed");
+    } finally {
+      setPendingRule("");
+    }
+  };
+
+  const deleteAssignmentRule = async (queue: string) => {
+    setRuleStatus("");
+    setRuleError("");
+    setPendingRule(queue);
+    try {
+      const res = await fetch(`/api/cases/assignment-rules/${encodeURIComponent(queue)}`, {
+        method: "DELETE",
+        headers: authHeaders()
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setRuleStatus(`Assignment rule removed for ${queue}.`);
+      await loadAssignmentRules();
+    } catch (err) {
+      setRuleError(err instanceof Error ? err.message : "Assignment rule delete failed");
+    } finally {
+      setPendingRule("");
+    }
+  };
+
+  const autoAssignCase = async (entry: SOCCase) => {
+    setNotice("");
+    setError("");
+    setPendingAutoAssign(entry.case_id);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(entry.case_id)}/auto-assign`, {
+        method: "POST",
+        headers: authHeaders()
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep status */ }
+        setError(`Auto-assign failed: ${detail}`);
+        return;
+      }
+      const saved = await res.json() as SOCCase;
+      setCases(prev => prev.map(item => item.case_id === saved.case_id ? saved : item));
+      setNotice(`Case "${saved.title}" assigned to ${saved.assignee}.`);
+    } catch (err) {
+      setError(`Auto-assign failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setPendingAutoAssign("");
     }
   };
 
@@ -1081,6 +1190,73 @@ export function CasesPanel() {
         </div>
       </section>
 
+      <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-assignment-rules-panel" aria-labelledby="case-assignment-rules-title">
+        <h3 id="case-assignment-rules-title" className="font-semibold dark:text-[#e8ede9]">Case assignment rules</h3>
+        <p className="mt-1 text-[11px] text-[#697469] dark:text-[#8fa991]">
+          Round-robin assignees per queue are used when a case is created without an assignee or via Auto-assign.
+        </p>
+        {ruleStatus && <p role="status" className="mt-2 rounded bg-[#eef7f0] px-2 py-1 text-[#287243] dark:bg-[#16281e] dark:text-[#4ade80]">{ruleStatus}</p>}
+        {ruleError && <p role="alert" className="mt-2 rounded bg-[#fff4ee] px-2 py-1 text-[#8b2d16] dark:bg-[#2a1512] dark:text-[#f87171]">{ruleError}</p>}
+        {isAdmin ? (
+          <form onSubmit={event => void saveAssignmentRule(event)} className="mt-2 flex flex-wrap items-end gap-2" aria-label="Save case assignment rule">
+            <label>
+              Queue
+              <input aria-label="Assignment rule queue" maxLength={64} value={ruleQueue} onChange={event => setRuleQueue(event.target.value)} placeholder="soc" className="ml-2 w-32 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            </label>
+            <label>
+              Assignees (comma separated)
+              <input aria-label="Assignment rule assignees" value={ruleAssignees} onChange={event => setRuleAssignees(event.target.value)} placeholder="alice, bob" className="ml-2 w-52 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            </label>
+            <button type="submit" disabled={pendingRule !== ""} className="rounded border border-[#dfe5dc] px-2 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]">
+              {pendingRule && ruleQueue ? "Saving..." : "Save assignment rule"}
+            </button>
+          </form>
+        ) : (
+          <p className="mt-2 text-[11px] text-[#697469] dark:text-[#8fa991]">Admin role is required to manage assignment rules.</p>
+        )}
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full text-left text-[11px]" aria-label="Case assignment rules">
+            <thead className="text-[#697469] dark:text-[#8fa991]">
+              <tr><th className="py-1">Queue</th><th>Assignees</th><th>Updated by</th><th>Actions</th></tr>
+            </thead>
+            <tbody>
+              {assignmentRules.length === 0 ? (
+                <tr><td colSpan={4} className="py-1.5 text-[#697469] dark:text-[#8fa991]">No assignment rules.</td></tr>
+              ) : assignmentRules.map(rule => (
+                <tr key={rule.queue} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                  <td className="py-1.5 font-medium">{rule.queue}</td>
+                  <td>{rule.assignees?.join(", ") || "-"}</td>
+                  <td>{rule.updated_by || "-"}</td>
+                  <td>
+                    {isAdmin ? (
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Edit assignment rule ${rule.queue}`}
+                          onClick={() => { setRuleQueue(rule.queue); setRuleAssignees((rule.assignees || []).join(", ")); }}
+                          className="rounded border border-[#dfe5dc] px-2 py-0.5 font-medium dark:border-[#2a3a30]"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pendingRule === rule.queue}
+                          aria-label={`Delete assignment rule ${rule.queue}`}
+                          onClick={() => void deleteAssignmentRule(rule.queue)}
+                          className="rounded border border-[#dfe5dc] px-2 py-0.5 text-[#b42318] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#f87171]"
+                        >
+                          {pendingRule === rule.queue ? "Deleting..." : "Delete"}
+                        </button>
+                      </div>
+                    ) : <span className="text-[#697469] dark:text-[#8fa991]">-</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {slaPolicies.length > 0 && (
         <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-sla-policies-panel" aria-labelledby="case-sla-policies-title">
           <h3 id="case-sla-policies-title" className="font-semibold dark:text-[#e8ede9]">Case SLA policies</h3>
@@ -1505,6 +1681,17 @@ export function CasesPanel() {
                     >
                       Discussion
                     </button>
+                    {canManage && !entry.assignee && !entry.merged_into_case_id && !isTerminalCase(entry.status) && (
+                      <button
+                        type="button"
+                        disabled={pendingAutoAssign === entry.case_id}
+                        onClick={() => void autoAssignCase(entry)}
+                        aria-label={`Auto-assign case ${entry.title}`}
+                        className="text-[11px] font-medium text-[#17603a] underline disabled:opacity-50 dark:text-[#4ade80]"
+                      >
+                        {pendingAutoAssign === entry.case_id ? "Assigning..." : "Auto-assign"}
+                      </button>
+                    )}
                   </div>
                 </td>
                 <td className="p-2">{entry.priority}</td>

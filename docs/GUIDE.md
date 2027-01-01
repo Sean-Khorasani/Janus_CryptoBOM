@@ -530,8 +530,8 @@ an asset in the department subtree; `POST /api/cases` and `PUT
 /api/cases/{case_id}` require at least one in-scope linked finding (out-of-
 scope/empty links return `400`); case detail, approval, merge, evidence,
 tickets, comments and watchers enforce case scope (out-of-scope, unassigned,
-empty or cross-tenant cases return `404`). Case SLA/approval policy config
-routes and `/api/case-evidence/{evidence_id}` deletes are denied for
+empty or cross-tenant cases return `404`). Case SLA/approval/assignment-rule
+config routes and `/api/case-evidence/{evidence_id}` deletes are denied for
 department-scoped sessions. Other paths, including bulk updates, saved views,
 baselines, overview, analytics, search and host findings routes, are denied;
 a stale/missing scope department fails closed with empty lists/`404`s/`403`.
@@ -1083,8 +1083,24 @@ decision fields and votes. Approval policies and votes are included in DSAR
 export/purge. The Cases tab adds a Case approval chain panel for admin
 configuration/reset (read-only for viewers), shows approval progress and
 recorded votes on pending cases, and gives admins other than the creator and
-prior voters inline approval-note input plus Approve/Reject controls. Duplicate
-cases can be merged via
+prior voters inline approval-note input plus Approve/Reject controls. Tenant
+queue assignment rules (migration 110 `case_assignment_rules`, keyed by
+tenant+queue with ordered JSONB `assignees`, an atomic round-robin cursor and
+updated metadata) are managed via `GET /api/cases/assignment-rules` and
+`GET/PUT/DELETE /api/cases/assignment-rules/{queue}` (admin writes; 1-50
+deduplicated assignee usernames without whitespace, commas or control chars;
+GET returns `404` when unset; audits `CASE_ASSIGNMENT_RULE_UPDATE`/`DELETE`).
+When `POST /api/cases` omits `assignee`, the tenant rule for the case queue
+atomically selects the next round-robin assignee (audit details include
+`assignment_rule=true assignee=<name>`); explicit assignees skip the rule and
+do not advance its cursor. `POST /api/cases/{case_id}/auto-assign`
+(operator/admin; case scope enforced) assigns the next assignee for the case
+queue, returning `409` for closed/merged cases or a queue without a rule and
+auditing `CASE_AUTO_ASSIGN`. Assignment rules participate in DSAR export/purge;
+assignment-rule config routes are denied for department-scoped sessions. The
+Cases tab shows a Case assignment rules panel with admin save/edit/delete
+controls (read-only viewer table) and an Auto-assign action on unassigned open
+cases. Duplicate cases can be merged via
 `POST /api/cases/{case_id}/merge` with `{target_case_id}` (operator/admin,
 same tenant, both non-terminal/unmerged): the store transaction locks both
 cases with `FOR UPDATE`, unions deduplicated `finding_ids` into the target

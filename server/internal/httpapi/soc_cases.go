@@ -229,6 +229,18 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		assignmentApplied := false
+		if entry.Assignee == "" {
+			assignee, found, err := a.store.NextCaseAssignment(r.Context(), tenant, entry.Queue)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			if found {
+				entry.Assignee = assignee
+				assignmentApplied = true
+			}
+		}
 		actor := auditActor(r)
 		entry.TenantID = tenant
 		entry.CreatedBy = actor
@@ -241,6 +253,9 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 		details := fmt.Sprintf("case_id=%s priority=%s status=%s queue=%s", saved.CaseID, saved.Priority, saved.Status, saved.Queue)
 		if slaApplied {
 			details += " sla_policy=true"
+		}
+		if assignmentApplied {
+			details += " assignment_rule=true assignee=" + saved.Assignee
 		}
 		a.insertAudit(r, &store.AuditLog{
 			Action:  "CASE_CREATE",
@@ -287,6 +302,16 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.socCaseEvidence(w, r, caseID)
+		return
+	}
+	if strings.HasSuffix(rawPath, "/auto-assign") {
+		rawCaseID := strings.TrimSuffix(rawPath, "/auto-assign")
+		caseID, err := url.PathUnescape(rawCaseID)
+		if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		a.socCaseAutoAssign(w, r, caseID)
 		return
 	}
 	if strings.HasSuffix(rawPath, "/comments") {

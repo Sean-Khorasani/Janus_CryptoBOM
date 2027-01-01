@@ -178,6 +178,8 @@ func TestDepartmentScopedCasePermissionsAndPathGating(t *testing.T) {
 		{http.MethodGet, "/api/cases/sla-policies", token, http.StatusForbidden, "department scope"},
 		{http.MethodPut, "/api/cases/sla-policies/high", token, http.StatusForbidden, "department scope"},
 		{http.MethodGet, "/api/cases/approval-policy", token, http.StatusForbidden, "department scope"},
+		{http.MethodGet, "/api/cases/assignment-rules", token, http.StatusForbidden, "department scope"},
+		{http.MethodPut, "/api/cases/assignment-rules/soc", token, http.StatusForbidden, "department scope"},
 		{http.MethodDelete, "/api/case-evidence/ev-1", token, http.StatusForbidden, "department scope"},
 		{http.MethodGet, "/api/findings", token, http.StatusForbidden, "permission scope"},
 		{http.MethodGet, "/api/assets", token, http.StatusForbidden, "permission scope"},

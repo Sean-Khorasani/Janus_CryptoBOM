@@ -223,6 +223,12 @@ type Store interface {
 	ListCaseWatchers(ctx context.Context, tenantID, caseID string) ([]CaseWatcher, error)
 	AddCaseWatcher(ctx context.Context, w *CaseWatcher) (bool, error)
 	RemoveCaseWatcher(ctx context.Context, tenantID, caseID, username string) (bool, error)
+	ListCaseAssignmentRules(ctx context.Context, tenantID string) ([]CaseAssignmentRule, error)
+	GetCaseAssignmentRule(ctx context.Context, tenantID, queue string) (*CaseAssignmentRule, error)
+	UpsertCaseAssignmentRule(ctx context.Context, rule *CaseAssignmentRule) (*CaseAssignmentRule, error)
+	DeleteCaseAssignmentRule(ctx context.Context, tenantID, queue string) (bool, error)
+	NextCaseAssignment(ctx context.Context, tenantID, queue string) (string, bool, error)
+	AssignSOCCase(ctx context.Context, tenantID, caseID, assignee, actor string) (*SOCCase, error)
 	ListCaseTicketLinks(ctx context.Context, tenantID, caseID string) ([]CaseTicketLink, error)
 	GetCaseTicketLink(ctx context.Context, tenantID, caseID, linkID string) (*CaseTicketLink, error)
 	CreateCaseTicketLink(ctx context.Context, l *CaseTicketLink) (*CaseTicketLink, error)
@@ -2822,6 +2828,17 @@ CREATE TABLE IF NOT EXISTS case_watchers (
 );
 CREATE INDEX IF NOT EXISTS idx_case_watchers_tenant
   ON case_watchers(tenant_id, username);
+`},
+	{110, "SOC case queue assignment rules", `
+CREATE TABLE IF NOT EXISTS case_assignment_rules (
+  tenant_id  TEXT NOT NULL,
+  queue      TEXT NOT NULL,
+  assignees  JSONB NOT NULL DEFAULT '[]'::jsonb,
+  next_index INTEGER NOT NULL DEFAULT 0,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, queue)
+);
 `},
 }
 
@@ -7432,6 +7449,7 @@ type TenantDataExport struct {
 	CaseEvidence           json.RawMessage `json:"case_evidence"`
 	CaseComments           json.RawMessage `json:"case_comments"`
 	CaseWatchers           json.RawMessage `json:"case_watchers"`
+	CaseAssignmentRules    json.RawMessage `json:"case_assignment_rules"`
 	CaseTicketLinks        json.RawMessage `json:"case_ticket_links"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
@@ -7567,6 +7585,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.CaseEvidence, `SELECT * FROM case_evidence WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseComments, `SELECT * FROM case_comments WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseWatchers, `SELECT * FROM case_watchers WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.CaseAssignmentRules, `SELECT * FROM case_assignment_rules WHERE tenant_id=$1 ORDER BY queue`, nil},
 		{&out.CaseTicketLinks, `SELECT * FROM case_ticket_links WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Departments, `SELECT * FROM departments WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.TenantMemberships, `SELECT * FROM tenant_memberships
@@ -7694,6 +7713,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"case_evidence", `DELETE FROM case_evidence WHERE tenant_id=$1`},
 		{"case_comments", `DELETE FROM case_comments WHERE tenant_id=$1`},
 		{"case_watchers", `DELETE FROM case_watchers WHERE tenant_id=$1`},
+		{"case_assignment_rules", `DELETE FROM case_assignment_rules WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
 		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},
