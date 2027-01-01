@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Venafi TLS Protect Cloud certificate inventory provider (migration 102):
+  `tenant_pki_configs` allows `provider: venafi`; `GET/PUT/DELETE
+  /api/admin/pki` accepts Venafi base URL (optional, default
+  `https://api.venafi.cloud`), encrypted/masked/preserved/clearable API key
+  (`token_configured`), requires a token on create or provider switch, and
+  rejects CSR issuance for non-Vault configurations. `POST
+  /api/admin/pki/sync` lists `GET /outagedetection/v1/certificates?limit=N`
+  with the `tppl-api-key` header through the SSRF-safe client, maps
+  serial/CN/subject/issuer/validity/status (retired/revoked modification time)
+  metadata, deduplicates by serial, atomically replaces the provider-scoped
+  cache (failures preserve the last good inventory), records last-inventory
+  metadata and audits `PKI_INVENTORY_SYNC`. Settings & Admin PKI panel adds
+  provider selection, Venafi API key fields, provider-aware sync status and
+  provider display in the certificate table; CSR issuance remains Vault-only.
+  Handler/store/live Postgres tests and Playwright `pki-venafi` coverage added.
 - Vault Transit KMS key inventory provider (migration 101): `tenant_kms_configs`
   adds `mount`/`namespace` and allows `provider: vault_transit`;
   `GET/PUT/DELETE /api/admin/kms` validates Vault base URL/mount/namespace/token,

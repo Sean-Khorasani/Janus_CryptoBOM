@@ -8,8 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// TenantPKIConfig stores a tenant's external PKI issuance connector
-// configuration. TokenCiphertext is encrypted at rest and never serialized.
+// TenantPKIConfig stores a tenant's external PKI issuance or certificate
+// inventory connector configuration (Vault PKI or Venafi TLS Protect Cloud).
+// TokenCiphertext (Vault token or Venafi API key) is encrypted at rest and
+// never serialized.
 type TenantPKIConfig struct {
 	TenantID              string     `json:"tenant_id"`
 	Provider              string     `json:"provider"`
@@ -65,7 +67,7 @@ func (p *Postgres) UpsertTenantPKIConfig(ctx context.Context, c *TenantPKIConfig
 	if c.TenantID == "" {
 		c.TenantID = "default"
 	}
-	if c.Mount == "" {
+	if c.Mount == "" && c.Provider != "venafi" {
 		c.Mount = "pki"
 	}
 	row := p.pool.QueryRow(ctx, `INSERT INTO tenant_pki_configs

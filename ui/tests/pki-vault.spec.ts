@@ -101,7 +101,7 @@ test("settings and admin configures Vault PKI and issues a certificate from a CS
   await page.goto("/");
   await page.waitForFunction(() => document.getElementById("tab-admin") !== null);
   await page.evaluate(() => document.getElementById("tab-admin")?.click());
-  await expect(page.getByRole("heading", { name: "External PKI issuance (Vault)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "External PKI (Vault / Venafi)" })).toBeVisible();
   await expect(page.getByText("No external PKI configuration yet.")).toBeVisible();
 
   await page.getByLabel("PKI base URL").fill("https://vault.example:8200");

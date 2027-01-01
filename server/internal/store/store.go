@@ -2635,6 +2635,14 @@ ALTER TABLE tenant_kms_configs
 ALTER TABLE tenant_kms_keys
   ADD COLUMN IF NOT EXISTS latest_version INTEGER NOT NULL DEFAULT 0;
 `},
+	{102, "Venafi certificate inventory provider for tenant PKI configs", `
+ALTER TABLE tenant_pki_configs
+  DROP CONSTRAINT IF EXISTS tenant_pki_configs_provider_check;
+ALTER TABLE tenant_pki_configs
+  ADD CONSTRAINT tenant_pki_configs_provider_check CHECK (provider IN ('vault', 'venafi'));
+ALTER TABLE tenant_pki_configs
+  ALTER COLUMN role SET DEFAULT '';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.

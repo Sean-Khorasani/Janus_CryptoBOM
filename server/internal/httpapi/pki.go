@@ -125,32 +125,42 @@ func (a *API) adminPKI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
-		if req.Provider != "vault" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider must be vault"})
+		if req.Provider != "vault" && req.Provider != "venafi" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider must be vault or venafi"})
 			return
 		}
-		baseURL, problem := validatePKIBaseURL(req.BaseURL)
+		rawBaseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+		if req.Provider == "venafi" && rawBaseURL == "" {
+			rawBaseURL = "https://api.venafi.cloud"
+		}
+		baseURL, problem := validatePKIBaseURL(rawBaseURL)
 		if problem != "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 			return
 		}
-		req.Mount = strings.Trim(strings.TrimSpace(req.Mount), "/")
-		if req.Mount == "" {
-			req.Mount = "pki"
-		}
-		if !validPKIPath(req.Mount) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mount must be a safe Vault mount path (letters, digits, '.', '_', '-', '/')"})
-			return
-		}
-		req.Role = strings.TrimSpace(req.Role)
-		if !validPKIPath(req.Role) || strings.Contains(req.Role, "/") {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role is required and must use letters, digits, '.', '_' or '-'"})
-			return
-		}
-		req.Namespace = strings.Trim(strings.TrimSpace(req.Namespace), "/")
-		if req.Namespace != "" && !validPKIPath(req.Namespace) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "namespace must be a safe Vault namespace path"})
-			return
+		if req.Provider == "vault" {
+			req.Mount = strings.Trim(strings.TrimSpace(req.Mount), "/")
+			if req.Mount == "" {
+				req.Mount = "pki"
+			}
+			if !validPKIPath(req.Mount) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mount must be a safe Vault mount path (letters, digits, '.', '_', '-', '/')"})
+				return
+			}
+			req.Role = strings.TrimSpace(req.Role)
+			if !validPKIPath(req.Role) || strings.Contains(req.Role, "/") {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role is required and must use letters, digits, '.', '_' or '-'"})
+				return
+			}
+			req.Namespace = strings.Trim(strings.TrimSpace(req.Namespace), "/")
+			if req.Namespace != "" && !validPKIPath(req.Namespace) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "namespace must be a safe Vault namespace path"})
+				return
+			}
+		} else {
+			req.Mount = ""
+			req.Role = ""
+			req.Namespace = ""
 		}
 		req.Token = strings.TrimSpace(req.Token)
 		if len(req.Token) > 512 || strings.ContainsAny(req.Token, "\r\n") {
@@ -162,6 +172,7 @@ func (a *API) adminPKI(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		sameProvider := existing != nil && existing.Provider == req.Provider
 		cfg := &store.TenantPKIConfig{
 			TenantID: tenant, Provider: req.Provider, BaseURL: baseURL, Mount: req.Mount,
 			Role: req.Role, Namespace: req.Namespace, UpdatedBy: actor,
@@ -176,10 +187,10 @@ func (a *API) adminPKI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			cfg.TokenCiphertext = encrypted
-		case existing != nil:
+		case sameProvider:
 			cfg.TokenCiphertext = existing.TokenCiphertext
 		}
-		if existing == nil && req.Token == "" && !req.ClearToken {
+		if !sameProvider && cfg.TokenCiphertext == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "token is required when creating a PKI configuration"})
 			return
 		}
@@ -261,6 +272,10 @@ func (a *API) issueCertificate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, err)
+		return
+	}
+	if cfg.Provider != "vault" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "certificate issuance is only supported for Vault PKI configurations"})
 		return
 	}
 	token := ""

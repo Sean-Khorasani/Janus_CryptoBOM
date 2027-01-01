@@ -86,6 +86,15 @@ func (a *API) adminPKISync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be 1-500"})
 		return
 	}
+	if cfg.Provider == "venafi" {
+		a.syncVenafiPKI(w, r, tenant, actor, cfg, reqBody.Limit)
+		return
+	}
+	if cfg.Provider != "" && cfg.Provider != "vault" {
+		a.recordPKIInventoryFailure(r.Context(), r, tenant, "unsupported PKI provider")
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported PKI provider"})
+		return
+	}
 	token := ""
 	if cfg.TokenCiphertext != "" {
 		plain, dErr := decryptTenantSecret(a.tenantSecretKey(), cfg.TokenCiphertext)
