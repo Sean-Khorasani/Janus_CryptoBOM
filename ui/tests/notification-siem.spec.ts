@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("Notification Routes configure masked Sentinel and QRadar channels", async ({ page }) => {
+  const sentinelSharedKey = Buffer.from("shared-key-bytes").toString("base64");
   const routes: Array<Record<string, unknown>> = [];
   const created: Array<Record<string, unknown>> = [];
 
@@ -49,7 +50,7 @@ test("Notification Routes configure masked Sentinel and QRadar channels", async 
   await page.getByLabel("Route name").fill("Sentinel Workspace");
   await page.getByLabel("Route target").fill("https://ws-1.ods.opinsights.azure.com/api/logs?api-version=2016-04-01");
   await page.getByLabel("Sentinel workspace ID").fill("ws-1");
-  await page.getByLabel("Sentinel shared key").fill("c2hhcmVkLWtleS1ieXRlcw==");
+  await page.getByLabel("Sentinel shared key").fill(sentinelSharedKey);
   await page.getByLabel("Sentinel log type").fill("JanusFindings");
   await page.getByRole("button", { name: "Create route" }).click();
 
@@ -58,12 +59,12 @@ test("Notification Routes configure masked Sentinel and QRadar channels", async 
     name: "Sentinel Workspace",
     channel: "sentinel",
     target: "https://ws-1.ods.opinsights.azure.com/api/logs?api-version=2016-04-01",
-    config: { workspace_id: "ws-1", shared_key: "c2hhcmVkLWtleS1ieXRlcw==", log_type: "JanusFindings" },
+    config: { workspace_id: "ws-1", shared_key: sentinelSharedKey, log_type: "JanusFindings" },
   });
   const sentinelRow = page.getByRole("row").filter({ hasText: "Sentinel Workspace" });
   await expect(sentinelRow).toContainText("sentinel");
   await expect(sentinelRow).toContainText("***");
-  await expect(page.locator("body")).not.toContainText("c2hhcmVkLWtleS1ieXRlcw==");
+  await expect(page.locator("body")).not.toContainText(sentinelSharedKey);
 
   // QRadar route
   await page.getByLabel("Route channel").selectOption("qradar");
