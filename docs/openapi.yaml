@@ -936,6 +936,61 @@ paths:
       tags: [Admin & governance]
       summary: Update retention / manual purge (operator/admin)
       responses: { '200': { description: Updated } }
+  /api/reports/schedules:
+    get:
+      tags: [Admin & governance]
+      summary: List tenant-scoped scheduled reports (secrets masked as has_secret)
+      responses: { '200': { description: Schedules }, '403': { $ref: '#/components/responses/Forbidden' } }
+    post:
+      tags: [Admin & governance]
+      summary: Create a scheduled report delivered to an SSRF-validated webhook (operator/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, webhook_url]
+              properties:
+                name: { type: string, maxLength: 120 }
+                format: { type: string, enum: [json, csv, sarif, cyclonedx, siem], default: json }
+                interval_hours: { type: integer, minimum: 1, maximum: 720, default: 24 }
+                webhook_url: { type: string }
+                secret_token: { type: string, maxLength: 256, writeOnly: true }
+                enabled: { type: boolean, default: true }
+      responses:
+        '201': { description: Created schedule }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/reports/schedules/{id}:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [Admin & governance]
+      summary: Get one tenant-scoped scheduled report
+      responses:
+        '200': { description: Schedule }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Admin & governance]
+      summary: Update a schedule (blank secret_token preserves the stored secret; operator/admin)
+      responses:
+        '200': { description: Updated }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete a tenant-scoped scheduled report (operator/admin)
+      responses:
+        '200': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/reports/schedules/{id}/run:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [Admin & governance]
+      summary: Deliver a scheduled report immediately with signed webhook headers (operator/admin)
+      responses:
+        '200': { description: Delivered }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { description: Report generation or webhook delivery failed (recorded on schedule) }
   /api/audit-logs:
     get:
       tags: [Admin & governance]

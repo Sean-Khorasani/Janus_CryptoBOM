@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Scheduled tenant reports (schema 68 `report_schedules`): operator/admin
+  `GET/POST /api/reports/schedules` and
+  `GET/PUT/DELETE /api/reports/schedules/{id}` manage tenant-scoped schedules
+  (format `json` posture summary or `csv`/`sarif`/`cyclonedx`/`siem` export
+  artifacts, interval 1-720 hours, SSRF-validated webhook URL, write-only
+  HMAC secret masked as `has_secret`; blank update preserves the secret;
+  create/update/delete audited). `POST /api/reports/schedules/{id}/run`
+  delivers immediately; the background worker (`JANUS_REPORT_WORKER_INTERVAL`,
+  default 60s) claims due schedules with `FOR UPDATE SKIP LOCKED`, advances
+  `next_run_at`, POSTs with `X-Janus-Event: janus.report`,
+  `X-Janus-Report-Schedule`, `X-Janus-Report-Format` and optional
+  `X-Janus-Token`/`X-Janus-Signature`, and records last run/status/error.
+  Schedules are included in DSAR export (secret stripped) and tenant purge;
+  handler/worker tests, OpenAPI/API reference/GUIDE/CHANGELOG updated.
 - LLM remediation maker-checker enforcement: `POST /api/llm/suggestions/{id}/apply`
   now refuses (`409`) approvals without a recorded reviewer and rejects
   same-user approve+apply, recording the separation-of-duties error; the LLM

@@ -296,6 +296,9 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET | `/api/notifications/deliveries` | - | Recent tenant delivery attempts (`status`, `attempts`, `last_error`, `next_attempt_at`) |
 | POST | `/api/notifications/test` | op/admin | Send a synthetic critical alert through a tenant route and record the attempt |
 | GET/POST | `/api/retention` | - / op/admin | tenant-scoped retention policy + manual tenant-only purge |
+| GET/POST | `/api/reports/schedules` | op/admin | list / create tenant-scoped scheduled reports (`name`, `format` json/csv/sarif/cyclonedx/siem, `interval_hours` 1-720, SSRF-validated `webhook_url`, write-only `secret_token` masked as `has_secret`, `enabled`); create schedules next run after one interval and audits `REPORT_SCHEDULE_CREATE` |
+| GET/PUT/DELETE | `/api/reports/schedules/{id}` | op/admin | read / update (blank `secret_token` preserves the stored secret) / delete a caller-tenant schedule (`404` cross-tenant); audits `REPORT_SCHEDULE_UPDATE`/`REPORT_SCHEDULE_DELETE` |
+| POST | `/api/reports/schedules/{id}/run` | op/admin | deliver a schedule now via SSRF-safe client with `X-Janus-Event: janus.report`, `X-Janus-Report-Schedule`, `X-Janus-Report-Format` and optional `X-Janus-Token`/`X-Janus-Signature` HMAC; records last status/error (`502` on delivery failure), audits `REPORT_SCHEDULE_RUN` |
 | GET | `/api/audit-logs` | admin | tenant-scoped operator audit trail (newest 100, each entry hash-chained) |
 | GET | `/api/audit-logs/verify` | admin | verify the global audit-log hash chain → `{valid, entries_checked, broken_at_log_id?, reason?}` |
 | GET/POST | `/api/tenants` | admin | list / create tenants (WP-020); `id` slug-validated `^[a-z0-9][a-z0-9_-]{0,62}$`, audit-logged |

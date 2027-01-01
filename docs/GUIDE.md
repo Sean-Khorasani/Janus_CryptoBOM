@@ -299,6 +299,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_LLM_BATCH_TTL` | `168h` | Retention before completed/expired batch metadata and items are pruned (7 days) |
 | `JANUS_WEBHOOK_WORKER_INTERVAL` | `2s` | Poll interval for durable signed webhook delivery/retry/DLQ worker (`<=0` disables; queued deliveries resume on restart) |
 | `JANUS_WEBHOOK_RETRY_BASE` | `5s` | Base delay for exponential webhook retry backoff (attempts 1-4, capped at 1h; 5th failure moves to DLQ) |
+| `JANUS_REPORT_WORKER_INTERVAL` | `60s` | Poll interval for the tenant scheduled-report delivery worker (`<=0` disables automatic delivery; manual `/run` still works) |
 
 ### 4.2 Agent configuration (`janus-agent.toml`)
 
@@ -628,6 +629,25 @@ and an error message. Callers can list jobs with `GET /api/exports` and poll
 artifact only when completed (`409` otherwise, `404` for cross-tenant/unknown
 jobs, `Cache-Control: no-store`, audit `EXPORT_JOB_DOWNLOAD`). Expired jobs are
 pruned by the worker, and job rows are included in tenant DSAR export and purge.
+
+**Scheduled reports.** Tenant-scoped report schedules (schema 68
+`report_schedules`, operator/admin) store a name, format (`json` posture summary
+with overview/readiness counts, or the existing `csv`/`sarif`/`cyclonedx`/`siem`
+export artifacts), interval (`1..720` hours), webhook destination URL
+(SSRF-validated) and optional write-only HMAC signing secret (masked in all
+responses as `has_secret`). `GET/POST /api/reports/schedules` lists/creates and
+`GET/PUT/DELETE /api/reports/schedules/{id}` reads/updates (blank secret
+preserves the stored value)/deletes caller-tenant schedules; `POST
+/api/reports/schedules/{id}/run` delivers immediately (audit
+`REPORT_SCHEDULE_RUN`). The background worker
+(`JANUS_REPORT_WORKER_INTERVAL`, default 60s; `0` disables automatic delivery)
+atomically claims due schedules across replicas with `FOR UPDATE SKIP LOCKED`,
+advances `next_run_at`, and POSTs the report body with `X-Janus-Event:
+janus.report`, `X-Janus-Report-Schedule`, `X-Janus-Report-Format` and, when a
+secret is set, `X-Janus-Token` plus `X-Janus-Signature:
+sha256=<HMAC-SHA256(raw body, secret_token)>`. Last run time/status/error are
+recorded on the schedule; create/update/delete/run actions are audit-logged
+without secret material.
 
 **Dashboard tabs (eleven):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +

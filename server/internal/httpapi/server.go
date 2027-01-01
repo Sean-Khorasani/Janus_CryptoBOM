@@ -194,6 +194,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/notifications/", api.notificationsDispatch)
 	mux.HandleFunc("/api/retention", api.retention)
 	mux.HandleFunc("/api/export/siem", api.exportSIEM)
+	// Tenant-scoped scheduled reports delivered to signed webhooks (JT-044).
+	mux.Handle("/api/reports/schedules", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.reportSchedules)))
+	mux.Handle("/api/reports/schedules/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.reportScheduleItem)))
 	mux.Handle("/api/llm/proxy", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.llmProxy)))
 	mux.Handle("/api/llm/test-connection", RequireRole([]string{"admin"})(http.HandlerFunc(api.llmTestConnection)))
 	// LLM analysis pipeline (LLM-08/09/10/11/16)

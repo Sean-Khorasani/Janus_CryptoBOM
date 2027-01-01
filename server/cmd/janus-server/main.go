@@ -337,6 +337,10 @@ func main() {
 		go httpapi.RunWebhookWorker(ctx, api, cfg.WebhookWorkerInterval)
 		slog.Info("durable webhook worker enabled", "interval", cfg.WebhookWorkerInterval.String(), "retry_base", cfg.WebhookRetryBase.String())
 	}
+	if cfg.ReportWorkerInterval > 0 {
+		go httpapi.RunReportWorker(ctx, api, cfg.ReportWorkerInterval)
+		slog.Info("scheduled report worker enabled", "interval", cfg.ReportWorkerInterval.String())
+	}
 	if cfg.UIDir != "" {
 		slog.Info("serving dashboard UI", "dir", cfg.UIDir)
 	}

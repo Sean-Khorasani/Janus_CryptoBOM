@@ -36,6 +36,7 @@ const (
 	DefaultLLMBatchTTL             = 7 * 24 * time.Hour
 	DefaultWebhookWorkerInterval   = 2 * time.Second
 	DefaultWebhookRetryBase        = 5 * time.Second
+	DefaultReportWorkerInterval    = 60 * time.Second
 	DefaultGRPCMaxRecvBytes        = 32 * 1024 * 1024
 	DefaultGracefulShutdownSeconds = 30
 	// DefaultAPIRateLimitPerMin caps requests per client IP per minute across the whole
@@ -184,6 +185,10 @@ type Config struct {
 	// WebhookRetryBase is the base delay for exponential webhook retry backoff
 	// (JANUS_WEBHOOK_RETRY_BASE; default 5s).
 	WebhookRetryBase time.Duration
+	// ReportWorkerInterval controls how often the scheduled-report worker
+	// claims due tenant report schedules (JANUS_REPORT_WORKER_INTERVAL; <=0
+	// disables automatic delivery; manual run still works).
+	ReportWorkerInterval time.Duration
 	// AgentUpdateDir optionally holds signed-update artifacts named
 	// janus-agent-<linux|windows>-<amd64|arm64>[.exe]; its hashes/sizes are
 	// advertised in the signed update manifest and downloadable by agents.
@@ -429,6 +434,7 @@ func FromEnv() Config {
 		LLMBatchTTL:             durationEnv("JANUS_LLM_BATCH_TTL", DefaultLLMBatchTTL),
 		WebhookWorkerInterval:   durationEnv("JANUS_WEBHOOK_WORKER_INTERVAL", DefaultWebhookWorkerInterval),
 		WebhookRetryBase:        durationEnv("JANUS_WEBHOOK_RETRY_BASE", DefaultWebhookRetryBase),
+		ReportWorkerInterval:    durationEnv("JANUS_REPORT_WORKER_INTERVAL", DefaultReportWorkerInterval),
 		AgentUpdateDir:          getStr("JANUS_AGENT_UPDATE_DIR"),
 		AgentUpdateVersion:      getStr("JANUS_AGENT_UPDATE_VERSION"),
 		AgentAuthMode:           env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),

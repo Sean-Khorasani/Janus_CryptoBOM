@@ -156,6 +156,13 @@ type Store interface {
 	SearchTenant(ctx context.Context, tenantID, query string, limit int) (*SearchResults, error)
 	CapturePostureSnapshot(ctx context.Context, tenantID string) (*PostureSnapshot, error)
 	ListPostureSnapshots(ctx context.Context, tenantID string, since time.Time, limit int) ([]PostureSnapshot, error)
+	ListReportSchedules(ctx context.Context, tenantID string) ([]ReportSchedule, error)
+	GetReportSchedule(ctx context.Context, tenantID, scheduleID string) (*ReportSchedule, error)
+	CreateReportSchedule(ctx context.Context, s *ReportSchedule) (*ReportSchedule, error)
+	UpdateReportSchedule(ctx context.Context, s *ReportSchedule) (*ReportSchedule, error)
+	DeleteReportSchedule(ctx context.Context, tenantID, scheduleID string) (bool, error)
+	ClaimDueReportSchedules(ctx context.Context, limit int) ([]ReportSchedule, error)
+	RecordReportScheduleResult(ctx context.Context, tenantID, scheduleID, status, lastError string, ranAt time.Time) error
 	ScanDiff(ctx context.Context, tenantID, hostUUID, fromScanID, toScanID string) (*ScanDiff, error)
 	CreateExportJob(ctx context.Context, tenantID, format, requestedBy string) (*ExportJob, error)
 	GetExportJob(ctx context.Context, tenantID, jobID string) (*ExportJob, error)
@@ -394,6 +401,28 @@ type LLMBatchItem struct {
 	Status    string `json:"status"`
 	Attempts  int    `json:"attempts"`
 	Error     string `json:"error,omitempty"`
+}
+
+// ReportSchedule is a tenant-scoped scheduled report delivered to a webhook
+// with HMAC signing. SecretToken is never serialized; HasSecret reports whether
+// one is stored.
+type ReportSchedule struct {
+	ScheduleID    string     `json:"schedule_id"`
+	TenantID      string     `json:"tenant_id,omitempty"`
+	Name          string     `json:"name"`
+	Format        string     `json:"format"`
+	IntervalHours int        `json:"interval_hours"`
+	WebhookURL    string     `json:"webhook_url"`
+	SecretToken   string     `json:"-"`
+	HasSecret     bool       `json:"has_secret"`
+	Enabled       bool       `json:"enabled"`
+	NextRunAt     time.Time  `json:"next_run_at"`
+	LastRunAt     *time.Time `json:"last_run_at,omitempty"`
+	LastStatus    string     `json:"last_status,omitempty"`
+	LastError     string     `json:"last_error,omitempty"`
+	CreatedBy     string     `json:"created_by,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 type ExportJob struct {
@@ -1992,6 +2021,29 @@ CREATE TABLE IF NOT EXISTS tenant_llm_configs (
   updated_by               TEXT NOT NULL DEFAULT '',
   updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+`},
+	{68, "Tenant-scoped scheduled reports delivered by signed webhook", `
+CREATE TABLE IF NOT EXISTS report_schedules (
+  schedule_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id       TEXT NOT NULL DEFAULT 'default',
+  name            TEXT NOT NULL,
+  format          TEXT NOT NULL DEFAULT 'json',
+  interval_hours  INTEGER NOT NULL DEFAULT 24,
+  webhook_url     TEXT NOT NULL,
+  secret_token    TEXT NOT NULL DEFAULT '',
+  enabled         BOOLEAN NOT NULL DEFAULT true,
+  next_run_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_run_at     TIMESTAMPTZ,
+  last_status     TEXT NOT NULL DEFAULT '',
+  last_error      TEXT NOT NULL DEFAULT '',
+  created_by      TEXT NOT NULL DEFAULT '',
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_report_schedules_tenant
+  ON report_schedules(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_report_schedules_due
+  ON report_schedules(enabled, next_run_at);
 `},
 }
 
@@ -6266,6 +6318,7 @@ type TenantDataExport struct {
 	Webhooks               json.RawMessage `json:"fleet_webhooks"`
 	NotificationRoutes     json.RawMessage `json:"notification_routes"`
 	NotificationDeliveries json.RawMessage `json:"notification_deliveries"`
+	ReportSchedules        json.RawMessage `json:"report_schedules"`
 	Notes                  string          `json:"notes,omitempty"`
 }
 
@@ -6351,6 +6404,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.Webhooks, `SELECT * FROM fleet_webhooks WHERE tenant_id=$1 ORDER BY created_at`, []string{"secret_token"}},
 		{&out.NotificationRoutes, `SELECT * FROM notification_routes WHERE tenant_id=$1 ORDER BY created_at`, []string{"config"}},
 		{&out.NotificationDeliveries, `SELECT * FROM notification_deliveries WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.ReportSchedules, `SELECT * FROM report_schedules WHERE tenant_id=$1 ORDER BY created_at DESC`, []string{"secret_token"}},
 	}
 	for _, sec := range sections {
 		raw, err := p.exportJSON(ctx, sec.sql, sec.strip, tenantID)
@@ -6441,6 +6495,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"fleet_retention_policies", `DELETE FROM fleet_retention_policies WHERE tenant_id=$1`},
 		{"agent_enrollment_tokens", `DELETE FROM agent_enrollment_tokens WHERE tenant_id=$1`},
 		{"tenant_llm_configs", `DELETE FROM tenant_llm_configs WHERE tenant_id=$1`},
+		{"report_schedules", `DELETE FROM report_schedules WHERE tenant_id=$1`},
 		{"tenant_policy_profiles", `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1`},
 		{"tenant_policy_revisions", `DELETE FROM tenant_policy_revisions WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
