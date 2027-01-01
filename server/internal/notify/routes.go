@@ -332,6 +332,11 @@ func SendRoute(ctx context.Context, route store.NotificationRoute, alert Alert, 
 			return fmt.Errorf("servicenow route has no instance URL target")
 		}
 		return postServiceNowIncident(ctx, client, target, route.Config, alert)
+	case "elastic":
+		if target == "" {
+			return fmt.Errorf("elastic route has no URL target")
+		}
+		return postElasticEvent(ctx, client, target, route.Config, alert)
 	case "email":
 		return sendEmailRoute(route, alert, smtpSend)
 	default:
@@ -498,6 +503,48 @@ func postServiceNowIncident(ctx context.Context, client *http.Client, baseURL st
 		"Content-Type":  "application/json",
 		"Authorization": "Basic " + auth,
 	}, func(code int) bool { return code >= 200 && code < 300 })
+}
+
+func postElasticEvent(ctx context.Context, client *http.Client, url string, cfg map[string]string, a Alert) error {
+	severityLabel := "low"
+	switch {
+	case a.Severity >= 5:
+		severityLabel = "critical"
+	case a.Severity == 4:
+		severityLabel = "high"
+	case a.Severity == 3:
+		severityLabel = "medium"
+	}
+	payload := map[string]any{
+		"@timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+		"event": map[string]any{
+			"kind":     "alert",
+			"category": []string{"security"},
+			"action":   "crypto-compliance-finding",
+			"dataset":  firstNonEmpty(cfg["dataset"], "janus.finding"),
+			"severity": a.Severity,
+			"id":       a.FindingID,
+		},
+		"message": a.summary(),
+		"rule":    map[string]any{"id": a.PolicyRule, "name": a.Title},
+		"host":    map[string]any{"hostname": firstNonEmpty(a.Hostname, a.HostUUID, "unknown"), "id": a.HostUUID},
+		"janus": map[string]any{
+			"finding_id":   a.FindingID,
+			"tenant_id":    a.TenantID,
+			"severity":     a.Severity,
+			"severity_tag": severityLabel,
+			"algorithm":    a.Algorithm,
+			"policy_rule":  a.PolicyRule,
+			"description":  a.Description,
+			"dedup_key":    a.dedupKey(),
+		},
+	}
+	body, _ := json.Marshal(payload)
+	headers := map[string]string{"Content-Type": "application/json"}
+	if key := strings.TrimSpace(cfg["api_key"]); key != "" {
+		headers["Authorization"] = "ApiKey " + key
+	}
+	return postWithHeaders(ctx, client, url, body, headers, func(code int) bool { return code >= 200 && code < 300 })
 }
 
 func sendEmailRoute(route store.NotificationRoute, a Alert, smtpSend SMTPSendFunc) error {

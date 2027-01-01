@@ -267,7 +267,12 @@ The `jira` channel POSTs `/rest/api/3/issue` with Basic auth (`config.email` +
 masked `api_token`), project key, issue type (default Task), summary and
 description; the `servicenow` channel POSTs `/api/now/table/incident` with Basic
 auth (`config.username` + masked `password`) and short_description/description/
-urgency/impact/category fields. Both require HTTPS (or localhost HTTP) target
+urgency/impact/category fields. The `elastic` channel POSTs an ECS-style alert
+document (`@timestamp`, `event.kind/category/action/dataset/severity/id`,
+`rule`, `host`, `message` and a `janus` object) to the validated HTTPS (or
+localhost HTTP) target, sending `Authorization: ApiKey <config.api_key>` when an
+`api_key` is configured and supporting an optional `dataset` (default
+`janus.finding`); `api_key` is masked/preserved on updates. These channels require HTTPS (or localhost HTTP) target
 base URLs, validate config, mask targets/secrets on reads and preserve masked
 secrets on updates; existing test sends and delivery retries apply.
 Failed deliveries retry with exponential backoff

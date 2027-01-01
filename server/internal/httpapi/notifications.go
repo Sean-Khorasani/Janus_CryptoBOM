@@ -236,7 +236,7 @@ func (a *API) notificationTest(w http.ResponseWriter, r *http.Request, tenant st
 
 func maskNotificationRoute(route store.NotificationRoute) store.NotificationRoute {
 	switch strings.ToLower(route.Channel) {
-	case "slack", "teams", "webhook", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow":
+	case "slack", "teams", "webhook", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow", "elastic":
 		if route.Target != "" {
 			route.Target = maskedSecret
 		}
@@ -273,7 +273,9 @@ func mergeMaskedRouteSecrets(existing, incoming *store.NotificationRoute) {
 	}
 	for k, old := range existing.Config {
 		lk := strings.ToLower(k)
-		if _, present := incoming.Config[k]; !present && (strings.Contains(lk, "password") || strings.Contains(lk, "secret") || strings.Contains(lk, "token")) {
+		isSecret := strings.Contains(lk, "password") || strings.Contains(lk, "secret") || strings.Contains(lk, "token") ||
+			(strings.Contains(lk, "key") && lk != "project_key")
+		if _, present := incoming.Config[k]; !present && isSecret {
 			incoming.Config[k] = old
 		}
 	}
@@ -318,11 +320,12 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		"splunk_hec": {"token": true, "index": true, "source": true, "sourcetype": true},
 		"jira":       {"email": true, "api_token": true, "project_key": true, "issue_type": true},
 		"servicenow": {"username": true, "password": true, "urgency": true, "category": true},
+		"elastic":    {"api_key": true, "dataset": true},
 		"email":      {"smtp_addr": true, "smtp_from": true, "smtp_username": true, "smtp_password": true, "to": true},
 	}
 	keys, ok := allowedKeys[route.Channel]
 	if !ok {
-		return fmt.Errorf("unsupported channel %q (expected slack, teams, webhook, email, pagerduty, opsgenie, splunk_hec, jira or servicenow)", route.Channel)
+		return fmt.Errorf("unsupported channel %q (expected slack, teams, webhook, email, pagerduty, opsgenie, splunk_hec, jira, servicenow or elastic)", route.Channel)
 	}
 	for k, v := range route.Config {
 		if !keys[k] {
@@ -333,7 +336,7 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		}
 	}
 	switch route.Channel {
-	case "slack", "teams", "webhook", "splunk_hec", "jira", "servicenow":
+	case "slack", "teams", "webhook", "splunk_hec", "jira", "servicenow", "elastic":
 		if route.Target == "" {
 			return fmt.Errorf("target URL is required for %s", route.Channel)
 		}

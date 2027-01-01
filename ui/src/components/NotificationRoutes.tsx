@@ -52,6 +52,8 @@ type FormState = {
   servicenow_password: string;
   servicenow_urgency: string;
   servicenow_category: string;
+  elastic_api_key: string;
+  elastic_dataset: string;
   region: string;
   min_severity: number;
   dedup_minutes: number;
@@ -80,6 +82,8 @@ const emptyForm: FormState = {
   servicenow_password: "",
   servicenow_urgency: "",
   servicenow_category: "",
+  elastic_api_key: "",
+  elastic_dataset: "",
   region: "us",
   min_severity: 5,
   dedup_minutes: 60,
@@ -88,7 +92,7 @@ const emptyForm: FormState = {
   enabled: true
 };
 
-const channels = ["slack", "teams", "webhook", "email", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow"];
+const channels = ["slack", "teams", "webhook", "email", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow", "elastic"];
 
 function authHeaders(extra: Record<string, string> = {}) {
   const token = localStorage.getItem("janus_token");
@@ -159,6 +163,8 @@ export function NotificationRoutes() {
       servicenow_password: cfg.password || "",
       servicenow_urgency: cfg.urgency || "",
       servicenow_category: cfg.category || "",
+      elastic_api_key: cfg.api_key || "",
+      elastic_dataset: cfg.dataset || "",
       region: cfg.region || "us",
       min_severity: route.min_severity || 5,
       dedup_minutes: route.dedup_minutes ?? 60,
@@ -199,6 +205,9 @@ export function NotificationRoutes() {
       if (form.servicenow_password) config.password = form.servicenow_password;
       if (form.servicenow_urgency) config.urgency = form.servicenow_urgency;
       if (form.servicenow_category.trim()) config.category = form.servicenow_category.trim();
+    } else if (form.channel === "elastic") {
+      if (form.elastic_api_key) config.api_key = form.elastic_api_key;
+      if (form.elastic_dataset.trim()) config.dataset = form.elastic_dataset.trim();
     }
     const body = {
       name: form.name,
@@ -303,8 +312,8 @@ export function NotificationRoutes() {
             </select>
           </label>
           <label className="md:col-span-2">
-            {form.channel === "email" ? "Recipient emails (comma-separated)" : form.channel === "pagerduty" ? "PagerDuty routing key" : form.channel === "opsgenie" ? "Opsgenie API key" : form.channel === "splunk_hec" ? "Splunk HEC URL (https; http localhost only)" : form.channel === "jira" ? "Jira base URL (https; http localhost only)" : form.channel === "servicenow" ? "ServiceNow instance URL (https; http localhost only)" : "Webhook URL (https; http localhost only)"}
-            <input aria-label="Route target" required value={form.target} onChange={e => setForm({ ...form, target: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder={form.channel === "email" ? "soc@example.com" : form.channel === "slack" || form.channel === "teams" || form.channel === "webhook" ? "https://hooks.example.com/..." : form.channel === "splunk_hec" ? "https://splunk.example:8088/services/collector/event" : form.channel === "jira" ? "https://your-domain.atlassian.net" : form.channel === "servicenow" ? "https://your-instance.service-now.com" : "routing-key"} />
+            {form.channel === "email" ? "Recipient emails (comma-separated)" : form.channel === "pagerduty" ? "PagerDuty routing key" : form.channel === "opsgenie" ? "Opsgenie API key" : form.channel === "splunk_hec" ? "Splunk HEC URL (https; http localhost only)" : form.channel === "jira" ? "Jira base URL (https; http localhost only)" : form.channel === "servicenow" ? "ServiceNow instance URL (https; http localhost only)" : form.channel === "elastic" ? "Elastic webhook URL (https; http localhost only)" : "Webhook URL (https; http localhost only)"}
+            <input aria-label="Route target" required value={form.target} onChange={e => setForm({ ...form, target: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder={form.channel === "email" ? "soc@example.com" : form.channel === "slack" || form.channel === "teams" || form.channel === "webhook" ? "https://hooks.example.com/..." : form.channel === "splunk_hec" ? "https://splunk.example:8088/services/collector/event" : form.channel === "jira" ? "https://your-domain.atlassian.net" : form.channel === "servicenow" ? "https://your-instance.service-now.com" : form.channel === "elastic" ? "https://elastic.example/_doc" : "routing-key"} />
           </label>
           {form.channel === "splunk_hec" && (
             <>
@@ -327,6 +336,18 @@ export function NotificationRoutes() {
               Webhook signing secret (optional, masked)
               <input aria-label="Route secret" value={form.secret} onChange={e => setForm({ ...form, secret: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" type="password" autoComplete="new-password" />
             </label>
+          )}
+          {form.channel === "elastic" && (
+            <>
+              <label>
+                API key (optional, masked)
+                <input aria-label="Elastic API key" value={form.elastic_api_key} onChange={e => setForm({ ...form, elastic_api_key: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" type="password" autoComplete="new-password" />
+              </label>
+              <label>
+                Event dataset (optional)
+                <input aria-label="Elastic dataset" value={form.elastic_dataset} onChange={e => setForm({ ...form, elastic_dataset: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="janus.finding" />
+              </label>
+            </>
           )}
           {form.channel === "jira" && (
             <>

@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Elastic notification channel: `elastic` routes POST an ECS-style alert document
+  (`@timestamp`, `event.*`, `rule`, `host`, `message`, `janus` metadata) to a
+  validated target URL, with optional masked `api_key` (`Authorization: ApiKey
+  <key>`) and optional `dataset` (default `janus.finding`). Validation rejects
+  unsupported keys/long datasets; masked secrets are preserved on updates and
+  masked on reads. Notification Routes UI adds the Elastic channel fields;
+  notify/handler tests and Playwright `notification-elastic` coverage added.
 - SOC case evidence notes/links (migration 90): `GET/POST
   /api/cases/{case_id}/evidence` and `DELETE /api/case-evidence/{evidence_id}`
   store sanitized plain-text notes (1-4000 chars, control chars rejected) or
