@@ -674,6 +674,20 @@ chars, optional `description` <=512 chars, `starts_at`/`ends_at` with
 tab renders a Mitigation Windows panel for listing, adding and deleting windows
 for manager roles.
 
+**Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
+by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,
+`owner`, `min_score` (1-25) and case-insensitive `q`, returning the filtered
+count in `X-Total-Count`. Operator/admin roles create entries via
+`POST /api/risk-register` (title, category, owner, treatment, optional asset
+reference/finding id/review due date; audit `RISK_REGISTER_CREATE`), replace
+them via `PUT /api/risk-register/{entry_id}` (audit `RISK_REGISTER_UPDATE`) and
+delete them via `DELETE /api/risk-register/{entry_id}` (audit
+`RISK_REGISTER_DELETE`); open, in_progress, accepted, mitigated and closed
+statuses are tracked per entry. Migration 81 adds `risk_register_entries` and DSAR
+export/purge includes the table. The Analytics tab renders a Risk Register panel
+with score preview, create form, inline status changes and delete controls for
+manager roles.
+
 **Async export jobs.** Beside the synchronous `/api/export/*` endpoints,
 `POST /api/exports` with `{"format":"cyclonedx|csv|sarif|siem"}` queues a
 tenant-scoped export job (schema 61 `export_jobs`, `202`, audit
@@ -796,8 +810,9 @@ velocity / mean-time-to-remediate and SLA on-time/overdue history
 (`GET /api/analytics/remediation`, SVG burn-down chart and daily activity
 table), scan-to-scan component/finding diff for a selected host with
 new/removed/changed and resolved/regressed items, an operator/admin Mitigation
-Windows panel to annotate planned migration/change-freeze windows, and an
-operator/admin Scheduled reports panel to
+Windows panel to annotate planned migration/change-freeze windows, an
+operator/admin Risk Register panel with 5x5 scoring/status/treatment tracking,
+and an operator/admin Scheduled reports panel to
 create, enable/disable, run now and delete signed-webhook report schedules),
 **Wave Plans** (phased migration planning
 with readiness checklist + dependency ordering), **LLM Analysis** (provider

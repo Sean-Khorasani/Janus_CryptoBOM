@@ -139,6 +139,11 @@ type Store interface {
 	ListMitigationWindows(ctx context.Context, tenantID string, from, to *time.Time) ([]MitigationWindow, error)
 	CreateMitigationWindow(ctx context.Context, w *MitigationWindow) (*MitigationWindow, error)
 	DeleteMitigationWindow(ctx context.Context, tenantID, windowID string) (bool, error)
+	ListRiskRegisterEntries(ctx context.Context, tenantID string, filter RiskRegisterFilter) ([]RiskRegisterEntry, error)
+	GetRiskRegisterEntry(ctx context.Context, tenantID, entryID string) (*RiskRegisterEntry, error)
+	CreateRiskRegisterEntry(ctx context.Context, e *RiskRegisterEntry) (*RiskRegisterEntry, error)
+	UpdateRiskRegisterEntry(ctx context.Context, e *RiskRegisterEntry) (*RiskRegisterEntry, error)
+	DeleteRiskRegisterEntry(ctx context.Context, tenantID, entryID string) (bool, error)
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
 	ListAgentEnrollmentTokensForTenant(ctx context.Context, tenantID string) ([]AgentEnrollmentToken, error)
@@ -2222,6 +2227,34 @@ CREATE TABLE IF NOT EXISTS mitigation_windows (
 );
 CREATE INDEX IF NOT EXISTS idx_mitigation_windows_tenant
   ON mitigation_windows(tenant_id, starts_at DESC);
+`},
+	{81, "Tenant risk register entries", `
+CREATE TABLE IF NOT EXISTS risk_register_entries (
+  entry_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     TEXT NOT NULL DEFAULT 'default',
+  title         TEXT NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  category      TEXT NOT NULL DEFAULT '',
+  owner         TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'open',
+  likelihood    SMALLINT NOT NULL,
+  impact        SMALLINT NOT NULL,
+  score         SMALLINT NOT NULL,
+  treatment     TEXT NOT NULL DEFAULT '',
+  asset_ref     TEXT NOT NULL DEFAULT '',
+  finding_id    TEXT NOT NULL DEFAULT '',
+  review_due_at TIMESTAMPTZ,
+  created_by    TEXT NOT NULL DEFAULT '',
+  updated_by    TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (likelihood BETWEEN 1 AND 5),
+  CHECK (impact BETWEEN 1 AND 5),
+  CHECK (score = likelihood * impact),
+  CHECK (status IN ('open','in_progress','accepted','mitigated','closed'))
+);
+CREATE INDEX IF NOT EXISTS idx_risk_register_tenant
+  ON risk_register_entries(tenant_id, score DESC, updated_at DESC);
 `},
 }
 
@@ -6652,6 +6685,7 @@ type TenantDataExport struct {
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
 	MitigationWindows      json.RawMessage `json:"mitigation_windows"`
+	RiskRegister           json.RawMessage `json:"risk_register"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -6763,6 +6797,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.TelemetrySummary, `SELECT telemetry_id, host_uuid, scan_started, scan_finished, component_count, finding_count, network_observation_count, received_at FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `) ORDER BY received_at DESC`, nil},
 		{&out.TenantPolicyProposals, `SELECT * FROM tenant_policy_proposals WHERE tenant_id=$1 ORDER BY requested_at DESC`, nil},
 		{&out.MitigationWindows, `SELECT * FROM mitigation_windows WHERE tenant_id=$1 ORDER BY starts_at DESC`, nil},
+		{&out.RiskRegister, `SELECT * FROM risk_register_entries WHERE tenant_id=$1 ORDER BY score DESC, updated_at DESC`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
 		{&out.FindingComments, `SELECT * FROM finding_comments WHERE finding_id IN (` + findingTenant + `) ORDER BY created_at`, nil},
 		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
@@ -6877,6 +6912,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_policy_revisions", `DELETE FROM tenant_policy_revisions WHERE tenant_id=$1`},
 		{"tenant_policy_proposals", `DELETE FROM tenant_policy_proposals WHERE tenant_id=$1`},
 		{"mitigation_windows", `DELETE FROM mitigation_windows WHERE tenant_id=$1`},
+		{"risk_register_entries", `DELETE FROM risk_register_entries WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
 		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},

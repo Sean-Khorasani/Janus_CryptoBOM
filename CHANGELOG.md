@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant risk register (migration 81): `GET/POST /api/risk-register` and
+  `GET/PUT/DELETE /api/risk-register/{entry_id}` maintain 5x5
+  likelihood/impact scored entries (computed score) with status, owner,
+  category, treatment, optional asset/finding references and review due date;
+  list supports status/owner/min_score/q filters with `X-Total-Count`,
+  writes require operator/admin, audits `RISK_REGISTER_CREATE`/`UPDATE`/
+  `DELETE`, enforce tenant isolation and participate in DSAR export/purge.
+  Analytics adds a Risk Register panel with score preview, create, inline
+  status updates and delete. Handler/store/live Postgres tests, Playwright
+  `risk-register.spec.ts` and API_REFERENCE/OpenAPI/GUIDE updates included.
 - Tenant mitigation windows for analytics annotations (migration 80):
   `GET/POST /api/analytics/mitigation-windows` and
   `DELETE /api/analytics/mitigation-windows/{window_id}` store operator/admin

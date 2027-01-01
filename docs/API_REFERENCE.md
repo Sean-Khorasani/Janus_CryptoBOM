@@ -372,6 +372,11 @@ default floor), and all SCIM operations emit `SCIM_*` audit entries.
 | GET | `/api/analytics/mitigation-windows` | - | tenant-scoped planned migration/change-freeze annotations newest-first; optional RFC3339 `from`/`to` filter overlapping windows (`400` for invalid timestamps or `from > to`); returns array and `X-Total-Count` |
 | POST | `/api/analytics/mitigation-windows` | op/admin | create a mitigation window (`label` 1-120 chars, optional `description` <=512 chars, RFC3339 `starts_at`/`ends_at` with `ends_at > starts_at`); `201`, audit `MITIGATION_WINDOW_CREATE`, `400` on validation errors |
 | DELETE | `/api/analytics/mitigation-windows/{window_id}` | op/admin | delete a caller-tenant mitigation window; `200`, audit `MITIGATION_WINDOW_DELETE`, `404` for unknown/cross-tenant windows |
+| GET | `/api/risk-register` | - | tenant risk register entries ordered by descending score (`score = likelihood * impact` from a 1-5 scale); filters `status`, `owner`, `min_score` (1-25), `q` (case-insensitive title/description/category/owner substring); returns array and `X-Total-Count`, `400` on invalid filters |
+| POST | `/api/risk-register` | op/admin | create a risk register entry (`title` 1-200 chars, optional `description`/`treatment` <=2000, `category` <=64, `owner` <=120, `asset_ref` <=1024, `finding_id` <=128, `likelihood`/`impact` 1-5, `status` defaults `open`, optional RFC3339 `review_due_at`); computes score, `201`, audit `RISK_REGISTER_CREATE`, `400` on validation errors |
+| GET | `/api/risk-register/{entry_id}` | - | get a caller-tenant risk register entry; `404` for unknown/cross-tenant entries |
+| PUT | `/api/risk-register/{entry_id}` | op/admin | replace a caller-tenant risk register entry (validates fields and status, recomputes score); `200`, audit `RISK_REGISTER_UPDATE`, `400`/`404` validation or unknown/cross-tenant entry |
+| DELETE | `/api/risk-register/{entry_id}` | op/admin | delete a caller-tenant risk register entry; `200`, audit `RISK_REGISTER_DELETE`, `404` for unknown/cross-tenant entries |
 
 ## Agent ingest
 

@@ -16,6 +16,7 @@ import { AgilityDashboard } from "./components/AgilityDashboard";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
 import { ReportSchedulesPanel } from "./components/ReportSchedulesPanel";
 import { MitigationWindowsPanel } from "./components/MitigationWindowsPanel";
+import { RiskRegisterPanel } from "./components/RiskRegisterPanel";
 import { WavePlanning } from "./components/WavePlanning";
 import { AdminConsole } from "./components/AdminConsole";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -286,6 +287,7 @@ function App() {
               <div role="tabpanel" id="tabpanel-analytics" aria-labelledby="tab-analytics">
                 <AnalyticsPanel assets={assets} />
                 <div className="mt-4"><MitigationWindowsPanel /></div>
+                <div className="mt-4"><RiskRegisterPanel /></div>
                 <div className="mt-4"><ReportSchedulesPanel /></div>
               </div>
             )}

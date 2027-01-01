@@ -2129,6 +2129,109 @@ paths:
         '200': { description: Deleted mitigation window }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Mitigation window not found in caller tenant }
+  /api/risk-register:
+    get:
+      tags: [Fleet & inventory]
+      summary: List tenant risk register entries ordered by descending score
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, in_progress, accepted, mitigated, closed] } }
+        - { name: owner, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: min_score, in: query, schema: { type: integer, minimum: 1, maximum: 25 } }
+        - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+      responses:
+        '200':
+          description: Risk register entries (X-Total-Count header)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RiskRegisterEntry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Fleet & inventory]
+      summary: Create a tenant risk register entry (operator/admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, likelihood, impact]
+              properties:
+                title: { type: string, maxLength: 200 }
+                description: { type: string, maxLength: 2000 }
+                category: { type: string, maxLength: 64 }
+                owner: { type: string, maxLength: 120 }
+                status: { type: string, enum: [open, in_progress, accepted, mitigated, closed], default: open }
+                likelihood: { type: integer, minimum: 1, maximum: 5 }
+                impact: { type: integer, minimum: 1, maximum: 5 }
+                treatment: { type: string, maxLength: 2000 }
+                asset_ref: { type: string, maxLength: 1024 }
+                finding_id: { type: string, maxLength: 128 }
+                review_due_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Created risk register entry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskRegisterEntry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/risk-register/{entry_id}:
+    get:
+      tags: [Fleet & inventory]
+      summary: Get a caller-tenant risk register entry
+      parameters:
+        - { name: entry_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Risk register entry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskRegisterEntry' }
+        '404': { description: Risk register entry not found in caller tenant }
+    put:
+      tags: [Fleet & inventory]
+      summary: Replace a caller-tenant risk register entry (operator/admin; audit-logged)
+      parameters:
+        - { name: entry_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, status, likelihood, impact]
+              properties:
+                title: { type: string, maxLength: 200 }
+                description: { type: string, maxLength: 2000 }
+                category: { type: string, maxLength: 64 }
+                owner: { type: string, maxLength: 120 }
+                status: { type: string, enum: [open, in_progress, accepted, mitigated, closed] }
+                likelihood: { type: integer, minimum: 1, maximum: 5 }
+                impact: { type: integer, minimum: 1, maximum: 5 }
+                treatment: { type: string, maxLength: 2000 }
+                asset_ref: { type: string, maxLength: 1024 }
+                finding_id: { type: string, maxLength: 128 }
+                review_due_at: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Updated risk register entry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskRegisterEntry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Risk register entry not found in caller tenant }
+    delete:
+      tags: [Fleet & inventory]
+      summary: Delete a caller-tenant risk register entry (operator/admin; audit-logged)
+      parameters:
+        - { name: entry_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted risk register entry }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Risk register entry not found in caller tenant }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -2791,6 +2894,27 @@ components:
         ends_at: { type: string, format: date-time }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
+    RiskRegisterEntry:
+      type: object
+      properties:
+        entry_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        category: { type: string }
+        owner: { type: string }
+        status: { type: string, enum: [open, in_progress, accepted, mitigated, closed] }
+        likelihood: { type: integer, minimum: 1, maximum: 5 }
+        impact: { type: integer, minimum: 1, maximum: 5 }
+        score: { type: integer, minimum: 1, maximum: 25 }
+        treatment: { type: string }
+        asset_ref: { type: string }
+        finding_id: { type: string }
+        review_due_at: { type: string, format: date-time }
+        created_by: { type: string }
+        updated_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     ScanDiff:
       type: object
       properties:
