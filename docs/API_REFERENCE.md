@@ -51,6 +51,12 @@ The complete HTTP/REST + WebSocket contract for the control plane
   comma-separated list): a non-matching value returns `412`
   `{code:"precondition_failed"}` with the current `ETag` header and leaves the
   case unchanged. Omitting `If-Match` keeps last-write-wins behavior.
+- **Official API SDKs.** First-party Go (`server/pkg/janusclient`) and Python
+  (`sdk/python/janus_sdk.py`, stdlib-only) clients wrap login/API-token/step-up
+  auth, offset and keyset cursor pagination, `Idempotency-Key` mutation dedup,
+  `ETag`/`If-Match`/`If-None-Match` case concurrency and `X-Janus-Step-Up` /
+  `X-Janus-Approval-Status` migration handling with typed errors and bounded
+  retries. See [SDKS.md](SDKS.md) for usage examples and behavior guarantees.
 
 ## Authentication
 
@@ -239,8 +245,8 @@ return `401`. API-token actors cannot manage their own password or MFA
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| PUT | `/api/findings/{id}/status` | — | `{status,updated_by}` → updated finding (WS `finding_status`); department-scoped sessions require the finding's asset department in scope (`404` otherwise) |
-| POST/GET | `/api/findings/{id}/timeline`, `/comments`, `/assign` | — | occurrence timeline; comments + assignment (UX-003); department-scoped sessions require the finding's asset department in scope (`404` otherwise) |
+| PUT | `/api/findings/{id}/status` | op/admin | `{status}` with `status` one of `open`, `accepted_risk`, `false_positive`, `remediated` → `200 {finding_id,status,updated_by}` (actor derived from session JWT; client-supplied `updated_by` ignored; WS `finding_status`); `400` on invalid JSON or invalid status value, `403` for viewer or insufficient permission scope, `404` for unknown/cross-tenant finding or department-scoped session whose scope excludes the finding's asset department |
+| GET, POST | `/api/findings/{id}/timeline` (GET), `/api/findings/{id}/comments` (GET/POST), `/api/findings/{id}/assign` (POST) | varies | occurrence timeline (GET); comments (GET/POST) + assignment (POST, write role); department-scoped sessions require the finding's asset department in scope (`404` otherwise) |
 | POST | `/api/findings/bulk-update` | op/admin | bulk status change over a set/filter of findings (UX-002) |
 
 ```bash

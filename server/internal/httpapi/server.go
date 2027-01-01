@@ -768,14 +768,24 @@ func (a *API) findingStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	findingID := parts[0]
+	if findingID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "finding id is required"})
+		return
+	}
 	if !a.findingAllowed(w, r, findingID) {
 		return
 	}
 	var body struct {
 		Status string `json:"status"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, err)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	switch body.Status {
+	case "open", "accepted_risk", "false_positive", "remediated":
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "status must be one of open, accepted_risk, false_positive, remediated"})
 		return
 	}
 	actor, _ := r.Context().Value(UserContextKey).(string)
@@ -783,6 +793,10 @@ func (a *API) findingStatus(w http.ResponseWriter, r *http.Request) {
 		actor = "operator"
 	}
 	if err := a.store.UpdateFindingStatus(r.Context(), findingID, body.Status, actor); err != nil {
+		if err.Error() == "finding not found" {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "finding not found"})
+			return
+		}
 		writeError(w, err)
 		return
 	}
@@ -791,11 +805,13 @@ func (a *API) findingStatus(w http.ResponseWriter, r *http.Request) {
 		Action:   "FINDING_STATUS_UPDATE",
 		Details:  "finding_id=" + findingID + " status=" + body.Status,
 	})
-	a.wsHub.BroadcastTenant(TenantFromContext(r.Context()), "finding_status", map[string]string{
-		"finding_id": findingID,
-		"status":     body.Status,
-		"updated_by": actor,
-	})
+	if a.wsHub != nil {
+		a.wsHub.BroadcastTenant(TenantFromContext(r.Context()), "finding_status", map[string]string{
+			"finding_id": findingID,
+			"status":     body.Status,
+			"updated_by": actor,
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"finding_id": findingID, "status": body.Status, "updated_by": actor})
 }
 

@@ -2025,6 +2025,37 @@ databases, logs, and generated endpoint identity/state.
   with: { sarif_file: janus-findings.sarif }
 ```
 
+### API automation SDKs (Go and Python)
+
+First-party API clients live in the repository:
+
+- **Go:** `server/pkg/janusclient` (package `janusclient`, standard library
+  only; import path is the module path from `server/go.mod` plus
+  `/pkg/janusclient` — run `cd server && go list -m` to print it).
+- **Python 3.9+:** `sdk/python/janus_sdk.py` (`import janus_sdk`; standard
+  library `urllib` only, no third-party packages).
+
+Both support JWT login (with optional TOTP code) or `jn_` API-token bearer auth,
+MFA step-up tokens (`X-Janus-Step-Up`) for active migrations, the `/api/v1`
+alias (`WithAPIPrefix("/api/v1")` or `api_prefix="/api/v1"`, or a base URL
+ending in `/api/v1`), offset and `X-Next-Cursor` keyset pagination with
+non-advancing-cursor loop guards, `Idempotency-Key` case creation with safe
+retry rules, SOC case `ETag`/`If-Match`/`If-None-Match` (412 and 304 handling),
+and expose `X-Janus-Approval-Status` on migration enqueue so callers can tell
+an immediate `queued` command from one held for m-of-n approval (`pending`).
+Retries are bounded and honor `Retry-After`: `429` is retried on all methods,
+while `502`/`503`/`504` and transport failures are retried only on GET/HEAD or
+idempotent-key requests (never on non-idempotent POSTs). Python refuses HTTP
+redirects to protect bearer tokens and maps HTTP statuses to typed exceptions;
+Go returns `*janusclient.Error` (inspect via `errors.As` or
+`janusclient.IsStatus`) handling both JSON and plain-text error bodies.
+
+Full reference and examples: **[SDKS.md](SDKS.md)** (endpoint contract:
+[API_REFERENCE.md](API_REFERENCE.md)). Run `make test-sdks` from a checkout to
+execute the Go SDK unit tests and Python `unittest` suite; CI also runs both
+SDKs against the real server middleware stack (`sdk_contract_test.go` and
+`sdk/python/tests/smoke_live.py`).
+
 ---
 
 *Technical/architecture details: **[ARCHITECTURE.md](ARCHITECTURE.md)**. Fast install:

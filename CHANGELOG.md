@@ -7,6 +7,24 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Official Go and Python API SDKs (JT-054): Go client package
+  `server/pkg/janusclient` (standard library only) and single-file Python
+  stdlib client `sdk/python/janus_sdk.py` (Python 3.9+, no dependencies).
+  Both support JWT login with optional TOTP or `jn_` API-token bearer auth,
+  `POST /api/auth/step-up` MFA step-up tokens, `/api` or `/api/v1` prefix
+  configuration, offset and `X-Next-Cursor` keyset pagination with iterators
+  and non-advancing-cursor loop protection, `Idempotency-Key` case creation,
+  SOC case `ETag`/`If-Match`/`If-None-Match` (304 and 412 handling) and
+  `X-Janus-Step-Up` / `X-Janus-Approval-Status` on migration enqueue. Typed
+  errors preserve HTTP status and machine-readable `code` from both JSON and
+  plain-text error bodies; bounded retries honor `Retry-After` and retry
+  `502`/`503`/`504`/transport failures only on idempotent requests. Python
+  also refuses HTTP redirects so bearer tokens are never forwarded to a
+  redirect target. Adds Go unit tests + runnable `ExampleClient`, Python
+  `unittest` suite (wired into CI docs job and `make test-sdks`), cross-language
+  contract tests running both SDKs against the real `httpapi.New` middleware
+  stack (`sdk_contract_test.go` + `smoke_live.py`), and `docs/SDKS.md` linked
+  from README, API reference and GUIDE.
 - Cross-version schema upgrade integration tests: `make test-postgres` and
   CI `postgres-integration` (`go test ./internal/store/...` with
   `JANUS_TEST_DATABASE_URL`) now create isolated temporary PostgreSQL
@@ -1302,6 +1320,13 @@ version lives in `VERSION.env`.
 
 ### Fixed
 
+- `PUT /api/findings/{id}/status` now returns `400` on malformed/oversized JSON
+  bodies (capped at 8 KiB) and on `status` values outside `open`,
+  `accepted_risk`, `false_positive`, `remediated` (previously surfaced as
+  generic `500`), returns `404` if the finding disappears between the scope
+  check and update, and guards `wsHub` nil before broadcasting. Matches the
+  existing OpenAPI schema and API reference; OpenAPI now also documents the
+  `200` response body, `403`/`404` and marks `updated_by` deprecated/ignored.
 - Server and agent policy evaluation now normalize TLS version spellings
   (`TLSv1.2`, `TLS1_2`, `TLS13`, etc.) and fail closed on unknown values when
   checking whether TLS 1.3 is required, so observations reported as

@@ -4,7 +4,7 @@ include VERSION.env
 FULL_VERSION := $(JANUS_VERSION)+$(JANUS_BUILD_DATE).$(JANUS_BUILD_SEQUENCE)
 GO_VERSION_LDFLAGS := -X github.com/janus-cbom/janus/server/internal/version.Version=$(JANUS_VERSION) -X github.com/janus-cbom/janus/server/internal/version.BuildDate=$(JANUS_BUILD_DATE) -X github.com/janus-cbom/janus/server/internal/version.BuildSequence=$(JANUS_BUILD_SEQUENCE) -X github.com/janus-cbom/janus/server/internal/version.APIVersion=$(JANUS_API_VERSION) -X github.com/janus-cbom/janus/server/internal/version.AgentProtocolVersion=$(JANUS_AGENT_PROTOCOL_VERSION)
 
-.PHONY: ui server agent test race test-postgres bootstrap-check fmt-check lint proto-check build release-linux compose-check linux-gate vuln verify-claims release-evidence interop-lab portable portable-agent portable-server
+.PHONY: ui server agent test race test-postgres test-sdks bootstrap-check fmt-check lint proto-check build release-linux compose-check linux-gate vuln verify-claims release-evidence interop-lab portable portable-agent portable-server
 
 ui:
 	cd ui && npm ci && VITE_JANUS_VERSION=$(FULL_VERSION) VITE_JANUS_REQUIRED_API_VERSION=$(JANUS_UI_REQUIRED_API_VERSION) npm run build
@@ -47,6 +47,12 @@ race:
 test-postgres:
 	@test -n "$$JANUS_TEST_DATABASE_URL" || { echo "error: set JANUS_TEST_DATABASE_URL to run Postgres integration tests" >&2; exit 1; }
 	cd server && go test -mod=readonly -count=1 ./internal/store/...
+
+# Go and Python SDK unit tests (the cross-language contract smoke tests run
+# under go test ./internal/httpapi when a Python 3 interpreter is available).
+test-sdks:
+	cd server && go test -mod=readonly -count=1 ./pkg/janusclient/...
+	python3 -B -m unittest discover -s sdk/python/tests -v
 
 bootstrap-check:
 	@test "$$(uname -s)" = Linux || { echo "error: linux-gate requires Linux" >&2; exit 1; }
@@ -98,5 +104,5 @@ vuln:
 	cd agent && cargo audit
 	cd ui && npm audit --audit-level=high --production
 
-linux-gate: bootstrap-check fmt-check lint proto-check verify-claims test compose-check
+linux-gate: bootstrap-check fmt-check lint proto-check verify-claims test test-sdks compose-check
 	@echo "Linux build gate passed."
