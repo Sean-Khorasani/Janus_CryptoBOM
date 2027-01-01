@@ -27,21 +27,21 @@ var validIAMRoles = map[string]bool{"viewer": true, "operator": true, "admin": t
 // verifyAPIToken resolves a jn_... bearer token by hash for AuthMiddlewareWithTokens.
 // Tokens bound to a permission group carry that group's live permission set so
 // group permission changes apply to existing API tokens immediately.
-func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, string, []string, bool, bool) {
+func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, string, string, []string, bool, bool) {
 	if len(raw) < 20 || !strings.HasPrefix(raw, "jn_") {
-		return "", "", "", nil, false, false
+		return "", "", "", "", nil, false, false
 	}
 	sum := sha256.Sum256([]byte(raw))
 	tok, err := a.store.GetAPITokenByHash(ctx, hex.EncodeToString(sum[:]))
 	if err != nil || tok == nil || tok.RevokedAt != nil {
-		return "", "", "", nil, false, false
+		return "", "", "", "", nil, false, false
 	}
 	now := time.Now()
 	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now) {
-		return "", "", "", nil, false, false
+		return "", "", "", "", nil, false, false
 	}
 	if !validIAMRoles[tok.Role] {
-		return "", "", "", nil, false, false
+		return "", "", "", "", nil, false, false
 	}
 	tenant := tok.TenantID
 	if tenant == "" {
@@ -52,16 +52,18 @@ func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, s
 		actor = "api-token:" + tok.TokenID
 	}
 	var permissions []string
+	departmentID := ""
 	scoped := false
 	if tok.PermissionGroupID != nil && *tok.PermissionGroupID != "" {
 		if tok.Role == "admin" {
-			return "", "", "", nil, false, false
+			return "", "", "", "", nil, false, false
 		}
 		group, gErr := a.store.GetPermissionGroup(ctx, tenant, *tok.PermissionGroupID)
 		if gErr != nil || group == nil || group.TenantID != tenant {
-			return "", "", "", nil, false, false
+			return "", "", "", "", nil, false, false
 		}
 		permissions = group.Permissions
+		departmentID = group.DepartmentID
 		scoped = true
 	}
 	go func(tokenID string) {
@@ -72,7 +74,7 @@ func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, s
 		defer cancel()
 		_ = a.store.TouchAPIToken(tctx, tokenID)
 	}(tok.TokenID)
-	return actor, tok.Role, tenant, permissions, scoped, true
+	return actor, tok.Role, tenant, departmentID, permissions, scoped, true
 }
 
 // adminUsers handles GET (list local users for caller tenant) and POST

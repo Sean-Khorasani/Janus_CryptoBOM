@@ -32,8 +32,10 @@ type PermissionGroup = {
   name: string;
   description?: string;
   permissions: string[];
+  department_id?: string;
   updated_at?: string;
 };
+type DepartmentOption = { department_id: string; name: string; code?: string };
 type PermissionDefinition = { name: string; description: string };
 type BreakGlassAccount = {
   username: string;
@@ -154,11 +156,12 @@ export function AdminConsole() {
   const [userForm, setUserForm] = useState({ username: "", password: "", role: "viewer", status: "active", permission_group_id: "" });
 
   const [groups, setGroups] = useState<PermissionGroup[]>([]);
+  const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [permissionCatalog, setPermissionCatalog] = useState<PermissionDefinition[]>([]);
   const [groupsError, setGroupsError] = useState("");
   const [groupStatus, setGroupStatus] = useState("");
   const [editingGroupID, setEditingGroupID] = useState("");
-  const [groupForm, setGroupForm] = useState({ name: "", description: "", permissions: [] as string[] });
+  const [groupForm, setGroupForm] = useState({ name: "", description: "", permissions: [] as string[], department_id: "" });
 
   const [breakGlass, setBreakGlass] = useState<BreakGlassAccount[]>([]);
   const [breakGlassError, setBreakGlassError] = useState("");
@@ -238,6 +241,15 @@ export function AdminConsole() {
     }
   }, []);
 
+  const loadDepartments = useCallback(async () => {
+    try {
+      const data = await requestJSON<DepartmentOption[]>("/api/departments");
+      setDepartments(Array.isArray(data) ? data : []);
+    } catch {
+      setDepartments([]);
+    }
+  }, []);
+
   const loadPermissionCatalog = useCallback(async () => {
     try {
       const data = await requestJSON<{ permissions?: PermissionDefinition[] }>("/api/admin/permissions");
@@ -303,13 +315,14 @@ export function AdminConsole() {
     void loadRelease();
     void loadUsers();
     void loadPermissionGroups();
+    void loadDepartments();
     void loadPermissionCatalog();
     void loadBreakGlass();
     void loadTokens();
     void loadTenants();
     void loadAudit();
     void loadEnrollments();
-  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadPermissionGroups, loadPermissionCatalog, loadBreakGlass, loadTokens, loadTenants, loadAudit, loadEnrollments]);
+  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadPermissionGroups, loadDepartments, loadPermissionCatalog, loadBreakGlass, loadTokens, loadTenants, loadAudit, loadEnrollments]);
 
   const filteredAudit = useMemo(() => {
     const q = auditFilter.trim().toLowerCase();
@@ -373,13 +386,23 @@ export function AdminConsole() {
 
   const resetGroupForm = () => {
     setEditingGroupID("");
-    setGroupForm({ name: "", description: "", permissions: [] });
+    setGroupForm({ name: "", description: "", permissions: [], department_id: "" });
   };
 
   const startEditGroup = (group: PermissionGroup) => {
     setEditingGroupID(group.group_id);
-    setGroupForm({ name: group.name, description: group.description || "", permissions: [...(group.permissions || [])] });
+    setGroupForm({
+      name: group.name,
+      description: group.description || "",
+      permissions: [...(group.permissions || [])],
+      department_id: group.department_id || ""
+    });
     setGroupStatus(`Editing permission group ${group.name}`);
+  };
+
+  const departmentLabel = (departmentID?: string) => {
+    if (!departmentID) return "Tenant-wide";
+    return departments.find(department => department.department_id === departmentID)?.name || departmentID;
   };
 
   const submitGroup = async (event: FormEvent) => {
@@ -394,7 +417,8 @@ export function AdminConsole() {
           body: JSON.stringify({
             name: groupForm.name.trim(),
             description: groupForm.description.trim(),
-            permissions: groupForm.permissions
+            permissions: groupForm.permissions,
+            department_id: groupForm.department_id
           })
         }
       );
@@ -842,19 +866,20 @@ export function AdminConsole() {
               <Shield size={16} aria-hidden="true" /> Permission groups
             </h3>
             <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-              Tenant-scoped custom roles. Assigning a group to a local user restricts their JWT session to the selected resource permissions; admin routes remain admin-only.
+              Tenant-scoped custom roles. Assigning a group to a local user restricts their JWT session to the selected resource permissions; admin routes remain admin-only. Optional department scope restricts the group to inventory:read/inventory:write for assets in that department subtree; leave tenant-wide for other resources.
             </p>
             {groupsError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{groupsError}</div>}
             <div className="mt-3 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <caption className="sr-only">Permission groups in the caller tenant</caption>
                 <thead className="text-[#697469] dark:text-[#8fa991]">
-                  <tr><th className="py-1">Name</th><th>Description</th><th>Permissions</th><th>Actions</th></tr>
+                  <tr><th className="py-1">Name</th><th>Department scope</th><th>Description</th><th>Permissions</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {groups.map(group => (
                     <tr key={group.group_id} className="border-t border-[#edf1ea] dark:border-[#22302a]">
                       <td className="py-1.5 font-medium">{group.name}</td>
+                      <td>{departmentLabel(group.department_id)}</td>
                       <td>{group.description || "-"}</td>
                       <td className="font-mono text-[11px]">{(group.permissions || []).join(", ") || "-"}</td>
                       <td>
@@ -870,7 +895,7 @@ export function AdminConsole() {
                     </tr>
                   ))}
                   {groups.length === 0 && (
-                    <tr><td colSpan={4} className="py-2 text-[#697469] dark:text-[#8fa991]">No permission groups defined.</td></tr>
+                    <tr><td colSpan={5} className="py-2 text-[#697469] dark:text-[#8fa991]">No permission groups defined.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -884,7 +909,16 @@ export function AdminConsole() {
                 <span>Description</span>
                 <input aria-label="Permission group description" className={inputClass} maxLength={256} value={groupForm.description} onChange={event => setGroupForm(prev => ({ ...prev, description: event.target.value }))} />
               </label>
-              <div className="flex items-end gap-2">
+              <label className="flex flex-col gap-1">
+                <span>Department scope</span>
+                <select aria-label="Permission group department" className={inputClass} value={groupForm.department_id} onChange={event => setGroupForm(prev => ({ ...prev, department_id: event.target.value }))}>
+                  <option value="">Tenant-wide (no department scope)</option>
+                  {departments.map(department => (
+                    <option key={department.department_id} value={department.department_id}>{department.name}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="flex items-end gap-2 sm:col-span-3">
                 <button type="submit" className={primaryClass}>{editingGroupID ? "Update permission group" : "Create permission group"}</button>
                 {editingGroupID && <button type="button" className={buttonClass} onClick={resetGroupForm}>Cancel edit</button>}
               </div>

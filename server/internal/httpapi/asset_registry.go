@@ -67,10 +67,24 @@ func (a *API) assetRegistryExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := TenantFromContext(r.Context())
+	scope, err := a.departmentScopeSet(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	entries, err := a.store.ListRegistryAssetsForTenant(r.Context(), tenant)
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if scope != nil {
+		filtered := make([]store.AssetRegistryEntry, 0, len(entries))
+		for _, entry := range entries {
+			if scope[entry.DepartmentID] {
+				filtered = append(filtered, entry)
+			}
+		}
+		entries = filtered
 	}
 	if entries == nil {
 		entries = []store.AssetRegistryEntry{}
@@ -117,6 +131,11 @@ func (a *API) assetRegistryImport(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tenant := TenantFromContext(ctx)
 	actor := auditActor(r)
+	scope, err := a.departmentScopeSet(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	importErrs := []registryImportError{}
 	seen := map[string]bool{}
 	type plannedChange struct {
@@ -156,6 +175,10 @@ func (a *API) assetRegistryImport(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		if scope != nil && !scope[current.DepartmentID] {
+			importErrs = append(importErrs, registryImportError{Index: i, HostUUID: hostUUID, Error: "asset outside permission group department scope"})
+			continue
+		}
 		candidate := *current
 		candidate.Tags = append([]string(nil), current.Tags...)
 		candidate.HostUUID = hostUUID
@@ -163,6 +186,10 @@ func (a *API) assetRegistryImport(w http.ResponseWriter, r *http.Request) {
 		applyAssetMetadataInput(&candidate, item.input())
 		if msg := normalizeAssetMetadata(&candidate); msg != "" {
 			importErrs = append(importErrs, registryImportError{Index: i, HostUUID: hostUUID, Error: msg})
+			continue
+		}
+		if scope != nil && !scope[candidate.DepartmentID] {
+			importErrs = append(importErrs, registryImportError{Index: i, HostUUID: hostUUID, Error: "department_id is outside permission group scope"})
 			continue
 		}
 		if candidate.DepartmentID != "" {

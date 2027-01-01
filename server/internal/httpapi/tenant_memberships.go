@@ -301,14 +301,16 @@ func (a *API) authSwitchTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	permissionGroupID := ""
+	departmentID := ""
 	var permissions []string
 	if target == primaryTenant && local.PermissionGroupID != nil && *local.PermissionGroupID != "" {
 		if group, gErr := a.store.GetPermissionGroup(r.Context(), target, *local.PermissionGroupID); gErr == nil && group != nil {
 			permissionGroupID = group.GroupID
+			departmentID = group.DepartmentID
 			permissions = group.Permissions
 		}
 	}
-	token, err := GenerateTokenScoped(username, targetRole, target, permissionGroupID, permissions, a.jwtSecret)
+	token, err := GenerateTokenScopedWithDepartment(username, targetRole, target, permissionGroupID, departmentID, permissions, a.jwtSecret)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -325,6 +327,9 @@ func (a *API) authSwitchTenant(w http.ResponseWriter, r *http.Request) {
 	if permissionGroupID != "" {
 		resp["scoped"] = true
 		resp["permission_group"] = permissionGroupID
+		if departmentID != "" {
+			resp["department_id"] = departmentID
+		}
 		resp["permissions"] = permissions
 	}
 	writeJSON(w, http.StatusOK, resp)

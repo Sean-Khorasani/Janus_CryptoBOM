@@ -223,6 +223,11 @@ func (a *API) assetMetadataList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := TenantFromContext(r.Context())
+	scope, err := a.departmentScopeSet(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	list, err := a.store.ListAssetMetadataForTenant(r.Context(), tenant)
 	if err != nil {
 		writeError(w, err)
@@ -230,6 +235,9 @@ func (a *API) assetMetadataList(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]store.AssetMetadata, 0, len(list))
 	for _, m := range list {
+		if scope != nil && !scope[m.DepartmentID] {
+			continue
+		}
 		if assetMetadataMatches(m, r.URL.Query()) {
 			out = append(out, m)
 		}
@@ -245,6 +253,9 @@ func (a *API) assetMetadataHistory(w http.ResponseWriter, r *http.Request, hostU
 		return
 	}
 	if _, ok := a.assetTenantCheck(w, r, hostUUID); !ok {
+		return
+	}
+	if _, ok := a.loadAssetMetadataInScope(w, r, hostUUID); !ok {
 		return
 	}
 	history, err := a.store.ListAssetMetadataHistory(r.Context(), hostUUID)
@@ -285,9 +296,8 @@ func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
 	actor := auditActor(r)
 	switch r.Method {
 	case http.MethodGet:
-		m, err := a.store.GetAssetMetadata(ctx, hostUUID)
-		if err != nil {
-			writeError(w, err)
+		m, ok := a.loadAssetMetadataInScope(w, r, hostUUID)
+		if !ok {
 			return
 		}
 		writeJSON(w, http.StatusOK, m)
@@ -296,9 +306,18 @@ func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "changing asset metadata requires operator or admin role"})
 			return
 		}
+		scope, err := a.departmentScopeSet(r)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
 		current, err := a.store.GetAssetMetadata(ctx, hostUUID)
 		if err != nil {
 			writeError(w, err)
+			return
+		}
+		if scope != nil && !scope[current.DepartmentID] {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "asset not found"})
 			return
 		}
 		var in assetMetadataInput
@@ -310,6 +329,10 @@ func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
 		applyAssetMetadataInput(current, in)
 		if msg := normalizeAssetMetadata(current); msg != "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+			return
+		}
+		if scope != nil && !scope[current.DepartmentID] {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "department_id is outside permission group scope"})
 			return
 		}
 		if status, problem := a.validateAssetDepartment(r, tenant, current.DepartmentID); problem != "" {
@@ -327,6 +350,9 @@ func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		if !canWriteAssetMetadata(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "deleting asset metadata requires operator or admin role"})
+			return
+		}
+		if _, ok := a.loadAssetMetadataInScope(w, r, hostUUID); !ok {
 			return
 		}
 		deleted, err := a.store.DeleteAssetMetadata(ctx, hostUUID, actor)

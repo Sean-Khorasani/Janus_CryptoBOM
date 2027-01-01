@@ -111,6 +111,7 @@ type Store interface {
 	CreatePermissionGroup(ctx context.Context, g *PermissionGroup) (*PermissionGroup, error)
 	UpdatePermissionGroup(ctx context.Context, g *PermissionGroup) (*PermissionGroup, error)
 	DeletePermissionGroup(ctx context.Context, tenantID, groupID string) (bool, error)
+	CountPermissionGroupsForDepartment(ctx context.Context, tenantID, departmentID string) (int, error)
 	CountLocalUsersWithPermissionGroup(ctx context.Context, tenantID, groupID string) (int, error)
 	ListLocalUsersByPermissionGroup(ctx context.Context, tenantID, groupID string) ([]LocalUser, error)
 	CreateBreakGlassAccount(ctx context.Context, b *BreakGlassAccount) error
@@ -752,7 +753,10 @@ type QueryParams struct {
 	DateTo      *time.Time
 	// TenantID, when non-empty, restricts results to the tenant's assets (WP-020). Only
 	// honored by queries that join assets (findings); empty = no tenant filter.
-	TenantID        string
+	TenantID string
+	// DepartmentIDs, when non-empty, restricts results to assets whose metadata
+	// department is in the set (department-scoped permission groups).
+	DepartmentIDs   []string
 	CursorFinding   *FindingCursor
 	CursorComponent *ComponentCursor
 }
@@ -2651,6 +2655,13 @@ ALTER TABLE tenant_pki_configs
 ALTER TABLE tenant_pki_configs
   ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT '';
 `},
+	{104, "Department-scoped permission groups and scoped asset queries", `
+ALTER TABLE permission_groups
+  ADD COLUMN IF NOT EXISTS department_id UUID REFERENCES departments(department_id) ON DELETE RESTRICT;
+CREATE INDEX IF NOT EXISTS idx_permission_groups_department
+  ON permission_groups(department_id)
+  WHERE department_id IS NOT NULL;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3323,6 +3334,10 @@ func (p *Postgres) AssetsPaginated(ctx context.Context, params FleetQueryParams)
 	}
 	if tenantID != "" {
 		add(" AND a.tenant_id = ", tenantID)
+	}
+	if len(params.DepartmentIDs) > 0 {
+		args = append(args, params.DepartmentIDs)
+		where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM asset_metadata am WHERE am.host_uuid=a.host_uuid AND am.department_id::text = ANY($%d::text[]))", len(args))
 	}
 	if params.Search != "" {
 		args = append(args, "%"+params.Search+"%")
@@ -4052,6 +4067,10 @@ func (p *Postgres) ComponentsPaginated(ctx context.Context, params QueryParams) 
 		add(" AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id=", params.TenantID)
 		where += ")"
 	}
+	if len(params.DepartmentIDs) > 0 {
+		args = append(args, params.DepartmentIDs)
+		where += fmt.Sprintf(" AND host_uuid IN (SELECT host_uuid FROM asset_metadata WHERE department_id::text = ANY($%d::text[]))", len(args))
+	}
 	if params.ScanID != "" {
 		add(" AND scan_id=", params.ScanID)
 	} else {
@@ -4418,14 +4437,15 @@ type LocalUser struct {
 // users for scoped RBAC. When assigned, JWT sessions carry its permissions and
 // authorization checks require an explicit matching resource:action grant.
 type PermissionGroup struct {
-	GroupID     string    `json:"group_id"`
-	TenantID    string    `json:"tenant_id,omitempty"`
-	Name        string    `json:"name"`
-	Description string    `json:"description,omitempty"`
-	Permissions []string  `json:"permissions"`
-	CreatedBy   string    `json:"created_by,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	GroupID      string    `json:"group_id"`
+	TenantID     string    `json:"tenant_id,omitempty"`
+	Name         string    `json:"name"`
+	Description  string    `json:"description,omitempty"`
+	Permissions  []string  `json:"permissions"`
+	DepartmentID string    `json:"department_id,omitempty"`
+	CreatedBy    string    `json:"created_by,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // TenantMembership grants an existing local user access to an additional
@@ -7474,6 +7494,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"case_evidence", `DELETE FROM case_evidence WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
+		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},
 		{"departments", `DELETE FROM departments WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
@@ -7494,7 +7515,6 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_memberships", `DELETE FROM tenant_memberships WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"break_glass_accounts", `DELETE FROM break_glass_accounts WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"local_users", `DELETE FROM local_users WHERE tenant_id=$1`},
-		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},
 	}
 	for _, step := range steps {
 		if err := del(step.name, step.sql); err != nil {

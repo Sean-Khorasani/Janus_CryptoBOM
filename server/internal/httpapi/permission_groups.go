@@ -19,9 +19,40 @@ import (
 )
 
 type permissionGroupRequest struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Permissions []string `json:"permissions"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	DepartmentID string   `json:"department_id"`
+	Permissions  []string `json:"permissions"`
+}
+
+var departmentScopedPermissions = map[string]bool{
+	"inventory:read":  true,
+	"inventory:write": true,
+}
+
+func validateDepartmentScopedPermissions(departmentID string, permissions []string) string {
+	if departmentID == "" {
+		return ""
+	}
+	for _, permission := range permissions {
+		if !departmentScopedPermissions[permission] {
+			return "department-scoped permission groups only support inventory:read and inventory:write"
+		}
+	}
+	return ""
+}
+
+func (a *API) validatePermissionGroupDepartment(r *http.Request, tenant, departmentID string) (int, string) {
+	if departmentID == "" {
+		return 0, ""
+	}
+	if _, err := a.store.GetDepartment(r.Context(), tenant, departmentID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return http.StatusBadRequest, "unknown department_id for tenant"
+		}
+		return http.StatusInternalServerError, "failed to validate department_id"
+	}
+	return 0, ""
 }
 
 func parsePermissionGroupRequest(r *http.Request) (*permissionGroupRequest, string) {
@@ -31,6 +62,10 @@ func parsePermissionGroupRequest(r *http.Request) (*permissionGroupRequest, stri
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Description = strings.TrimSpace(req.Description)
+	req.DepartmentID = strings.TrimSpace(req.DepartmentID)
+	if !validRiskText(req.DepartmentID, 128, true, false) {
+		return nil, "department_id must be at most 128 characters without control characters"
+	}
 	if !validRiskText(req.Name, 64, false, false) {
 		return nil, "name must be 1-64 characters without control characters"
 	}
@@ -93,9 +128,17 @@ func (a *API) adminPermissionGroups(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 			return
 		}
+		if problem := validateDepartmentScopedPermissions(req.DepartmentID, req.Permissions); problem != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
+			return
+		}
+		if status, problem := a.validatePermissionGroupDepartment(r, tenant, req.DepartmentID); problem != "" {
+			writeJSON(w, status, map[string]string{"error": problem})
+			return
+		}
 		group, err := a.store.CreatePermissionGroup(r.Context(), &store.PermissionGroup{
 			TenantID: tenant, Name: req.Name, Description: req.Description,
-			Permissions: req.Permissions, CreatedBy: actor,
+			DepartmentID: req.DepartmentID, Permissions: req.Permissions, CreatedBy: actor,
 		})
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -107,7 +150,7 @@ func (a *API) adminPermissionGroups(w http.ResponseWriter, r *http.Request) {
 		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor, Action: "IAM_PERMISSION_GROUP_CREATE",
-			Details: fmt.Sprintf("group_id=%s name=%s permissions=%s", group.GroupID, group.Name, strings.Join(group.Permissions, ",")),
+			Details: fmt.Sprintf("group_id=%s name=%s department_id=%s permissions=%s", group.GroupID, group.Name, group.DepartmentID, strings.Join(group.Permissions, ",")),
 		})
 		writeJSON(w, http.StatusCreated, group)
 	default:
@@ -152,9 +195,17 @@ func (a *API) adminPermissionGroupItem(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 			return
 		}
+		if problem := validateDepartmentScopedPermissions(req.DepartmentID, req.Permissions); problem != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
+			return
+		}
+		if status, problem := a.validatePermissionGroupDepartment(r, tenant, req.DepartmentID); problem != "" {
+			writeJSON(w, status, map[string]string{"error": problem})
+			return
+		}
 		updated, err := a.store.UpdatePermissionGroup(r.Context(), &store.PermissionGroup{
 			GroupID: existing.GroupID, TenantID: tenant, Name: req.Name,
-			Description: req.Description, Permissions: req.Permissions,
+			Description: req.Description, DepartmentID: req.DepartmentID, Permissions: req.Permissions,
 		})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -178,8 +229,8 @@ func (a *API) adminPermissionGroupItem(w http.ResponseWriter, r *http.Request) {
 		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor, Action: "IAM_PERMISSION_GROUP_UPDATE",
-			Details: fmt.Sprintf("group_id=%s name=%s permissions=%s revoked_sessions=%d",
-				updated.GroupID, updated.Name, strings.Join(updated.Permissions, ","), revoked),
+			Details: fmt.Sprintf("group_id=%s name=%s department_id=%s permissions=%s revoked_sessions=%d",
+				updated.GroupID, updated.Name, updated.DepartmentID, strings.Join(updated.Permissions, ","), revoked),
 		})
 		writeJSON(w, http.StatusOK, updated)
 	case http.MethodDelete:

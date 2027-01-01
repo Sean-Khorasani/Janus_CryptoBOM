@@ -20,6 +20,7 @@ type assetMetadataMockStore struct {
 	audits      []store.AuditLog
 	history     map[string][]store.AssetMetadataHistory
 	departments map[string]string // department_id -> tenant_id
+	deptList    map[string][]store.Department
 }
 
 func newAssetMetadataMockStore() *assetMetadataMockStore {
@@ -28,7 +29,12 @@ func newAssetMetadataMockStore() *assetMetadataMockStore {
 		meta:             map[string]*store.AssetMetadata{},
 		history:          map[string][]store.AssetMetadataHistory{},
 		departments:      map[string]string{},
+		deptList:         map[string][]store.Department{},
 	}
+}
+
+func (m *assetMetadataMockStore) ListDepartments(_ context.Context, tenantID string) ([]store.Department, error) {
+	return append([]store.Department(nil), m.deptList[tenantID]...), nil
 }
 
 func (m *assetMetadataMockStore) GetDepartment(_ context.Context, tenantID, departmentID string) (*store.Department, error) {

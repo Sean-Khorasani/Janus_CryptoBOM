@@ -69,6 +69,40 @@ func WithScopedPermissions(ctx context.Context, permissions []string) context.Co
 	return context.WithValue(ctx, ScopedPermissionsContextKey, permissionSet(permissions))
 }
 
+// WithDepartmentScope attaches a permission group's department scope to ctx.
+func WithDepartmentScope(ctx context.Context, departmentID string) context.Context {
+	return context.WithValue(ctx, DepartmentScopeContextKey, departmentID)
+}
+
+// DepartmentScopeFromContext returns the permission group's department scope,
+// or "" when the session is tenant-wide.
+func DepartmentScopeFromContext(ctx context.Context) string {
+	dept, _ := ctx.Value(DepartmentScopeContextKey).(string)
+	return dept
+}
+
+// departmentScopeAllowsPath limits department-scoped sessions to the asset/
+// inventory endpoints whose data is filtered by the department subtree.
+func departmentScopeAllowsPath(r *http.Request) bool {
+	path := r.URL.Path
+	method := r.Method
+	switch {
+	case path == "/api/assets" && isReadMethod(method):
+		return true
+	case (path == "/api/assets/metadata" || strings.HasPrefix(path, "/api/assets/metadata/")) &&
+		(method == http.MethodGet || method == http.MethodPut || method == http.MethodDelete):
+		return true
+	case path == "/api/assets/registry/export" && isReadMethod(method):
+		return true
+	case path == "/api/assets/registry/import" && method == http.MethodPost:
+		return true
+	case path == "/api/components" && isReadMethod(method):
+		return true
+	default:
+		return false
+	}
+}
+
 func scopedPermissions(ctx context.Context) (map[string]bool, bool) {
 	set, ok := ctx.Value(ScopedPermissionsContextKey).(map[string]bool)
 	return set, ok
@@ -178,6 +212,11 @@ func ScopeEnforce(next http.Handler) http.Handler {
 			return
 		}
 		if scopedRequestAllowed(r) {
+			if DepartmentScopeFromContext(r.Context()) != "" && !departmentScopeAllowsPath(r) {
+				metrics.ObserveAuthFailure("forbidden")
+				http.Error(w, "forbidden: department scope does not cover this operation", http.StatusForbidden)
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}

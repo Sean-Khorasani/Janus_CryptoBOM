@@ -1776,6 +1776,7 @@ paths:
               properties:
                 name: { type: string, maxLength: 64 }
                 description: { type: string, maxLength: 256 }
+                department_id: { type: string, format: uuid, description: Optional same-tenant department scope; department-scoped groups only allow inventory:read and inventory:write }
                 permissions:
                   type: array
                   items: { type: string }
@@ -1804,9 +1805,24 @@ paths:
         '404': { description: Permission group not found in caller tenant }
     put:
       tags: [Admin & governance]
-      summary: Update a permission group and revoke assigned users' sessions (admin; audit-logged)
+      summary: Update a permission group (including optional department scope) and revoke assigned users' sessions (admin; audit-logged)
       parameters:
         - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+                description: { type: string, maxLength: 256 }
+                department_id: { type: string, format: uuid, description: Optional same-tenant department scope; blank clears scope }
+                permissions:
+                  type: array
+                  items: { type: string }
+                  description: Subset of the permission catalog; deduplicated and sorted; department-scoped groups only allow inventory:read and inventory:write
       responses:
         '200':
           description: Updated permission group
@@ -1824,7 +1840,7 @@ paths:
       responses:
         '200': { description: Deleted }
         '404': { description: Permission group not found in caller tenant }
-        '409': { description: Permission group is assigned to users }
+        '409': { description: Permission group is assigned to users or active API tokens }
   /api/admin/break-glass:
     get:
       tags: [Admin & governance]
@@ -3328,7 +3344,7 @@ paths:
         '200': { description: Deleted department }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Department not found in caller tenant }
-        '409': { description: Department has child departments }
+        '409': { description: Department has child departments or is referenced by a permission group }
   /api/org/rollup:
     get:
       tags: [Fleet & inventory]
@@ -3981,6 +3997,7 @@ components:
         permissions:
           type: array
           items: { type: string }
+        department_id: { type: string, format: uuid, description: Optional department scope restricting inventory access to this department subtree }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

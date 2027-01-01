@@ -8,11 +8,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const permissionGroupColumns = `group_id::text, tenant_id, name, description, permissions, created_by, created_at, updated_at`
+const permissionGroupColumns = `group_id::text, tenant_id, name, description, permissions, COALESCE(department_id::text,''), created_by, created_at, updated_at`
 
 func scanPermissionGroup(row pgx.Row) (*PermissionGroup, error) {
 	var g PermissionGroup
-	if err := row.Scan(&g.GroupID, &g.TenantID, &g.Name, &g.Description, &g.Permissions, &g.CreatedBy, &g.CreatedAt, &g.UpdatedAt); err != nil {
+	if err := row.Scan(&g.GroupID, &g.TenantID, &g.Name, &g.Description, &g.Permissions, &g.DepartmentID, &g.CreatedBy, &g.CreatedAt, &g.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if g.Permissions == nil {
@@ -68,10 +68,10 @@ func (p *Postgres) CreatePermissionGroup(ctx context.Context, g *PermissionGroup
 		g.Permissions = []string{}
 	}
 	row := p.pool.QueryRow(ctx, `INSERT INTO permission_groups
-(group_id, tenant_id, name, description, permissions, created_by)
-VALUES ($1::uuid,$2,$3,$4,$5,$6)
+(group_id, tenant_id, name, description, permissions, department_id, created_by)
+VALUES ($1::uuid,$2,$3,$4,$5,NULLIF($6,'')::uuid,$7)
 RETURNING `+permissionGroupColumns,
-		g.GroupID, g.TenantID, g.Name, g.Description, g.Permissions, g.CreatedBy)
+		g.GroupID, g.TenantID, g.Name, g.Description, g.Permissions, g.DepartmentID, g.CreatedBy)
 	return scanPermissionGroup(row)
 }
 
@@ -87,10 +87,10 @@ func (p *Postgres) UpdatePermissionGroup(ctx context.Context, g *PermissionGroup
 		g.Permissions = []string{}
 	}
 	row := p.pool.QueryRow(ctx, `UPDATE permission_groups
-SET name=$3, description=$4, permissions=$5, updated_at=now()
+SET name=$3, description=$4, permissions=$5, department_id=NULLIF($6,'')::uuid, updated_at=now()
 WHERE tenant_id=$1 AND group_id::text=$2
 RETURNING `+permissionGroupColumns,
-		g.TenantID, g.GroupID, g.Name, g.Description, g.Permissions)
+		g.TenantID, g.GroupID, g.Name, g.Description, g.Permissions, g.DepartmentID)
 	return scanPermissionGroup(row)
 }
 
@@ -109,6 +109,18 @@ WHERE tenant_id=$1 AND group_id::text=$2
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// CountPermissionGroupsForDepartment counts tenant permission groups scoped to
+// a department.
+func (p *Postgres) CountPermissionGroupsForDepartment(ctx context.Context, tenantID, departmentID string) (int, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var n int
+	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM permission_groups
+WHERE tenant_id=$1 AND department_id::text=$2`, tenantID, departmentID).Scan(&n)
+	return n, err
 }
 
 // CountLocalUsersWithPermissionGroup counts users assigned to a tenant group.

@@ -207,7 +207,7 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await page.getByLabel("Permission cases:write").check();
   await page.getByRole("button", { name: "Create permission group" }).click();
   await expect(page.getByText("Created permission group SOC Analyst")).toBeVisible();
-  expect(captured.group).toEqual({ name: "SOC Analyst", description: "Case triage only", permissions: ["cases:read", "cases:write"] });
+  expect(captured.group).toEqual({ name: "SOC Analyst", description: "Case triage only", permissions: ["cases:read", "cases:write"], department_id: "" });
   await expect(page.getByRole("cell", { name: "SOC Analyst", exact: true })).toBeVisible();
 
   await page.getByLabel("User username").fill("bob");
@@ -226,7 +226,7 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await page.getByLabel("Permission findings:read").check();
   await page.getByRole("button", { name: "Update permission group" }).click();
   await expect(page.getByText("Updated permission group SOC Analyst")).toBeVisible();
-  expect(captured.groupUpdate).toEqual({ name: "SOC Analyst", description: "Case triage only", permissions: ["cases:read", "findings:read"] });
+  expect(captured.groupUpdate).toEqual({ name: "SOC Analyst", description: "Case triage only", permissions: ["cases:read", "findings:read"], department_id: "" });
 
   await page.getByLabel("API token name").fill("scoped-ci");
   await page.getByLabel("API token role").selectOption("viewer");

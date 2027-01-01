@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Department-scoped permission groups (migration 104): `permission_groups`
+  gains an optional `department_id` FK (`ON DELETE RESTRICT`) to a same-tenant
+  department. `GET/POST/PUT /api/admin/permission-groups` accepts/validates
+  `department_id`; department-scoped groups may only grant `inventory:read` and
+  `inventory:write`, and deleting a department referenced by a group returns
+  `409`. JWTs carry a `dept` claim and scoped API tokens resolve the group's
+  department live; `ScopeEnforce` restricts department-scoped sessions to
+  asset/inventory paths and fails closed elsewhere. Asset list, component list,
+  metadata list/get/put/delete/history, and registry export/import filter to the
+  department subtree (`DepartmentIDs` SQL filters in `AssetsPaginated` and
+  `ComponentsPaginated`; out-of-scope assets return `404`, moving metadata
+  outside scope is rejected). Settings & Admin Permission groups adds a
+  department scope selector/column. DSAR export includes the scope and purge
+  removes permission groups before departments. Handler/store/live Postgres
+  tests and Playwright coverage added.
 - Keyfactor Command certificate inventory provider (migration 103):
   `tenant_pki_configs` allows `provider: keyfactor` and adds `username`;
   `GET/PUT/DELETE /api/admin/pki` accepts a Keyfactor base URL, optional

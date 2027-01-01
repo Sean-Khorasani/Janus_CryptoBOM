@@ -339,6 +339,15 @@ func (a *API) departmentItem(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		usedByGroups, err := a.store.CountPermissionGroupsForDepartment(r.Context(), tenant, departmentID)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if usedByGroups > 0 {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "department is used by permission groups"})
+			return
+		}
 		deleted, err := a.store.DeleteDepartment(r.Context(), tenant, departmentID)
 		if err != nil {
 			writeError(w, err)

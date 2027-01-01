@@ -517,6 +517,11 @@ func (a *API) assets(w http.ResponseWriter, r *http.Request) {
 		limit = 5000
 	}
 	tenantID := TenantFromContext(r.Context())
+	scope, err := a.departmentScopeSet(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	params := store.FleetQueryParams{
 		QueryParams: store.QueryParams{
 			Limit:    limit,
@@ -556,6 +561,14 @@ func (a *API) assets(w http.ResponseWriter, r *http.Request) {
 		params.CursorLastSeen = &lastSeen
 		params.CursorHostUUID = hostUUID
 	}
+	if scope != nil {
+		if len(scope) == 0 {
+			w.Header().Set("X-Total-Count", "0")
+			writeJSON(w, http.StatusOK, []store.Asset{})
+			return
+		}
+		params.DepartmentIDs = departmentScopeSortedIDs(scope)
+	}
 	out, total, err := a.store.AssetsPaginated(r.Context(), params)
 	if err != nil {
 		writeError(w, err)
@@ -587,6 +600,11 @@ func (a *API) components(w http.ResponseWriter, r *http.Request) {
 		Search:   r.URL.Query().Get("search"),
 		TenantID: TenantFromContext(r.Context()),
 	}
+	scope, err := a.departmentScopeSet(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	cursorCompatible := (params.Sort == "" || params.Sort == "scan_finished") &&
 		(params.Order == "" || strings.EqualFold(params.Order, "desc"))
 	if cursorRaw := strings.TrimSpace(r.URL.Query().Get("cursor")); cursorRaw != "" {
@@ -600,6 +618,14 @@ func (a *API) components(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.CursorComponent = cursor
+	}
+	if scope != nil {
+		if len(scope) == 0 {
+			w.Header().Set("X-Total-Count", "0")
+			writeJSON(w, http.StatusOK, []store.Component{})
+			return
+		}
+		params.DepartmentIDs = departmentScopeSortedIDs(scope)
 	}
 	comps, total, err := a.store.ComponentsPaginated(r.Context(), params)
 	if err != nil {

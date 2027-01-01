@@ -32,6 +32,7 @@ const (
 	UserContextKey              contextKey = "user_name"
 	TenantContextKey            contextKey = "tenant_id"
 	ScopedPermissionsContextKey contextKey = "user_permissions"
+	DepartmentScopeContextKey   contextKey = "user_department_scope"
 )
 
 // TenantFromContext returns the authenticated request's tenant (WP-020), or the default
@@ -53,6 +54,7 @@ type JWTPayload struct {
 	Role            string   `json:"role"`
 	Tenant          string   `json:"tenant,omitempty"`
 	PermissionGroup string   `json:"pgroup,omitempty"`
+	Department      string   `json:"dept,omitempty"`
 	Permissions     []string `json:"perms,omitempty"`
 	Iat             int64    `json:"iat"`
 	Exp             int64    `json:"exp"`
@@ -85,12 +87,18 @@ func GenerateToken(username, role, tenant string, secret []byte) (string, error)
 // GenerateTokenScoped mints a JWT carrying a custom permission-group binding.
 // An empty groupID produces a regular role-scoped token.
 func GenerateTokenScoped(username, role, tenant, groupID string, permissions []string, secret []byte) (string, error) {
-	return generateTokenScopedUntil(username, role, tenant, groupID, permissions, time.Time{}, secret)
+	return GenerateTokenScopedWithDepartment(username, role, tenant, groupID, "", permissions, secret)
+}
+
+// GenerateTokenScopedWithDepartment mints a scoped JWT that also carries an
+// optional department scope restricting data access to a department subtree.
+func GenerateTokenScopedWithDepartment(username, role, tenant, groupID, departmentID string, permissions []string, secret []byte) (string, error) {
+	return generateTokenScopedUntil(username, role, tenant, groupID, departmentID, permissions, time.Time{}, secret)
 }
 
 // generateTokenScopedUntil mints a scoped/role token, capping exp at expiresAt
 // when non-zero (used for short-lived break-glass admin sessions).
-func generateTokenScopedUntil(username, role, tenant, groupID string, permissions []string, expiresAt time.Time, secret []byte) (string, error) {
+func generateTokenScopedUntil(username, role, tenant, groupID, departmentID string, permissions []string, expiresAt time.Time, secret []byte) (string, error) {
 	header := JWTHeader{Alg: "HS256", Typ: "JWT"}
 	headerBytes, err := json.Marshal(header)
 	if err != nil {
@@ -115,6 +123,9 @@ func generateTokenScopedUntil(username, role, tenant, groupID string, permission
 	}
 	if groupID != "" {
 		payload.Permissions = append([]string{}, permissions...)
+		if departmentID != "" {
+			payload.Department = departmentID
+		}
 	}
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -199,7 +210,7 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 
 // SharedTokenVerifier resolves an API token (jn_...) to an identity and, when
 // the token is bound to a permission group, its scoped permissions.
-type SharedTokenVerifier func(ctx context.Context, token string) (username, role, tenant string, permissions []string, scoped bool, ok bool)
+type SharedTokenVerifier func(ctx context.Context, token string) (username, role, tenant, departmentID string, permissions []string, scoped bool, ok bool)
 
 // AuthMiddlewareWithTokens is AuthMiddleware plus API service-account token
 // verification. JWTs remain the primary browser session mechanism; tokens with
@@ -274,12 +285,15 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 			}
 
 			if tokenVerify != nil && strings.HasPrefix(parts[1], "jn_") {
-				if tokenUser, tokenRole, tokenTenant, tokenPermissions, tokenScoped, ok := tokenVerify(r.Context(), parts[1]); ok {
+				if tokenUser, tokenRole, tokenTenant, tokenDepartment, tokenPermissions, tokenScoped, ok := tokenVerify(r.Context(), parts[1]); ok {
 					ctx := context.WithValue(r.Context(), UserContextKey, tokenUser)
 					ctx = context.WithValue(ctx, RoleContextKey, tokenRole)
 					ctx = context.WithValue(ctx, TenantContextKey, tokenTenant)
 					if tokenScoped {
 						ctx = WithScopedPermissions(ctx, tokenPermissions)
+						if tokenDepartment != "" {
+							ctx = WithDepartmentScope(ctx, tokenDepartment)
+						}
 					}
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
@@ -310,6 +324,9 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 			ctx = context.WithValue(ctx, TenantContextKey, tenant)
 			if payload.PermissionGroup != "" {
 				ctx = context.WithValue(ctx, ScopedPermissionsContextKey, permissionSet(payload.Permissions))
+				if payload.Department != "" {
+					ctx = WithDepartmentScope(ctx, payload.Department)
+				}
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -441,6 +458,7 @@ type LoginResponse struct {
 	Role            string   `json:"role"`
 	Scoped          bool     `json:"scoped,omitempty"`
 	PermissionGroup string   `json:"permission_group,omitempty"`
+	DepartmentID    string   `json:"department_id,omitempty"`
 	Permissions     []string `json:"permissions,omitempty"`
 }
 
@@ -487,6 +505,7 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 
 		var role, tenant string
 		var permissionGroupID string
+		var departmentID string
 		var permissions []string
 		var breakGlassReason string
 		var breakGlassExpires time.Time
@@ -594,6 +613,7 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 				if local.PermissionGroupID != nil && *local.PermissionGroupID != "" {
 					if group, gErr := st.GetPermissionGroup(r.Context(), tenant, *local.PermissionGroupID); gErr == nil && group != nil {
 						permissionGroupID = group.GroupID
+						departmentID = group.DepartmentID
 						permissions = group.Permissions
 					}
 				}
@@ -645,7 +665,7 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 			}
 		}
 
-		token, err := generateTokenScopedUntil(req.Username, role, tenant, permissionGroupID, permissions, breakGlassExpires, secret)
+		token, err := generateTokenScopedUntil(req.Username, role, tenant, permissionGroupID, departmentID, permissions, breakGlassExpires, secret)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -655,6 +675,7 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 		if permissionGroupID != "" {
 			resp.Scoped = true
 			resp.PermissionGroup = permissionGroupID
+			resp.DepartmentID = departmentID
 			resp.Permissions = permissions
 		}
 		w.Header().Set("Content-Type", "application/json")

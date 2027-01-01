@@ -17,9 +17,10 @@ import (
 
 type departmentMockStore struct {
 	*handlerMockStore
-	departments map[string][]store.Department
-	nextID      int
-	audits      []store.AuditLog
+	departments  map[string][]store.Department
+	groupsByDept map[string]int
+	nextID       int
+	audits       []store.AuditLog
 }
 
 func newDepartmentMockStore() *departmentMockStore {
@@ -69,6 +70,13 @@ func (m *departmentMockStore) UpdateDepartment(_ context.Context, d *store.Depar
 		}
 	}
 	return nil, pgx.ErrNoRows
+}
+
+func (m *departmentMockStore) CountPermissionGroupsForDepartment(_ context.Context, tenantID, departmentID string) (int, error) {
+	if m.groupsByDept == nil {
+		return 0, nil
+	}
+	return m.groupsByDept[tenantID+"|"+departmentID], nil
 }
 
 func (m *departmentMockStore) DeleteDepartment(_ context.Context, tenantID, departmentID string) (bool, error) {

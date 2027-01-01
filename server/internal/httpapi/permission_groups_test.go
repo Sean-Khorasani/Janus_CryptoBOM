@@ -19,12 +19,52 @@ import (
 
 type permissionGroupMockStore struct {
 	*iamMockStore
-	groups map[string]*store.PermissionGroup
-	nextID int
+	groups      map[string]*store.PermissionGroup
+	departments map[string]*store.Department
+	nextID      int
 }
 
 func newPermissionGroupMockStore() *permissionGroupMockStore {
-	return &permissionGroupMockStore{iamMockStore: newIAMMockStore(), groups: map[string]*store.PermissionGroup{}}
+	return &permissionGroupMockStore{
+		iamMockStore: newIAMMockStore(),
+		groups:       map[string]*store.PermissionGroup{},
+		departments:  map[string]*store.Department{},
+	}
+}
+
+func (m *permissionGroupMockStore) GetDepartment(_ context.Context, tenantID, departmentID string) (*store.Department, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.departments[tenantID+"|"+departmentID]
+	if !ok {
+		return nil, pgx.ErrNoRows
+	}
+	copied := *d
+	return &copied, nil
+}
+
+func (m *permissionGroupMockStore) ListDepartments(_ context.Context, tenantID string) ([]store.Department, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []store.Department{}
+	for _, d := range m.departments {
+		if d.TenantID == tenantID {
+			out = append(out, *d)
+		}
+	}
+	return out, nil
+}
+
+func (m *permissionGroupMockStore) CountPermissionGroupsForDepartment(_ context.Context, tenantID, departmentID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, group := range m.groups {
+		if group.TenantID == tenantID && group.DepartmentID == departmentID {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func clonePermissionGroup(g *store.PermissionGroup) *store.PermissionGroup {
@@ -65,6 +105,9 @@ func (m *permissionGroupMockStore) CreatePermissionGroup(_ context.Context, g *s
 	}
 	m.nextID++
 	saved := clonePermissionGroup(g)
+	if saved.DepartmentID == "" {
+		saved.DepartmentID = ""
+	}
 	saved.GroupID = fmt.Sprintf("pg-%d", m.nextID)
 	saved.CreatedAt = time.Now().UTC()
 	saved.UpdatedAt = saved.CreatedAt
@@ -86,6 +129,7 @@ func (m *permissionGroupMockStore) UpdatePermissionGroup(_ context.Context, g *s
 	}
 	existing.Name = g.Name
 	existing.Description = g.Description
+	existing.DepartmentID = g.DepartmentID
 	existing.Permissions = append([]string{}, g.Permissions...)
 	existing.UpdatedAt = time.Now().UTC()
 	return clonePermissionGroup(existing), nil
@@ -334,7 +378,7 @@ func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
 			if lastAudit.Action != "IAM_API_TOKEN_CREATE" || !strings.Contains(lastAudit.Details, "permission_group="+group.GroupID) {
 				t.Fatalf("scoped token create audit = %+v", lastAudit)
 			}
-			actor, role, tenant, perms, scoped, ok := api.verifyAPIToken(context.Background(), resp.Token)
+			actor, role, tenant, _, perms, scoped, ok := api.verifyAPIToken(context.Background(), resp.Token)
 			if !ok || !scoped || actor != "api-token:cases-ci" || role != "viewer" || tenant != "tenant-a" ||
 				strings.Join(perms, ",") != "cases:read,cases:write" {
 				t.Fatalf("verify scoped token = %q %q %q %v scoped=%v ok=%v", actor, role, tenant, perms, scoped, ok)
@@ -370,7 +414,7 @@ func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
 			if err != nil || len(updated.Permissions) != 1 {
 				t.Fatalf("update group = %+v err=%v", updated, err)
 			}
-			_, _, _, perms, scoped, ok = api.verifyAPIToken(context.Background(), resp.Token)
+			_, _, _, _, perms, scoped, ok = api.verifyAPIToken(context.Background(), resp.Token)
 			if !ok || !scoped || strings.Join(perms, ",") != "findings:read" {
 				t.Fatalf("verify after group update = %v scoped=%v ok=%v", perms, scoped, ok)
 			}
@@ -400,7 +444,7 @@ func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
 			if w.Code != http.StatusOK {
 				t.Fatalf("revoke scoped token = %d %s", w.Code, w.Body.String())
 			}
-			if _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), resp.Token); ok {
+			if _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), resp.Token); ok {
 				t.Fatal("revoked scoped token must not verify")
 			}
 		}
@@ -416,7 +460,7 @@ func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(st.groups, group.GroupID)
-	if _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), raw); ok {
+	if _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), raw); ok {
 		t.Fatal("token with missing permission group must not verify")
 	}
 }
