@@ -7,6 +7,11 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Secret-management documentation: GUIDE maintenance section now documents
+  rotation behavior for command-signing/JWT/per-agent/local-user/LLM secrets
+  and a file-based integration pattern for external Vault/KMS providers
+  (systemd credentials, Kubernetes secrets/CSI, Docker secrets, Vault Agent),
+  clarifying that Janus intentionally consumes secrets only via env/`*_FILE`.
 - Global search trigram indexes (schema migration 66): installs `pg_trgm` and
   adds 16 GIN trigram indexes across asset identity/DNS/IP, asset-metadata
   owner/business service, finding title/description/algorithm/policy rule,
