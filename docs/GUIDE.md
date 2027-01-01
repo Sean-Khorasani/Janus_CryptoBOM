@@ -1091,6 +1091,44 @@ Migration Console accepts an optional change ticket when enqueueing and shows
 tickets in row details; the approvals panel shows the linked ticket per
 command; Tenant Settings includes the admin checkbox.
 
+**Migration blast-radius preview.** `POST /api/migrations/blast-radius`
+(operator/admin, read-only, no audit/side effects) previews the impact of a
+bulk migration scope before enqueueing commands or activating a wave. The
+request accepts `wave_plan_ids` (max 50), `host_uuids` (max 500) and an
+optional `algorithm` filter; at least one scope is required. Selected wave
+plans contribute their `asset_ids` (resolved against the caller tenant's
+assets; unknown IDs are reported as `missing_host_uuids`) and their
+`algorithm_targets` (unless `algorithm` overrides them, matching open finding
+algorithms case-insensitively as a substring). The response reports:
+
+- `scope`, `summary`, per-host metadata/criticality/lifecycle/finding/
+  in-flight-migration counts, `findings_by_severity` and `algorithms` (open
+  findings only; `remediated`, `accepted_risk` and `false_positive` findings
+  are excluded);
+- `open_migrations`: in-flight non-dry-run commands (pending, locked,
+  applying, validating, rolling_back) on scope hosts, with failure/success
+  counts; dry-run transactions are ignored;
+- selected `waves` and transitive `dependent_waves`; a planned dependent is
+  `blocked` when any dependency is not yet `completed`;
+- active `blackout`/`maintenance` windows (half-open at request time) and
+  tenant policy gates (`required_approvals`, `enforce_maintenance_windows`,
+  `require_change_ticket`);
+- `warnings` for missing/decommissioned assets, critical assets, blocked
+  dependents, in-flight/failed migrations, active blackout/outside-maintenance
+  windows, non-actionable selected wave statuses and policy gates;
+- `risk_score` (0-100, capped) built from documented `risk_factors`: critical
+  findings 10 each (cap 30), high 5 (cap 20), medium 2 (cap 10), low 1
+  (cap 5), host breadth 2 per host (cap 20), active critical assets 5 each
+  (cap 15), in-flight migrations 5 each (cap 10), failed migrations 2 each
+  (cap 10), blocked planned dependents 3 each (cap 10), active blackout +10,
+  and outside-maintenance-window +5 when enforced; `risk_level` is `low`
+  (<20), `medium` (<45), `high` (<70) or `critical` (>=70).
+
+The Migrations tab adds a **Migration Blast Radius Preview** panel: choose one
+or more wave plans, enter additional host UUIDs and/or an algorithm filter, and
+review the risk badge/factors, summary cards, warnings, hosts, dependent waves
+and open migration commands before scheduling the change.
+
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
 by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,
 `owner`, `min_score` (1-25) and case-insensitive `q`, returning the filtered

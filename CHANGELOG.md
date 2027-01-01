@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Bulk migration blast-radius preview (JT-047): `POST
+  /api/migrations/blast-radius` (operator/admin, read-only, no audit/side
+  effects) previews a scope of wave plans (max 50) and/or host UUIDs (max 500)
+  with optional case-insensitive algorithm filter. Resolves selected wave
+  `asset_ids` against tenant assets (missing IDs reported), rolls up open
+  findings by severity/algorithm/host, in-flight non-dry-run migration
+  commands (dry-run excluded), transitive dependent waves with
+  `blocked_by`/`blocked`, active blackout/maintenance windows and policy gates
+  (`required_approvals`, `enforce_maintenance_windows`,
+  `require_change_ticket`), and produces a deterministic 0-100 `risk_score`,
+  `risk_level` (`low`/`medium`/`high`/`critical`), documented `risk_factors`
+  and `warnings`. Adds `waveplan.ComputeBlastRadius` with unit tests, HTTP
+  handler validation/scope/policy/error tests, and a Migrations tab **Migration
+  Blast Radius Preview** panel (wave checkboxes, host/algorithm inputs, risk
+  badge/factors, summary cards, warnings, hosts, dependent waves and open
+  migration tables) with a Playwright spec including axe checks. OpenAPI, API
+  reference and GUIDE updated.
 - ITSM change ticket linkage for migration commands (JT-047; migration 118 adds
   `migration_transactions.change_ticket` and tenant setting
   `require_change_ticket`, default false). `POST /api/migrations/enqueue` and

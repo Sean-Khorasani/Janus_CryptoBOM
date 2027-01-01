@@ -1047,6 +1047,37 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Command not found in caller tenant }
         '409': { description: Approver is requester, approver already voted, or command is not pending approval }
+  /api/migrations/blast-radius:
+    post:
+      tags: [Migrations]
+      summary: Read-only bulk migration blast-radius preview for wave plans and/or hosts (operator/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                wave_plan_ids:
+                  type: array
+                  maxItems: 50
+                  items: { type: string }
+                  description: Wave plans whose asset_ids and algorithm_targets enter the preview scope
+                host_uuids:
+                  type: array
+                  maxItems: 500
+                  items: { type: string }
+                  description: Additional host UUIDs in the caller tenant to include
+                algorithm: { type: string, description: Optional case-insensitive substring filter overriding selected wave algorithm_targets }
+      responses:
+        '200':
+          description: Blast-radius preview (risk score/level/factors, scope, summary, hosts, selected waves, transitive dependent waves, in-flight migrations, algorithms, warnings, policy gates)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BlastRadiusPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Wave plan not found in caller tenant }
   /api/migrations/enqueue:
     post:
       tags: [Migrations]
@@ -5029,6 +5060,131 @@ components:
         decision: { type: string, enum: [approve, reject] }
         note: { type: string }
         created_at: { type: string, format: date-time }
+    BlastRadiusPreview:
+      type: object
+      description: Read-only bulk migration blast-radius preview
+      properties:
+        generated_at: { type: string, format: date-time }
+        scope:
+          type: object
+          properties:
+            requested_host_uuids: { type: array, items: { type: string } }
+            requested_wave_plan_ids: { type: array, items: { type: string } }
+            resolved_host_uuids: { type: array, items: { type: string } }
+            missing_host_uuids: { type: array, items: { type: string } }
+            algorithm: { type: string }
+            effective_algorithms: { type: array, items: { type: string } }
+        risk_score: { type: integer, minimum: 0, maximum: 100 }
+        risk_level: { type: string, enum: [low, medium, high, critical] }
+        risk_factors:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string }
+              weight: { type: integer }
+              detail: { type: string }
+        summary:
+          type: object
+          properties:
+            host_count: { type: integer }
+            active_hosts: { type: integer }
+            decommissioned_hosts: { type: integer }
+            critical_assets: { type: integer }
+            open_findings: { type: integer }
+            critical_findings: { type: integer }
+            high_findings: { type: integer }
+            medium_findings: { type: integer }
+            low_findings: { type: integer }
+            info_findings: { type: integer }
+            open_migrations: { type: integer }
+            failed_migrations: { type: integer }
+            succeeded_migrations: { type: integer }
+            selected_waves: { type: integer }
+            dependent_waves: { type: integer }
+            blocked_dependent_waves: { type: integer }
+            active_blackout_windows: { type: integer }
+            active_maintenance_windows: { type: integer }
+            algorithms: { type: integer }
+        hosts:
+          type: array
+          items:
+            type: object
+            properties:
+              host_uuid: { type: string }
+              hostname: { type: string }
+              criticality: { type: string, enum: [low, medium, high, critical] }
+              owner: { type: string }
+              business_service: { type: string }
+              tags: { type: array, items: { type: string } }
+              lifecycle_status: { type: string }
+              decommissioned: { type: boolean }
+              open_findings: { type: integer }
+              critical_findings: { type: integer }
+              high_findings: { type: integer }
+              open_migrations: { type: integer }
+              wave_plan_ids: { type: array, items: { type: string } }
+        waves:
+          type: array
+          items:
+            type: object
+            properties:
+              plan_id: { type: string }
+              name: { type: string }
+              wave_number: { type: integer }
+              status: { type: string }
+              asset_ids: { type: array, items: { type: string } }
+              algorithm_targets: { type: array, items: { type: string } }
+        dependent_waves:
+          type: array
+          items:
+            type: object
+            properties:
+              plan_id: { type: string }
+              name: { type: string }
+              wave_number: { type: integer }
+              status: { type: string }
+              depends_on: { type: array, items: { type: string } }
+              blocked_by: { type: array, items: { type: string } }
+              blocked: { type: boolean }
+        findings_by_severity:
+          type: object
+          properties:
+            critical: { type: integer }
+            high: { type: integer }
+            medium: { type: integer }
+            low: { type: integer }
+            info: { type: integer }
+        algorithms:
+          type: array
+          items:
+            type: object
+            properties:
+              algorithm: { type: string }
+              findings: { type: integer }
+              hosts: { type: integer }
+        open_migrations:
+          type: array
+          items:
+            type: object
+            properties:
+              command_id: { type: string }
+              host_uuid: { type: string }
+              target_service: { type: string }
+              config_path: { type: string }
+              state: { type: integer }
+              state_name: { type: string }
+              change_ticket: { type: string }
+              updated_at: { type: string, format: date-time }
+        warnings:
+          type: array
+          items: { type: string }
+        policy:
+          type: object
+          properties:
+            required_approvals: { type: integer }
+            enforce_maintenance_windows: { type: boolean }
+            require_change_ticket: { type: boolean }
     MigrationCommandApprovalView:
       type: object
       properties:

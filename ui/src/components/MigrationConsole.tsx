@@ -4,6 +4,7 @@ import { Asset, Migration } from "../hooks/useApi";
 import { Empty, formatDate } from "./FindingsGrid";
 import { Metric } from "./OverviewView";
 import { MigrationApprovalsPanel } from "./MigrationApprovalsPanel";
+import { BlastRadiusPreviewPanel } from "./BlastRadiusPreviewPanel";
 
 interface MigrationConsoleProps {
   migrations: Migration[];
@@ -263,6 +264,8 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
           {migrations.length === 0 && <Empty label="No migration transactions queued" />}
         </div>
       </section>
+
+      <BlastRadiusPreviewPanel />
 
       <MigrationApprovalsPanel />
     </div>

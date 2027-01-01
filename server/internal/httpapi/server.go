@@ -201,6 +201,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/migrations/approval-policy", api.migrationApprovalPolicy)
 	mux.HandleFunc("/api/migrations/approvals", api.migrationApprovalsList)
 	mux.HandleFunc("/api/migrations/approvals/", api.migrationApprovalDecision)
+	mux.Handle("/api/migrations/blast-radius", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.migrationBlastRadius)))
 
 	mux.HandleFunc("/api/export/cyclonedx", api.exportCycloneDX)
 	mux.HandleFunc("/api/export/csv", api.exportCSV)
