@@ -1064,6 +1064,38 @@ mod remote_config_tests {
         assert!(!outcome.success);
         assert!(outcome.output.contains("unsupported"));
     }
+
+    #[test]
+    fn control_commands_update_scan_state() {
+        let command = |verb: &str, path: &str| ControlCommand {
+            command_id: format!("c-{verb}"),
+            target_service: "janus-agent".to_string(),
+            migration_profile: verb.to_string(),
+            config_path: path.to_string(),
+        };
+
+        let targeted = apply_control_command(&command("scan-target", "/srv/only")).unwrap();
+        assert!(targeted.success);
+        assert_eq!(targeted.action, ControlAction::ScanNow);
+        assert_eq!(
+            crate::discovery::status::take_scan_root_override().as_deref(),
+            Some("/srv/only")
+        );
+        assert_eq!(crate::discovery::status::take_scan_root_override(), None);
+
+        let paused = apply_control_command(&command("scan-pause", "")).unwrap();
+        assert!(paused.success);
+        assert!(crate::discovery::status::is_paused());
+        let resumed = apply_control_command(&command("scan-resume", "")).unwrap();
+        assert!(resumed.success);
+        assert!(!crate::discovery::status::is_paused());
+
+        let cancelled = apply_control_command(&command("scan-cancel", "")).unwrap();
+        assert!(cancelled.success);
+        assert!(crate::discovery::status::is_cancelled());
+        crate::discovery::status::clear_cancel();
+        crate::discovery::status::set_paused(false);
+    }
 }
 
 #[cfg(test)]

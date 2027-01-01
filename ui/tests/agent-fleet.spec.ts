@@ -45,6 +45,107 @@ test("fleet inventory uses server query controls and opens agent history", async
   await expect(page.getByText("Weak RSA key")).toBeVisible();
 });
 
+test("fleet scan controls queue pause/resume/cancel verbs", async ({ page }) => {
+  const commands: string[] = [];
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 1, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "1" }, json: [agent] });
+    if (path === "/api/fleet/config") return route.fulfill({ status: 200, json: { exclude_dirs: "", min_key_size: 2048, scan_schedule: "daily" } });
+    if (path === "/api/retention") return route.fulfill({ status: 200, json: { retention_days: 90, auto_purge: true } });
+    if (path === "/api/agents/agent-1/commands" && request.method() === "POST") {
+      const body = request.postDataJSON() as { command?: string };
+      commands.push(String(body.command || ""));
+      return route.fulfill({ status: 202, json: { status: "queued", command_id: `cmd-${commands.length}` } });
+    }
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  await page.waitForFunction(() => document.getElementById("tab-fleet") !== null);
+  await page.evaluate(() => document.getElementById("tab-fleet")?.click());
+  await expect(page.getByText("Agent Inventory")).toBeVisible();
+  await page.getByRole("button", { name: "Pause scan on finance-linux-01" }).click();
+  await page.getByRole("button", { name: "Resume scan on finance-linux-01" }).click();
+  await page.getByRole("button", { name: "Cancel scan on finance-linux-01" }).click();
+  await expect.poll(() => commands.join(",")).toBe("scan-pause,scan-resume,scan-cancel");
+  await expect(page.getByText(/queued for finance-linux-01; takes effect within one heartbeat\./)).toBeVisible();
+});
+
+test("agent config drift indicator and rollback to local", async ({ page }) => {
+  let rolledBack = false;
+  let configRequests = 0;
+  await page.route("**/api/**", route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 1, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "1" }, json: [agent] });
+    if (path === "/api/scan-config/schema") {
+      return route.fulfill({
+        status: 200,
+        json: {
+          defaults: { scan_interval_seconds: 900, max_file_bytes: 2097152, max_binary_bytes: 16777216 },
+          limits: {
+            scan_interval_seconds: { min: 10, max: 604800 },
+            scan_bytes: { min: 1024, max: 10737418240 },
+          },
+        },
+      });
+    }
+    if (path === "/api/agents/agent-1/config" && route.request().method() === "GET") {
+      configRequests++;
+      return route.fulfill({
+        status: 200,
+        json: {
+          configured: true, version: 3, applied_version: 2, applied_at: "2026-06-11T01:00:00Z",
+          updated_by: "admin", last_error: "scan_roots must contain at least one valid path",
+          policy_version: "", scan_roots: ["/srv/app"], exclude_dirs: [".git"],
+          include_extensions: [], scan_interval_seconds: 300, max_file_bytes: 2097152,
+          max_binary_bytes: 16777216, network_targets: [], enable_runtime_discovery: false,
+          enable_process_memory_scraping: false, enable_plugin_discovery: false,
+          enable_active_tls_probing: false,
+        },
+      });
+    }
+    if (path === "/api/agents/agent-1/config" && route.request().method() === "DELETE") {
+      rolledBack = true;
+      return route.fulfill({ status: 200, json: { status: "cleared" } });
+    }
+    if (path === "/api/agents/agent-1/commands") {
+      return route.fulfill({ status: 202, json: { status: "queued", command_id: "cmd-1" } });
+    }
+    if (path === "/api/ws/ticket") return route.fulfill({ status: 200, json: { ticket: "ticket-1" } });
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  const row = page.getByTestId("home-agent-agent-1");
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Configure" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Configure finance-linux-01" });
+  await expect(dialog).toBeVisible();
+  const version = dialog.getByTestId("agent-config-version");
+  await expect(version).toContainText("Server config: version 3");
+  await expect(version).toContainText("Agent applied: version 2");
+  await expect(version).toContainText("Pending acknowledgement of version 3");
+  await expect(version).toContainText("Agent error: scan_roots must contain at least one valid path");
+  expect(configRequests).toBeGreaterThan(0);
+
+  await dialog.getByRole("button", { name: "Roll back to local" }).click();
+  await expect(dialog.getByText("Server override cleared. The agent restores its local janus-agent.toml on the next config poll.")).toBeVisible();
+  expect(rolledBack).toBeTruthy();
+});
+
 test("transient dashboard API failures preserve last known data", async ({ page }) => {
   let assetsRequests = 0;
   await page.route("**/api/**", route => {
