@@ -81,7 +81,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 - **i18n** — localization scaffolding exists but the UI is currently locked to English while translation/RTL work is completed.
 - **a11y** — FocusTrap, SkipLink, A11yAnnouncer, keyboard navigation (WCAG 2.1 AA).
 - **Real-time** — `useWebSocket` hook on `/api/ws`, 10s polling fallback.
-- Nine tabs: Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis.
+- Ten tabs: Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis, Settings & Admin (role-aware admin console: system/release checks, local users, scoped API tokens, tenants, audit log filter/verify/export, enrollment tokens, diagnostics download).
 
 ### 1.3 Rust agent — module layout
 

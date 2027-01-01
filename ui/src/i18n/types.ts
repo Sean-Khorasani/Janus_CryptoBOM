@@ -7,6 +7,7 @@ export type TranslationKey =
   | "nav.policy_studio"
   | "nav.migrations"
   | "nav.fleet_command"
+  | "nav.admin"
   | "action.save"
   | "action.cancel"
   | "action.delete"

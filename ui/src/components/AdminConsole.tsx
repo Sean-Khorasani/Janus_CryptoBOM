@@ -1,0 +1,791 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { CheckCircle2, Download, KeyRound, RefreshCw, Search, Shield, ShieldAlert, Trash2, Users } from "lucide-react";
+import { errorMessage } from "../apiError";
+import { openAuthenticatedResource } from "../authenticatedResource";
+import { uiVersion } from "../version";
+
+type Health = { status?: string; db?: string; api_version?: string };
+type ReleaseCheck = { release_ready?: boolean; checks?: { name: string; status: string; detail: string }[] };
+type LocalUser = {
+  username: string;
+  role: string;
+  status: string;
+  mfa_enabled?: boolean;
+  last_login_at?: string;
+  updated_at?: string;
+};
+type APIToken = {
+  token_id: string;
+  name: string;
+  prefix?: string;
+  role: string;
+  created_at?: string;
+  expires_at?: string;
+  revoked_at?: string;
+  last_used_at?: string;
+};
+type Tenant = { tenant_id: string; name: string; status: string; created_at?: string };
+type AuditLog = {
+  log_id: string;
+  username: string;
+  action: string;
+  details: string;
+  created_at: string;
+};
+type AuditVerify = { valid: boolean; entries_checked: number; broken_at_log_id?: string; reason?: string };
+type EnrollmentToken = {
+  token_id: string;
+  label?: string;
+  host_uuid?: string;
+  status: string;
+  created_by?: string;
+  expires_at?: string;
+  created_at?: string;
+};
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = localStorage.getItem("janus_token");
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+}
+
+async function requestJSON<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = authHeaders({
+    ...(init.body ? { "Content-Type": "application/json" } : {}),
+    ...((init.headers as Record<string, string> | undefined) || {})
+  });
+  const response = await fetch(url, { ...init, headers });
+  if (!response.ok) throw new Error(await errorMessage(response));
+  return (await response.json()) as T;
+}
+
+function currentTenant(): string {
+  try {
+    const token = localStorage.getItem("janus_token");
+    if (!token) return "default";
+    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof payload.tenant === "string" && payload.tenant ? payload.tenant : "default";
+  } catch {
+    return "default";
+  }
+}
+
+function formatTime(value?: string): string {
+  if (!value) return "-";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+const cardClass = "rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]";
+const inputClass = "h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]";
+const buttonClass = "inline-flex h-8 items-center gap-1.5 rounded border border-[#dfe5dc] bg-white px-3 text-xs font-medium hover:bg-[#edf1ea] disabled:opacity-50 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]";
+const primaryClass = "inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]";
+
+function StatusBadge({ value }: { value: string }) {
+  const normalized = value.toLowerCase();
+  const good = ["ok", "pass", "active", "connected", "completed"].includes(normalized);
+  const bad = ["fail", "degraded", "unhealthy", "disabled", "archived", "purged", "revoked"].includes(normalized);
+  return (
+    <span
+      className={`inline-flex rounded px-1.5 py-0.5 text-[11px] font-medium ${
+        good
+          ? "bg-[#e7f4ec] text-[#17603a] dark:bg-[#143022] dark:text-[#4ade80]"
+          : bad
+            ? "bg-[#fdecec] text-[#8b1d27] dark:bg-[#3a181c] dark:text-[#f87171]"
+            : "bg-[#f5f0dd] text-[#725600] dark:bg-[#382f14] dark:text-[#fbbf24]"
+      }`}
+    >
+      {value}
+    </span>
+  );
+}
+
+export function AdminConsole() {
+  const role = typeof localStorage !== "undefined" ? localStorage.getItem("janus_role") || "" : "";
+  const isAdmin = role === "admin" || role === "dev-admin";
+  const tenantId = currentTenant();
+
+  const [health, setHealth] = useState<Health | null>(null);
+  const [healthError, setHealthError] = useState("");
+  const [release, setRelease] = useState<ReleaseCheck | null>(null);
+  const [releaseError, setReleaseError] = useState("");
+
+  const [users, setUsers] = useState<LocalUser[]>([]);
+  const [usersError, setUsersError] = useState("");
+  const [userStatus, setUserStatus] = useState("");
+  const [userForm, setUserForm] = useState({ username: "", password: "", role: "viewer", status: "active" });
+
+  const [tokens, setTokens] = useState<APIToken[]>([]);
+  const [tokensError, setTokensError] = useState("");
+  const [tokenStatus, setTokenStatus] = useState("");
+  const [issuedToken, setIssuedToken] = useState("");
+  const [tokenForm, setTokenForm] = useState({ name: "", role: "viewer", expires_in_hours: "0" });
+
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [tenantsError, setTenantsError] = useState("");
+  const [tenantStatus, setTenantStatus] = useState("");
+  const [tenantForm, setTenantForm] = useState({ tenant_id: "", name: "" });
+
+  const [audit, setAudit] = useState<AuditLog[]>([]);
+  const [auditError, setAuditError] = useState("");
+  const [auditFilter, setAuditFilter] = useState("");
+  const [auditVerify, setAuditVerify] = useState<AuditVerify | null>(null);
+  const [auditStatus, setAuditStatus] = useState("");
+
+  const [enrollments, setEnrollments] = useState<EnrollmentToken[]>([]);
+  const [enrollmentsError, setEnrollmentsError] = useState("");
+  const [enrollmentStatus, setEnrollmentStatus] = useState("");
+  const [issuedEnrollment, setIssuedEnrollment] = useState("");
+  const [enrollmentForm, setEnrollmentForm] = useState({ label: "", host_uuid: "", expires_in_minutes: "60" });
+
+  const [diagnosticsHost, setDiagnosticsHost] = useState("");
+  const [diagnosticsLogs, setDiagnosticsLogs] = useState("");
+  const [diagnosticsError, setDiagnosticsError] = useState("");
+  const [diagnosticsStatus, setDiagnosticsStatus] = useState("");
+
+  const loadHealth = useCallback(async () => {
+    setHealthError("");
+    try {
+      setHealth(await requestJSON<Health>("/api/health"));
+    } catch (error) {
+      setHealthError(error instanceof Error ? error.message : "Health request failed");
+    }
+  }, []);
+
+  const loadRelease = useCallback(async () => {
+    setReleaseError("");
+    try {
+      setRelease(await requestJSON<ReleaseCheck>("/api/admin/release-check"));
+    } catch (error) {
+      setReleaseError(error instanceof Error ? error.message : "Release check failed");
+    }
+  }, []);
+
+  const loadUsers = useCallback(async () => {
+    setUsersError("");
+    try {
+      const data = await requestJSON<LocalUser[]>("/api/admin/users");
+      setUsers(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setUsersError(error instanceof Error ? error.message : "Could not load users");
+    }
+  }, []);
+
+  const loadTokens = useCallback(async () => {
+    setTokensError("");
+    try {
+      const data = await requestJSON<APIToken[]>("/api/admin/api-tokens");
+      setTokens(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setTokensError(error instanceof Error ? error.message : "Could not load API tokens");
+    }
+  }, []);
+
+  const loadTenants = useCallback(async () => {
+    setTenantsError("");
+    try {
+      const data = await requestJSON<Tenant[]>("/api/tenants");
+      setTenants(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setTenantsError(error instanceof Error ? error.message : "Could not load tenants");
+    }
+  }, []);
+
+  const loadAudit = useCallback(async () => {
+    setAuditError("");
+    try {
+      const data = await requestJSON<AuditLog[]>("/api/audit-logs");
+      setAudit(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setAuditError(error instanceof Error ? error.message : "Could not load audit logs");
+    }
+  }, []);
+
+  const loadEnrollments = useCallback(async () => {
+    setEnrollmentsError("");
+    try {
+      const data = await requestJSON<EnrollmentToken[]>("/api/admin/enrollment-tokens");
+      setEnrollments(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setEnrollmentsError(error instanceof Error ? error.message : "Could not load enrollment tokens");
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHealth();
+    if (!isAdmin) return;
+    void loadRelease();
+    void loadUsers();
+    void loadTokens();
+    void loadTenants();
+    void loadAudit();
+    void loadEnrollments();
+  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadTokens, loadTenants, loadAudit, loadEnrollments]);
+
+  const filteredAudit = useMemo(() => {
+    const q = auditFilter.trim().toLowerCase();
+    if (!q) return audit;
+    return audit.filter(entry =>
+      [entry.username, entry.action, entry.details, entry.log_id].some(value => (value || "").toLowerCase().includes(q))
+    );
+  }, [audit, auditFilter]);
+
+  const submitUser = async (event: FormEvent) => {
+    event.preventDefault();
+    setUserStatus("");
+    try {
+      const created = await requestJSON<LocalUser>("/api/admin/users", {
+        method: "POST",
+        body: JSON.stringify({
+          username: userForm.username.trim(),
+          password: userForm.password,
+          role: userForm.role,
+          status: userForm.status
+        })
+      });
+      setUserStatus(`Saved user ${created.username} (${created.role}/${created.status})`);
+      setUserForm({ username: "", password: "", role: "viewer", status: "active" });
+      await loadUsers();
+    } catch (error) {
+      setUserStatus(`User save failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const deleteUser = async (username: string) => {
+    setUserStatus("");
+    try {
+      await requestJSON(`/api/admin/users/${encodeURIComponent(username)}`, { method: "DELETE" });
+      setUserStatus(`Deleted user ${username}`);
+      await loadUsers();
+    } catch (error) {
+      setUserStatus(`User delete failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const submitToken = async (event: FormEvent) => {
+    event.preventDefault();
+    setTokenStatus("");
+    setIssuedToken("");
+    try {
+      const created = await requestJSON<APIToken & { token: string }>("/api/admin/api-tokens", {
+        method: "POST",
+        body: JSON.stringify({
+          name: tokenForm.name.trim(),
+          role: tokenForm.role,
+          expires_in_hours: Number(tokenForm.expires_in_hours) || 0
+        })
+      });
+      setIssuedToken(created.token);
+      setTokenStatus(`Created API token ${created.name}; it is shown once below.`);
+      setTokenForm({ name: "", role: "viewer", expires_in_hours: "0" });
+      await loadTokens();
+    } catch (error) {
+      setTokenStatus(`API token creation failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const revokeToken = async (token: APIToken) => {
+    setTokenStatus("");
+    try {
+      await requestJSON(`/api/admin/api-tokens?id=${encodeURIComponent(token.token_id)}`, { method: "DELETE" });
+      setTokenStatus(`Revoked API token ${token.name}`);
+      await loadTokens();
+    } catch (error) {
+      setTokenStatus(`API token revoke failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const submitTenant = async (event: FormEvent) => {
+    event.preventDefault();
+    setTenantStatus("");
+    try {
+      const created = await requestJSON<Tenant>("/api/tenants", {
+        method: "POST",
+        body: JSON.stringify({ tenant_id: tenantForm.tenant_id.trim(), name: tenantForm.name.trim() })
+      });
+      setTenantStatus(`Created tenant ${created.tenant_id}`);
+      setTenantForm({ tenant_id: "", name: "" });
+      await loadTenants();
+    } catch (error) {
+      setTenantStatus(`Tenant creation failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const verifyAudit = async () => {
+    setAuditStatus("");
+    try {
+      const result = await requestJSON<AuditVerify>("/api/audit-logs/verify");
+      setAuditVerify(result);
+      setAuditStatus(
+        result.valid
+          ? `Audit chain intact across ${result.entries_checked} entries`
+          : `Audit chain verification failed at ${result.broken_at_log_id || "unknown entry"}: ${result.reason || "tampering"}`
+      );
+    } catch (error) {
+      setAuditStatus(`Audit verification failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const openAuditExport = async (format: "json" | "csv") => {
+    setAuditStatus("");
+    try {
+      const url = format === "csv" ? "/api/export/audit?format=csv" : "/api/export/audit";
+      await openAuthenticatedResource(url, format === "csv" ? "text/csv" : "application/json");
+      setAuditStatus(`Opened audit export (${format.toUpperCase()})`);
+    } catch (error) {
+      setAuditStatus(`Audit export failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const submitEnrollment = async (event: FormEvent) => {
+    event.preventDefault();
+    setEnrollmentStatus("");
+    setIssuedEnrollment("");
+    try {
+      const created = await requestJSON<EnrollmentToken & { token: string }>("/api/admin/enrollment-tokens", {
+        method: "POST",
+        body: JSON.stringify({
+          label: enrollmentForm.label.trim(),
+          host_uuid: enrollmentForm.host_uuid.trim(),
+          expires_in_minutes: Number(enrollmentForm.expires_in_minutes) || 0
+        })
+      });
+      setIssuedEnrollment(created.token);
+      setEnrollmentStatus("Created one-time enrollment token; it is shown once below.");
+      setEnrollmentForm({ label: "", host_uuid: "", expires_in_minutes: "60" });
+      await loadEnrollments();
+    } catch (error) {
+      setEnrollmentStatus(`Enrollment token creation failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const revokeEnrollment = async (token: EnrollmentToken) => {
+    setEnrollmentStatus("");
+    try {
+      await requestJSON(`/api/admin/enrollment-tokens?id=${encodeURIComponent(token.token_id)}`, { method: "DELETE" });
+      setEnrollmentStatus(`Revoked enrollment token ${token.label || token.token_id}`);
+      await loadEnrollments();
+    } catch (error) {
+      setEnrollmentStatus(`Enrollment token revoke failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const loadDiagnostics = async () => {
+    setDiagnosticsError("");
+    setDiagnosticsStatus("");
+    if (!diagnosticsHost.trim()) {
+      setDiagnosticsError("host_uuid is required");
+      return;
+    }
+    try {
+      const result = await requestJSON<{ host_uuid: string; logs: string }>(
+        `/api/agent/diagnostics?host_uuid=${encodeURIComponent(diagnosticsHost.trim())}`
+      );
+      setDiagnosticsLogs(result.logs || "");
+      setDiagnosticsStatus(`Loaded diagnostics for ${result.host_uuid}`);
+    } catch (error) {
+      setDiagnosticsError(error instanceof Error ? error.message : "Diagnostics request failed");
+    }
+  };
+
+  const downloadDiagnostics = () => {
+    if (!diagnosticsLogs) return;
+    const blob = new Blob([diagnosticsLogs], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `janus-diagnostics-${diagnosticsHost.trim() || "agent"}.log`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <section aria-labelledby="admin-console-heading" className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="admin-console-heading" className="flex items-center gap-2 text-lg font-semibold dark:text-[#e8ede9]">
+            <Shield size={18} aria-hidden="true" />
+            Settings &amp; Admin
+          </h2>
+          <p className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">
+            System status, identity and access administration, tenant provisioning, audit verification and diagnostics.
+          </p>
+        </div>
+        <button type="button" className={buttonClass} onClick={() => { void loadHealth(); if (isAdmin) { void loadRelease(); void loadAudit(); } }}>
+          <RefreshCw size={14} aria-hidden="true" />
+          Refresh status
+        </button>
+      </div>
+
+      {!isAdmin && (
+        <div role="alert" className="flex items-start gap-2 rounded-md border border-[#f0d8a8] bg-[#fff8e8] p-4 text-sm text-[#6b4e0a] dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]">
+          <ShieldAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold">Administrator access required</p>
+            <p className="mt-1 text-xs">Your role ({role || "unknown"}) cannot view or change user, token, tenant or audit settings.</p>
+          </div>
+        </div>
+      )}
+
+      <div className={cardClass} aria-labelledby="admin-system-heading">
+        <h3 id="admin-system-heading" className="text-sm font-semibold dark:text-[#e8ede9]">System status</h3>
+        <div className="mt-2 grid gap-2 text-xs sm:grid-cols-3">
+          <div className="rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
+            <div className="text-[#697469] dark:text-[#8fa991]">API health</div>
+            <div className="mt-1 flex items-center gap-2 font-medium">
+              {healthError ? <StatusBadge value="unreachable" /> : <StatusBadge value={health?.status || "unknown"} />}
+              {health?.db && <span>{health.db}</span>}
+            </div>
+            {healthError && <div role="alert" className="mt-1 text-[#8b1d27] dark:text-[#f87171]">{healthError}</div>}
+          </div>
+          <div className="rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
+            <div className="text-[#697469] dark:text-[#8fa991]">API version</div>
+            <div className="mt-1 font-mono font-medium">{health?.api_version || "-"}</div>
+          </div>
+          <div className="rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
+            <div className="text-[#697469] dark:text-[#8fa991]">Dashboard version</div>
+            <div className="mt-1 font-mono font-medium">{uiVersion}</div>
+          </div>
+        </div>
+        {isAdmin && (
+          <div className="mt-3">
+            <div className="flex items-center gap-2 text-xs font-medium">
+              Release check:
+              {releaseError ? (
+                <span role="alert" className="text-[#8b1d27] dark:text-[#f87171]">{releaseError}</span>
+              ) : release ? (
+                <StatusBadge value={release.release_ready ? "pass" : "fail"} />
+              ) : (
+                <span className="text-[#697469] dark:text-[#8fa991]">loading...</span>
+              )}
+            </div>
+            {release?.checks && (
+              <table className="mt-2 w-full text-left text-xs">
+                <caption className="sr-only">Release readiness checks</caption>
+                <thead className="text-[#697469] dark:text-[#8fa991]">
+                  <tr><th className="py-1">Check</th><th>Status</th><th>Detail</th></tr>
+                </thead>
+                <tbody>
+                  {release.checks.map(check => (
+                    <tr key={check.name} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1 font-mono">{check.name}</td>
+                      <td><StatusBadge value={check.status} /></td>
+                      <td>{check.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </div>
+
+      {isAdmin && (
+        <>
+          <div className={cardClass} aria-labelledby="admin-users-heading">
+            <h3 id="admin-users-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
+              <Users size={16} aria-hidden="true" /> Local users
+            </h3>
+            {usersError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{usersError}</div>}
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">Local users in the caller tenant</caption>
+                <thead className="text-[#697469] dark:text-[#8fa991]">
+                  <tr><th className="py-1">Username</th><th>Role</th><th>Status</th><th>MFA</th><th>Last login</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  {users.map(user => (
+                    <tr key={user.username} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1.5 font-medium">{user.username}</td>
+                      <td>{user.role}</td>
+                      <td><StatusBadge value={user.status || "active"} /></td>
+                      <td>{user.mfa_enabled ? "enabled" : "off"}</td>
+                      <td>{formatTime(user.last_login_at)}</td>
+                      <td>
+                        <button type="button" className={buttonClass} aria-label={`Delete user ${user.username}`} onClick={() => void deleteUser(user.username)}>
+                          <Trash2 size={13} aria-hidden="true" /> Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {users.length === 0 && (
+                    <tr><td colSpan={6} className="py-2 text-[#697469] dark:text-[#8fa991]">No local users in this tenant.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-5" onSubmit={event => void submitUser(event)} aria-label="Create or update local user">
+              <label className="flex flex-col gap-1">
+                <span>Username</span>
+                <input aria-label="User username" className={inputClass} value={userForm.username} onChange={event => setUserForm(prev => ({ ...prev, username: event.target.value }))} required />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Password</span>
+                <input aria-label="User password" type="password" className={inputClass} value={userForm.password} onChange={event => setUserForm(prev => ({ ...prev, password: event.target.value }))} placeholder="min 12 chars" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Role</span>
+                <select aria-label="User role" className={inputClass} value={userForm.role} onChange={event => setUserForm(prev => ({ ...prev, role: event.target.value }))}>
+                  <option value="viewer">viewer</option>
+                  <option value="operator">operator</option>
+                  <option value="admin">admin</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Status</span>
+                <select aria-label="User status" className={inputClass} value={userForm.status} onChange={event => setUserForm(prev => ({ ...prev, status: event.target.value }))}>
+                  <option value="active">active</option>
+                  <option value="disabled">disabled</option>
+                </select>
+              </label>
+              <div className="flex items-end">
+                <button type="submit" className={primaryClass}>Save user</button>
+              </div>
+            </form>
+            {userStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{userStatus}</div>}
+          </div>
+
+          <div className={cardClass} aria-labelledby="admin-tokens-heading">
+            <h3 id="admin-tokens-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
+              <KeyRound size={16} aria-hidden="true" /> API tokens
+            </h3>
+            {tokensError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{tokensError}</div>}
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">Scoped API tokens in the caller tenant</caption>
+                <thead className="text-[#697469] dark:text-[#8fa991]">
+                  <tr><th className="py-1">Name</th><th>Prefix</th><th>Role</th><th>Created</th><th>Expires</th><th>Last used</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  {tokens.map(token => (
+                    <tr key={token.token_id} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1.5 font-medium">{token.name}</td>
+                      <td className="font-mono">{token.prefix || "-"}</td>
+                      <td>{token.role}</td>
+                      <td>{formatTime(token.created_at)}</td>
+                      <td>{token.expires_at ? formatTime(token.expires_at) : "never"}</td>
+                      <td>{formatTime(token.last_used_at)}</td>
+                      <td>
+                        {token.revoked_at ? (
+                          <StatusBadge value="revoked" />
+                        ) : (
+                          <button type="button" className={buttonClass} aria-label={`Revoke API token ${token.name}`} onClick={() => void revokeToken(token)}>
+                            Revoke
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {tokens.length === 0 && (
+                    <tr><td colSpan={7} className="py-2 text-[#697469] dark:text-[#8fa991]">No API tokens issued.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-4" onSubmit={event => void submitToken(event)} aria-label="Create API token">
+              <label className="flex flex-col gap-1">
+                <span>Token name</span>
+                <input aria-label="API token name" className={inputClass} value={tokenForm.name} onChange={event => setTokenForm(prev => ({ ...prev, name: event.target.value }))} required />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Role</span>
+                <select aria-label="API token role" className={inputClass} value={tokenForm.role} onChange={event => setTokenForm(prev => ({ ...prev, role: event.target.value }))}>
+                  <option value="viewer">viewer</option>
+                  <option value="operator">operator</option>
+                  <option value="admin">admin</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Expires in hours (0 = never)</span>
+                <input aria-label="API token expiry hours" type="number" min={0} max={43800} className={inputClass} value={tokenForm.expires_in_hours} onChange={event => setTokenForm(prev => ({ ...prev, expires_in_hours: event.target.value }))} />
+              </label>
+              <div className="flex items-end">
+                <button type="submit" className={primaryClass}>Create API token</button>
+              </div>
+            </form>
+            {issuedToken && (
+              <div role="status" className="mt-2 rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-xs dark:border-[#5a4720] dark:bg-[#2b2413]">
+                <p className="font-semibold">Copy this token now; it will not be shown again.</p>
+                <code className="mt-1 block break-all font-mono">{issuedToken}</code>
+              </div>
+            )}
+            {tokenStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{tokenStatus}</div>}
+          </div>
+
+          <div className={cardClass} aria-labelledby="admin-tenants-heading">
+            <h3 id="admin-tenants-heading" className="text-sm font-semibold dark:text-[#e8ede9]">Tenants</h3>
+            <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">Current session tenant: <span className="font-mono">{tenantId}</span></p>
+            {tenantsError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{tenantsError}</div>}
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">Registered tenants</caption>
+                <thead className="text-[#697469] dark:text-[#8fa991]">
+                  <tr><th className="py-1">Tenant ID</th><th>Name</th><th>Status</th><th>Created</th></tr>
+                </thead>
+                <tbody>
+                  {tenants.map(tenant => (
+                    <tr key={tenant.tenant_id} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1.5 font-mono">{tenant.tenant_id}</td>
+                      <td>{tenant.name || "-"}</td>
+                      <td><StatusBadge value={tenant.status} /></td>
+                      <td>{formatTime(tenant.created_at)}</td>
+                    </tr>
+                  ))}
+                  {tenants.length === 0 && (
+                    <tr><td colSpan={4} className="py-2 text-[#697469] dark:text-[#8fa991]">No tenants found.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void submitTenant(event)} aria-label="Create tenant">
+              <label className="flex flex-col gap-1">
+                <span>Tenant ID (slug)</span>
+                <input aria-label="New tenant id" className={inputClass} value={tenantForm.tenant_id} onChange={event => setTenantForm(prev => ({ ...prev, tenant_id: event.target.value }))} placeholder="team-alpha" required />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Display name</span>
+                <input aria-label="New tenant name" className={inputClass} value={tenantForm.name} onChange={event => setTenantForm(prev => ({ ...prev, name: event.target.value }))} />
+              </label>
+              <div className="flex items-end">
+                <button type="submit" className={primaryClass}>Create tenant</button>
+              </div>
+            </form>
+            {tenantStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{tenantStatus}</div>}
+          </div>
+
+          <div className={cardClass} aria-labelledby="admin-audit-heading">
+            <h3 id="admin-audit-heading" className="text-sm font-semibold dark:text-[#e8ede9]">Audit trail</h3>
+            {auditError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{auditError}</div>}
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="flex flex-1 flex-col gap-1 text-xs">
+                <span>Filter audit entries</span>
+                <div className="flex items-center gap-1">
+                  <Search size={14} aria-hidden="true" />
+                  <input aria-label="Filter audit entries" className={`${inputClass} flex-1`} value={auditFilter} onChange={event => setAuditFilter(event.target.value)} placeholder="action, user or details" />
+                </div>
+              </label>
+              <button type="button" className={buttonClass} onClick={() => void verifyAudit()}>
+                <CheckCircle2 size={14} aria-hidden="true" /> Verify chain
+              </button>
+              <button type="button" className={buttonClass} onClick={() => void openAuditExport("json")}>
+                <Download size={14} aria-hidden="true" /> Export JSON
+              </button>
+              <button type="button" className={buttonClass} onClick={() => void openAuditExport("csv")}>
+                <Download size={14} aria-hidden="true" /> Export CSV
+              </button>
+            </div>
+            {auditVerify && (
+              <div className={`mt-2 rounded px-3 py-2 text-xs ${auditVerify.valid ? "bg-[#e7f4ec] text-[#17603a] dark:bg-[#143022] dark:text-[#4ade80]" : "bg-[#fdecec] text-[#8b1d27] dark:bg-[#3a181c] dark:text-[#f87171]"}`}>
+                {auditVerify.valid
+                  ? `Hash chain valid (${auditVerify.entries_checked} entries)`
+                  : `Hash chain invalid at ${auditVerify.broken_at_log_id || "unknown"}: ${auditVerify.reason || "tampering"}`}
+              </div>
+            )}
+            {auditStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{auditStatus}</div>}
+            <div className="mt-3 max-h-72 overflow-auto rounded border border-[#edf1ea] dark:border-[#22302a]">
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">Tenant audit log entries</caption>
+                <thead className="sticky top-0 bg-[#f7f8f5] text-[#697469] dark:bg-[#0d1210] dark:text-[#8fa991]">
+                  <tr><th className="px-2 py-1">Time</th><th>User</th><th>Action</th><th>Details</th></tr>
+                </thead>
+                <tbody>
+                  {filteredAudit.map(entry => (
+                    <tr key={entry.log_id} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="px-2 py-1 whitespace-nowrap">{formatTime(entry.created_at)}</td>
+                      <td className="px-2">{entry.username}</td>
+                      <td className="px-2 font-mono">{entry.action}</td>
+                      <td className="px-2">{entry.details}</td>
+                    </tr>
+                  ))}
+                  {filteredAudit.length === 0 && (
+                    <tr><td colSpan={4} className="px-2 py-2 text-[#697469] dark:text-[#8fa991]">No matching audit entries.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-1 text-[11px] text-[#697469] dark:text-[#8fa991]">
+              Showing {filteredAudit.length} of {audit.length} most recent entries.
+            </p>
+          </div>
+
+          <div className={cardClass} aria-labelledby="admin-enrollment-heading">
+            <h3 id="admin-enrollment-heading" className="text-sm font-semibold dark:text-[#e8ede9]">Agent enrollment tokens</h3>
+            {enrollmentsError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{enrollmentsError}</div>}
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">Agent enrollment tokens</caption>
+                <thead className="text-[#697469] dark:text-[#8fa991]">
+                  <tr><th className="py-1">Label</th><th>Host UUID</th><th>Status</th><th>Expires</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  {enrollments.map(token => (
+                    <tr key={token.token_id} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1.5">{token.label || "-"}</td>
+                      <td className="font-mono">{token.host_uuid || "-"}</td>
+                      <td><StatusBadge value={token.status} /></td>
+                      <td>{formatTime(token.expires_at)}</td>
+                      <td>
+                        {token.status === "active" ? (
+                          <button type="button" className={buttonClass} aria-label={`Revoke enrollment token ${token.label || token.token_id}`} onClick={() => void revokeEnrollment(token)}>
+                            Revoke
+                          </button>
+                        ) : (
+                          <span className="text-[#697469] dark:text-[#8fa991]">-</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {enrollments.length === 0 && (
+                    <tr><td colSpan={5} className="py-2 text-[#697469] dark:text-[#8fa991]">No enrollment tokens.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-4" onSubmit={event => void submitEnrollment(event)} aria-label="Create enrollment token">
+              <label className="flex flex-col gap-1">
+                <span>Label</span>
+                <input aria-label="Enrollment token label" className={inputClass} value={enrollmentForm.label} onChange={event => setEnrollmentForm(prev => ({ ...prev, label: event.target.value }))} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Host UUID (optional binding)</span>
+                <input aria-label="Enrollment host uuid" className={inputClass} value={enrollmentForm.host_uuid} onChange={event => setEnrollmentForm(prev => ({ ...prev, host_uuid: event.target.value }))} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>TTL minutes</span>
+                <input aria-label="Enrollment TTL minutes" type="number" min={1} max={10080} className={inputClass} value={enrollmentForm.expires_in_minutes} onChange={event => setEnrollmentForm(prev => ({ ...prev, expires_in_minutes: event.target.value }))} />
+              </label>
+              <div className="flex items-end">
+                <button type="submit" className={primaryClass}>Mint enrollment token</button>
+              </div>
+            </form>
+            {issuedEnrollment && (
+              <div role="status" className="mt-2 rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-xs dark:border-[#5a4720] dark:bg-[#2b2413]">
+                <p className="font-semibold">One-time enrollment token (shown once):</p>
+                <code className="mt-1 block break-all font-mono">{issuedEnrollment}</code>
+              </div>
+            )}
+            {enrollmentStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{enrollmentStatus}</div>}
+          </div>
+
+          <div className={cardClass} aria-labelledby="admin-diagnostics-heading">
+            <h3 id="admin-diagnostics-heading" className="text-sm font-semibold dark:text-[#e8ede9]">Agent diagnostics</h3>
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="flex flex-col gap-1 text-xs">
+                <span>Agent host UUID</span>
+                <input aria-label="Diagnostics host uuid" className={inputClass} value={diagnosticsHost} onChange={event => setDiagnosticsHost(event.target.value)} placeholder="host uuid" />
+              </label>
+              <button type="button" className={buttonClass} onClick={() => void loadDiagnostics()}>Load diagnostics</button>
+              <button type="button" className={buttonClass} disabled={!diagnosticsLogs} onClick={downloadDiagnostics}>
+                <Download size={14} aria-hidden="true" /> Download logs
+              </button>
+            </div>
+            {diagnosticsError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{diagnosticsError}</div>}
+            {diagnosticsStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{diagnosticsStatus}</div>}
+            {diagnosticsLogs && (
+              <pre className="mt-2 max-h-64 overflow-auto rounded border border-[#dfe5dc] bg-[#f7f8f5] p-2 text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210]">{diagnosticsLogs}</pre>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

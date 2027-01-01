@@ -1,0 +1,182 @@
+import { expect, test } from "@playwright/test";
+
+test("settings and admin console manages users, tokens, tenants, audit and diagnostics", async ({ page }) => {
+  const users = [
+    { username: "alice", role: "viewer", status: "active", mfa_enabled: false, last_login_at: "2027-01-01T00:00:00Z" },
+  ];
+  const tokens = [
+    { token_id: "tok-existing", name: "existing-ci", prefix: "jn_abc123456", role: "viewer", created_at: "2027-01-01T00:00:00Z" },
+  ];
+  const tenants = [
+    { tenant_id: "default", name: "Default", status: "active", created_at: "2026-12-01T00:00:00Z" },
+  ];
+  const audit = [
+    { log_id: "log-1", username: "admin", action: "IAM_USER_CREATE", details: "user=alice", created_at: "2027-01-01T00:00:00Z" },
+    { log_id: "log-2", username: "admin", action: "TENANT_CREATE", details: "tenant_id=default", created_at: "2027-01-01T00:00:01Z" },
+  ];
+  const enrollments = [
+    { token_id: "enr-existing", label: "old-runner", host_uuid: "host-old", status: "active", expires_at: "2099-01-01T00:00:00Z" },
+  ];
+  const captured: Record<string, unknown> = {};
+
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 0, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "0" }, json: [] });
+    if (path === "/api/admin/release-check") {
+      return route.fulfill({ status: 200, json: { release_ready: true, checks: [{ name: "database", status: "pass", detail: "database is reachable" }] } });
+    }
+    if (path === "/api/admin/users") {
+      if (method === "GET") return route.fulfill({ status: 200, json: users });
+      if (method === "POST") {
+        captured.user = request.postDataJSON();
+        const body = captured.user as { username: string; role: string; status: string };
+        users.push({ username: body.username, role: body.role, status: body.status, mfa_enabled: false });
+        return route.fulfill({ status: 200, json: { username: body.username, role: body.role, status: body.status } });
+      }
+    }
+    if (path.startsWith("/api/admin/users/") && method === "DELETE") {
+      const username = decodeURIComponent(path.slice("/api/admin/users/".length));
+      const idx = users.findIndex(user => user.username === username);
+      if (idx >= 0) users.splice(idx, 1);
+      return route.fulfill({ status: 200, json: { status: "deleted", username } });
+    }
+    if (path === "/api/admin/api-tokens") {
+      if (method === "GET") return route.fulfill({ status: 200, json: tokens });
+      if (method === "POST") {
+        captured.token = request.postDataJSON();
+        const body = captured.token as { name: string; role: string };
+        tokens.push({ token_id: "tok-new", name: body.name, prefix: "jn_new123456", role: body.role, created_at: "2027-01-01T01:00:00Z" });
+        return route.fulfill({ status: 201, json: { token: "jn_new-secret-token-value", token_id: "tok-new", name: body.name, prefix: "jn_new123456", role: body.role, tenant_id: "default" } });
+      }
+      if (method === "DELETE") {
+        captured.revokeTokenId = url.searchParams.get("id");
+        const idx = tokens.findIndex(token => token.token_id === captured.revokeTokenId);
+        if (idx >= 0) tokens.splice(idx, 1);
+        return route.fulfill({ status: 200, json: { status: "revoked" } });
+      }
+    }
+    if (path === "/api/tenants") {
+      if (method === "GET") return route.fulfill({ status: 200, json: tenants });
+      if (method === "POST") {
+        captured.tenant = request.postDataJSON();
+        const body = captured.tenant as { tenant_id: string; name: string };
+        tenants.push({ tenant_id: body.tenant_id, name: body.name, status: "active", created_at: "2027-01-01T01:00:00Z" });
+        return route.fulfill({ status: 201, json: { tenant_id: body.tenant_id, name: body.name, status: "active" } });
+      }
+    }
+    if (path === "/api/audit-logs") return route.fulfill({ status: 200, json: audit });
+    if (path === "/api/audit-logs/verify") return route.fulfill({ status: 200, json: { valid: true, entries_checked: 2 } });
+    if (path === "/api/admin/enrollment-tokens") {
+      if (method === "GET") return route.fulfill({ status: 200, json: enrollments });
+      if (method === "POST") {
+        captured.enrollment = request.postDataJSON();
+        const body = captured.enrollment as { label: string; host_uuid: string };
+        enrollments.push({ token_id: "enr-new", label: body.label, host_uuid: body.host_uuid, status: "active", expires_at: "2099-01-01T00:00:00Z" });
+        return route.fulfill({ status: 201, json: { token: "jen_new-enrollment-secret", token_id: "enr-new", label: body.label, host_uuid: body.host_uuid } });
+      }
+      if (method === "DELETE") {
+        const idx = enrollments.findIndex(token => token.token_id === url.searchParams.get("id"));
+        if (idx >= 0) enrollments.splice(idx, 1);
+        return route.fulfill({ status: 200, json: { status: "revoked" } });
+      }
+    }
+    if (path === "/api/agent/diagnostics") {
+      return route.fulfill({ status: 200, json: { host_uuid: url.searchParams.get("host_uuid"), logs: "agent log line 1\nagent log line 2" } });
+    }
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  await page.waitForFunction(() => document.getElementById("tab-admin") !== null);
+  await page.evaluate(() => document.getElementById("tab-admin")?.click());
+  await expect(page.getByRole("heading", { name: "Settings & Admin" })).toBeVisible();
+  await expect(page.getByText("connected", { exact: true })).toBeVisible();
+  await expect(page.getByText("database is reachable")).toBeVisible();
+
+  await expect(page.getByRole("cell", { name: "alice", exact: true })).toBeVisible();
+  await page.getByLabel("User username").fill("bob");
+  await page.getByLabel("User password").fill("long-password-123");
+  await page.getByLabel("User role").selectOption("operator");
+  await page.getByRole("button", { name: "Save user" }).click();
+  await expect(page.getByText("Saved user bob (operator/active)")).toBeVisible();
+  expect(captured.user).toMatchObject({ username: "bob", password: "long-password-123", role: "operator", status: "active" });
+  await expect(page.getByRole("cell", { name: "bob", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Delete user alice" }).click();
+  await expect(page.getByText("Deleted user alice")).toBeVisible();
+
+  await page.getByLabel("API token name").fill("automation");
+  await page.getByLabel("API token role").selectOption("operator");
+  await page.getByLabel("API token expiry hours").fill("24");
+  await page.getByRole("button", { name: "Create API token" }).click();
+  await expect(page.getByText("jn_new-secret-token-value")).toBeVisible();
+  expect(captured.token).toMatchObject({ name: "automation", role: "operator", expires_in_hours: 24 });
+  await expect(page.getByText("automation", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Revoke API token automation" }).click();
+  await expect(page.getByText("Revoked API token automation")).toBeVisible();
+  expect(captured.revokeTokenId).toBe("tok-new");
+
+  await page.getByLabel("New tenant id").fill("team-alpha");
+  await page.getByLabel("New tenant name").fill("Team Alpha");
+  await page.getByRole("button", { name: "Create tenant" }).click();
+  await expect(page.getByText("Created tenant team-alpha")).toBeVisible();
+  expect(captured.tenant).toMatchObject({ tenant_id: "team-alpha", name: "Team Alpha" });
+  await expect(page.getByRole("cell", { name: "team-alpha", exact: true })).toBeVisible();
+
+  await page.getByLabel("Filter audit entries").fill("IAM_");
+  await expect(page.getByText("Showing 1 of 2 most recent entries.")).toBeVisible();
+  await page.getByRole("button", { name: "Verify chain" }).click();
+  await expect(page.getByText("Audit chain intact across 2 entries")).toBeVisible();
+  await expect(page.getByText("Hash chain valid (2 entries)")).toBeVisible();
+  await page.getByLabel("Filter audit entries").fill("");
+
+  await page.getByLabel("Enrollment token label").fill("builder-1");
+  await page.getByLabel("Enrollment host uuid").fill("host-1");
+  await page.getByLabel("Enrollment TTL minutes").fill("30");
+  await page.getByRole("button", { name: "Mint enrollment token" }).click();
+  await expect(page.getByText("jen_new-enrollment-secret")).toBeVisible();
+  expect(captured.enrollment).toMatchObject({ label: "builder-1", host_uuid: "host-1", expires_in_minutes: 30 });
+  await expect(page.getByText("builder-1")).toBeVisible();
+  await page.getByRole("button", { name: "Revoke enrollment token builder-1" }).click();
+  await expect(page.getByText("Revoked enrollment token builder-1")).toBeVisible();
+
+  await page.getByLabel("Diagnostics host uuid").fill("host-1");
+  await page.getByRole("button", { name: "Load diagnostics" }).click();
+  await expect(page.getByText("Loaded diagnostics for host-1")).toBeVisible();
+  await expect(page.getByText("agent log line 1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download logs" })).toBeEnabled();
+});
+
+test("settings and admin console hides admin sections for non-admin roles", async ({ page }) => {
+  let adminCalls = 0;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith("/api/admin/") && path !== "/api/admin/release-check") adminCalls += 1;
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 0, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "0" }, json: [] });
+    if (path === "/api/tenants") return route.fulfill({ status: 200, json: [] });
+    if (path === "/api/audit-logs") return route.fulfill({ status: 200, json: [] });
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("janus_role", "viewer"));
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById("tab-admin") !== null);
+  await page.evaluate(() => document.getElementById("tab-admin")?.click());
+  await expect(page.getByText("Administrator access required")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Local users" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "System status" })).toBeVisible();
+  expect(adminCalls).toBe(0);
+});

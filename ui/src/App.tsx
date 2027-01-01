@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, FileSearch, Gauge, TerminalSquare, Shield, Sliders, Activity, Brain, TrendingUp, Layers } from "lucide-react";
+import { AlertTriangle, FileSearch, Gauge, TerminalSquare, Shield, Sliders, Activity, Brain, TrendingUp, Layers, Settings } from "lucide-react";
 import { useApi } from "./hooks/useApi";
 import { Header } from "./components/Header";
 import { OverviewView } from "./components/OverviewView";
@@ -12,6 +12,7 @@ import { FleetManagement } from "./components/FleetManagement";
 import { LLMAnalysis } from "./components/LLMAnalysis";
 import { AgilityDashboard } from "./components/AgilityDashboard";
 import { WavePlanning } from "./components/WavePlanning";
+import { AdminConsole } from "./components/AdminConsole";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { SkipLink } from "./a11y/SkipLink";
 import { useI18n } from "./i18n";
@@ -63,7 +64,7 @@ function App() {
     fetchAgentDiagnostics,
     updateFindingStatus,
   } = useApi(authenticated);
-  const [tab, setTab] = useState<"overview" | "cbom" | "compliance" | "policy" | "migrations" | "fleet" | "llm" | "agility" | "waves">("overview");
+  const [tab, setTab] = useState<"overview" | "cbom" | "compliance" | "policy" | "migrations" | "fleet" | "llm" | "agility" | "waves" | "admin">("overview");
   const { t } = useI18n();
   const { notify } = useToast();
 
@@ -130,6 +131,7 @@ function App() {
     { id: "agility" as const, label: t("nav.agility", "Agility"), icon: <TrendingUp size={16} /> },
     { id: "waves" as const, label: t("nav.waves", "Wave Plans"), icon: <Layers size={16} /> },
     { id: "llm" as const, label: t("nav.llm", "LLM Analysis"), icon: <Brain size={16} /> },
+    { id: "admin" as const, label: t("nav.admin", "Settings & Admin"), icon: <Settings size={16} /> },
   ];
 
   return (
@@ -254,6 +256,11 @@ function App() {
             {tab === "agility" && (
               <div role="tabpanel" id="tabpanel-agility" aria-labelledby="tab-agility">
                 <AgilityDashboard />
+              </div>
+            )}
+            {tab === "admin" && (
+              <div role="tabpanel" id="tabpanel-admin" aria-labelledby="tab-admin">
+                <AdminConsole />
               </div>
             )}
             {tab === "waves" && (

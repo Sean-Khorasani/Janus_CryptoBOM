@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Dashboard **Settings & Admin** tab: role-aware admin console showing system
+  health/API/dashboard versions and release-check results, local-user
+  create/update/delete, scoped API-token creation with one-time plaintext
+  display and revoke, tenant list/create, audit-log filtering, hash-chain
+  verification and JSON/CSV export, one-time agent enrollment token mint/revoke,
+  and tenant-scoped agent diagnostics viewing/download. Non-admin roles see an
+  access notice and no admin API calls; Playwright coverage verifies admin and
+  non-admin flows. Docs updated (ten dashboard tabs).
 - Durable tenant-scoped LLM analysis batches (schema migration 63:
   `llm_batches`/`llm_batch_items`): `POST /api/llm/analyze/batch` persists the
   batch and per-finding items with a configurable TTL

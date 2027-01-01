@@ -5,6 +5,7 @@
   "nav.policy_studio": "Policy Studio",
   "nav.migrations": "Migrations",
   "nav.fleet_command": "Fleet Command",
+  "nav.admin": "Settings & Admin",
   "action.save": "Save",
   "action.cancel": "Cancel",
   "action.delete": "Delete",

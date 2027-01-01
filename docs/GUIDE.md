@@ -32,7 +32,7 @@ technical/architecture reference, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 Janus CryptoBOM has four components connected by one protobuf contract:
 
 - **Go server** (`janus-server`) — gRPC ingest (:9443) + HTTP/REST/WS API (:8080), PostgreSQL-backed, policy engine, orchestrator, HSM, sandbox simulator.
-- **React dashboard** (`ui/`) — static SPA built to `ui/dist`; nine tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis); dark mode, accessibility scaffolding, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
+- **React dashboard** (`ui/`) - static SPA built to `ui/dist`; ten tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis, Settings & Admin); dark mode, accessibility scaffolding, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
 - **Rust agent** (`janus-agent`) — endpoint scanner + active migration engine; passive by default; CLI `--once`, daemon, and `check` (CI gate) modes.
 - **Interceptor** (`janus_interceptor`) — optional OpenSSL hook cdylib.
 
@@ -602,17 +602,22 @@ artifact only when completed (`409` otherwise, `404` for cross-tenant/unknown
 jobs, `Cache-Control: no-store`, audit `EXPORT_JOB_DOWNLOAD`). Expired jobs are
 pruned by the worker, and job rows are included in tenant DSAR export and purge.
 
-**Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
+**Dashboard tabs (ten):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +
 exception workflow), **Policy Studio** (profile authoring + activation),
 **Migrations** (enqueue, simulate, history), **Fleet Command** (agent inventory,
-per-agent scan config, diagnostics), **Agility** (crypto-agility scorecard —
-hardcode index, blast radius, negotiation coverage), **Wave Plans** (phased
-migration planning with readiness checklist + dependency ordering), and **LLM
-Analysis** (provider status, per-model usage/cost, analysis jobs - active only
-when an LLM provider is configured). All data shown is scoped to the signed-in
-user's tenant (WP-020).
+per-agent scan config, diagnostics, tenant settings, rollout policy,
+notification routes), **Agility** (crypto-agility scorecard - hardcode index,
+blast radius, negotiation coverage), **Wave Plans** (phased migration planning
+with readiness checklist + dependency ordering), **LLM Analysis** (provider
+status, per-model usage/cost, analysis jobs - active only when an LLM provider
+is configured), and **Settings & Admin** (system health/version and release
+checks, local-user CRUD, scoped API-token issue/revoke with one-time plaintext
+display, tenant list/create, audit-log filter/verify/export, agent enrollment
+tokens, and tenant-scoped agent diagnostics download; admin-only sections are
+hidden with an access notice for other roles). All data shown is scoped to the
+signed-in user's tenant (WP-020).
 
 **Durable LLM analysis batches.** `POST /api/llm/analyze/batch` persists a
 tenant-scoped batch and one queued item per finding (schema migration 63:
