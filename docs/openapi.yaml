@@ -1147,6 +1147,21 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Plan not found in caller tenant }
         '409': { description: No active containment policy for the plan, previous profile unavailable, or active policy changed externally }
+  /api/crisis/plans/{plan_id}/verify:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Crisis response]
+      summary: Verify crisis action progress from tenant findings and linked migrations; auto-close plan (operator/admin; audit CRISIS_PLAN_VERIFY)
+      responses:
+        '200':
+          description: Verification result counts, per-action results and refreshed plan (plan auto-resolved when all actions are done/dismissed)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisVerifyResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+        '409': { description: Plan is resolved; reopen it before verifying }
   /api/crisis/plans/{plan_id}/cases:
     parameters:
       - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -5373,6 +5388,9 @@ components:
         command_id: { type: string }
         case_id: { type: string }
         last_error: { type: string }
+        verified_at: { type: string, format: date-time }
+        verified_by: { type: string }
+        verification_note: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     CrisisBusinessService:
@@ -5471,6 +5489,37 @@ components:
         previous_policy_version: { type: string, description: Active tenant policy version snapshotted before containment activation }
         containment_activated_at: { type: string, format: date-time }
         containment_activated_by: { type: string }
+    CrisisVerifyResult:
+      type: object
+      properties:
+        action_id: { type: string }
+        finding_id: { type: string }
+        previous_status: { type: string }
+        status: { type: string, enum: [open, in_progress, blocked, done, dismissed] }
+        outcome: { type: string, enum: [verified, blocked, in_progress, reopened, open, dismissed] }
+        finding_status: { type: string, enum: [missing, open, remediated, resolved, accepted_risk, false_positive] }
+        command_id: { type: string }
+        command_state: { type: string }
+        note: { type: string }
+    CrisisVerifyResponse:
+      type: object
+      properties:
+        plan_id: { type: string }
+        verified_at: { type: string, format: date-time }
+        verified_by: { type: string }
+        checked: { type: integer }
+        verified: { type: integer }
+        blocked: { type: integer }
+        in_progress: { type: integer }
+        reopened: { type: integer }
+        open: { type: integer }
+        dismissed: { type: integer }
+        auto_resolved: { type: boolean }
+        plan_status: { type: string }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisVerifyResult' }
+        plan: { $ref: '#/components/schemas/CrisisPlan' }
     CrisisExecuteResponse:
       type: object
       properties:

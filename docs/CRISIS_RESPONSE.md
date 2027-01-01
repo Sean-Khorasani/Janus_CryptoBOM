@@ -175,7 +175,7 @@ does not trigger the TLS-protocol recipe).
 
 ## 5. API and data model
 
-Schema migrations 119–121 add:
+Schema migrations 119–122 add:
 
 - `crisis_plans`: tenant-scoped plan header, scenario snapshot, summary,
   business-service rollup, status, change ticket, creator, timestamps,
@@ -184,9 +184,10 @@ Schema migrations 119–121 add:
   `containment_activated_by`).
 - `crisis_actions`: prioritized action rows linked to a plan, with finding,
   host, business service, owner, criticality, algorithm/target, asset/config
-  path/service/profile, automation mode/reason/suggestion, priority
-  score/rank/level/factors, recommended steps, status, command/case links and
-  last error.
+  path/service/profile, automation mode/reason/suggestion, recipe metadata and
+  payload, priority score/rank/level/factors, recommended steps, status,
+  command/case links, last error and verification metadata (`verified_at`,
+  `verified_by`, `verification_note`).
 
 Endpoints (all tenant-scoped):
 
@@ -202,6 +203,7 @@ Endpoints (all tenant-scoped):
 | POST | `/api/crisis/plans/{plan_id}/execute` | operator/admin | Execute selected/all `auto` actions as signed migration commands; `{dry_run?: bool=true, change_ticket?, action_ids?}`; active requires step-up; audit `CRISIS_PLAN_EXECUTE` |
 | POST | `/api/crisis/plans/{plan_id}/containment/activate` | operator/admin | Create and activate an emergency tenant policy profile `crisis-<plan_id>` denying the scenario's affected algorithms (merged with the current profile's deny list), record previous version/actor/time on the plan; audit `CRISIS_CONTAINMENT_ACTIVATE` |
 | POST | `/api/crisis/plans/{plan_id}/containment/revert` | operator/admin | Restore the recorded previous policy version and clear containment state; refuses if the active policy was changed externally; audit `CRISIS_CONTAINMENT_REVERT` |
+| POST | `/api/crisis/plans/{plan_id}/verify` | operator/admin | Re-check tenant findings and linked migration states; update action status/verification metadata, reopen regressions, auto-resolve the plan when every action is done/dismissed; audit `CRISIS_PLAN_VERIFY` |
 | POST | `/api/crisis/plans/{plan_id}/cases` | operator/admin | Create SOC cases for non-auto actions grouped by business service; optional `{business_services?}` filter; audit `CRISIS_PLAN_CASES_CREATE` |
 
 The response JSON carries `schema_version: "janus-crisis-plan-v1"`. Plans
@@ -272,6 +274,45 @@ profile deny list visible to profiles/exports/audits; runtime enforcement at
 agents (e.g. refusing mutations or actively blocking traffic for denied
 algorithms) remains roadmap work.
 
+### Verification and auto-close loop
+
+`POST /api/crisis/plans/{plan_id}/verify` re-evaluates every action against
+current tenant findings and linked migration command state, persisting
+`verified_at`, `verified_by` and `verification_note` on actions (migration 122):
+
+- **Finding closed** (`remediated`, `resolved` or no longer reported by scans):
+  action becomes `done`, linked errors clear, and the note records the finding
+  state plus linked migration outcome (`succeeded`, or prior failure/rolling
+  back details if the finding closed anyway).
+- **Regression**: a `done` action whose finding is still reported/open is
+  reopened to `open` (`outcome=reopened`) for follow-up.
+- **Linked command failed or rolling back**: action becomes `blocked` with
+  `last_error` recording the command ID, state and agent error (truncated to
+  500 chars); note references the still-open finding.
+- **Command pending/locked/applying/validating**: action is `in_progress` with
+  the command state in the note and prior errors cleared.
+- **Command succeeded but finding still open**: action is `in_progress`; a
+  dry-run command notes that an active command and re-scan are required, while
+  an active command notes re-scan is required.
+- **Manual/no command**: open findings keep the action's existing status
+  (`open`, `blocked` preserving `last_error`, or `in_progress`); a missing linked
+  command is reported in the result note; `dismissed` actions are terminal and
+  not changed.
+- Finding states accepted as risk (`accepted_risk`) or false positive
+  (`false_positive`) do not auto-close a crisis action; only actual remediation
+  or disappearance from scans does (operators can dismiss an action explicitly).
+- When every action is `done` or `dismissed` (and the plan has at least one
+  action), the plan is automatically moved to `resolved` with `resolved_at`
+  and `auto_resolved=true`. Containment policy revert remains explicit.
+- Response counts/results: `checked`, `verified`, `blocked`, `in_progress`,
+  `reopened`, `open`, `dismissed`, `auto_resolved`, `plan_status`, per-action
+  `results` (previous/current status, finding/command state, note) and the
+  refreshed `plan`. Verification refuses (`409`) resolved plans and audits
+  `CRISIS_PLAN_VERIFY` with counts and auto-resolve flag.
+
+The Crisis Response UI adds **Verify progress** and shows per-action
+verification notes/verifier and updated progress.
+
 ## 6. What is implemented now vs roadmap
 
 Implemented in this slice:
@@ -292,12 +333,18 @@ Implemented in this slice:
   profile with `denied_algorithms`, activates it for the tenant, emits
   `JANUS-CONTAIN-001`/`002` findings on matching telemetry, records
   previous-policy state on the plan and safely restores it on revert.
+- **Verification and auto-close loop**: explicit verification re-checks
+  findings and linked migration states, closes remediated actions, blocks
+  failed/rolling-back commands, tracks in-progress commands, reopens
+  regressions and auto-resolves completed plans with persisted verification
+  notes/actor/time.
 - Gate-aware automatic execution of recipe actions and approved suggestions,
   plus SOC case materialization for manual/assisted actions.
 - Operator UI tab (Crisis Response) with assessment form, containment steps,
-  summary cards, service/action tables (including recipe metadata), plan
-  lifecycle, containment activate/revert, dry-run/active execution with
-  step-up, case creation, JSON API and tests.
+  summary cards, service/action tables (including recipe metadata and
+  verification notes), plan lifecycle, containment activate/revert,
+  dry-run/active execution with step-up, Verify progress, case creation, JSON
+  API and tests.
 
 Next phases (not yet automated):
 
@@ -309,9 +356,10 @@ Next phases (not yet automated):
    Java security properties, OpenSSL config, Windows trust store and
    certificate rotation, broader SSH PQC signature support, and separately
    signed/distributed recipe catalog manifests.
-3. **Verification loop:** re-scan and automatically mark actions `done` when
-   findings close and post-change TLS/PQC verification passes; link canary
-   promotion/auto-rollback results to crisis actions.
+3. **Verification expansion:** scheduled/background verification workers,
+   direct correlation with wave canary promotion/auto-rollback results and
+   post-change TLS/PQC handshake evidence (explicit finding/command-based
+   verification and plan auto-close are implemented).
 4. **ITSM/SIEM/chat synchronization:** push crisis plans and manual actions to
    ServiceNow/Jira, chat and SIEM with status sync back; SLA timers per
    priority.

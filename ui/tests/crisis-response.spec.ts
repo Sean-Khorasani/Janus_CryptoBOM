@@ -101,6 +101,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   let executed = false;
   let casesCreated = false;
   let containmentActive = false;
+  let verified = false;
   let planStatus = "active";
   const captured = {
     assess: [] as Array<Record<string, unknown>>,
@@ -110,10 +111,18 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     statusPuts: [] as Array<Record<string, unknown>>,
     stepUp: [] as Array<Record<string, unknown>>,
     containment: [] as string[],
+    verify: [] as Array<Record<string, unknown>>,
   };
 
   const currentPlan = () => {
     const actions = baseActions.map(action => {
+      if (action.action_id === "act-1" && verified) {
+        return {
+          ...action, status: "done", command_id: "cmd-1",
+          verified_by: "admin-crisis", verified_at: "2027-07-01T09:25:00Z",
+          verification_note: "finding f1 is remediated; migration cmd-1 succeeded",
+        };
+      }
       if (action.action_id === "act-1" && executed) {
         return { ...action, status: "in_progress", command_id: "cmd-1" };
       }
@@ -143,7 +152,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
         open: actions.filter(a => a.status === "open").length,
         in_progress: actions.filter(a => a.status === "in_progress").length,
         blocked: 0,
-        done: 0,
+        done: actions.filter(a => a.status === "done").length,
         dismissed: 0,
         auto_with_command: executed ? 1 : 0,
         with_case: casesCreated ? 2 : 0,
@@ -220,6 +229,24 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
         json: {
           plan_id: "plan-1", dry_run: dryRun, attempted: 1, enqueued: 1, blocked: 0, skipped: 0,
           results: [{ action_id: "act-1", finding_id: "f1", status: "enqueued", command_id: "cmd-1" }],
+        },
+      });
+    }
+    if (path === "/api/crisis/plans/plan-1/verify" && method === "POST") {
+      captured.verify.push((request.postDataJSON() || {}) as Record<string, unknown>);
+      verified = true;
+      return route.fulfill({
+        status: 200,
+        json: {
+          plan_id: "plan-1", verified_at: "2027-07-01T09:25:00Z", verified_by: "admin-crisis",
+          checked: 3, verified: 1, blocked: 0, in_progress: 2, reopened: 0, open: 0, dismissed: 0,
+          auto_resolved: false, plan_status: "active",
+          results: [
+            { action_id: "act-1", finding_id: "f1", previous_status: "in_progress", status: "done", outcome: "verified", finding_status: "remediated", command_id: "cmd-1", command_state: "succeeded", note: "finding f1 is remediated; migration cmd-1 succeeded" },
+            { action_id: "act-2", finding_id: "f2", previous_status: "in_progress", status: "in_progress", outcome: "in_progress", finding_status: "open", note: "migration cmd-1 is applying; finding f2 is still open" },
+            { action_id: "act-3", finding_id: "f3", previous_status: "in_progress", status: "in_progress", outcome: "in_progress", finding_status: "open", note: "finding f3 is still open" },
+          ],
+          plan: currentPlan(),
         },
       });
     }
@@ -340,6 +367,19 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(page.getByTestId("crisis-action-f2")).toContainText("case case-1");
   await expect(page.getByTestId("crisis-action-f3")).toContainText("case case-1");
   expect(captured.cases).toEqual([{}]);
+
+  // Verify progress re-checks findings/commands and updates action verification metadata.
+  await page.getByRole("button", { name: "Verify progress" }).click();
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
+    "Verification complete: 1 verified, 0 blocked, 2 in progress, 0 reopened, 0 open, 0 dismissed.",
+  );
+  await expect(page.getByTestId("crisis-action-f1")).toContainText("done");
+  await expect(page.getByTestId("crisis-action-verification-f1")).toContainText(
+    "finding f1 is remediated; migration cmd-1 succeeded",
+  );
+  await expect(page.getByTestId("crisis-action-f1")).toContainText("Verified by admin-crisis");
+  await expect(page.getByTestId("crisis-plan-progress")).toContainText("1 done");
+  expect(captured.verify).toHaveLength(1);
 
   // Activate and revert the tenant containment policy profile.
   const containment = page.getByTestId("crisis-containment-status");

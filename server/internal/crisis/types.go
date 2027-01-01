@@ -107,6 +107,9 @@ type Action struct {
 	CommandID        string           `json:"command_id,omitempty"`
 	CaseID           string           `json:"case_id,omitempty"`
 	LastError        string           `json:"last_error,omitempty"`
+	VerifiedAt       *time.Time       `json:"verified_at,omitempty"`
+	VerifiedBy       string           `json:"verified_by,omitempty"`
+	VerificationNote string           `json:"verification_note,omitempty"`
 	CreatedAt        time.Time        `json:"created_at,omitempty"`
 	UpdatedAt        time.Time        `json:"updated_at,omitempty"`
 }

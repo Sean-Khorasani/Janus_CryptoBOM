@@ -1207,11 +1207,21 @@ while safe PQC patterns (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `X25519MLKEM`,
 version and clears plan containment state (audit `CRISIS_CONTAINMENT_REVERT`),
 refusing `409` when no containment is active, the previous profile is missing,
 or the active policy changed externally; activation is refused on resolved
-plans or when already active. Plans/actions are tenant-scoped, included in DSAR
+plans or when already active. `POST /api/crisis/plans/{plan_id}/verify`
+re-checks current tenant findings and linked migration commands: findings
+`remediated`/`resolved`/missing close the action as `done` with persisted
+`verified_at`/`verified_by`/`verification_note`; `done` actions whose finding
+reappears reopen; failed/rolling-back commands mark the action `blocked` with
+error detail; pending/applying/validating or succeeded-but-still-open commands
+mark it `in_progress`; manual blocked/in-progress statuses are preserved and
+dismissed actions are terminal. When every action is `done` or `dismissed`, the
+plan auto-resolves (`auto_resolved=true`), with audit `CRISIS_PLAN_VERIFY`;
+resolved plans return `409`. Plans/actions are tenant-scoped, included in DSAR
 export and removed by tenant purge. The **Crisis Response** tab provides
 scenario assessment, containment checklist, service/action tables, saved plan
 selection, status changes, containment activate/revert, dry-run/active
-execution with step-up and case creation. See
+execution with step-up, Verify progress (notes/verifier/progress) and case
+creation. See
 [CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for scenario analysis, requirements
 and the staged roadmap.
 

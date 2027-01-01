@@ -272,6 +272,38 @@ func (m *crisisMockStore) UpdateCrisisPlanStatus(_ context.Context, tenantID, pl
 	}
 	return m.GetCrisisPlan(context.Background(), tenantID, planID)
 }
+func (m *crisisMockStore) GetMigrationByCommandID(_ context.Context, _ string, commandID string) (*store.Migration, error) {
+	for i := range m.migrations {
+		if m.migrations[i].CommandID == commandID {
+			cp := m.migrations[i]
+			return &cp, nil
+		}
+	}
+	return nil, pgx.ErrNoRows
+}
+func (m *crisisMockStore) UpdateCrisisActionVerification(_ context.Context, tenantID, planID, actionID, status, lastError, note, actor string, now time.Time) (*crisis.Action, error) {
+	p, ok := m.plans[planID]
+	if !ok || (tenantID != "" && p.TenantID != tenantID) {
+		return nil, pgx.ErrNoRows
+	}
+	for i := range p.Actions {
+		a := &p.Actions[i]
+		if a.ActionID != actionID {
+			continue
+		}
+		a.Status = status
+		a.LastError = lastError
+		a.VerificationNote = note
+		verifiedAt := now.UTC()
+		a.VerifiedAt = &verifiedAt
+		a.VerifiedBy = actor
+		a.UpdatedAt = verifiedAt
+		p.UpdatedAt = verifiedAt
+		cp := *a
+		return &cp, nil
+	}
+	return nil, pgx.ErrNoRows
+}
 func (m *crisisMockStore) SetCrisisPlanContainment(_ context.Context, tenantID, planID, policyVersion, previousVersion, actor string, now time.Time) (*crisis.Plan, error) {
 	p, ok := m.plans[planID]
 	if !ok || (tenantID != "" && p.TenantID != tenantID) {
@@ -1036,6 +1068,270 @@ func TestCrisisContainmentActivationAndRevert(t *testing.T) {
 	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/plan-1/containment/activate", "", "op-b", "operator", "tenant-b"))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant containment = %d", rec.Code)
+	}
+}
+
+func TestCrisisVerificationAutoCloseAndCommandStates(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	createPlan := func(body string) crisis.Plan {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", body, "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+		}
+		var p crisis.Plan
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	verify := func(planID string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+planID+"/verify", "", "op-a", "operator", "tenant-a"))
+		return rec
+	}
+	decodeVerify := func(rec *httptest.ResponseRecorder) crisisVerifyResponse {
+		t.Helper()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("verify = %d %s", rec.Code, rec.Body.String())
+		}
+		var resp crisisVerifyResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	findFinding := func(id string) *store.Finding {
+		for i := range st.findings {
+			if st.findings[i].FindingID == id {
+				return &st.findings[i]
+			}
+		}
+		return nil
+	}
+
+	plan := createPlan(`{"scenario_id":"qday_public_key"}`)
+	if len(plan.Actions) != 3 {
+		t.Fatalf("plan actions = %d, want 3", len(plan.Actions))
+	}
+	if rec := verify("missing"); rec.Code != http.StatusNotFound {
+		t.Fatalf("verify missing plan = %d", rec.Code)
+	}
+	rec := httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/"+plan.PlanID+"/verify", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET verify = %d", rec.Code)
+	}
+
+	// Initial verification: all findings still open, nothing closed.
+	resp := decodeVerify(verify(plan.PlanID))
+	if resp.Checked != 3 || resp.Open != 3 || resp.Verified != 0 || resp.Blocked != 0 ||
+		resp.InProgress != 0 || resp.Reopened != 0 || resp.AutoResolved || resp.PlanStatus != crisis.PlanStatusActive {
+		t.Fatalf("initial verify response = %+v", resp)
+	}
+	if len(resp.Results) != 3 || resp.Results[0].Outcome != "open" || resp.Results[0].FindingStatus != "open" ||
+		!strings.Contains(resp.Results[0].Note, "still open") {
+		t.Fatalf("initial verify results = %+v", resp.Results)
+	}
+	if resp.Plan == nil || resp.Plan.Progress.Open != 3 {
+		t.Fatalf("initial verify plan = %+v", resp.Plan)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_VERIFY" ||
+		!strings.Contains(last.Details, "plan_id=plan-1 checked=3 verified=0 blocked=0 in_progress=0 reopened=0 open=3 dismissed=0 auto_resolved=false") {
+		t.Fatalf("verify audit = %+v", last)
+	}
+
+	// Execute the auto action (dry-run) so it has a linked command, then mark the
+	// linked migration succeeded and two findings remediated.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/plan-1/execute", `{}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute = %d %s", rec.Code, rec.Body.String())
+	}
+	var execResp crisisExecuteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &execResp); err != nil || len(execResp.Results) != 1 || execResp.Results[0].CommandID == "" {
+		t.Fatalf("execute response = %+v err=%v", execResp, err)
+	}
+	cmdID := execResp.Results[0].CommandID
+	st.migrations = append(st.migrations, store.Migration{CommandID: cmdID, HostUUID: "h1", TargetService: "nginx", State: int32(pb.MigrationStateSucceeded)})
+	findFinding("f1").Status = "remediated"
+	findFinding("f2").Status = "remediated"
+
+	resp = decodeVerify(verify(plan.PlanID))
+	if resp.Verified != 2 || resp.Open != 1 || resp.AutoResolved || resp.PlanStatus != crisis.PlanStatusActive {
+		t.Fatalf("partial verify response = %+v", resp)
+	}
+	if resp.Results[0].Outcome != "verified" || resp.Results[0].Status != crisis.ActionStatusDone ||
+		resp.Results[0].FindingStatus != "remediated" || resp.Results[0].CommandState != "succeeded" ||
+		!strings.Contains(resp.Results[0].Note, "finding f1 is remediated; migration "+cmdID+" succeeded") {
+		t.Fatalf("verified f1 result = %+v", resp.Results[0])
+	}
+	if resp.Results[1].Outcome != "verified" || resp.Results[1].Status != crisis.ActionStatusDone || resp.Results[1].FindingStatus != "remediated" {
+		t.Fatalf("verified f2 result = %+v", resp.Results[1])
+	}
+	if resp.Results[2].Outcome != "open" || resp.Results[2].Status != crisis.ActionStatusOpen {
+		t.Fatalf("open f3 result = %+v", resp.Results[2])
+	}
+	if resp.Plan.Progress.Done != 2 || resp.Plan.Progress.Open != 1 {
+		t.Fatalf("partial verify progress = %+v", resp.Plan.Progress)
+	}
+
+	// Regression: a remediated finding reappears -> done action is reopened.
+	findFinding("f1").Status = "open"
+	resp = decodeVerify(verify(plan.PlanID))
+	if resp.Reopened != 1 || resp.Verified != 1 || resp.Open != 1 {
+		t.Fatalf("regression verify response = %+v", resp)
+	}
+	if resp.Results[0].Outcome != "reopened" || resp.Results[0].PreviousStatus != crisis.ActionStatusDone ||
+		resp.Results[0].Status != crisis.ActionStatusOpen || !strings.Contains(resp.Results[0].Note, "still open; action reopened") {
+		t.Fatalf("reopened f1 result = %+v", resp.Results[0])
+	}
+
+	// Close everything -> plan auto-resolves.
+	findFinding("f1").Status = "remediated"
+	findFinding("f3").Status = "remediated"
+	resp = decodeVerify(verify(plan.PlanID))
+	if resp.Verified != 3 || !resp.AutoResolved || resp.PlanStatus != crisis.PlanStatusResolved ||
+		resp.Plan == nil || resp.Plan.ResolvedAt == nil || resp.Plan.Progress.Done != 3 {
+		t.Fatalf("auto-resolve verify response = %+v", resp)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_VERIFY" || !strings.Contains(last.Details, "verified=3") || !strings.Contains(last.Details, "auto_resolved=true") {
+		t.Fatalf("auto-resolve audit = %+v", last)
+	}
+	if rec := verify(plan.PlanID); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "resolved") {
+		t.Fatalf("verify resolved plan = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Reopen and reset findings to exercise linked command failure/pending/
+	// dry-run/success states and manual/dismissed handling on a new plan.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPut, "/api/crisis/plans/plan-1", `{"status":"active"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reopen plan1 = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, id := range []string{"f1", "f2", "f3"} {
+		findFinding(id).Status = "open"
+	}
+	plan2 := createPlan(`{"scenario_id":"qday_public_key"}`)
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+plan2.PlanID+"/execute", `{}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute plan2 = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &execResp); err != nil || len(execResp.Results) != 1 {
+		t.Fatalf("execute plan2 response = %+v err=%v", execResp, err)
+	}
+	cmd2 := execResp.Results[0].CommandID
+	appendMig := func(state int32, dryRun bool, lastErr string) {
+		st.migrations = append(st.migrations, store.Migration{CommandID: cmd2, HostUUID: "h1", TargetService: "nginx", State: state, DryRun: dryRun, LastError: lastErr})
+	}
+	// Replace any existing cmd2 entry then test failed state.
+	removeMig := func(id string) {
+		out := st.migrations[:0]
+		for _, m := range st.migrations {
+			if m.CommandID != id {
+				out = append(out, m)
+			}
+		}
+		st.migrations = out
+	}
+	removeMig(cmd2)
+	appendMig(int32(pb.MigrationStateFailed), false, "reload failed")
+	resp = decodeVerify(verify(plan2.PlanID))
+	if resp.Blocked != 1 || resp.Open != 2 || resp.Results[0].Outcome != "blocked" ||
+		resp.Results[0].Status != crisis.ActionStatusBlocked || resp.Results[0].CommandState != "failed" ||
+		resp.Results[0].Note != "linked migration "+cmd2+" failed; finding f1 is still open" {
+		t.Fatalf("failed command verify = %+v", resp)
+	}
+	plan2Stored, _ := st.GetCrisisPlan(context.Background(), "tenant-a", plan2.PlanID)
+	if !strings.Contains(plan2Stored.Actions[0].LastError, "migration "+cmd2+" failed: reload failed") ||
+		plan2Stored.Actions[0].VerifiedBy != "op-a" || plan2Stored.Actions[0].VerifiedAt == nil {
+		t.Fatalf("failed action persisted = %+v", plan2Stored.Actions[0])
+	}
+
+	// Rolling back -> blocked with rolling_back state.
+	removeMig(cmd2)
+	appendMig(int32(pb.MigrationStateRollingBack), false, "tls verification failed")
+	resp = decodeVerify(verify(plan2.PlanID))
+	if resp.Blocked != 1 || resp.Results[0].Status != crisis.ActionStatusBlocked ||
+		!strings.Contains(resp.Results[0].Note, "rolling_back") {
+		t.Fatalf("rolling back verify = %+v", resp)
+	}
+	plan2Stored, _ = st.GetCrisisPlan(context.Background(), "tenant-a", plan2.PlanID)
+	if !strings.Contains(plan2Stored.Actions[0].LastError, "rolling_back: tls verification failed") {
+		t.Fatalf("rolling back action error = %+v", plan2Stored.Actions[0])
+	}
+
+	// Applying -> in_progress and clears previous error.
+	removeMig(cmd2)
+	appendMig(int32(pb.MigrationStateApplying), false, "")
+	resp = decodeVerify(verify(plan2.PlanID))
+	if resp.InProgress != 1 || resp.Blocked != 0 || resp.Results[0].Outcome != "in_progress" ||
+		resp.Results[0].Status != crisis.ActionStatusInProgress || !strings.Contains(resp.Results[0].Note, "is applying") {
+		t.Fatalf("applying verify = %+v", resp)
+	}
+	plan2Stored, _ = st.GetCrisisPlan(context.Background(), "tenant-a", plan2.PlanID)
+	if plan2Stored.Actions[0].LastError != "" {
+		t.Fatalf("applying action error not cleared = %+v", plan2Stored.Actions[0])
+	}
+
+	// Dry-run succeeded with finding still open -> in_progress with guidance.
+	removeMig(cmd2)
+	appendMig(int32(pb.MigrationStateSucceeded), true, "")
+	resp = decodeVerify(verify(plan2.PlanID))
+	if resp.InProgress != 1 || !strings.Contains(resp.Results[0].Note, "dry-run migration "+cmd2+" succeeded; execute an active command") {
+		t.Fatalf("dry-run succeeded verify = %+v", resp)
+	}
+
+	// Active command succeeded but finding still open -> in_progress re-scan note.
+	removeMig(cmd2)
+	appendMig(int32(pb.MigrationStateSucceeded), false, "")
+	resp = decodeVerify(verify(plan2.PlanID))
+	if resp.InProgress != 1 || !strings.Contains(resp.Results[0].Note, "succeeded but finding f1 is still open; re-scan required") {
+		t.Fatalf("active succeeded verify = %+v", resp)
+	}
+
+	// Missing linked command keeps status and reports open with note.
+	removeMig(cmd2)
+	resp = decodeVerify(verify(plan2.PlanID))
+	if resp.Open != 3 || resp.Results[0].Outcome != "open" || resp.Results[0].CommandState != "missing" ||
+		!strings.Contains(resp.Results[0].Note, "migration "+cmd2+" not found") {
+		t.Fatalf("missing command verify = %+v", resp)
+	}
+
+	// Manual blocked action preserves status/error; dismissed action stays closed.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPut, "/api/crisis/plans/"+plan2.PlanID+"/actions/"+plan2.Actions[1].ActionID,
+		`{"status":"blocked","last_error":"waiting for vendor"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("block manual action = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPut, "/api/crisis/plans/"+plan2.PlanID+"/actions/"+plan2.Actions[2].ActionID,
+		`{"status":"dismissed"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dismiss action = %d %s", rec.Code, rec.Body.String())
+	}
+	resp = decodeVerify(verify(plan2.PlanID))
+	if resp.Blocked != 1 || resp.Open != 1 || resp.Dismissed != 1 || resp.AutoResolved {
+		t.Fatalf("manual/dismissed verify = %+v", resp)
+	}
+	if resp.Results[1].Outcome != "blocked" || resp.Results[1].Status != crisis.ActionStatusBlocked ||
+		!strings.Contains(resp.Results[1].Note, "waiting for vendor") {
+		t.Fatalf("blocked manual result = %+v", resp.Results[1])
+	}
+	if resp.Results[2].Outcome != "dismissed" || resp.Results[2].Status != crisis.ActionStatusDismissed {
+		t.Fatalf("dismissed result = %+v", resp.Results[2])
+	}
+
+	// Close remaining findings -> dismissed action does not block auto-resolve.
+	findFinding("f1").Status = "remediated"
+	findFinding("f2").Status = "remediated"
+	resp = decodeVerify(verify(plan2.PlanID))
+	if resp.Verified != 2 || resp.Dismissed != 1 || !resp.AutoResolved || resp.PlanStatus != crisis.PlanStatusResolved {
+		t.Fatalf("plan2 auto-resolve verify = %+v", resp)
 	}
 }
 

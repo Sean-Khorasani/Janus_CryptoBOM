@@ -254,6 +254,46 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 		t.Fatalf("cleared containment plan = %+v err=%v", cleared, err)
 	}
 
+	// Migration lookup by command ID is tenant-scoped.
+	if _, err := pg.InsertMigrationCommandWithApproval(ctx, &pb.MigrationCommand{
+		CommandId: tenant + "-cmd", HostUuid: host, TargetService: "nginx", MigrationProfile: "hybrid",
+		TargetKem: "ML-KEM-768", TargetSignature: "ML-DSA-65", ConfigPath: "/etc/nginx/nginx.conf",
+		DryRun: false, IssuedAtUnix: now.Unix(),
+	}, tenant, 1, "maker", "CHG-1"); err != nil {
+		t.Fatalf("insert migration command: %v", err)
+	}
+	mig, err := pg.GetMigrationByCommandID(ctx, tenant, tenant+"-cmd")
+	if err != nil || mig.CommandID != tenant+"-cmd" || mig.HostUUID != host || mig.DryRun || mig.State != int32(pb.MigrationStatePending) {
+		t.Fatalf("get migration by command id = %+v err=%v", mig, err)
+	}
+	if _, err := pg.GetMigrationByCommandID(ctx, other, tenant+"-cmd"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant migration lookup err = %v, want ErrNoRows", err)
+	}
+	if _, err := pg.GetMigrationByCommandID(ctx, tenant, "missing-command"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("missing migration lookup err = %v, want ErrNoRows", err)
+	}
+
+	// Action verification metadata round-trip.
+	verifiedAt := now.Add(4 * time.Minute)
+	verifiedAction, err := pg.UpdateCrisisActionVerification(ctx, tenant, plan.PlanID, plan.Actions[1].ActionID,
+		crisis.ActionStatusDone, "", "finding is remediated", "op-verify", verifiedAt)
+	if err != nil {
+		t.Fatalf("update action verification: %v", err)
+	}
+	if verifiedAction.Status != crisis.ActionStatusDone || verifiedAction.LastError != "" ||
+		verifiedAction.VerificationNote != "finding is remediated" || verifiedAction.VerifiedBy != "op-verify" ||
+		verifiedAction.VerifiedAt == nil || !verifiedAction.VerifiedAt.Equal(verifiedAt) {
+		t.Fatalf("verified action = %+v", verifiedAction)
+	}
+	reloadedVerifiedPlan, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID)
+	if err != nil || reloadedVerifiedPlan.Actions[1].VerificationNote != "finding is remediated" ||
+		reloadedVerifiedPlan.Actions[1].VerifiedBy != "op-verify" || reloadedVerifiedPlan.Progress.Done != 1 {
+		t.Fatalf("reloaded verified plan = %+v err=%v", reloadedVerifiedPlan, err)
+	}
+	if _, err := pg.UpdateCrisisActionVerification(ctx, tenant, plan.PlanID, "missing-action", crisis.ActionStatusDone, "", "x", "op", verifiedAt); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("update missing action verification err = %v, want ErrNoRows", err)
+	}
+
 	// DSAR export includes crisis plans/actions; purge removes them.
 	exp, err := pg.ExportTenantData(ctx, tenant)
 	if err != nil {

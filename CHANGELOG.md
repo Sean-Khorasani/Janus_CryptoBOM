@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis verification and auto-close loop (JT-083): migration 122 adds
+  `verified_at`, `verified_by` and `verification_note` to `crisis_actions`.
+  `POST /api/crisis/plans/{id}/verify` re-checks current tenant findings and
+  linked migration commands: remediated/resolved/missing findings close actions
+  as `done` (clearing errors and recording verifier/time/note with command
+  state); done actions whose finding reappears are reopened; failed or
+  rolling-back linked commands mark actions `blocked` with error detail;
+  pending/applying/validating or succeeded-with-open-finding/dry-run commands
+  mark `in_progress`; manual blocked/in-progress statuses are preserved,
+  dismissed actions are terminal, and accepted_risk/false_positive findings do
+  not auto-close. When all actions are done/dismissed the plan auto-resolves
+  (`auto_resolved=true`), audited as `CRISIS_PLAN_VERIFY`; resolved plans
+  return `409`. Added tenant-scoped `GetMigrationByCommandID` store lookup,
+  `UpdateCrisisActionVerification`, Crisis Response UI **Verify progress**
+  button + verification notes/verifier display, handler tests covering all
+  outcomes and command states, live Postgres round-trip, Playwright coverage,
+  and OpenAPI/API reference/GUIDE/CRISIS_RESPONSE updates.
 - Crisis containment policy activation and revert (JT-083): migration 121 adds
   `containment_policy_version`, `previous_policy_version`,
   `containment_activated_at` and `containment_activated_by` to `crisis_plans`.

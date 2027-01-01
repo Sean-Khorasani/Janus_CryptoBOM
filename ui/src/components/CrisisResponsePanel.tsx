@@ -52,6 +52,9 @@ type CrisisAction = {
   command_id?: string;
   case_id?: string;
   last_error?: string;
+  verified_at?: string;
+  verified_by?: string;
+  verification_note?: string;
 };
 
 type BusinessService = {
@@ -427,6 +430,40 @@ export function CrisisResponsePanel() {
       await Promise.all([loadPlan(planId), loadPlans()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Creating crisis cases failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const verifyPlan = async (planId: string) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/verify`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as {
+        verified: number;
+        blocked: number;
+        in_progress: number;
+        reopened: number;
+        open: number;
+        dismissed: number;
+        auto_resolved: boolean;
+        plan?: CrisisPlan;
+      };
+      if (data.plan) setPlan(data.plan);
+      setNotice(
+        `Verification complete: ${data.verified} verified, ${data.blocked} blocked, ${data.in_progress} in progress, ` +
+          `${data.reopened} reopened, ${data.open} open, ${data.dismissed} dismissed.` +
+          (data.auto_resolved ? " Plan auto-resolved." : ""),
+      );
+      await loadPlans();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Verifying crisis plan failed");
     } finally {
       setLoading(false);
     }
@@ -837,6 +874,14 @@ export function CrisisResponsePanel() {
               >
                 Create cases for manual actions
               </button>
+              <button
+                type="button"
+                disabled={loading || plan.status === "resolved"}
+                onClick={() => void verifyPlan(plan.plan_id)}
+                className="rounded border border-[#dfe5dc] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+              >
+                Verify progress
+              </button>
             </div>
           )}
 
@@ -989,6 +1034,20 @@ export function CrisisResponsePanel() {
                       {action.command_id && <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">command {action.command_id}</div>}
                       {action.case_id && <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">case {action.case_id}</div>}
                       {action.last_error && <div className="text-[10px] text-[#8b2d16] dark:text-[#f87171]">{action.last_error}</div>}
+                      {action.verification_note && (
+                        <div
+                          className="text-[10px] text-[#4d594f] dark:text-[#8fa991]"
+                          data-testid={`crisis-action-verification-${action.finding_id}`}
+                        >
+                          {action.verification_note}
+                        </div>
+                      )}
+                      {action.verified_by && (
+                        <div className="text-[10px] text-[#697469] dark:text-[#8fa991]">
+                          Verified by {action.verified_by}
+                          {action.verified_at ? ` at ${formatTime(action.verified_at)}` : ""}
+                        </div>
+                      )}
                     </td>
                     <td className="p-2">
                       <details>

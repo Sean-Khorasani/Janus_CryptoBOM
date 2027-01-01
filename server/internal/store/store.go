@@ -55,6 +55,8 @@ type Store interface {
 	UpdateCrisisPlanStatus(ctx context.Context, tenantID, planID, status string, now time.Time) (*crisis.Plan, error)
 	SetCrisisPlanContainment(ctx context.Context, tenantID, planID, policyVersion, previousVersion, actor string, now time.Time) (*crisis.Plan, error)
 	UpdateCrisisAction(ctx context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error)
+	UpdateCrisisActionVerification(ctx context.Context, tenantID, planID, actionID, status, lastError, note, actor string, now time.Time) (*crisis.Action, error)
+	GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
 	DrainMigrationCommands(context.Context, string) ([]*pb.MigrationCommand, error)
 	MarkMigrationCommandDelivered(context.Context, string) error
@@ -3039,6 +3041,12 @@ ALTER TABLE crisis_plans
   ADD COLUMN IF NOT EXISTS containment_activated_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS containment_activated_by TEXT NOT NULL DEFAULT '';
 `},
+	{122, "Crisis action verification metadata", `
+ALTER TABLE crisis_actions
+  ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS verified_by TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS verification_note TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4597,6 +4605,47 @@ LIMIT 200`, args...)
 		migrations = append(migrations, m)
 	}
 	return migrations, rows.Err()
+}
+
+// GetMigrationByCommandID returns one tenant-scoped migration transaction by
+// command ID (pgx.ErrNoRows when absent or owned by another tenant).
+func (p *Postgres) GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error) {
+	args := []any{commandID}
+	hostIn := ""
+	if tenantID != "" {
+		args = append(args, tenantID)
+		hostIn = " AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id=$2)"
+	}
+	rows, err := p.pool.Query(ctx, `
+SELECT command_id, host_uuid, target_service, migration_profile, target_kem, target_signature, config_path,
+       state, dry_run, issued_at, updated_at, last_error, output, observed_tls, change_ticket
+FROM migration_transactions
+WHERE command_id=$1`+hostIn, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, pgx.ErrNoRows
+	}
+	var m Migration
+	var obsJSON []byte
+	if err := rows.Scan(
+		&m.CommandID, &m.HostUUID, &m.TargetService, &m.MigrationProfile, &m.TargetKEM, &m.TargetSignature, &m.ConfigPath,
+		&m.State, &m.DryRun, &m.IssuedAt, &m.UpdatedAt, &m.LastError, &m.Output, &obsJSON, &m.ChangeTicket,
+	); err != nil {
+		return nil, err
+	}
+	if len(obsJSON) > 0 {
+		var obs pb.NetworkObservation
+		if err := json.Unmarshal(obsJSON, &obs); err == nil {
+			m.ObservedTLS = &obs
+		}
+	}
+	return &m, rows.Err()
 }
 
 func (p *Postgres) UpdateAgentHeartbeat(ctx context.Context, hb *AgentHeartbeat) error {

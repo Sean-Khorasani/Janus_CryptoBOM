@@ -22,7 +22,7 @@ const crisisActionColumns = `action_id::text, finding_id, host_uuid, hostname, b
   service, migration_profile, automation, automation_reason, suggestion_id,
   recipe_id, recipe_version, recipe_title, recipe_summary, recipe_payload,
   priority_score, priority_rank, priority_level, priority_factors::text, recommended_steps::text, status,
-  command_id, case_id, last_error, created_at, updated_at`
+  command_id, case_id, last_error, verified_at, verified_by, verification_note, created_at, updated_at`
 
 func scanCrisisPlan(row interface{ Scan(...any) error }) (*crisis.Plan, error) {
 	var p crisis.Plan
@@ -59,7 +59,7 @@ func scanCrisisAction(row interface{ Scan(...any) error }) (crisis.Action, error
 		&a.RecipeID, &a.RecipeVersion, &a.RecipeTitle, &a.RecipeSummary, &recipePayload,
 		&a.PriorityScore, &a.PriorityRank,
 		&a.PriorityLevel, &factorsRaw, &stepsRaw, &a.Status, &a.CommandID, &a.CaseID,
-		&a.LastError, &a.CreatedAt, &a.UpdatedAt,
+		&a.LastError, &a.VerifiedAt, &a.VerifiedBy, &a.VerificationNote, &a.CreatedAt, &a.UpdatedAt,
 	); err != nil {
 		return a, err
 	}
@@ -177,14 +177,15 @@ VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::
  algorithm, target_algorithm, severity, asset_ref, config_path, service, migration_profile, automation,
  automation_reason, suggestion_id, recipe_id, recipe_version, recipe_title, recipe_summary, recipe_payload,
  priority_score, priority_rank, priority_level, priority_factors,
- recommended_steps, status, command_id, case_id, last_error, created_at, updated_at)
-VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29::jsonb,$30::jsonb,$31,$32,$33,$34,$35,$36)`,
+ recommended_steps, status, command_id, case_id, last_error, verified_at, verified_by, verification_note, created_at, updated_at)
+VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29::jsonb,$30::jsonb,$31,$32,$33,$34,$35,$36,$37,$38,$39)`,
 			a.ActionID, plan.PlanID, plan.TenantID, a.FindingID, a.HostUUID, a.Hostname, a.BusinessService,
 			a.Owner, a.Criticality, a.Title, a.Algorithm, a.TargetAlgorithm, a.Severity, a.AssetRef,
 			a.ConfigPath, a.Service, a.MigrationProfile, a.Automation, a.AutomationReason, a.SuggestionID,
 			a.RecipeID, a.RecipeVersion, a.RecipeTitle, a.RecipeSummary, string(a.RecipePayload),
 			a.PriorityScore, a.PriorityRank, a.PriorityLevel, string(factorsRaw), string(stepsRaw),
-			a.Status, a.CommandID, a.CaseID, a.LastError, a.CreatedAt, a.UpdatedAt); err != nil {
+			a.Status, a.CommandID, a.CaseID, a.LastError, a.VerifiedAt, a.VerifiedBy, a.VerificationNote,
+			a.CreatedAt, a.UpdatedAt); err != nil {
 			return err
 		}
 	}
@@ -333,6 +334,27 @@ WHERE tenant_id=$1 AND plan_id::text=$2`, tenantID, planID, policyVersion, previ
 		return nil, pgx.ErrNoRows
 	}
 	return p.GetCrisisPlan(ctx, tenantID, planID)
+}
+
+// UpdateCrisisActionVerification records verification outcome metadata on a
+// crisis action (status, last_error, verification note, verifier and time).
+func (p *Postgres) UpdateCrisisActionVerification(ctx context.Context, tenantID, planID, actionID, status, lastError, note, actor string, now time.Time) (*crisis.Action, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	row := p.pool.QueryRow(ctx, `UPDATE crisis_actions
+SET status=$4, last_error=$5, verification_note=$6, verified_at=$7, verified_by=$8, updated_at=$7
+WHERE tenant_id=$1 AND plan_id::text=$2 AND action_id::text=$3
+RETURNING `+crisisActionColumns, tenantID, planID, actionID, status, lastError, note, now, actor)
+	a, err := scanCrisisAction(row)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
 }
 
 // UpdateCrisisAction updates action execution state. Empty status/commandID/
