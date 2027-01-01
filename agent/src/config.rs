@@ -56,6 +56,9 @@ pub struct AgentConfig {
     /// scan_state cache and that cache entry is younger than this many hours.
     #[serde(default = "default_max_cache_age_hours")]
     pub max_cache_age_hours: u64,
+    /// Required in shared mode (either inline here or via `command_signing_key_file`
+    /// / `JANUS_COMMAND_SIGNING_KEY[_FILE]`); empty at parse time is validated later.
+    #[serde(default)]
     pub command_signing_key: String,
     /// Optional path to a file containing the command signing key (trailing CR/LF
     /// stripped). Relative paths resolve against the config file directory. When
@@ -972,6 +975,26 @@ backup_dir = ".janus-backups"
 
         let loaded = AgentConfig::load(config_path).expect("load TOML signing key file");
         assert_eq!(loaded.command_signing_key, "toml-file-signing-key");
+    }
+
+    #[test]
+    fn toml_can_omit_inline_key_when_signing_key_file_is_set() {
+        let _env = EnvironmentGuard::clean();
+        let files = TestFiles::new();
+        let _key_path = files.write("signing-key", "file-only-signing-key\r\n");
+        let mut cfg = valid_config();
+        cfg.command_signing_key.clear();
+        cfg.command_signing_key_file = Some("signing-key".to_string());
+        let raw = toml::to_string(&cfg).expect("serialize config");
+        let raw = raw
+            .lines()
+            .filter(|line| !line.starts_with("command_signing_key = "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let config_path = files.write("agent-file-only.toml", &raw);
+        let loaded =
+            AgentConfig::load(config_path).expect("load config with only command_signing_key_file");
+        assert_eq!(loaded.command_signing_key, "file-only-signing-key");
     }
 
     #[test]

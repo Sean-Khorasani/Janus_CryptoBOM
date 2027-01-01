@@ -86,6 +86,10 @@ version lives in `VERSION.env`.
 - CI now enforces critical Go package coverage floors and uploads coverage
   profiles/artifacts; a scheduled nightly workflow runs the full Linux gate, Go
   policy fuzz smoke and agent regression tests.
+- Agent config parsing no longer requires an inline `command_signing_key`
+  when the key is provided through `command_signing_key_file` (or the
+  environment); `command_signing_key` defaults to empty at parse time and is
+  still validated before use. Agent suite: 118 tests, clippy `-D warnings`.
 - Agent-side signed auto-update: opt-in `auto_update` /
   `JANUS_AUTO_UPDATE` and `update_check_interval_seconds`; verifies the
   HMAC-signed update manifest with the command signing key, rejects
