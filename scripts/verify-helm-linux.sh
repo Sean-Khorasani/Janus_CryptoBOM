@@ -41,6 +41,8 @@ for file in \
   templates/configmap.yaml \
   templates/deployment-agent.yaml \
   templates/deployment-server.yaml \
+  templates/hpa.yaml \
+  templates/backup-cronjob.yaml \
   templates/postgres-statefulset.yaml \
   templates/service.yaml \
   templates/secrets.yaml; do
@@ -68,6 +70,12 @@ require_text templates/deployment-server.yaml 'cp -R /policies/\.' 'packaged pol
 require_text templates/deployment-server.yaml 'mountPath: /tmp' 'server has writable temporary storage'
 require_text templates/postgres-statefulset.yaml 'if not \.Values\.postgresql\.persistence\.enabled' 'PostgreSQL supports ephemeral Linux storage'
 require_text templates/postgres-statefulset.yaml 'if \.Values\.postgresql\.persistence\.enabled' 'PostgreSQL PVC creation honors persistence.enabled'
+require_text values.yaml '^  tag: ""$' 'image tags derive from Chart.AppVersion instead of hardcoding'
+require_text templates/deployment-server.yaml 'JANUS_TLS_CERT_FILE' 'server mounts TLS certificate file when tls.enabled'
+require_text templates/deployment-server.yaml 'required "tls.secretName is required' 'chart fails closed when tls.enabled without a secret'
+require_text templates/hpa.yaml 'kind: HorizontalPodAutoscaler' 'HPA template exists for autoscaling'
+require_text templates/backup-cronjob.yaml 'kind: CronJob' 'backup CronJob template exists'
+require_text templates/backup-cronjob.yaml 'pg_dump' 'backup CronJob runs pg_dump against databaseUrl secret'
 
 if ((failures > 0)); then
   printf '\nStatic validation failed with %d issue(s).\n' "$failures" >&2
@@ -97,4 +105,17 @@ helm template janus "$chart" \
   --set postgresql.enabled=false \
   --set externalDatabase.host=postgres.example.invalid \
   --set externalDatabase.password=helm-test-external-password >/dev/null
+helm template janus "$chart" "${HELM_ARGS[@]}" \
+  --set autoscaling.enabled=true --set autoscaling.minReplicas=2 --set autoscaling.maxReplicas=4 >/dev/null
+helm template janus "$chart" "${HELM_ARGS[@]}" \
+  --set backup.enabled=true --set backup.storage.enabled=false >/dev/null
+helm template janus "$chart" "${HELM_ARGS[@]}" \
+  --set tls.enabled=true --set tls.secretName=janus-tls \
+  --set tls.clientCA.enabled=true >/dev/null
+if helm template janus "$chart" "${HELM_ARGS[@]}" --set tls.enabled=true >/dev/null 2>&1; then
+  fail 'helm template should fail closed when tls.enabled has no tls.secretName'
+else
+  pass 'helm template rejects tls.enabled without tls.secretName'
+fi
+helm lint "$chart" "${HELM_ARGS[@]}"
 pass 'helm lint and template variants passed'

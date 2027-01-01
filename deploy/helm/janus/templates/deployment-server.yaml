@@ -31,7 +31,7 @@ spec:
         - name: initialize-policies
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["sh", "-c", "cp -R /policies/. /data/policies/"]
           volumeMounts:
@@ -41,7 +41,7 @@ spec:
         - name: server
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           workingDir: /data
           ports:
@@ -106,6 +106,20 @@ spec:
                   name: {{ $secretName }}
                   key: hsmSlot
                   optional: true
+            {{- if .Values.tls.enabled }}
+            - name: JANUS_TLS_CERT_FILE
+              value: /run/janus-tls/{{ .Values.tls.certKey }}
+            - name: JANUS_TLS_KEY_FILE
+              value: /run/janus-tls/{{ .Values.tls.keyKey }}
+            {{- if .Values.tls.requireTLS }}
+            - name: JANUS_REQUIRE_TLS
+              value: "true"
+            {{- end }}
+            {{- if .Values.tls.clientCA.enabled }}
+            - name: JANUS_CLIENT_CA_FILE
+              value: /run/janus-tls/{{ .Values.tls.clientCA.key }}
+            {{- end }}
+            {{- end }}
           livenessProbe:
             {{- toYaml .Values.server.livenessProbe | nindent 12 }}
           readinessProbe:
@@ -117,11 +131,21 @@ spec:
               mountPath: /tmp
             - name: policies
               mountPath: /data/policies
+            {{- if .Values.tls.enabled }}
+            - name: janus-tls
+              mountPath: /run/janus-tls
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
         - name: policies
           emptyDir: {}
+        {{- if .Values.tls.enabled }}
+        - name: janus-tls
+          secret:
+            secretName: {{ required "tls.secretName is required when tls.enabled" .Values.tls.secretName }}
+        {{- end }}
       {{- with .Values.server.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -8,12 +8,14 @@ replicaCount: 1
 image:
   registry: docker.io
   repository: janus-cbom/server
-  tag: "0.14.0"
+  # Defaults to .Chart.AppVersion when empty
+  tag: ""
   pullPolicy: IfNotPresent
   # Override for agent image if different from server
   agent:
     repository: janus-cbom/agent
-    tag: "0.14.0"
+    # Defaults to .Chart.AppVersion when empty
+    tag: ""
     pullPolicy: IfNotPresent
 
 nameOverride: ""
@@ -185,16 +187,56 @@ podDisruptionBudget:
 networkPolicy:
   enabled: false
 
+# Horizontal Pod Autoscaler for the server deployment.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+# Scheduled PostgreSQL dump CronJob (uses the databaseUrl secret key).
+backup:
+  enabled: false
+  schedule: "0 2 * * *"
+  retentionDays: 7
+  image:
+    registry: docker.io
+    repository: postgres
+    tag: "16-alpine"
+    pullPolicy: IfNotPresent
+  # Optional existing Secret containing a databaseUrl key; defaults to the chart secret.
+  existingSecret: ""
+  storage:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+  resources: {}
+  # Official postgres:16-alpine runs as UID/GID 70; override for custom images.
+  podSecurityContext:
+    runAsUser: 70
+    runAsGroup: 70
+    fsGroup: 70
+    runAsNonRoot: true
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 # LLM proxy configuration
 llm:
   apiUrl: "https://api.openai.com/v1"
 
-# TLS configuration
+# TLS configuration: mount an existing Secret with server certificate/key
+# (and optional client CA for mTLS). Leave disabled for plaintext demo installs.
 tls:
   enabled: false
-  certFile: ""
-  keyFile: ""
-  caFile: ""
+  secretName: ""
+  certKey: tls.crt
+  keyKey: tls.key
+  requireTLS: false
+  clientCA:
+    enabled: false
+    key: ca.crt
 
 # Retention policy
 retention:

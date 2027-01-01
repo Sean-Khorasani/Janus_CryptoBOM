@@ -37,9 +37,18 @@ The following table lists common configurable parameters:
 |-----------|-------------|---------|
 | `replicaCount` | Number of server replicas | `1` |
 | `image.repository` | Server image repository | `janus-cbom/server` |
-| `image.tag` | Server image tag | chart/release version |
+| `image.tag` | Server image tag | chart/release version (`Chart.AppVersion`) |
 | `image.agent.repository` | Agent image repository | `janus-cbom/agent` |
-| `image.agent.tag` | Agent image tag | chart/release version |
+| `image.agent.tag` | Agent image tag | chart/release version (`Chart.AppVersion`) |
+| `autoscaling.enabled` | Create a CPU-based HPA for server pods | `false` |
+| `autoscaling.minReplicas` / `maxReplicas` | HPA bounds | `2` / `10` |
+| `backup.enabled` | Create a scheduled `pg_dump` CronJob | `false` |
+| `backup.schedule` | Cron schedule for dumps | `0 2 * * *` |
+| `backup.retentionDays` | Delete dumps older than N days | `7` |
+| `backup.storage.enabled` | Persist dumps on a PVC (else emptyDir) | `true` |
+| `tls.enabled` | Mount an existing TLS Secret into the server | `false` |
+| `tls.secretName` | Existing Secret with certificate/key (required when enabled) | `""` |
+| `tls.clientCA.enabled` | Also mount a client CA key for mTLS | `false` |
 | `server.port` | HTTP API port | `8080` |
 | `server.grpcPort` | gRPC telemetry port | `9443` |
 | `server.logLevel` | Log level (debug/info/warn/error) | `info` |
@@ -98,6 +107,41 @@ helm install janus ./deploy/helm/janus \
 Optional: `auth.operatorPassword`, `auth.viewerPassword`, `server.hsm.mode=pkcs11`
 with `secrets.hsmModulePath`/`hsmPin`/`hsmSlot`, and `networkPolicy.enabled=true`.
 Server replicas >= 2 get a PodDisruptionBudget automatically when enabled.
+
+### Autoscaling, TLS and backups
+
+```yaml
+# HPA scales the server deployment on CPU (replicaCount still sets initial/static pods)
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+
+# Mount an operator-managed TLS Secret; chart fails closed without secretName.
+tls:
+  enabled: true
+  secretName: janus-prod-tls   # keys: tls.crt, tls.key (default names)
+  requireTLS: true
+  clientCA:
+    enabled: true
+    key: ca.crt                # optional mTLS client CA
+
+# Scheduled logical dump using the databaseUrl secret key; mount a PVC and
+# adjust backup.podSecurityContext if your PostgreSQL image uses another UID.
+backup:
+  enabled: true
+  schedule: "0 2 * * *"
+  retentionDays: 7
+  storage:
+    enabled: true
+    size: 20Gi
+```
+
+The backup CronJob writes custom-format dumps (`pg_dump --format=custom`) to
+`/backups` on its PVC and deletes dumps older than `retentionDays`; copy or
+archive them off-cluster for real disaster recovery. TLS secret keys are
+mounted read-only at `/run/janus-tls`; agents must also be configured with the
+matching CA/certificate values when mTLS is enabled.
 
 ### Uninstalling
 
