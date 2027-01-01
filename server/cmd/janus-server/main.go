@@ -207,13 +207,17 @@ func main() {
 		grpc.ChainUnaryInterceptor(grpcserver.TraceUnaryInterceptor()),
 		grpc.ChainStreamInterceptor(grpcserver.TraceStreamInterceptor()),
 		grpc.MaxRecvMsgSize(cfg.GRPCMaxRecvBytes),
+		grpc.MaxConcurrentStreams(uint32(cfg.GRPCMaxConcurrentStreams)),
 		// REM-7: bound dead/idle streams so a wedged or vanished agent cannot hold a
 		// server goroutine indefinitely. The server pings idle peers and drops them
-		// when the ack times out; idle (no active RPC) connections are also reaped.
+		// when the ack times out; idle and aged connections are recycled (0 disables
+		// the corresponding limit).
 		grpc.KeepaliveParams(keepalive.ServerParameters{
-			Time:              60 * time.Second,
-			Timeout:           20 * time.Second,
-			MaxConnectionIdle: 15 * time.Minute,
+			Time:                  60 * time.Second,
+			Timeout:               20 * time.Second,
+			MaxConnectionIdle:     cfg.GRPCMaxConnectionIdle,
+			MaxConnectionAge:      cfg.GRPCMaxConnectionAge,
+			MaxConnectionAgeGrace: 30 * time.Second,
 		}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
 			MinTime:             30 * time.Second,

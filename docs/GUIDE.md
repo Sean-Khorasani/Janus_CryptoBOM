@@ -268,6 +268,9 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_DB_MAX_CONN_LIFETIME` / `JANUS_DB_MAX_CONN_IDLE_TIME` | `30m` / `5m` | Pool connection ages |
 | `JANUS_AGENT_STALL_SECONDS` | `300` | Stalled-agent detection threshold |
 | `JANUS_GRPC_MAX_RECV_BYTES` | `33554432` (32 MiB) | gRPC max recv message size |
+| `JANUS_GRPC_MAX_CONCURRENT_STREAMS` | `256` | gRPC HTTP/2 concurrent stream cap per connection (`1..65535`; clamped) |
+| `JANUS_GRPC_MAX_CONNECTION_IDLE` | `15m` | gRPC keepalive idle connection timeout (`0` disables; negative clamped to 0) |
+| `JANUS_GRPC_MAX_CONNECTION_AGE` | `1h` | gRPC maximum connection age before graceful recycle (`0` disables; 30s grace; negative clamped to 0) |
 | `JANUS_GRACEFUL_SHUTDOWN_SECONDS` | `30` | Drain window on SIGTERM/SIGINT (clamped 1–300) |
 | `JANUS_METRICS_ADDR` | — | Serve `/metrics` on a dedicated listener in addition to the main HTTP server |
 | `JANUS_METRICS_TOKEN` | - | When set, `/metrics` requires it as a bearer token; otherwise `/metrics` is open |

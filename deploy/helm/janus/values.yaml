@@ -50,6 +50,9 @@ server:
   port: 8080
   grpcPort: 9443
   grpcMaxRecvBytes: 33554432
+  grpcMaxConcurrentStreams: 256
+  grpcMaxConnectionIdle: 15m
+  grpcMaxConnectionAge: 1h
   logLevel: info
   disableAuth: false
   agentAuthMode: shared

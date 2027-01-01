@@ -127,6 +127,38 @@ func TestGRPCMaxRecvBytesIsBoundedAndConfigurable(t *testing.T) {
 	}
 }
 
+func TestGRPCStreamAndConnectionLimitsConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+	t.Setenv("JANUS_GRPC_MAX_CONCURRENT_STREAMS", "")
+	t.Setenv("JANUS_GRPC_MAX_CONNECTION_IDLE", "")
+	t.Setenv("JANUS_GRPC_MAX_CONNECTION_AGE", "")
+	cfg := FromEnv()
+	if cfg.GRPCMaxConcurrentStreams != DefaultGRPCMaxConcurrentStreams ||
+		cfg.GRPCMaxConnectionIdle != DefaultGRPCMaxConnectionIdle ||
+		cfg.GRPCMaxConnectionAge != DefaultGRPCMaxConnectionAge {
+		t.Fatalf("defaults = %d/%v/%v", cfg.GRPCMaxConcurrentStreams, cfg.GRPCMaxConnectionIdle, cfg.GRPCMaxConnectionAge)
+	}
+	t.Setenv("JANUS_GRPC_MAX_CONCURRENT_STREAMS", "1024")
+	t.Setenv("JANUS_GRPC_MAX_CONNECTION_IDLE", "5m")
+	t.Setenv("JANUS_GRPC_MAX_CONNECTION_AGE", "2h")
+	cfg = FromEnv()
+	if cfg.GRPCMaxConcurrentStreams != 1024 || cfg.GRPCMaxConnectionIdle != 5*time.Minute || cfg.GRPCMaxConnectionAge != 2*time.Hour {
+		t.Fatalf("explicit = %d/%v/%v", cfg.GRPCMaxConcurrentStreams, cfg.GRPCMaxConnectionIdle, cfg.GRPCMaxConnectionAge)
+	}
+	t.Setenv("JANUS_GRPC_MAX_CONCURRENT_STREAMS", "999999")
+	t.Setenv("JANUS_GRPC_MAX_CONNECTION_IDLE", "-1s")
+	t.Setenv("JANUS_GRPC_MAX_CONNECTION_AGE", "-5m")
+	cfg = FromEnv()
+	if cfg.GRPCMaxConcurrentStreams != 65535 || cfg.GRPCMaxConnectionIdle != 0 || cfg.GRPCMaxConnectionAge != 0 {
+		t.Fatalf("clamped = %d/%v/%v", cfg.GRPCMaxConcurrentStreams, cfg.GRPCMaxConnectionIdle, cfg.GRPCMaxConnectionAge)
+	}
+	t.Setenv("JANUS_GRPC_MAX_CONCURRENT_STREAMS", "0")
+	if got := FromEnv().GRPCMaxConcurrentStreams; got != 1 {
+		t.Fatalf("zero streams clamped to %d, want 1", got)
+	}
+}
+
 // OPS-002: the global API rate limit defaults sensibly, honors an explicit value, and
 // treats negatives as "disabled" (0).
 func TestAPIRateLimitConfig(t *testing.T) {

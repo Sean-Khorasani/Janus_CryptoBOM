@@ -18,27 +18,30 @@ import (
 //
 //	environment variable  >  config file (JANUS_CONFIG_FILE)  >  these constants
 const (
-	DefaultDatabaseURL             = "postgres://janus:janus@localhost:5432/janus?sslmode=disable"
-	DefaultGRPCAddr                = "127.0.0.1:9443"
-	DefaultHTTPAddr                = "127.0.0.1:8080"
-	DefaultUIDir                   = ""
-	DefaultCORSOrigin              = "http://localhost:5173"
-	DefaultLogLevel                = "info"
-	DefaultDBMaxConns              = 25
-	DefaultDBMinConns              = 5
-	DefaultDBMaxConnLifetime       = 30 * time.Minute
-	DefaultDBMaxConnIdleTime       = 5 * time.Minute
-	DefaultDBStatementTimeoutMs    = 30000
-	DefaultAgentStallSeconds       = 300
-	DefaultCertAlertInterval       = 12 * time.Hour
-	DefaultExportWorkerInterval    = 2 * time.Second
-	DefaultLLMBatchWorkerInterval  = 2 * time.Second
-	DefaultLLMBatchTTL             = 7 * 24 * time.Hour
-	DefaultWebhookWorkerInterval   = 2 * time.Second
-	DefaultWebhookRetryBase        = 5 * time.Second
-	DefaultReportWorkerInterval    = 60 * time.Second
-	DefaultGRPCMaxRecvBytes        = 32 * 1024 * 1024
-	DefaultGracefulShutdownSeconds = 30
+	DefaultDatabaseURL              = "postgres://janus:janus@localhost:5432/janus?sslmode=disable"
+	DefaultGRPCAddr                 = "127.0.0.1:9443"
+	DefaultHTTPAddr                 = "127.0.0.1:8080"
+	DefaultUIDir                    = ""
+	DefaultCORSOrigin               = "http://localhost:5173"
+	DefaultLogLevel                 = "info"
+	DefaultDBMaxConns               = 25
+	DefaultDBMinConns               = 5
+	DefaultDBMaxConnLifetime        = 30 * time.Minute
+	DefaultDBMaxConnIdleTime        = 5 * time.Minute
+	DefaultDBStatementTimeoutMs     = 30000
+	DefaultAgentStallSeconds        = 300
+	DefaultCertAlertInterval        = 12 * time.Hour
+	DefaultExportWorkerInterval     = 2 * time.Second
+	DefaultLLMBatchWorkerInterval   = 2 * time.Second
+	DefaultLLMBatchTTL              = 7 * 24 * time.Hour
+	DefaultWebhookWorkerInterval    = 2 * time.Second
+	DefaultWebhookRetryBase         = 5 * time.Second
+	DefaultReportWorkerInterval     = 60 * time.Second
+	DefaultGRPCMaxRecvBytes         = 32 * 1024 * 1024
+	DefaultGRPCMaxConcurrentStreams = 256
+	DefaultGRPCMaxConnectionIdle    = 15 * time.Minute
+	DefaultGRPCMaxConnectionAge     = 1 * time.Hour
+	DefaultGracefulShutdownSeconds  = 30
 	// DefaultAPIRateLimitPerMin caps requests per client IP per minute across the whole
 	// REST API (OPS-002). Generous so normal dashboard polling/WS-fallback is unaffected;
 	// set JANUS_API_RATE_LIMIT_PER_MIN=0 to disable. Auth endpoints keep a stricter 20/min.
@@ -134,19 +137,22 @@ type Config struct {
 	// RequireTLS/RequireMTLS fail startup if gRPC TLS / client-cert verification is not
 	// configured (AUTH-01) — production profiles set these so a misconfigured deploy
 	// cannot silently fall back to plaintext / unauthenticated agents.
-	RequireTLS           bool
-	RequireMTLS          bool
-	AllowInsecureGRPC    bool
-	DisableAuth          bool
-	CORSOrigin           string
-	DBMaxConns           int
-	DBMinConns           int
-	DBMaxConnLifetime    time.Duration
-	DBMaxConnIdleTime    time.Duration
-	DBStatementTimeoutMs int
-	LogLevel             string
-	AgentStallSeconds    int
-	GRPCMaxRecvBytes     int
+	RequireTLS               bool
+	RequireMTLS              bool
+	AllowInsecureGRPC        bool
+	DisableAuth              bool
+	CORSOrigin               string
+	DBMaxConns               int
+	DBMinConns               int
+	DBMaxConnLifetime        time.Duration
+	DBMaxConnIdleTime        time.Duration
+	DBStatementTimeoutMs     int
+	LogLevel                 string
+	AgentStallSeconds        int
+	GRPCMaxRecvBytes         int
+	GRPCMaxConcurrentStreams int
+	GRPCMaxConnectionIdle    time.Duration
+	GRPCMaxConnectionAge     time.Duration
 	// GracefulShutdownSeconds bounds how long the server waits for in-flight
 	// HTTP requests, gRPC telemetry streams, and pending webhook dispatches to
 	// drain on SIGTERM/SIGINT before forcing exit (OPS-001).
@@ -402,50 +408,53 @@ func FromEnv() Config {
 		databaseURL = strings.TrimSpace(string(raw))
 	}
 	cfg := Config{
-		DatabaseURL:             databaseURL,
-		GRPCAddr:                env("JANUS_GRPC_ADDR", DefaultGRPCAddr),
-		HTTPAddr:                env("JANUS_HTTP_ADDR", DefaultHTTPAddr),
-		UIDir:                   env("JANUS_UI_DIR", DefaultUIDir),
-		TLSCertFile:             getStr("JANUS_TLS_CERT_FILE"),
-		TLSKeyFile:              getStr("JANUS_TLS_KEY_FILE"),
-		ClientCAFile:            getStr("JANUS_CLIENT_CA_FILE"),
-		CommandSigningKey:       commandSigningKey,
-		JWTSecret:               jwtSecret,
-		RequireTLS:              getStr("JANUS_REQUIRE_TLS") == "true" || requireMTLS,
-		RequireMTLS:             requireMTLS,
-		AllowInsecureGRPC:       allowInsecureGRPC,
-		DisableAuth:             getStr("JANUS_DISABLE_AUTH") == "true",
-		CORSOrigin:              env("JANUS_CORS_ORIGIN", DefaultCORSOrigin),
-		DBMaxConns:              intEnv("JANUS_DB_MAX_CONNS", DefaultDBMaxConns),
-		DBMinConns:              intEnv("JANUS_DB_MIN_CONNS", DefaultDBMinConns),
-		DBMaxConnLifetime:       durationEnv("JANUS_DB_MAX_CONN_LIFETIME", DefaultDBMaxConnLifetime),
-		DBMaxConnIdleTime:       durationEnv("JANUS_DB_MAX_CONN_IDLE_TIME", DefaultDBMaxConnIdleTime),
-		DBStatementTimeoutMs:    intEnv("JANUS_DB_STATEMENT_TIMEOUT_MS", DefaultDBStatementTimeoutMs),
-		LogLevel:                env("JANUS_LOG_LEVEL", DefaultLogLevel),
-		AgentStallSeconds:       intEnv("JANUS_AGENT_STALL_SECONDS", DefaultAgentStallSeconds),
-		GRPCMaxRecvBytes:        intEnv("JANUS_GRPC_MAX_RECV_BYTES", DefaultGRPCMaxRecvBytes),
-		GracefulShutdownSeconds: intEnv("JANUS_GRACEFUL_SHUTDOWN_SECONDS", DefaultGracefulShutdownSeconds),
-		APIRateLimitPerMin:      intEnv("JANUS_API_RATE_LIMIT_PER_MIN", DefaultAPIRateLimitPerMin),
-		TrustedProxies:          parseTrustedProxies(getStr("JANUS_TRUSTED_PROXIES")),
-		MetricsAddr:             getStr("JANUS_METRICS_ADDR"),
-		MetricsToken:            getStr("JANUS_METRICS_TOKEN"),
-		OTLPEndpoint:            getStr("JANUS_OTLP_ENDPOINT"),
-		TraceSampleRatio:        floatEnv("JANUS_TRACES_SAMPLE_RATIO", 1.0),
-		CertAlertInterval:       durationEnv("JANUS_CERT_ALERT_INTERVAL", DefaultCertAlertInterval),
-		ExportWorkerInterval:    durationEnv("JANUS_EXPORT_WORKER_INTERVAL", DefaultExportWorkerInterval),
-		LLMBatchWorkerInterval:  durationEnv("JANUS_LLM_BATCH_WORKER_INTERVAL", DefaultLLMBatchWorkerInterval),
-		LLMBatchTTL:             durationEnv("JANUS_LLM_BATCH_TTL", DefaultLLMBatchTTL),
-		WebhookWorkerInterval:   durationEnv("JANUS_WEBHOOK_WORKER_INTERVAL", DefaultWebhookWorkerInterval),
-		WebhookRetryBase:        durationEnv("JANUS_WEBHOOK_RETRY_BASE", DefaultWebhookRetryBase),
-		ReportWorkerInterval:    durationEnv("JANUS_REPORT_WORKER_INTERVAL", DefaultReportWorkerInterval),
-		AgentUpdateDir:          getStr("JANUS_AGENT_UPDATE_DIR"),
-		AgentUpdateVersion:      getStr("JANUS_AGENT_UPDATE_VERSION"),
-		AgentAuthMode:           env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),
-		AgentKeyMaster:          agentKeyMaster,
-		AgentAuthWindowSeconds:  intEnv("JANUS_AGENT_AUTH_WINDOW_SECONDS", DefaultAgentAuthWindowSeconds),
-		SecretEncryptionKey:     secretEncryptionKey,
-		Notify:                  loadNotify(),
-		Credentials:             loadCredentials(),
+		DatabaseURL:              databaseURL,
+		GRPCAddr:                 env("JANUS_GRPC_ADDR", DefaultGRPCAddr),
+		HTTPAddr:                 env("JANUS_HTTP_ADDR", DefaultHTTPAddr),
+		UIDir:                    env("JANUS_UI_DIR", DefaultUIDir),
+		TLSCertFile:              getStr("JANUS_TLS_CERT_FILE"),
+		TLSKeyFile:               getStr("JANUS_TLS_KEY_FILE"),
+		ClientCAFile:             getStr("JANUS_CLIENT_CA_FILE"),
+		CommandSigningKey:        commandSigningKey,
+		JWTSecret:                jwtSecret,
+		RequireTLS:               getStr("JANUS_REQUIRE_TLS") == "true" || requireMTLS,
+		RequireMTLS:              requireMTLS,
+		AllowInsecureGRPC:        allowInsecureGRPC,
+		DisableAuth:              getStr("JANUS_DISABLE_AUTH") == "true",
+		CORSOrigin:               env("JANUS_CORS_ORIGIN", DefaultCORSOrigin),
+		DBMaxConns:               intEnv("JANUS_DB_MAX_CONNS", DefaultDBMaxConns),
+		DBMinConns:               intEnv("JANUS_DB_MIN_CONNS", DefaultDBMinConns),
+		DBMaxConnLifetime:        durationEnv("JANUS_DB_MAX_CONN_LIFETIME", DefaultDBMaxConnLifetime),
+		DBMaxConnIdleTime:        durationEnv("JANUS_DB_MAX_CONN_IDLE_TIME", DefaultDBMaxConnIdleTime),
+		DBStatementTimeoutMs:     intEnv("JANUS_DB_STATEMENT_TIMEOUT_MS", DefaultDBStatementTimeoutMs),
+		LogLevel:                 env("JANUS_LOG_LEVEL", DefaultLogLevel),
+		AgentStallSeconds:        intEnv("JANUS_AGENT_STALL_SECONDS", DefaultAgentStallSeconds),
+		GRPCMaxRecvBytes:         intEnv("JANUS_GRPC_MAX_RECV_BYTES", DefaultGRPCMaxRecvBytes),
+		GRPCMaxConcurrentStreams: intEnv("JANUS_GRPC_MAX_CONCURRENT_STREAMS", DefaultGRPCMaxConcurrentStreams),
+		GRPCMaxConnectionIdle:    durationEnv("JANUS_GRPC_MAX_CONNECTION_IDLE", DefaultGRPCMaxConnectionIdle),
+		GRPCMaxConnectionAge:     durationEnv("JANUS_GRPC_MAX_CONNECTION_AGE", DefaultGRPCMaxConnectionAge),
+		GracefulShutdownSeconds:  intEnv("JANUS_GRACEFUL_SHUTDOWN_SECONDS", DefaultGracefulShutdownSeconds),
+		APIRateLimitPerMin:       intEnv("JANUS_API_RATE_LIMIT_PER_MIN", DefaultAPIRateLimitPerMin),
+		TrustedProxies:           parseTrustedProxies(getStr("JANUS_TRUSTED_PROXIES")),
+		MetricsAddr:              getStr("JANUS_METRICS_ADDR"),
+		MetricsToken:             getStr("JANUS_METRICS_TOKEN"),
+		OTLPEndpoint:             getStr("JANUS_OTLP_ENDPOINT"),
+		TraceSampleRatio:         floatEnv("JANUS_TRACES_SAMPLE_RATIO", 1.0),
+		CertAlertInterval:        durationEnv("JANUS_CERT_ALERT_INTERVAL", DefaultCertAlertInterval),
+		ExportWorkerInterval:     durationEnv("JANUS_EXPORT_WORKER_INTERVAL", DefaultExportWorkerInterval),
+		LLMBatchWorkerInterval:   durationEnv("JANUS_LLM_BATCH_WORKER_INTERVAL", DefaultLLMBatchWorkerInterval),
+		LLMBatchTTL:              durationEnv("JANUS_LLM_BATCH_TTL", DefaultLLMBatchTTL),
+		WebhookWorkerInterval:    durationEnv("JANUS_WEBHOOK_WORKER_INTERVAL", DefaultWebhookWorkerInterval),
+		WebhookRetryBase:         durationEnv("JANUS_WEBHOOK_RETRY_BASE", DefaultWebhookRetryBase),
+		ReportWorkerInterval:     durationEnv("JANUS_REPORT_WORKER_INTERVAL", DefaultReportWorkerInterval),
+		AgentUpdateDir:           getStr("JANUS_AGENT_UPDATE_DIR"),
+		AgentUpdateVersion:       getStr("JANUS_AGENT_UPDATE_VERSION"),
+		AgentAuthMode:            env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),
+		AgentKeyMaster:           agentKeyMaster,
+		AgentAuthWindowSeconds:   intEnv("JANUS_AGENT_AUTH_WINDOW_SECONDS", DefaultAgentAuthWindowSeconds),
+		SecretEncryptionKey:      secretEncryptionKey,
+		Notify:                   loadNotify(),
+		Credentials:              loadCredentials(),
 	}
 
 	// Validate command signing key is set (no default fallback — fail on startup)
@@ -460,6 +469,18 @@ func FromEnv() Config {
 	}
 	if cfg.GRPCMaxRecvBytes < 4*1024*1024 {
 		panic("JANUS_GRPC_MAX_RECV_BYTES must be at least 4194304 (4 MiB)")
+	}
+	if cfg.GRPCMaxConcurrentStreams < 1 {
+		cfg.GRPCMaxConcurrentStreams = 1
+	}
+	if cfg.GRPCMaxConcurrentStreams > 65535 {
+		cfg.GRPCMaxConcurrentStreams = 65535
+	}
+	if cfg.GRPCMaxConnectionIdle < 0 {
+		cfg.GRPCMaxConnectionIdle = 0
+	}
+	if cfg.GRPCMaxConnectionAge < 0 {
+		cfg.GRPCMaxConnectionAge = 0
 	}
 	// Clamp graceful-shutdown window to a sane range (OPS-001). Zero or negative
 	// disables draining entirely, which would defeat the purpose; cap the upper

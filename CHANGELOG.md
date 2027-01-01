@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Configurable gRPC stream/connection limits: `JANUS_GRPC_MAX_CONCURRENT_STREAMS`
+  (default 256, clamped 1–65535), `JANUS_GRPC_MAX_CONNECTION_IDLE` (default
+  15m, 0 disables) and `JANUS_GRPC_MAX_CONNECTION_AGE` (default 1h with 30s
+  grace, 0 disables) wire into `grpc.MaxConcurrentStreams` and keepalive
+  server parameters; Helm values/configmap expose all three. Config tests
+  cover defaults, explicit values and clamping; GUIDE/CHANGELOG updated.
 - Per-tenant feature flags (schema 71 `tenant_feature_flags`):
   `GET/PUT /api/tenant/feature-flags` (admin, partial merge, validation,
   audit `TENANT_FEATURE_FLAGS_UPDATE`, DSAR export/purge and tenant purge
