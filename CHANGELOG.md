@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Asset metadata history (schema 58 `asset_metadata_history`): every metadata
+  upsert records an `updated` snapshot and deletion records a `deleted`
+  snapshot of prior values with actor/timestamp; `GET
+  /api/assets/metadata/{host_uuid}/history` returns the latest 200 snapshots
+  newest-first for caller-tenant assets (`X-Total-Count`, no-store), history is
+  included in tenant DSAR export/purge and cascades with the asset; handler
+  tests and live Postgres round-trip/deletion verified.
 - Asset registry import/export: `GET /api/assets/registry/export` returns
   tenant assets with host identity plus lifecycle metadata (`X-Total-Count`,
   no-store, audited) and `POST /api/assets/registry/import` applies batch

@@ -163,8 +163,12 @@ func (m *handlerMockStore) UpsertAssetMetadata(_ context.Context, meta *store.As
 	return nil
 }
 
-func (m *handlerMockStore) DeleteAssetMetadata(_ context.Context, _ string) (bool, error) {
+func (m *handlerMockStore) DeleteAssetMetadata(_ context.Context, _, _ string) (bool, error) {
 	return true, nil
+}
+
+func (m *handlerMockStore) ListAssetMetadataHistory(_ context.Context, _ string) ([]store.AssetMetadataHistory, error) {
+	return []store.AssetMetadataHistory{}, nil
 }
 
 func (m *handlerMockStore) ListAssetMetadataForTenant(_ context.Context, _ string) ([]store.AssetMetadata, error) {

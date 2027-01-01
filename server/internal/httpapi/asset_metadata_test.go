@@ -7,20 +7,23 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
 type assetMetadataMockStore struct {
 	*handlerMockStore
-	meta   map[string]*store.AssetMetadata
-	audits []store.AuditLog
+	meta    map[string]*store.AssetMetadata
+	audits  []store.AuditLog
+	history map[string][]store.AssetMetadataHistory
 }
 
 func newAssetMetadataMockStore() *assetMetadataMockStore {
 	return &assetMetadataMockStore{
 		handlerMockStore: &handlerMockStore{hostTenants: map[string]string{}},
 		meta:             map[string]*store.AssetMetadata{},
+		history:          map[string][]store.AssetMetadataHistory{},
 	}
 }
 
@@ -40,20 +43,48 @@ func (m *assetMetadataMockStore) GetAssetMetadata(_ context.Context, hostUUID st
 	return store.DefaultAssetMetadata(hostUUID), nil
 }
 
+func (m *assetMetadataMockStore) appendHistory(hostUUID, action, actor string, meta *store.AssetMetadata) {
+	if m.history == nil {
+		m.history = map[string][]store.AssetMetadataHistory{}
+	}
+	snap := *meta
+	snap.Tags = append([]string(nil), meta.Tags...)
+	hist := m.history[hostUUID]
+	nextID := int64(len(hist) + 1)
+	m.history[hostUUID] = append(hist, store.AssetMetadataHistory{
+		HistoryID: nextID, HostUUID: hostUUID, Action: action, Snapshot: snap,
+		ChangedBy: actor, ChangedAt: time.Now(),
+	})
+}
+
 func (m *assetMetadataMockStore) UpsertAssetMetadata(_ context.Context, meta *store.AssetMetadata, updatedBy string) error {
 	c := *meta
 	c.Tags = append([]string(nil), meta.Tags...)
 	c.UpdatedBy = updatedBy
 	m.meta[meta.HostUUID] = &c
+	m.appendHistory(meta.HostUUID, "updated", updatedBy, &c)
 	return nil
 }
 
-func (m *assetMetadataMockStore) DeleteAssetMetadata(_ context.Context, hostUUID string) (bool, error) {
-	if _, ok := m.meta[hostUUID]; !ok {
+func (m *assetMetadataMockStore) DeleteAssetMetadata(_ context.Context, hostUUID, deletedBy string) (bool, error) {
+	existing, ok := m.meta[hostUUID]
+	if !ok {
 		return false, nil
 	}
+	m.appendHistory(hostUUID, "deleted", deletedBy, existing)
 	delete(m.meta, hostUUID)
 	return true, nil
+}
+
+func (m *assetMetadataMockStore) ListAssetMetadataHistory(_ context.Context, hostUUID string) ([]store.AssetMetadataHistory, error) {
+	src := m.history[hostUUID]
+	out := make([]store.AssetMetadataHistory, 0, len(src))
+	for i := len(src) - 1; i >= 0; i-- {
+		h := src[i]
+		h.Snapshot.Tags = append([]string(nil), src[i].Snapshot.Tags...)
+		out = append(out, h)
+	}
+	return out, nil
 }
 
 func (m *assetMetadataMockStore) ListAssetMetadataForTenant(_ context.Context, tenantID string) ([]store.AssetMetadata, error) {
@@ -283,6 +314,97 @@ func TestAssetMetadataLifecycleValidationAndIsolation(t *testing.T) {
 	api.assetMetadataItem(rec, iamCtxRequest(http.MethodPost, "/api/assets/metadata/host-a1", "{}", "admin-a", "admin", "tenant-a"))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST item: got %d, want 405", rec.Code)
+	}
+}
+
+func TestAssetMetadataHistoryScopeAndSnapshots(t *testing.T) {
+	st := newAssetMetadataMockStore()
+	st.hostTenants["host-a1"] = "tenant-a"
+	st.hostTenants["host-b1"] = "tenant-b"
+	st.hostTenants["host-a2"] = "tenant-a"
+	st.meta["host-a1"] = &store.AssetMetadata{
+		HostUUID: "host-a1", Hostname: "web-a1", Owner: "alice", BusinessService: "payments",
+		Criticality: "high", Tags: []string{"prod"}, LifecycleStatus: "active",
+	}
+	st.meta["host-b1"] = &store.AssetMetadata{
+		HostUUID: "host-b1", Hostname: "db-b1", Owner: "bob", Criticality: "medium",
+		Tags: []string{}, LifecycleStatus: "active",
+	}
+	api := &API{store: st, revoked: newRevocationCache()}
+
+	// Asset with no metadata history returns an empty array.
+	rec := httptest.NewRecorder()
+	api.assetMetadataItem(rec, iamCtxRequest(http.MethodGet, "/api/assets/metadata/host-a2/history", "", "viewer-a", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Total-Count") != "0" || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("empty history: %d total=%q body=%s", rec.Code, rec.Header().Get("X-Total-Count"), rec.Body.String())
+	}
+
+	// Two updates via the API produce two snapshots.
+	for _, body := range []string{
+		`{"owner":"Alice","tags":["prod","pci"],"criticality":"critical"}`,
+		`{"lifecycle_status":"decommissioned","decommission_reason":"retired"}`,
+	} {
+		rec = httptest.NewRecorder()
+		api.assetMetadataItem(rec, iamCtxRequest(http.MethodPut, "/api/assets/metadata/host-a1", body, "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT for history: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	rec = httptest.NewRecorder()
+	api.assetMetadataItem(rec, iamCtxRequest(http.MethodGet, "/api/assets/metadata/host-a1/history", "", "viewer-a", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("history GET: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("X-Total-Count") != "2" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("history headers total=%q cache=%q", rec.Header().Get("X-Total-Count"), rec.Header().Get("Cache-Control"))
+	}
+	var hist []store.AssetMetadataHistory
+	if err := json.Unmarshal(rec.Body.Bytes(), &hist); err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 2 || hist[0].Action != "updated" || hist[1].Action != "updated" ||
+		hist[0].ChangedBy != "op-a" || hist[1].ChangedBy != "op-a" {
+		t.Fatalf("history = %+v", hist)
+	}
+	if hist[0].Snapshot.LifecycleStatus != "decommissioned" || hist[0].Snapshot.DecommissionReason != "retired" ||
+		hist[1].Snapshot.Owner != "Alice" || len(hist[1].Snapshot.Tags) != 2 || hist[1].Snapshot.Criticality != "critical" {
+		t.Fatalf("history snapshots = %+v / %+v", hist[0].Snapshot, hist[1].Snapshot)
+	}
+
+	// Deleting metadata records a deleted snapshot containing the prior values.
+	rec = httptest.NewRecorder()
+	api.assetMetadataItem(rec, iamCtxRequest(http.MethodDelete, "/api/assets/metadata/host-a1", "", "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE metadata: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.assetMetadataItem(rec, iamCtxRequest(http.MethodGet, "/api/assets/metadata/host-a1/history", "", "viewer-a", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Total-Count") != "3" {
+		t.Fatalf("history after delete: %d total=%q body=%s", rec.Code, rec.Header().Get("X-Total-Count"), rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &hist); err != nil {
+		t.Fatal(err)
+	}
+	if hist[0].Action != "deleted" || hist[0].ChangedBy != "admin-a" ||
+		hist[0].Snapshot.Owner != "Alice" || hist[0].Snapshot.LifecycleStatus != "decommissioned" {
+		t.Fatalf("deleted history snapshot = %+v", hist[0])
+	}
+
+	// Tenant isolation, method gate and unknown asset.
+	for _, tc := range []struct {
+		method, user, tenant, host string
+		want                       int
+	}{
+		{http.MethodGet, "viewer-a", "tenant-a", "host-b1", http.StatusNotFound},
+		{http.MethodGet, "viewer-b", "tenant-b", "host-a1", http.StatusNotFound},
+		{http.MethodGet, "viewer-a", "tenant-a", "missing", http.StatusNotFound},
+		{http.MethodPost, "admin-a", "tenant-a", "host-a1", http.StatusMethodNotAllowed},
+	} {
+		rec = httptest.NewRecorder()
+		api.assetMetadataItem(rec, iamCtxRequest(tc.method, "/api/assets/metadata/"+tc.host+"/history", "{}", tc.user, "viewer", tc.tenant))
+		if rec.Code != tc.want {
+			t.Fatalf("%s history %s as %s/%s: got %d, want %d (%s)", tc.method, tc.host, tc.tenant, tc.user, rec.Code, tc.want, rec.Body.String())
+		}
 	}
 }
 

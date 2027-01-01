@@ -502,7 +502,12 @@ tenant). Audit entries are `ASSET_METADATA_UPDATE`, `ASSET_DECOMMISSION` when
 transitioning into `decommissioned`, and `ASSET_RECOMMISSION` when returning to
 an active/quarantined state. Decommissioned assets are excluded from
 `/api/overview` fleet counts and readiness scoring, and asset metadata is
-included in tenant DSAR exports and purges.
+included in tenant DSAR exports and purges. Every metadata write records a
+snapshot (`updated`) and deleting metadata records a `deleted` snapshot of the
+prior values in `asset_metadata_history` (schema 58, cascade-deleted with the
+asset and included in tenant DSAR export/purge); viewers can read the latest
+200 snapshots newest-first via `GET /api/assets/metadata/{host_uuid}/history`
+(caller-tenant asset required, `X-Total-Count`, `no-store`).
 
 Operators can bulk-manage metadata with the asset registry API:
 `GET /api/assets/registry/export` returns the caller tenant's assets with host

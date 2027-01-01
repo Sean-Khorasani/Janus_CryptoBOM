@@ -208,9 +208,42 @@ func (a *API) assetMetadataList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// assetMetadataHistory handles GET /api/assets/metadata/{host_uuid}/history:
+// the most recent metadata snapshots for a caller-tenant asset.
+func (a *API) assetMetadataHistory(w http.ResponseWriter, r *http.Request, hostUUID string) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := a.assetTenantCheck(w, r, hostUUID); !ok {
+		return
+	}
+	history, err := a.store.ListAssetMetadataHistory(r.Context(), hostUUID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if history == nil {
+		history = []store.AssetMetadataHistory{}
+	}
+	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", len(history)))
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, history)
+}
+
 // assetMetadataItem handles GET/PUT/DELETE /api/assets/metadata/{host_uuid}.
 func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
-	hostUUID, err := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/api/assets/metadata/"))
+	rest := strings.TrimPrefix(r.URL.Path, "/api/assets/metadata/")
+	if rawHost, ok := strings.CutSuffix(rest, "/history"); ok {
+		hostUUID, err := url.PathUnescape(rawHost)
+		if err != nil || hostUUID == "" || strings.Contains(hostUUID, "/") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "asset not found"})
+			return
+		}
+		a.assetMetadataHistory(w, r, hostUUID)
+		return
+	}
+	hostUUID, err := url.PathUnescape(rest)
 	if err != nil || hostUUID == "" || strings.Contains(hostUUID, "/") {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "asset not found"})
 		return
@@ -263,7 +296,7 @@ func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "deleting asset metadata requires operator or admin role"})
 			return
 		}
-		deleted, err := a.store.DeleteAssetMetadata(ctx, hostUUID)
+		deleted, err := a.store.DeleteAssetMetadata(ctx, hostUUID, actor)
 		if err != nil {
 			writeError(w, err)
 			return

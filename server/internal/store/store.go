@@ -148,8 +148,9 @@ type Store interface {
 	SearchTenant(ctx context.Context, tenantID, query string, limit int) (*SearchResults, error)
 	GetAssetMetadata(ctx context.Context, hostUUID string) (*AssetMetadata, error)
 	UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, updatedBy string) error
-	DeleteAssetMetadata(ctx context.Context, hostUUID string) (bool, error)
+	DeleteAssetMetadata(ctx context.Context, hostUUID, deletedBy string) (bool, error)
 	ListAssetMetadataForTenant(ctx context.Context, tenantID string) ([]AssetMetadata, error)
+	ListAssetMetadataHistory(ctx context.Context, hostUUID string) ([]AssetMetadataHistory, error)
 	ListRegistryAssetsForTenant(ctx context.Context, tenantID string) ([]AssetRegistryEntry, error)
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
 	UpdateAgentDiagnostics(ctx context.Context, hostUUID, logs string) error
@@ -1605,6 +1606,17 @@ CREATE TABLE IF NOT EXISTS asset_metadata (
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_asset_metadata_lifecycle ON asset_metadata(lifecycle_status);
+`},
+	{58, "Asset metadata history snapshots (change/deletion trail)", `
+CREATE TABLE IF NOT EXISTS asset_metadata_history (
+  history_id  BIGSERIAL PRIMARY KEY,
+  host_uuid   TEXT NOT NULL REFERENCES assets(host_uuid) ON DELETE CASCADE,
+  action      TEXT NOT NULL DEFAULT 'updated',
+  snapshot    JSONB NOT NULL,
+  changed_by  TEXT NOT NULL DEFAULT '',
+  changed_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_asset_metadata_history_host ON asset_metadata_history(host_uuid, changed_at DESC);
 `},
 }
 
@@ -4543,6 +4555,17 @@ type AssetRegistryEntry struct {
 	DecommissionReason string   `json:"decommission_reason,omitempty"`
 }
 
+// AssetMetadataHistory is one metadata snapshot recorded when metadata is
+// updated (action=updated) or removed (action=deleted).
+type AssetMetadataHistory struct {
+	HistoryID int64         `json:"history_id"`
+	HostUUID  string        `json:"host_uuid"`
+	Action    string        `json:"action"`
+	Snapshot  AssetMetadata `json:"snapshot"`
+	ChangedBy string        `json:"changed_by"`
+	ChangedAt time.Time     `json:"changed_at"`
+}
+
 // DefaultAssetMetadata returns metadata defaults for an asset without a row.
 func DefaultAssetMetadata(hostUUID string) *AssetMetadata {
 	return &AssetMetadata{
@@ -4581,7 +4604,12 @@ func (p *Postgres) UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, up
 	if m.Tags == nil {
 		m.Tags = []string{}
 	}
-	err := p.pool.QueryRow(ctx, `INSERT INTO asset_metadata
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `INSERT INTO asset_metadata
 (host_uuid, owner, business_service, criticality, tags, lifecycle_status, decommission_reason, updated_by, updated_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
 ON CONFLICT (host_uuid) DO UPDATE SET
@@ -4600,15 +4628,90 @@ RETURNING updated_at`,
 		return err
 	}
 	m.UpdatedBy = updatedBy
-	return nil
+	snapshot, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO asset_metadata_history (host_uuid, action, snapshot, changed_by)
+VALUES ($1, 'updated', $2, $3)`, m.HostUUID, snapshot, updatedBy); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
-func (p *Postgres) DeleteAssetMetadata(ctx context.Context, hostUUID string) (bool, error) {
-	tag, err := p.pool.Exec(ctx, `DELETE FROM asset_metadata WHERE host_uuid=$1`, hostUUID)
+func (p *Postgres) DeleteAssetMetadata(ctx context.Context, hostUUID, deletedBy string) (bool, error) {
+	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() > 0, nil
+	defer tx.Rollback(ctx)
+	m := DefaultAssetMetadata(hostUUID)
+	var updatedBy string
+	var updatedAt time.Time
+	err = tx.QueryRow(ctx, `SELECT COALESCE(a.hostname,''), m.owner, m.business_service, m.criticality, m.tags,
+  m.lifecycle_status, m.decommission_reason, m.updated_by, m.updated_at
+FROM asset_metadata m LEFT JOIN assets a ON a.host_uuid = m.host_uuid
+WHERE m.host_uuid=$1`, hostUUID).Scan(
+		&m.Hostname, &m.Owner, &m.BusinessService, &m.Criticality, &m.Tags,
+		&m.LifecycleStatus, &m.DecommissionReason, &updatedBy, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if m.Tags == nil {
+		m.Tags = []string{}
+	}
+	m.UpdatedBy = updatedBy
+	m.UpdatedAt = updatedAt
+	tag, err := tx.Exec(ctx, `DELETE FROM asset_metadata WHERE host_uuid=$1`, hostUUID)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	snapshot, err := json.Marshal(m)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO asset_metadata_history (host_uuid, action, snapshot, changed_by)
+VALUES ($1, 'deleted', $2, $3)`, hostUUID, snapshot, deletedBy); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ListAssetMetadataHistory returns the most recent metadata snapshots for a
+// host (newest first, up to 200 entries).
+func (p *Postgres) ListAssetMetadataHistory(ctx context.Context, hostUUID string) ([]AssetMetadataHistory, error) {
+	rows, err := p.pool.Query(ctx, `SELECT history_id, host_uuid, action, snapshot, changed_by, changed_at
+FROM asset_metadata_history WHERE host_uuid=$1
+ORDER BY changed_at DESC, history_id DESC LIMIT 200`, hostUUID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AssetMetadataHistory{}
+	for rows.Next() {
+		var h AssetMetadataHistory
+		var snapshot []byte
+		if err := rows.Scan(&h.HistoryID, &h.HostUUID, &h.Action, &snapshot, &h.ChangedBy, &h.ChangedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(snapshot, &h.Snapshot); err != nil {
+			return nil, err
+		}
+		if h.Snapshot.Tags == nil {
+			h.Snapshot.Tags = []string{}
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 func (p *Postgres) ListAssetMetadataForTenant(ctx context.Context, tenantID string) ([]AssetMetadata, error) {
@@ -4763,6 +4866,7 @@ type TenantDataExport struct {
 	AgentCredentials       json.RawMessage `json:"agent_credentials"`
 	Assets                 json.RawMessage `json:"assets"`
 	AssetMetadata          json.RawMessage `json:"asset_metadata"`
+	AssetMetadataHistory   json.RawMessage `json:"asset_metadata_history"`
 	ScanRuns               json.RawMessage `json:"scan_runs"`
 	TelemetrySummary       json.RawMessage `json:"telemetry_summary"`
 	Findings               json.RawMessage `json:"crypto_findings"`
@@ -4839,6 +4943,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.AgentCredentials, `SELECT * FROM agent_credentials WHERE tenant_id=$1 ORDER BY enrolled_at`, []string{"key_enc"}},
 		{&out.Assets, `SELECT * FROM assets WHERE tenant_id=$1 ORDER BY host_uuid`, nil},
 		{&out.AssetMetadata, `SELECT m.* FROM asset_metadata m JOIN assets a ON a.host_uuid=m.host_uuid WHERE a.tenant_id=$1 ORDER BY m.host_uuid`, nil},
+		{&out.AssetMetadataHistory, `SELECT h.* FROM asset_metadata_history h JOIN assets a ON a.host_uuid=h.host_uuid WHERE a.tenant_id=$1 ORDER BY h.history_id`, nil},
 		{&out.ScanRuns, `SELECT * FROM scan_runs WHERE host_uuid IN (` + assetTenant + `) ORDER BY scan_finished DESC`, nil},
 		{&out.TelemetrySummary, `SELECT telemetry_id, host_uuid, scan_started, scan_finished, component_count, finding_count, network_observation_count, received_at FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `) ORDER BY received_at DESC`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
@@ -4921,6 +5026,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"migration_transactions", `DELETE FROM migration_transactions WHERE host_uuid IN (` + assetTenant + `)`},
 		{"tls_certificates", `DELETE FROM tls_certificates WHERE host_uuid IN (` + assetTenant + `)`},
 		{"agent_credentials", `DELETE FROM agent_credentials WHERE tenant_id=$1`},
+		{"asset_metadata_history", `DELETE FROM asset_metadata_history WHERE host_uuid IN (` + assetTenant + `)`},
 		{"asset_metadata", `DELETE FROM asset_metadata WHERE host_uuid IN (` + assetTenant + `)`},
 		{"assets", `DELETE FROM assets WHERE tenant_id=$1`},
 		{"notification_deliveries", `DELETE FROM notification_deliveries WHERE tenant_id=$1`},
