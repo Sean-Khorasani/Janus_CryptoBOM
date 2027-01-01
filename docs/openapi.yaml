@@ -1052,6 +1052,13 @@ paths:
       tags: [Admin & governance]
       summary: Release-evidence gate check (admin)
       responses: { '200': { description: Result }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/admin/security-health:
+    get:
+      tags: [Admin & governance]
+      summary: Secret configuration and transport security health with rotation guidance (admin; never returns secret values)
+      responses:
+        '200': { description: Checks, warnings and rotation guide }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/admin/users:
     get:
       tags: [Admin & governance]

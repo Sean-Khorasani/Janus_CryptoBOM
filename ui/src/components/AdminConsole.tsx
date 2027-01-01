@@ -5,6 +5,7 @@ import { openAuthenticatedResource } from "../authenticatedResource";
 import { uiVersion } from "../version";
 import { AdminOIDCPanel } from "./AdminOIDCPanel";
 import { AdminDataLifecyclePanel } from "./AdminDataLifecyclePanel";
+import { AdminSecurityHealthPanel } from "./AdminSecurityHealthPanel";
 
 type Health = { status?: string; db?: string; api_version?: string };
 type ReleaseCheck = { release_ready?: boolean; checks?: { name: string; status: string; detail: string }[] };
@@ -483,6 +484,8 @@ export function AdminConsole() {
 
       {isAdmin && (
         <>
+          <AdminSecurityHealthPanel />
+
           <div className={cardClass} aria-labelledby="admin-users-heading">
             <h3 id="admin-users-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
               <Users size={16} aria-hidden="true" /> Local users

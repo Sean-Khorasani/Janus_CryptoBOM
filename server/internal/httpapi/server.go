@@ -224,6 +224,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/agility/exercise", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.agilityExercise)))
 	// Release readiness check (WP-025)
 	mux.Handle("/api/admin/release-check", RequireRole([]string{"admin"})(http.HandlerFunc(api.releaseCheck)))
+	// Secret configuration / rotation health (no secret material exposed).
+	mux.Handle("/api/admin/security-health", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminSecurityHealth)))
 	// Local-user directory, scoped API tokens (IAM).
 	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))

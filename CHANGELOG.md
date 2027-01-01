@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Security & secret rotation health: admin-only `GET /api/admin/security-health`
+  reports checks/warnings for command-signing/JWT/encryption/agent-master key
+  configuration (including fallback warnings), TLS/mTLS enforcement, metrics
+  token exposure, LLM provider key presence and auth-disabled overrides, plus
+  a rotation-procedure reference for each secret class, without returning any
+  secret material. Settings & Admin adds a Security & secret rotation health
+  panel (checks table, warnings, rotation guide, refresh); Go handler/redaction
+  tests and Playwright `admin-security.spec.ts` added; OpenAPI/API reference/
+  GUIDE/ARCHITECTURE/CHANGELOG updated.
 - Scheduled reports UI in the Analytics & Reporting tab for operator/admin
   roles: schedule table (format, interval, webhook, next run, last status/error,
   enabled toggle, signed indicator), create form (name, format, interval,
