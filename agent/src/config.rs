@@ -17,6 +17,7 @@ const ENV_ENROLLMENT_TOKEN_FILE: &str = "JANUS_ENROLLMENT_TOKEN_FILE";
 const ENV_AGENT_CREDENTIALS_FILE: &str = "JANUS_AGENT_CREDENTIALS_FILE";
 const ENV_AUTO_UPDATE: &str = "JANUS_AUTO_UPDATE";
 const ENV_UPDATE_CHECK_INTERVAL_SECONDS: &str = "JANUS_UPDATE_CHECK_INTERVAL_SECONDS";
+const ENV_UPDATE_CHANNEL: &str = "JANUS_UPDATE_CHANNEL";
 
 pub const DEFAULT_SCAN_INTERVAL_SECONDS: u64 = 15 * 60;
 pub const MIN_SCAN_INTERVAL_SECONDS: u64 = 10;
@@ -109,6 +110,10 @@ pub struct AgentConfig {
     /// How often (seconds) the agent checks for a signed update while idling.
     #[serde(default = "default_update_check_interval_seconds")]
     pub update_check_interval_seconds: u64,
+    /// Update channel/ring requested from the server's signed update manifest
+    /// (matched against the tenant rollout policy; default "stable").
+    #[serde(default = "default_update_channel")]
+    pub update_channel: String,
     pub scan_roots: Vec<String>,
     pub exclude_dirs: Vec<String>,
     #[serde(default)]
@@ -233,6 +238,10 @@ fn default_update_check_interval_seconds() -> u64 {
     crate::update::DEFAULT_UPDATE_CHECK_INTERVAL_SECONDS
 }
 
+fn default_update_channel() -> String {
+    "stable".to_string()
+}
+
 fn default_prompts_dir() -> String {
     std::env::var("JANUS_PROMPTS_DIR").unwrap_or_else(|_| "config/prompts".to_string())
 }
@@ -282,6 +291,7 @@ impl Default for AgentConfig {
             agent_credentials_path: None,
             auto_update: false,
             update_check_interval_seconds: default_update_check_interval_seconds(),
+            update_channel: default_update_channel(),
             scan_roots: vec![".".to_string()],
             exclude_dirs: vec![],
             include_extensions: vec![],
@@ -471,6 +481,20 @@ impl AgentConfig {
                 crate::update::MAX_UPDATE_CHECK_INTERVAL_SECONDS
             );
         }
+        let channel = self.update_channel.as_str();
+        let channel_ok = !channel.is_empty()
+            && channel.len() <= 32
+            && channel
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                .unwrap_or(false)
+            && channel
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        if !channel_ok {
+            anyhow::bail!("update_channel must match ^[a-z0-9][a-z0-9_-]{{0,31}}$");
+        }
         if !(MIN_SCAN_BYTES..=MAX_SCAN_BYTES).contains(&self.max_file_bytes)
             || !(MIN_SCAN_BYTES..=MAX_SCAN_BYTES).contains(&self.max_binary_bytes)
         {
@@ -615,6 +639,12 @@ impl AgentConfig {
                 self.update_check_interval_seconds = trimmed
                     .parse::<u64>()
                     .with_context(|| format!("parse {ENV_UPDATE_CHECK_INTERVAL_SECONDS}"))?;
+            }
+        }
+        if let Some(value) = environment_value(ENV_UPDATE_CHANNEL)? {
+            let trimmed = value.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() {
+                self.update_channel = trimmed;
             }
         }
         Ok(())
@@ -910,6 +940,7 @@ backup_dir = ".janus-backups"
         env.set(ENV_COMMAND_SIGNING_KEY, "environment-signing-key");
         env.set(ENV_AUTO_UPDATE, "true");
         env.set(ENV_UPDATE_CHECK_INTERVAL_SECONDS, "300");
+        env.set(ENV_UPDATE_CHANNEL, "CANARY");
 
         let cfg = AgentConfig::load(config_path).expect("load overridden config");
 
@@ -927,6 +958,7 @@ backup_dir = ".janus-backups"
         assert_eq!(cfg.command_signing_key, "environment-signing-key");
         assert!(cfg.auto_update);
         assert_eq!(cfg.update_check_interval_seconds, 300);
+        assert_eq!(cfg.update_channel, "canary");
     }
 
     #[test]
@@ -940,12 +972,24 @@ backup_dir = ".janus-backups"
             cfg.update_check_interval_seconds,
             crate::update::DEFAULT_UPDATE_CHECK_INTERVAL_SECONDS
         );
+        assert_eq!(cfg.update_channel, "stable");
 
         let mut bad = valid_config();
         bad.update_check_interval_seconds = 5;
         let bad_path = files.config(bad);
         let err = AgentConfig::load(&bad_path).expect_err("interval below minimum must fail");
         assert!(err.to_string().contains("update_check_interval_seconds"));
+
+        for bad_channel in ["", "Canary", "bad channel", "-leading", "x/y"] {
+            let mut bad = valid_config();
+            bad.update_channel = bad_channel.to_string();
+            let bad_path = files.config(bad);
+            let err = AgentConfig::load(&bad_path).expect_err("invalid update_channel must fail");
+            assert!(
+                err.to_string().contains("update_channel"),
+                "unexpected error for {bad_channel:?}: {err}"
+            );
+        }
     }
 
     #[test]

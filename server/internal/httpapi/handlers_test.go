@@ -29,12 +29,16 @@ type handlerMockStore struct {
 	events      []store.FindingLifecycleEvent
 	certHealth  *store.CertHealth
 	pingErr     error
+	hostTenants map[string]string
 }
 
 func (m *handlerMockStore) Findings(_ context.Context, _ int, _ string) ([]store.Finding, error) {
 	return m.findings, nil
 }
-func (m *handlerMockStore) AssetTenant(_ context.Context, _ string) (string, error) {
+func (m *handlerMockStore) AssetTenant(_ context.Context, hostUUID string) (string, error) {
+	if t := m.hostTenants[hostUUID]; t != "" {
+		return t, nil
+	}
 	return "", nil
 }
 func (m *handlerMockStore) FindingTenant(_ context.Context, _ string) (string, error) {
@@ -124,6 +128,16 @@ func (m *handlerMockStore) GetTenantSettings(_ context.Context, tenantID string)
 func (m *handlerMockStore) UpsertTenantSettings(_ context.Context, tenantID string, s *store.TenantSettings, updatedBy string) error {
 	s.TenantID = tenantID
 	s.UpdatedBy = updatedBy
+	return nil
+}
+
+func (m *handlerMockStore) GetAgentUpdatePolicy(_ context.Context, tenantID string) (*store.AgentUpdatePolicy, error) {
+	return store.DefaultAgentUpdatePolicy(tenantID), nil
+}
+
+func (m *handlerMockStore) UpsertAgentUpdatePolicy(_ context.Context, tenantID string, p *store.AgentUpdatePolicy, updatedBy string) error {
+	p.TenantID = tenantID
+	p.UpdatedBy = updatedBy
 	return nil
 }
 

@@ -349,12 +349,24 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.AgentUpdateVersion != "" {
 		recommendedVersion = a.cfg.AgentUpdateVersion
 	}
-	artifacts := scanAgentUpdateArtifacts(a.cfg.AgentUpdateDir)
+	policy := a.agentUpdatePolicyForRequest(r)
+	hostUUID := strings.TrimSpace(r.URL.Query().Get("host_uuid"))
+	requestedChannel := strings.TrimSpace(r.URL.Query().Get("channel"))
+	eligible := true
+	if hostUUID != "" {
+		eligible = agentUpdateRolloutEligible(policy, hostUUID, requestedChannel, recommendedVersion)
+	}
+	var artifacts []agentUpdateArtifact
+	if eligible {
+		artifacts = scanAgentUpdateArtifacts(a.cfg.AgentUpdateDir)
+	}
 	manifest, manifestSig := signedUpdateManifestWithArtifacts(a.cfg.CommandSigningKey, time.Now().Unix(), recommendedVersion, artifacts)
-	autoUpgrade := len(artifacts) > 0
+	autoUpgrade := eligible && len(artifacts) > 0
 	note := "Self-updating binary distribution is not enabled; deploy agents via your package manager, container image, or portable bundle."
 	if autoUpgrade {
 		note = "Signed agent update artifacts are available for the listed platforms; agents must verify the manifest signature and artifact SHA-256 before swapping binaries."
+	} else if !eligible {
+		note = "Agent update withheld by the tenant rollout policy (channel mismatch, paused rollout, or host outside the rollout percentage)."
 	}
 	resp := map[string]interface{}{
 		"server_version":         version.Version,
@@ -365,6 +377,12 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 		"note":                   note,
 		"signed_manifest":        manifest,
 		"manifest_signature":     manifestSig,
+		"rollout_policy": map[string]interface{}{
+			"channel":         policy.Channel,
+			"rollout_percent": policy.RolloutPercent,
+			"paused":          policy.Paused,
+			"eligible":        eligible,
+		},
 	}
 	agentProto := strings.TrimSpace(r.URL.Query().Get("agent_protocol"))
 	agentVer := strings.TrimSpace(r.URL.Query().Get("agent_version"))

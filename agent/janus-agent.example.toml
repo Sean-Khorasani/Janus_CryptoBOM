@@ -20,7 +20,8 @@ command_signing_key = "local-development-command-signing-key"
 # backup and health check, rolls back on failure, and re-execs on Unix.
 # auto_update = true
 # update_check_interval_seconds = 21600
-# Or set JANUS_AUTO_UPDATE=true / JANUS_UPDATE_CHECK_INTERVAL_SECONDS.
+# update_channel = "stable"   # roll-out ring/channel matched against the tenant policy
+# Or set JANUS_AUTO_UPDATE=true / JANUS_UPDATE_CHECK_INTERVAL_SECONDS / JANUS_UPDATE_CHANNEL.
 
 # Optional: hex SHA-256 fingerprint of the server's ML-DSA command-signing public key.
 # When set, migration commands must ALSO carry a valid ML-DSA (FIPS 204) signature from

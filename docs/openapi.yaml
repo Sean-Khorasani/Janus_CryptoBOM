@@ -1005,6 +1005,32 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Active enrollment token not found in caller tenant }
+  /api/tenant/update-policy:
+    get:
+      tags: [Tenants]
+      summary: Get caller-tenant agent update rollout policy (channel, rollout_percent, paused)
+      responses:
+        '200':
+          description: Agent update policy (defaults stable/100/false when unset)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentUpdatePolicy' }
+    put:
+      tags: [Tenants]
+      summary: Update caller-tenant agent update rollout policy (admin only, partial update, audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentUpdatePolicy' }
+      responses:
+        '200':
+          description: Updated agent update policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentUpdatePolicy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/tenant/data-export:
     get:
       tags: [Tenants]
@@ -1364,7 +1390,9 @@ paths:
       parameters:
         - { name: agent_version, in: query, schema: { type: string } }
         - { name: agent_protocol, in: query, schema: { type: string } }
-      responses: { '200': { description: Advisory } }
+        - { name: host_uuid, in: query, schema: { type: string }, description: Required for agent-auth/rollout gating; resolves the host tenant }
+        - { name: channel, in: query, schema: { type: string, default: stable }, description: Agent update ring/channel matched against the tenant rollout policy }
+      responses: { '200': { description: Advisory, signed manifest/artifacts when eligible, and rollout_policy summary } }
   /api/agent/upgrade/artifact/{os}/{arch}:
     get:
       tags: [Agent ingest]
@@ -1733,6 +1761,15 @@ components:
         id: { type: string }
         name: { type: string }
         created_at: { type: string, format: date-time }
+    AgentUpdatePolicy:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        channel: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', default: stable }
+        rollout_percent: { type: integer, minimum: 0, maximum: 100, default: 100 }
+        paused: { type: boolean, default: false }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
     TenantDataExport:
       type: object
       properties:
@@ -1750,6 +1787,7 @@ components:
         tenant_policy_profiles: { type: array, items: { type: object } }
         tenant_policy_state: { type: array, items: { type: object } }
         tenant_readiness_configs: { type: array, items: { type: object } }
+        agent_update_policies: { type: array, items: { type: object } }
         tenant_oidc_configs: { type: array, items: { type: object } }
         oidc_identities: { type: array, items: { type: object } }
         local_users: { type: array, items: { type: object } }

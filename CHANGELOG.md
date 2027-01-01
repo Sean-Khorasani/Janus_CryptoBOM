@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Per-tenant agent update rollout policy (schema 56
+  `agent_update_policies`): `GET/PUT /api/tenant/update-policy` with
+  `channel` (default `stable`), `rollout_percent` (0-100) and `paused`, admin
+  partial-update validation, tenant isolation and
+  `AGENT_UPDATE_POLICY_UPDATE` audit; `/api/agent/upgrade` resolves the
+  host's tenant, applies channel/paused/percentage rollout gating (no
+  artifacts and `auto_upgrade_available:false` when ineligible, plus a signed
+  `rollout_policy` summary) and the agent sends its `update_channel`
+  (`JANUS_UPDATE_CHANNEL`). Tests cover policy validation/permissions/audit,
+  rollout helper distribution/determinism, signed ineligible responses and
+  eligible artifact delivery; agent suite 118 tests/clippy clean; docs/OpenAPI
+  updated.
 - Tenant data export and purge APIs for DSAR/self-service lifecycle:
   `GET /api/tenant/data-export` returns a tenant-scoped JSON bundle with
   password/MFA hashes, token hashes, OIDC client secrets, agent key material,

@@ -142,6 +142,8 @@ type Store interface {
 	ListTenants(ctx context.Context) ([]Tenant, error)
 	ExportTenantData(ctx context.Context, tenantID string) (*TenantDataExport, error)
 	PurgeTenantData(ctx context.Context, tenantID string) (map[string]int64, error)
+	GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*AgentUpdatePolicy, error)
+	UpsertAgentUpdatePolicy(ctx context.Context, tenantID string, p *AgentUpdatePolicy, updatedBy string) error
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
 	UpdateAgentDiagnostics(ctx context.Context, hostUUID, logs string) error
 	GetWebhooks(ctx context.Context, tenantID string) ([]Webhook, error)
@@ -1527,6 +1529,16 @@ CREATE TABLE IF NOT EXISTS scim_user_profiles (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_scim_user_profiles_external_id ON scim_user_profiles(external_id);
+`},
+	{56, "Per-tenant agent update rollout policy (channel, rollout percentage, pause)", `
+CREATE TABLE IF NOT EXISTS agent_update_policies (
+  tenant_id       TEXT PRIMARY KEY,
+  channel         TEXT NOT NULL DEFAULT 'stable',
+  rollout_percent INTEGER NOT NULL DEFAULT 100,
+  paused          BOOLEAN NOT NULL DEFAULT false,
+  updated_by      TEXT NOT NULL DEFAULT '',
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `},
 }
 
@@ -4248,6 +4260,75 @@ func (p *Postgres) CreateTenant(ctx context.Context, t *Tenant) error {
 }
 
 // ListTenants returns all tenants, newest first.
+// AgentUpdatePolicy is the per-tenant agent auto-update rollout policy:
+// agents only receive update artifacts when their update channel matches,
+// rollouts are not paused, and (for staged rollouts) their deterministic
+// host_uuid bucket falls inside rollout_percent (0..100).
+type AgentUpdatePolicy struct {
+	TenantID       string    `json:"tenant_id"`
+	Channel        string    `json:"channel"`
+	RolloutPercent int       `json:"rollout_percent"`
+	Paused         bool      `json:"paused"`
+	UpdatedBy      string    `json:"updated_by,omitempty"`
+	UpdatedAt      time.Time `json:"updated_at,omitempty"`
+}
+
+// DefaultAgentUpdatePolicy returns the default policy (stable channel, 100%).
+func DefaultAgentUpdatePolicy(tenantID string) *AgentUpdatePolicy {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	return &AgentUpdatePolicy{TenantID: tenantID, Channel: "stable", RolloutPercent: 100}
+}
+
+// GetAgentUpdatePolicy returns a tenant's update rollout policy with defaults
+// when no row exists.
+func (p *Postgres) GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*AgentUpdatePolicy, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	pol := DefaultAgentUpdatePolicy(tenantID)
+	var updatedBy string
+	var updatedAt time.Time
+	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, updated_by, updated_at
+FROM agent_update_policies WHERE tenant_id=$1`, tenantID).Scan(&pol.Channel, &pol.RolloutPercent, &pol.Paused, &updatedBy, &updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pol, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	pol.UpdatedBy = updatedBy
+	pol.UpdatedAt = updatedAt
+	return pol, nil
+}
+
+// UpsertAgentUpdatePolicy creates or updates a tenant's rollout policy.
+func (p *Postgres) UpsertAgentUpdatePolicy(ctx context.Context, tenantID string, pol *AgentUpdatePolicy, updatedBy string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if pol.Channel == "" {
+		pol.Channel = "stable"
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO agent_update_policies
+(tenant_id, channel, rollout_percent, paused, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,now())
+ON CONFLICT (tenant_id) DO UPDATE SET
+  channel=EXCLUDED.channel,
+  rollout_percent=EXCLUDED.rollout_percent,
+  paused=EXCLUDED.paused,
+  updated_by=EXCLUDED.updated_by,
+  updated_at=now()
+RETURNING updated_at`, tenantID, pol.Channel, pol.RolloutPercent, pol.Paused, updatedBy).Scan(&pol.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	pol.TenantID = tenantID
+	pol.UpdatedBy = updatedBy
+	return nil
+}
+
 // TenantDataExport is a tenant-scoped DSAR/export bundle. Secret material
 // (password hashes, MFA secrets, API/enrollment token hashes, OIDC client
 // secrets, agent key material, LLM API keys) is stripped from every section.
@@ -4260,6 +4341,7 @@ type TenantDataExport struct {
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
+	AgentUpdatePolicies    json.RawMessage `json:"agent_update_policies"`
 	OIDCConfigs            json.RawMessage `json:"tenant_oidc_configs"`
 	OIDCIdentities         json.RawMessage `json:"oidc_identities"`
 	LocalUsers             json.RawMessage `json:"local_users"`
@@ -4334,6 +4416,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
 		{&out.ReadinessConfigs, `SELECT * FROM tenant_readiness_configs WHERE tenant_id=$1`, nil},
+		{&out.AgentUpdatePolicies, `SELECT * FROM agent_update_policies WHERE tenant_id=$1`, nil},
 		{&out.OIDCConfigs, `SELECT * FROM tenant_oidc_configs WHERE tenant_id=$1`, []string{"client_secret"}},
 		{&out.OIDCIdentities, `SELECT * FROM oidc_identities WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.LocalUsers, `SELECT * FROM local_users WHERE tenant_id=$1 ORDER BY username`, []string{"password_hash", "mfa_secret"}},
@@ -4437,6 +4520,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_policy_profiles", `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
+		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},
 		{"tenant_oidc_configs", `DELETE FROM tenant_oidc_configs WHERE tenant_id=$1`},
 		{"tenant_settings", `DELETE FROM tenant_settings WHERE tenant_id=$1`},
 		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},

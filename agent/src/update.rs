@@ -282,6 +282,7 @@ pub fn verify_artifact_bytes(artifact: &UpdateArtifact, bytes: &[u8]) -> Result<
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn fetch_update_manifest(
     base: &str,
     host_uuid: &str,
@@ -290,10 +291,15 @@ pub async fn fetch_update_manifest(
     agent_key: Option<&str>,
     ca_cert: Option<&str>,
     agent_version: &str,
+    channel: &str,
 ) -> Result<UpgradeResponse> {
     let req = comms::http_client(ca_cert)
         .get(format!("{}/api/agent/upgrade", base.trim_end_matches('/')))
-        .query(&[("host_uuid", host_uuid), ("agent_version", agent_version)])
+        .query(&[
+            ("host_uuid", host_uuid),
+            ("agent_version", agent_version),
+            ("channel", channel),
+        ])
         .header("X-Janus-Agent-Token", comms::agent_token(host_uuid, key)?)
         .timeout(Duration::from_secs(5));
     let req = comms::with_per_agent_auth(req, agent_id, agent_key, "GET", "/api/agent/upgrade");
@@ -517,6 +523,7 @@ pub async fn check_and_install_update(
         cfg.agent_key.as_deref(),
         cfg.tls_ca_cert.as_deref(),
         version::VERSION,
+        &cfg.update_channel,
     )
     .await?;
     let manifest = verify_update_manifest(cfg.command_signing_key.as_bytes(), &response)?;
@@ -944,6 +951,7 @@ mod tests {
                 .unwrap();
             assert!(manifest_req.to_lowercase().contains("x-janus-agent-token:"));
             assert!(manifest_req.contains("host_uuid=host-123"));
+            assert!(manifest_req.contains("channel=stable"));
             let artifact_req = seen
                 .iter()
                 .find(|r| r.contains("GET /api/agent/upgrade/artifact/linux/amd64"))
