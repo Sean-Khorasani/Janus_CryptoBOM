@@ -500,8 +500,14 @@ with forged permission names, and keep self-service auth endpoints. Changing a
 user's assignment or a group's permissions revokes affected users' existing
 sessions, deleting an assigned group returns `409`, and permission groups are
 included in DSAR export/purge. Settings & Admin includes a Permission groups
-panel for CRUD and user assignment. API tokens remain role-scoped; SAML, LDAP
-and per-resource department/resource-instance scoping remain future work.
+panel for CRUD and user assignment. API tokens can also be bound to a permission
+group via `permission_group_id` on `POST /api/admin/api-tokens` (admin-role
+tokens cannot be assigned groups; unknown/cross-tenant ids return `400`): token
+verification resolves the group live on every request, so group permission
+changes apply immediately, rotation preserves the binding, active (non-revoked)
+token assignments block group deletion with `409`, and tokens whose group is
+missing fail closed. SAML, LDAP and per-resource department/resource-instance
+scoping remain future work.
 
 **Break-glass emergency accounts.** Admins can mint short-lived emergency admin
 accounts through `POST /api/admin/break-glass` with a required non-empty

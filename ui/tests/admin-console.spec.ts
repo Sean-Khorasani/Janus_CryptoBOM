@@ -12,7 +12,7 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
     { name: "cases:write", description: "Manage SOC cases and evidence" },
     { name: "findings:read", description: "View findings and analytics" },
   ];
-  const tokens = [
+  const tokens: Array<{ token_id: string; name: string; prefix: string; role: string; permission_group_id?: string | null; created_at: string }> = [
     { token_id: "tok-existing", name: "existing-ci", prefix: "jn_abc123456", role: "viewer", created_at: "2027-01-01T00:00:00Z" },
   ];
   const tenants = [
@@ -118,9 +118,19 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
       if (method === "GET") return route.fulfill({ status: 200, json: tokens });
       if (method === "POST") {
         captured.token = request.postDataJSON();
-        const body = captured.token as { name: string; role: string };
-        tokens.push({ token_id: "tok-new", name: body.name, prefix: "jn_new123456", role: body.role, created_at: "2027-01-01T01:00:00Z" });
-        return route.fulfill({ status: 201, json: { token: "jn_new-secret-token-value", token_id: "tok-new", name: body.name, prefix: "jn_new123456", role: body.role, tenant_id: "default" } });
+        const body = captured.token as { name: string; role: string; permission_group_id?: string };
+        const tokenId = `tok-new-${tokens.length + 1}`;
+        tokens.push({
+          token_id: tokenId, name: body.name, prefix: "jn_new123456", role: body.role,
+          permission_group_id: body.permission_group_id || null, created_at: "2027-01-01T01:00:00Z",
+        });
+        return route.fulfill({
+          status: 201,
+          json: {
+            token: "jn_new-secret-token-value", token_id: tokenId, name: body.name, prefix: "jn_new123456",
+            role: body.role, tenant_id: "default", permission_group_id: body.permission_group_id || null,
+          },
+        });
       }
       if (method === "DELETE") {
         captured.revokeTokenId = url.searchParams.get("id");
@@ -206,6 +216,15 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await page.getByRole("button", { name: "Update permission group" }).click();
   await expect(page.getByText("Updated permission group SOC Analyst")).toBeVisible();
   expect(captured.groupUpdate).toEqual({ name: "SOC Analyst", description: "Case triage only", permissions: ["cases:read", "findings:read"] });
+
+  await page.getByLabel("API token name").fill("scoped-ci");
+  await page.getByLabel("API token role").selectOption("viewer");
+  await page.getByLabel("API token permission group").selectOption("pg-new");
+  await page.getByRole("button", { name: "Create API token" }).click();
+  await expect(page.getByText("Created API token scoped-ci; it is shown once below.")).toBeVisible();
+  expect(captured.token).toMatchObject({ name: "scoped-ci", role: "viewer", permission_group_id: "pg-new" });
+  await expect(page.getByRole("row").filter({ hasText: "scoped-ci" })).toContainText("SOC Analyst");
+
   await page.getByRole("button", { name: "Delete permission group SOC Analyst" }).click();
   await expect(page.getByText("Deleted permission group SOC Analyst")).toBeVisible();
   expect(captured.groupDelete).toBe("pg-new");
@@ -236,7 +255,7 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await expect(page.getByText("automation", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Revoke API token automation" }).click();
   await expect(page.getByText("Revoked API token automation")).toBeVisible();
-  expect(captured.revokeTokenId).toBe("tok-new");
+  expect(captured.revokeTokenId).toBe("tok-new-3");
   await page.getByRole("button", { name: "Rotate API token existing-ci" }).click();
   await expect(page.getByText("jn_rotated-token-value")).toBeVisible();
   await expect(page.getByText("Rotated API token existing-ci; the previous token is immediately invalid.")).toBeVisible();

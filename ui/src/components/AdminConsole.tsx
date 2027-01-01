@@ -51,6 +51,7 @@ type APIToken = {
   name: string;
   prefix?: string;
   role: string;
+  permission_group_id?: string | null;
   created_at?: string;
   expires_at?: string;
   revoked_at?: string;
@@ -164,7 +165,7 @@ export function AdminConsole() {
   const [tokensError, setTokensError] = useState("");
   const [tokenStatus, setTokenStatus] = useState("");
   const [issuedToken, setIssuedToken] = useState("");
-  const [tokenForm, setTokenForm] = useState({ name: "", role: "viewer", expires_in_hours: "0" });
+  const [tokenForm, setTokenForm] = useState({ name: "", role: "viewer", expires_in_hours: "0", permission_group_id: "" });
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantsError, setTenantsError] = useState("");
@@ -454,12 +455,13 @@ export function AdminConsole() {
         body: JSON.stringify({
           name: tokenForm.name.trim(),
           role: tokenForm.role,
-          expires_in_hours: Number(tokenForm.expires_in_hours) || 0
+          expires_in_hours: Number(tokenForm.expires_in_hours) || 0,
+          permission_group_id: tokenForm.permission_group_id
         })
       });
       setIssuedToken(created.token);
       setTokenStatus(`Created API token ${created.name}; it is shown once below.`);
-      setTokenForm({ name: "", role: "viewer", expires_in_hours: "0" });
+      setTokenForm({ name: "", role: "viewer", expires_in_hours: "0", permission_group_id: "" });
       await loadTokens();
     } catch (error) {
       setTokenStatus(`API token creation failed: ${error instanceof Error ? error.message : "request failed"}`);
@@ -912,7 +914,7 @@ export function AdminConsole() {
               <table className="w-full text-left text-xs">
                 <caption className="sr-only">Scoped API tokens in the caller tenant</caption>
                 <thead className="text-[#697469] dark:text-[#8fa991]">
-                  <tr><th className="py-1">Name</th><th>Prefix</th><th>Role</th><th>Created</th><th>Expires</th><th>Last used</th><th>Actions</th></tr>
+                  <tr><th className="py-1">Name</th><th>Prefix</th><th>Role</th><th>Permission group</th><th>Created</th><th>Expires</th><th>Last used</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {tokens.map(token => (
@@ -920,6 +922,7 @@ export function AdminConsole() {
                       <td className="py-1.5 font-medium">{token.name}</td>
                       <td className="font-mono">{token.prefix || "-"}</td>
                       <td>{token.role}</td>
+                      <td>{permissionGroupName(token.permission_group_id)}</td>
                       <td>{formatTime(token.created_at)}</td>
                       <td>{token.expires_at ? formatTime(token.expires_at) : "never"}</td>
                       <td>{formatTime(token.last_used_at)}</td>
@@ -940,22 +943,29 @@ export function AdminConsole() {
                     </tr>
                   ))}
                   {tokens.length === 0 && (
-                    <tr><td colSpan={7} className="py-2 text-[#697469] dark:text-[#8fa991]">No API tokens issued.</td></tr>
+                    <tr><td colSpan={8} className="py-2 text-[#697469] dark:text-[#8fa991]">No API tokens issued.</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
-            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-4" onSubmit={event => void submitToken(event)} aria-label="Create API token">
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-5" onSubmit={event => void submitToken(event)} aria-label="Create API token">
               <label className="flex flex-col gap-1">
                 <span>Token name</span>
                 <input aria-label="API token name" className={inputClass} value={tokenForm.name} onChange={event => setTokenForm(prev => ({ ...prev, name: event.target.value }))} required />
               </label>
               <label className="flex flex-col gap-1">
                 <span>Role</span>
-                <select aria-label="API token role" className={inputClass} value={tokenForm.role} onChange={event => setTokenForm(prev => ({ ...prev, role: event.target.value }))}>
+                <select aria-label="API token role" className={inputClass} value={tokenForm.role} onChange={event => setTokenForm(prev => ({ ...prev, role: event.target.value, permission_group_id: event.target.value === "admin" ? "" : prev.permission_group_id }))}>
                   <option value="viewer">viewer</option>
                   <option value="operator">operator</option>
                   <option value="admin">admin</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Permission group</span>
+                <select aria-label="API token permission group" className={inputClass} disabled={tokenForm.role === "admin"} value={tokenForm.permission_group_id} onChange={event => setTokenForm(prev => ({ ...prev, permission_group_id: event.target.value }))}>
+                  <option value="">none</option>
+                  {groups.map(group => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}
                 </select>
               </label>
               <label className="flex flex-col gap-1">

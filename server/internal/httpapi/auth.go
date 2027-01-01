@@ -197,8 +197,9 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 	return AuthMiddlewareWithTokens(secret, agentSecret, disableAuth, revokedBefore, agentVerify, nil)
 }
 
-// SharedTokenVerifier resolves an API token (jn_...) to a scoped identity.
-type SharedTokenVerifier func(ctx context.Context, token string) (username, role, tenant string, ok bool)
+// SharedTokenVerifier resolves an API token (jn_...) to an identity and, when
+// the token is bound to a permission group, its scoped permissions.
+type SharedTokenVerifier func(ctx context.Context, token string) (username, role, tenant string, permissions []string, scoped bool, ok bool)
 
 // AuthMiddlewareWithTokens is AuthMiddleware plus API service-account token
 // verification. JWTs remain the primary browser session mechanism; tokens with
@@ -273,10 +274,13 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 			}
 
 			if tokenVerify != nil && strings.HasPrefix(parts[1], "jn_") {
-				if tokenUser, tokenRole, tokenTenant, ok := tokenVerify(r.Context(), parts[1]); ok {
+				if tokenUser, tokenRole, tokenTenant, tokenPermissions, tokenScoped, ok := tokenVerify(r.Context(), parts[1]); ok {
 					ctx := context.WithValue(r.Context(), UserContextKey, tokenUser)
 					ctx = context.WithValue(ctx, RoleContextKey, tokenRole)
 					ctx = context.WithValue(ctx, TenantContextKey, tokenTenant)
+					if tokenScoped {
+						ctx = WithScopedPermissions(ctx, tokenPermissions)
+					}
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}

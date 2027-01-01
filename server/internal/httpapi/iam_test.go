@@ -446,9 +446,9 @@ func TestAdminAPITokensLifecycle(t *testing.T) {
 	if err != nil || stored.TokenID != created.TokenID || stored.TenantID != "tenant-a" {
 		t.Fatalf("stored token = %+v err=%v", stored, err)
 	}
-	actor, role, tenant, ok := api.verifyAPIToken(context.Background(), created.Token)
-	if !ok || actor != "api-token:ci-runner" || role != "operator" || tenant != "tenant-a" {
-		t.Fatalf("verify created token = %q %q %q ok=%v", actor, role, tenant, ok)
+	actor, role, tenant, _, scoped, ok := api.verifyAPIToken(context.Background(), created.Token)
+	if !ok || scoped || actor != "api-token:ci-runner" || role != "operator" || tenant != "tenant-a" {
+		t.Fatalf("verify created token = %q %q %q scoped=%v ok=%v", actor, role, tenant, scoped, ok)
 	}
 
 	// Listing never exposes the token hash.
@@ -469,7 +469,7 @@ func TestAdminAPITokensLifecycle(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant revoke: got %d, want 404", w.Code)
 	}
-	if _, _, _, ok := api.verifyAPIToken(context.Background(), created.Token); !ok {
+	if _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), created.Token); !ok {
 		t.Fatal("token should still be active after cross-tenant revoke attempt")
 	}
 
@@ -480,7 +480,7 @@ func TestAdminAPITokensLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("revoke: got %d, body %s", w.Code, w.Body.String())
 	}
-	if _, _, _, ok := api.verifyAPIToken(context.Background(), created.Token); ok {
+	if _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), created.Token); ok {
 		t.Fatal("revoked token must not verify")
 	}
 	req = iamCtxRequest(http.MethodDelete, "/api/admin/api-tokens?id="+created.TokenID, "", "admin", "admin", "tenant-a")

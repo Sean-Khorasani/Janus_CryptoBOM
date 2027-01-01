@@ -134,6 +134,7 @@ type Store interface {
 	RevokeAPIToken(ctx context.Context, tokenID, tenantID string) (bool, error)
 	TouchAPIToken(ctx context.Context, tokenID string) error
 	CountAPITokensForTenant(ctx context.Context, tenantID string) (int, error)
+	CountAPITokensWithPermissionGroup(ctx context.Context, tenantID, groupID string) (int, error)
 	CountLocalUsersForTenant(ctx context.Context, tenantID string) (int, error)
 	GetTenantSettings(ctx context.Context, tenantID string) (*TenantSettings, error)
 	UpsertTenantSettings(ctx context.Context, tenantID string, s *TenantSettings, updatedBy string) error
@@ -2436,6 +2437,13 @@ CREATE TABLE IF NOT EXISTS break_glass_accounts (
 CREATE INDEX IF NOT EXISTS idx_break_glass_accounts_tenant
   ON break_glass_accounts(tenant_id, created_at DESC);
 `},
+	{93, "API token permission-group scoping", `
+ALTER TABLE api_tokens
+  ADD COLUMN IF NOT EXISTS permission_group_id UUID REFERENCES permission_groups(group_id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_api_tokens_permission_group
+  ON api_tokens(permission_group_id)
+  WHERE permission_group_id IS NOT NULL;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4237,17 +4245,18 @@ type SCIMProfile struct {
 // short display prefix are persisted; the plaintext token is returned once at
 // creation. Role/tenant scope requests made with the token.
 type APIToken struct {
-	TokenID    string     `json:"token_id"`
-	Name       string     `json:"name"`
-	Prefix     string     `json:"prefix,omitempty"`
-	TokenHash  string     `json:"-"`
-	Role       string     `json:"role"`
-	TenantID   string     `json:"tenant_id"`
-	CreatedBy  string     `json:"created_by,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	TokenID           string     `json:"token_id"`
+	Name              string     `json:"name"`
+	Prefix            string     `json:"prefix,omitempty"`
+	TokenHash         string     `json:"-"`
+	Role              string     `json:"role"`
+	TenantID          string     `json:"tenant_id"`
+	PermissionGroupID *string    `json:"permission_group_id,omitempty"`
+	CreatedBy         string     `json:"created_by,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt        *time.Time `json:"last_used_at,omitempty"`
 }
 
 // TenantPolicyProfile is a tenant-local policy profile override. Version names
@@ -4871,20 +4880,29 @@ func (p *Postgres) CreateAPIToken(ctx context.Context, t *APIToken) error {
 	if t.TenantID == "" {
 		t.TenantID = "default"
 	}
+	var groupParam any
+	if t.PermissionGroupID != nil {
+		groupParam = *t.PermissionGroupID
+	}
 	return p.pool.QueryRow(ctx, `INSERT INTO api_tokens
-(token_id, name, token_prefix, token_hash, role, tenant_id, created_by, expires_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+(token_id, name, token_prefix, token_hash, role, tenant_id, permission_group_id, created_by, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7::uuid,$8,$9)
 RETURNING created_at`,
-		t.TokenID, t.Name, t.Prefix, t.TokenHash, t.Role, t.TenantID, t.CreatedBy, t.ExpiresAt).Scan(&t.CreatedAt)
+		t.TokenID, t.Name, t.Prefix, t.TokenHash, t.Role, t.TenantID, groupParam, t.CreatedBy, t.ExpiresAt).Scan(&t.CreatedAt)
 }
 
 func (p *Postgres) GetAPITokenByHash(ctx context.Context, tokenHash string) (*APIToken, error) {
 	var t APIToken
-	err := p.pool.QueryRow(ctx, `SELECT token_id, name, token_prefix, token_hash, role, tenant_id, created_by, created_at, expires_at, revoked_at, last_used_at
+	var permissionGroupID string
+	err := p.pool.QueryRow(ctx, `SELECT token_id, name, token_prefix, token_hash, role, tenant_id, COALESCE(permission_group_id::text,''), created_by, created_at, expires_at, revoked_at, last_used_at
 FROM api_tokens WHERE token_hash=$1`, tokenHash).Scan(
-		&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID, &t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.LastUsedAt)
+		&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID, &permissionGroupID,
+		&t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.LastUsedAt)
 	if err != nil {
 		return nil, err
+	}
+	if permissionGroupID != "" {
+		t.PermissionGroupID = &permissionGroupID
 	}
 	return &t, nil
 }
@@ -4893,7 +4911,7 @@ func (p *Postgres) ListAPITokens(ctx context.Context, tenantID string) ([]APITok
 	if tenantID == "" {
 		tenantID = "default"
 	}
-	rows, err := p.pool.Query(ctx, `SELECT token_id, name, token_prefix, token_hash, role, tenant_id, created_by, created_at, expires_at, revoked_at, last_used_at
+	rows, err := p.pool.Query(ctx, `SELECT token_id, name, token_prefix, token_hash, role, tenant_id, COALESCE(permission_group_id::text,''), created_by, created_at, expires_at, revoked_at, last_used_at
 FROM api_tokens WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
 	if err != nil {
 		return nil, err
@@ -4902,8 +4920,13 @@ FROM api_tokens WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
 	out := []APIToken{}
 	for rows.Next() {
 		var t APIToken
-		if err := rows.Scan(&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID, &t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.LastUsedAt); err != nil {
+		var permissionGroupID string
+		if err := rows.Scan(&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID, &permissionGroupID,
+			&t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.LastUsedAt); err != nil {
 			return nil, err
+		}
+		if permissionGroupID != "" {
+			t.PermissionGroupID = &permissionGroupID
 		}
 		out = append(out, t)
 	}
@@ -4917,16 +4940,20 @@ func (p *Postgres) RotateAPIToken(ctx context.Context, tokenID, tenantID, newHas
 		tenantID = "default"
 	}
 	var t APIToken
+	var permissionGroupID string
 	err := p.pool.QueryRow(ctx, `UPDATE api_tokens
 SET token_hash=$3, token_prefix=$4, last_used_at=NULL
 WHERE token_id=$1 AND tenant_id=$2 AND revoked_at IS NULL
   AND (expires_at IS NULL OR expires_at > now())
-RETURNING token_id, name, token_prefix, token_hash, role, tenant_id, created_by, created_at, expires_at, revoked_at, last_used_at`,
+RETURNING token_id, name, token_prefix, token_hash, role, tenant_id, COALESCE(permission_group_id::text,''), created_by, created_at, expires_at, revoked_at, last_used_at`,
 		tokenID, tenantID, newHash, newPrefix).Scan(
-		&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID,
+		&t.TokenID, &t.Name, &t.Prefix, &t.TokenHash, &t.Role, &t.TenantID, &permissionGroupID,
 		&t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.LastUsedAt)
 	if err != nil {
 		return nil, err
+	}
+	if permissionGroupID != "" {
+		t.PermissionGroupID = &permissionGroupID
 	}
 	return &t, nil
 }
@@ -4954,6 +4981,17 @@ func (p *Postgres) CountAPITokensForTenant(ctx context.Context, tenantID string)
 	}
 	var n int
 	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM api_tokens WHERE tenant_id=$1 AND revoked_at IS NULL`, tenantID).Scan(&n)
+	return n, err
+}
+
+// CountAPITokensWithPermissionGroup counts active (non-revoked) tokens assigned to a group.
+func (p *Postgres) CountAPITokensWithPermissionGroup(ctx context.Context, tenantID, groupID string) (int, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var n int
+	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM api_tokens
+WHERE tenant_id=$1 AND permission_group_id::text=$2 AND revoked_at IS NULL`, tenantID, groupID).Scan(&n)
 	return n, err
 }
 

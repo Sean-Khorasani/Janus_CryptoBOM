@@ -27,6 +27,7 @@ func TestPermissionGroupsStoreLive(t *testing.T) {
 	userA := fmt.Sprintf("alice-%d", suffix)
 	userB := fmt.Sprintf("bob-%d", suffix)
 	t.Cleanup(func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM api_tokens WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM local_users WHERE username IN ($1,$2)`, userA, userB)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM permission_groups WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id IN ($1,$2)`, tenant, other)
@@ -114,9 +115,40 @@ func TestPermissionGroupsStoreLive(t *testing.T) {
 		t.Fatalf("cross-tenant update err = %v, want ErrNoRows", err)
 	}
 
+	// API tokens can be bound to a group; reads/rotate preserve the binding and
+	// active tokens block group deletion until revoked.
+	tokenHash := fmt.Sprintf("tok-hash-%d", suffix)
+	if err := pg.CreateAPIToken(ctx, &APIToken{
+		TokenID: fmt.Sprintf("tok-%d", suffix), Name: "scoped-ci", Prefix: "jn_scoped1234", TokenHash: tokenHash,
+		Role: "viewer", TenantID: tenant, PermissionGroupID: &group.GroupID, CreatedBy: "admin",
+	}); err != nil {
+		t.Fatalf("create scoped api token: %v", err)
+	}
+	tok, err := pg.GetAPITokenByHash(ctx, tokenHash)
+	if err != nil || tok.PermissionGroupID == nil || *tok.PermissionGroupID != group.GroupID || tok.Role != "viewer" {
+		t.Fatalf("get scoped api token = %+v err=%v", tok, err)
+	}
+	rotated, err := pg.RotateAPIToken(ctx, tok.TokenID, tenant, tokenHash+"-rot", "jn_rotated123")
+	if err != nil || rotated.PermissionGroupID == nil || *rotated.PermissionGroupID != group.GroupID {
+		t.Fatalf("rotate scoped api token = %+v err=%v", rotated, err)
+	}
+	if n, err := pg.CountAPITokensWithPermissionGroup(ctx, tenant, group.GroupID); err != nil || n != 1 {
+		t.Fatalf("count api tokens in group = %d err=%v", n, err)
+	}
+	tokenList, err := pg.ListAPITokens(ctx, tenant)
+	if err != nil || len(tokenList) != 1 || tokenList[0].PermissionGroupID == nil || *tokenList[0].PermissionGroupID != group.GroupID {
+		t.Fatalf("list api tokens = %+v err=%v", tokenList, err)
+	}
+
 	// Assigned groups cannot be deleted.
 	if deleted, err := pg.DeletePermissionGroup(ctx, tenant, group.GroupID); err != nil || deleted {
 		t.Fatalf("delete assigned group = %v err=%v", deleted, err)
+	}
+	if ok, err := pg.RevokeAPIToken(ctx, tok.TokenID, tenant); err != nil || !ok {
+		t.Fatalf("revoke scoped api token = %v err=%v", ok, err)
+	}
+	if n, err := pg.CountAPITokensWithPermissionGroup(ctx, tenant, group.GroupID); err != nil || n != 0 {
+		t.Fatalf("count api tokens after revoke = %d err=%v", n, err)
 	}
 	// DSAR export includes permission_groups and user assignment, purge cleans up.
 	exp, err := pg.ExportTenantData(ctx, tenant)
@@ -129,6 +161,11 @@ func TestPermissionGroupsStoreLive(t *testing.T) {
 	}
 	if exportedGroups[0]["name"] != "SOC Analyst 2" {
 		t.Fatalf("exported group = %+v", exportedGroups[0])
+	}
+	var exportedTokens []map[string]any
+	if err := json.Unmarshal(exp.APITokens, &exportedTokens); err != nil || len(exportedTokens) != 1 ||
+		exportedTokens[0]["permission_group_id"] != group.GroupID {
+		t.Fatalf("exported api tokens = %s err=%v", string(exp.APITokens), err)
 	}
 	counts, err := pg.PurgeTenantData(ctx, tenant)
 	if err != nil || counts["permission_groups"] != 1 || counts["local_users"] != 2 {

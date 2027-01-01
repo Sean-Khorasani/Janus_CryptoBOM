@@ -119,6 +119,18 @@ func (m *permissionGroupMockStore) CountLocalUsersWithPermissionGroup(_ context.
 	return n, nil
 }
 
+func (m *permissionGroupMockStore) CountAPITokensWithPermissionGroup(_ context.Context, tenantID, groupID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, tok := range m.tokensByID {
+		if tok.TenantID == tenantID && tok.RevokedAt == nil && tok.PermissionGroupID != nil && *tok.PermissionGroupID == groupID {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (m *permissionGroupMockStore) ListLocalUsersByPermissionGroup(_ context.Context, tenantID, groupID string) ([]store.LocalUser, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -268,6 +280,144 @@ func TestAdminPermissionGroupsCRUDAndUserAssignment(t *testing.T) {
 	actions := strings.Join(st.auditActions(), ",")
 	if !strings.Contains(actions, "IAM_PERMISSION_GROUP_CREATE") || !strings.Contains(actions, "IAM_PERMISSION_GROUP_DELETE") {
 		t.Fatalf("group audits = %s", actions)
+	}
+}
+
+func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
+	st := newPermissionGroupMockStore()
+	group, err := st.CreatePermissionGroup(context.Background(), &store.PermissionGroup{
+		TenantID: "tenant-a", Name: "Case Tokens", Permissions: []string{"cases:read", "cases:write"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherGroup, err := st.CreatePermissionGroup(context.Background(), &store.PermissionGroup{
+		TenantID: "tenant-b", Name: "Other", Permissions: []string{"findings:read"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &API{store: st, revoked: newRevocationCache()}
+
+	// Validation: admin role + group rejected, unknown/cross-tenant group rejected.
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"name":"admin-token","role":"admin","permission_group_id":"` + group.GroupID + `"}`, http.StatusBadRequest},
+		{`{"name":"missing","role":"operator","permission_group_id":"missing"}`, http.StatusBadRequest},
+		{`{"name":"cross","role":"viewer","permission_group_id":"` + otherGroup.GroupID + `"}`, http.StatusBadRequest},
+		{`{"name":"cases-ci","role":"viewer","permission_group_id":"` + group.GroupID + `"}`, http.StatusCreated},
+	} {
+		w := httptest.NewRecorder()
+		api.adminAPITokens(w, iamCtxRequest(http.MethodPost, "/api/admin/api-tokens", tc.body, "root", "admin", "tenant-a"))
+		if w.Code != tc.want {
+			t.Fatalf("create scoped token %s = %d %s, want %d", tc.body, w.Code, w.Body.String(), tc.want)
+		}
+		if tc.want == http.StatusCreated {
+			var resp struct {
+				Token             string  `json:"token"`
+				TokenID           string  `json:"token_id"`
+				PermissionGroupID *string `json:"permission_group_id"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Token == "" || resp.PermissionGroupID == nil || *resp.PermissionGroupID != group.GroupID {
+				t.Fatalf("scoped token create response = %+v", resp)
+			}
+			stored := st.tokensByID[resp.TokenID]
+			if stored == nil || stored.PermissionGroupID == nil || *stored.PermissionGroupID != group.GroupID {
+				t.Fatalf("stored scoped token = %+v", stored)
+			}
+			lastAudit := st.audit[len(st.audit)-1]
+			if lastAudit.Action != "IAM_API_TOKEN_CREATE" || !strings.Contains(lastAudit.Details, "permission_group="+group.GroupID) {
+				t.Fatalf("scoped token create audit = %+v", lastAudit)
+			}
+			actor, role, tenant, perms, scoped, ok := api.verifyAPIToken(context.Background(), resp.Token)
+			if !ok || !scoped || actor != "api-token:cases-ci" || role != "viewer" || tenant != "tenant-a" ||
+				strings.Join(perms, ",") != "cases:read,cases:write" {
+				t.Fatalf("verify scoped token = %q %q %q %v scoped=%v ok=%v", actor, role, tenant, perms, scoped, ok)
+			}
+
+			// Token is enforced through the real auth + scope middleware chain.
+			okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+			chain := AuthMiddlewareWithTokens([]byte("scoped-token-secret"), []byte("agent-secret"), false, nil, nil, api.verifyAPIToken)(ScopeEnforce(okHandler))
+			for _, tc := range []struct {
+				method, path string
+				want         int
+			}{
+				{http.MethodGet, "/api/cases", http.StatusOK},
+				{http.MethodPost, "/api/cases", http.StatusOK},
+				{http.MethodGet, "/api/findings", http.StatusForbidden},
+				{http.MethodPost, "/api/policies/create", http.StatusForbidden},
+				{http.MethodGet, "/api/admin/users", http.StatusForbidden},
+			} {
+				req := httptest.NewRequest(tc.method, tc.path, nil)
+				req.Header.Set("Authorization", "Bearer "+resp.Token)
+				w := httptest.NewRecorder()
+				chain.ServeHTTP(w, req)
+				if w.Code != tc.want {
+					t.Fatalf("scoped token %s %s = %d %s, want %d", tc.method, tc.path, w.Code, w.Body.String(), tc.want)
+				}
+			}
+
+			// Group permission changes apply to existing API tokens immediately.
+			updated, err := st.UpdatePermissionGroup(context.Background(), &store.PermissionGroup{
+				GroupID: group.GroupID, TenantID: "tenant-a", Name: group.Name,
+				Permissions: []string{"findings:read"},
+			})
+			if err != nil || len(updated.Permissions) != 1 {
+				t.Fatalf("update group = %+v err=%v", updated, err)
+			}
+			_, _, _, perms, scoped, ok = api.verifyAPIToken(context.Background(), resp.Token)
+			if !ok || !scoped || strings.Join(perms, ",") != "findings:read" {
+				t.Fatalf("verify after group update = %v scoped=%v ok=%v", perms, scoped, ok)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/cases", nil)
+			req.Header.Set("Authorization", "Bearer "+resp.Token)
+			w := httptest.NewRecorder()
+			chain.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("old cases permission after group update = %d", w.Code)
+			}
+			req = httptest.NewRequest(http.MethodGet, "/api/findings", nil)
+			req.Header.Set("Authorization", "Bearer "+resp.Token)
+			w = httptest.NewRecorder()
+			chain.ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("new findings permission after group update = %d", w.Code)
+			}
+
+			// Active token assignment blocks group deletion; revoking token allows it.
+			w = httptest.NewRecorder()
+			api.adminPermissionGroupItem(w, iamCtxRequest(http.MethodDelete, "/api/admin/permission-groups/"+group.GroupID, "", "root", "admin", "tenant-a"))
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "assigned to users or API tokens") {
+				t.Fatalf("delete group with token = %d %s", w.Code, w.Body.String())
+			}
+			w = httptest.NewRecorder()
+			api.adminAPITokens(w, iamCtxRequest(http.MethodDelete, "/api/admin/api-tokens?id="+resp.TokenID, "", "root", "admin", "tenant-a"))
+			if w.Code != http.StatusOK {
+				t.Fatalf("revoke scoped token = %d %s", w.Code, w.Body.String())
+			}
+			if _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), resp.Token); ok {
+				t.Fatal("revoked scoped token must not verify")
+			}
+		}
+	}
+
+	// A token whose group disappears fails closed.
+	raw := "jn_" + strings.Repeat("cd", 32)
+	orphanGroup := group.GroupID
+	if err := st.CreateAPIToken(context.Background(), &store.APIToken{
+		TokenID: "tok-orphan", Name: "orphan", Prefix: raw[:12], TokenHash: tokenHash(raw),
+		Role: "viewer", TenantID: "tenant-a", PermissionGroupID: &orphanGroup,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	delete(st.groups, group.GroupID)
+	if _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), raw); ok {
+		t.Fatal("token with missing permission group must not verify")
 	}
 }
 

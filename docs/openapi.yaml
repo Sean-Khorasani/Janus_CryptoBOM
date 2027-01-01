@@ -1615,11 +1615,13 @@ paths:
                 name: { type: string, maxLength: 128 }
                 role: { type: string, enum: [viewer, operator, admin], default: viewer }
                 expires_in_hours: { type: integer, minimum: 0, maximum: 43800, description: 0 = no expiry }
+                permission_group_id: { type: string, nullable: true, description: Optional tenant permission group id; resolved live per request; rejected for admin-role tokens and unknown/cross-tenant groups }
       responses:
         '201':
-          description: Created; includes plaintext once, token_id, prefix and scope
+          description: Created; includes plaintext once, token_id, prefix, permission_group_id and scope
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Tenant API-token quota reached }
     delete:
       tags: [Admin & governance]
       summary: Revoke an API token by id (admin; tenant-scoped)
@@ -3380,6 +3382,7 @@ components:
         prefix: { type: string, description: First characters of the token for identification }
         role: { type: string, enum: [viewer, operator, admin] }
         tenant_id: { type: string }
+        permission_group_id: { type: string, nullable: true }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time, nullable: true }

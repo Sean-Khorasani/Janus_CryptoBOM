@@ -145,13 +145,15 @@ available under `/scim/v2` (see below); LDAP/AD sync remains future work.
 `POST /api/admin/api-tokens`; only the SHA-256 hash and a display prefix are stored,
 and the plaintext is returned once. Present a token as `Authorization: Bearer jn_…`
 on any route that accepts a JWT; the token's role and tenant scope the request
-(`viewer`/`operator`/`admin`). Revoke with `DELETE /api/admin/api-tokens?id=…`.
+(`viewer`/`operator`/`admin`), or `permission_group_id` scopes it to that
+tenant permission group's live permissions. Revoke with `DELETE /api/admin/api-tokens?id=…`.
 Rotate an active token with `POST /api/admin/api-tokens/{token_id}/rotate`: hash
-and prefix are replaced in place (name/role/tenant/expiry preserved), the new
-plaintext is returned once, the previous token stops authenticating immediately,
-`IAM_API_TOKEN_ROTATE` is audited, and revoked/expired/cross-tenant tokens
-return `404`. Expired or revoked tokens return `401`. API-token actors cannot
-manage their own password or MFA (`/api/auth/change-password`, `/api/auth/mfa/*`).
+and prefix are replaced in place (name/role/tenant/expiry/permission group
+preserved), the new plaintext is returned once, the previous token stops
+authenticating immediately, `IAM_API_TOKEN_ROTATE` is audited, and
+revoked/expired/cross-tenant tokens return `404`. Expired or revoked tokens
+return `401`. API-token actors cannot manage their own password or MFA
+(`/api/auth/change-password`, `/api/auth/mfa/*`).
 
 ## Fleet & inventory (read)
 
@@ -330,10 +332,10 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | DELETE | `/api/admin/tenant-memberships/{username}` | admin | revoke a membership in caller tenant; `200`, audit `TENANT_MEMBERSHIP_REVOKE`, `404` unknown/cross-tenant membership |
 | GET | `/api/admin/permissions` | admin | list the scoped-RBAC permission catalog `{permissions:[{name, description}]}` (resource `read`/`write` grants such as `cases:read`, `policies:write`; admin-only capabilities are not grantable) |
 | GET/POST | `/api/admin/permission-groups` | admin | list tenant permission groups / create one (`name` 1-64 chars, optional `description` ≤256, `permissions` subset of catalog, deduplicated/sorted; unique name per tenant -> `409`; returns `201`, audit `IAM_PERMISSION_GROUP_CREATE`) |
-| GET/PUT/DELETE | `/api/admin/permission-groups/{group_id}` | admin | get / update name/description/permissions (update revokes sessions of assigned users and audits `IAM_PERMISSION_GROUP_UPDATE`) / delete unassigned group (assigned group -> `409`, audit `IAM_PERMISSION_GROUP_DELETE`); cross-tenant ids return `404` |
+| GET/PUT/DELETE | `/api/admin/permission-groups/{group_id}` | admin | get / update name/description/permissions (update revokes sessions of assigned users and audits `IAM_PERMISSION_GROUP_UPDATE`) / delete unassigned group (assigned to users or active API tokens -> `409`, audit `IAM_PERMISSION_GROUP_DELETE`); cross-tenant ids return `404` |
 | GET/POST | `/api/admin/break-glass` | admin | list caller-tenant break-glass emergency accounts with computed `status` (`active`/`expired`/`revoked`), `active`, expiry and creator / mint a short-lived admin account (`reason` 1-256 chars, `ttl_minutes` default 60 range 5-240, quota-checked) returning generated `username`, one-time `password` (bcrypt-hashed, never logged) and `expires_at`; audit `IAM_BREAK_GLASS_CREATE` |
 | DELETE | `/api/admin/break-glass/{username}` | admin | revoke a caller-tenant break-glass account: disables the local user, advances the shared session-revocation cutoff, audits `IAM_BREAK_GLASS_REVOKE`; `404` unknown/cross-tenant, `409` already revoked |
-| GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once) / revoke by `?id=` (tenant-scoped) |
+| GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once; optional `permission_group_id` binds a tenant permission group resolved live on each request, rejected for admin-role tokens or unknown/cross-tenant groups; rotate preserves the binding) / revoke by `?id=` (tenant-scoped) |
 | POST | `/api/admin/api-tokens/{token_id}/rotate` | admin | rotate an active, non-expired `jn_` API token in the caller tenant: replaces hash/prefix in place (preserving name/role/tenant/expiry), returns new plaintext once, immediately invalidates the previous token, audits `IAM_API_TOKEN_ROTATE`; `404` for missing/revoked/expired/cross-tenant tokens |
 | GET/PUT/DELETE | `/api/admin/oidc-config` | admin | per-tenant OIDC provider config (`issuer_url`, `client_id`, masked `client_secret`, `redirect_url`, scopes, allowed domains, group claim/mappings, default role); masked secret echoed back is preserved; audit-logged |
 | GET/PUT/DELETE | `/api/tenant/llm-config` | admin | caller-tenant LLM configuration: `enabled`, `capability_mode` (`disabled`/`analysis_only`/`suggest_remediation`), SSRF-validated `base_url`, write-only `api_key` (AES-256-GCM encrypted at rest with `JANUS_SECRET_ENCRYPTION_KEY`/`_FILE`, defaults to command signing key; blank update preserves key, `clear_api_key` clears it), `model_analysis`/`model_remediation`, `max_requests_per_minute` (0-10000), `max_tokens_per_request` (0-1000000), `max_tokens_per_day` (0-100000000, per-tenant daily token quota), `max_tokens_per_user_per_day` (0-100000000, per-creator quota; both enforced against `llm_provenance` since UTC midnight before provider calls, fail closed, 0 = unlimited), `input_cost_per_million_usd`/`output_cost_per_million_usd`/`max_cost_usd_per_day` (0-1000000; per-tenant daily USD budget computed from input/output tokens since UTC midnight; setting a budget requires at least one non-zero token price; fail closed before provider calls, 0 = unlimited), `provider_region` (optional 1-64 chars `[A-Za-z0-9_.:-]`; empty inherits `JANUS_LLM_PROVIDER_REGION`/env; when the tenant sets `data_region`, LLM analyze/batch/proxy and queued batch items fail closed with `403 data_residency_mismatch` unless the effective provider region matches case-insensitively), `timeout_seconds` (5-300); responses mask the key (`api_key_configured` + `config_source` `tenant`/`env`), reads/updates/deletes audited (`TENANT_LLM_CONFIG_UPDATE`/`TENANT_LLM_CONFIG_DELETE`); tenant config overrides env for analyze/analyze-batch/proxy/test-connection and batch workers, disabled/unreadable tenant configs fail closed |

@@ -25,21 +25,23 @@ import (
 var validIAMRoles = map[string]bool{"viewer": true, "operator": true, "admin": true}
 
 // verifyAPIToken resolves a jn_... bearer token by hash for AuthMiddlewareWithTokens.
-func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, string, bool) {
+// Tokens bound to a permission group carry that group's live permission set so
+// group permission changes apply to existing API tokens immediately.
+func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, string, []string, bool, bool) {
 	if len(raw) < 20 || !strings.HasPrefix(raw, "jn_") {
-		return "", "", "", false
+		return "", "", "", nil, false, false
 	}
 	sum := sha256.Sum256([]byte(raw))
 	tok, err := a.store.GetAPITokenByHash(ctx, hex.EncodeToString(sum[:]))
 	if err != nil || tok == nil || tok.RevokedAt != nil {
-		return "", "", "", false
+		return "", "", "", nil, false, false
 	}
 	now := time.Now()
 	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now) {
-		return "", "", "", false
+		return "", "", "", nil, false, false
 	}
 	if !validIAMRoles[tok.Role] {
-		return "", "", "", false
+		return "", "", "", nil, false, false
 	}
 	tenant := tok.TenantID
 	if tenant == "" {
@@ -49,6 +51,19 @@ func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, s
 	if tok.Name == "" {
 		actor = "api-token:" + tok.TokenID
 	}
+	var permissions []string
+	scoped := false
+	if tok.PermissionGroupID != nil && *tok.PermissionGroupID != "" {
+		if tok.Role == "admin" {
+			return "", "", "", nil, false, false
+		}
+		group, gErr := a.store.GetPermissionGroup(ctx, tenant, *tok.PermissionGroupID)
+		if gErr != nil || group == nil || group.TenantID != tenant {
+			return "", "", "", nil, false, false
+		}
+		permissions = group.Permissions
+		scoped = true
+	}
 	go func(tokenID string) {
 		if a.store == nil {
 			return
@@ -57,7 +72,7 @@ func (a *API) verifyAPIToken(ctx context.Context, raw string) (string, string, s
 		defer cancel()
 		_ = a.store.TouchAPIToken(tctx, tokenID)
 	}(tok.TokenID)
-	return actor, tok.Role, tenant, true
+	return actor, tok.Role, tenant, permissions, scoped, true
 }
 
 // adminUsers handles GET (list local users for caller tenant) and POST
@@ -341,9 +356,10 @@ func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, tokens)
 	case http.MethodPost:
 		var req struct {
-			Name           string `json:"name"`
-			Role           string `json:"role"`
-			ExpiresInHours int    `json:"expires_in_hours"`
+			Name              string  `json:"name"`
+			Role              string  `json:"role"`
+			ExpiresInHours    int     `json:"expires_in_hours"`
+			PermissionGroupID *string `json:"permission_group_id"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -366,6 +382,26 @@ func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "expires_in_hours must be 0-43800"})
 			return
 		}
+		var permissionGroupID *string
+		if req.PermissionGroupID != nil {
+			if rawGroup := strings.TrimSpace(*req.PermissionGroupID); rawGroup != "" {
+				if req.Role == "admin" {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "permission groups cannot be assigned to admin API tokens"})
+					return
+				}
+				group, gErr := a.store.GetPermissionGroup(r.Context(), tenant, rawGroup)
+				if gErr != nil {
+					if errors.Is(gErr, pgx.ErrNoRows) {
+						writeJSON(w, http.StatusBadRequest, map[string]string{"error": "permission_group_id not found in tenant"})
+						return
+					}
+					writeError(w, gErr)
+					return
+				}
+				id := group.GroupID
+				permissionGroupID = &id
+			}
+		}
 		if settings, sErr := a.store.GetTenantSettings(r.Context(), tenant); sErr == nil && settings != nil && settings.MaxAPITokens > 0 {
 			if count, cErr := a.store.CountAPITokensForTenant(r.Context(), tenant); cErr == nil && count >= settings.MaxAPITokens {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "tenant API-token quota reached"})
@@ -383,7 +419,7 @@ func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
 		tok := &store.APIToken{
 			TokenID: uuid.NewString(), Name: req.Name, Prefix: plaintext[:12],
 			TokenHash: hex.EncodeToString(sum[:]), Role: req.Role, TenantID: tenant,
-			CreatedBy: actor,
+			PermissionGroupID: permissionGroupID, CreatedBy: actor,
 		}
 		if req.ExpiresInHours > 0 {
 			exp := time.Now().Add(time.Duration(req.ExpiresInHours) * time.Hour)
@@ -393,14 +429,19 @@ func (a *API) adminAPITokens(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		groupDetail := "none"
+		if permissionGroupID != nil {
+			groupDetail = *permissionGroupID
+		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor, Action: "IAM_API_TOKEN_CREATE",
-			Details: "token_id=" + tok.TokenID + " name=" + tok.Name + " role=" + tok.Role + " tenant=" + tenant + " prefix=" + tok.Prefix,
+			Details: "token_id=" + tok.TokenID + " name=" + tok.Name + " role=" + tok.Role + " tenant=" + tenant + " prefix=" + tok.Prefix + " permission_group=" + groupDetail,
 		})
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"token": plaintext, "token_id": tok.TokenID, "name": tok.Name, "prefix": tok.Prefix,
 			"role": tok.Role, "tenant_id": tenant, "expires_at": tok.ExpiresAt,
-			"note": "store this token now; it is shown only once and only its hash is persisted",
+			"permission_group_id": permissionGroupID,
+			"note":                "store this token now; it is shown only once and only its hash is persisted",
 		})
 	case http.MethodDelete:
 		tokenID := r.URL.Query().Get("id")
@@ -469,7 +510,8 @@ func (a *API) adminAPITokenByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token": plaintext, "token_id": rotated.TokenID, "name": rotated.Name, "prefix": rotated.Prefix,
 		"role": rotated.Role, "tenant_id": rotated.TenantID, "expires_at": rotated.ExpiresAt,
-		"note": "store this rotated token now; the previous token is immediately invalid and only the new hash is persisted",
+		"permission_group_id": rotated.PermissionGroupID,
+		"note":                "store this rotated token now; the previous token is immediately invalid and only the new hash is persisted",
 	})
 }
 

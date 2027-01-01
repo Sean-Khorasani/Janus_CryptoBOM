@@ -102,7 +102,8 @@ func (p *Postgres) DeletePermissionGroup(ctx context.Context, tenantID, groupID 
 	tag, err := p.pool.Exec(ctx,
 		`DELETE FROM permission_groups
 WHERE tenant_id=$1 AND group_id::text=$2
-  AND NOT EXISTS (SELECT 1 FROM local_users WHERE permission_group_id=permission_groups.group_id)`,
+  AND NOT EXISTS (SELECT 1 FROM local_users WHERE permission_group_id=permission_groups.group_id)
+  AND NOT EXISTS (SELECT 1 FROM api_tokens WHERE permission_group_id=permission_groups.group_id AND revoked_at IS NULL)`,
 		tenantID, groupID)
 	if err != nil {
 		return false, err

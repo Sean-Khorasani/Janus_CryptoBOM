@@ -196,8 +196,13 @@ func (a *API) adminPermissionGroupItem(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		if assigned > 0 {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "permission group is assigned to users"})
+		assignedTokens, err := a.store.CountAPITokensWithPermissionGroup(r.Context(), tenant, groupID)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if assigned > 0 || assignedTokens > 0 {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "permission group is assigned to users or API tokens"})
 			return
 		}
 		deleted, err := a.store.DeletePermissionGroup(r.Context(), tenant, groupID)

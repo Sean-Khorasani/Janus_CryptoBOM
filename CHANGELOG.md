@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- API-token permission-group scoping (migration 93): `api_tokens` gains
+  `permission_group_id` (FK `ON DELETE SET NULL`), `POST /api/admin/api-tokens`
+  accepts `permission_group_id` (admin-role tokens and unknown/cross-tenant
+  groups rejected), and token verification resolves group permissions live so
+  permission changes apply immediately. Scoped API tokens run through the same
+  resource/action enforcement as scoped user sessions, fail closed if their
+  group disappears, preserve the binding across rotation, and active
+  (non-revoked) tokens block permission-group deletion (`409`). Settings & Admin
+  adds token permission-group selection/column; handler tests, live Postgres
+  store/DSAR test, UI build and admin-console Playwright coverage added.
 - Break-glass emergency accounts (migration 92): admins mint short-lived
   emergency admin accounts via `POST /api/admin/break-glass` (`reason` required,
   `ttl_minutes` 5-240 default 60) returning a generated username and one-time
