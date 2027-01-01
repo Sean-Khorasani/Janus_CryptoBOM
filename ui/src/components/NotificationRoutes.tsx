@@ -44,6 +44,14 @@ type FormState = {
   splunk_token: string;
   splunk_index: string;
   splunk_sourcetype: string;
+  jira_email: string;
+  jira_token: string;
+  jira_project: string;
+  jira_issue_type: string;
+  servicenow_username: string;
+  servicenow_password: string;
+  servicenow_urgency: string;
+  servicenow_category: string;
   region: string;
   min_severity: number;
   dedup_minutes: number;
@@ -64,6 +72,14 @@ const emptyForm: FormState = {
   splunk_token: "",
   splunk_index: "",
   splunk_sourcetype: "",
+  jira_email: "",
+  jira_token: "",
+  jira_project: "",
+  jira_issue_type: "",
+  servicenow_username: "",
+  servicenow_password: "",
+  servicenow_urgency: "",
+  servicenow_category: "",
   region: "us",
   min_severity: 5,
   dedup_minutes: 60,
@@ -72,7 +88,7 @@ const emptyForm: FormState = {
   enabled: true
 };
 
-const channels = ["slack", "teams", "webhook", "email", "pagerduty", "opsgenie", "splunk_hec"];
+const channels = ["slack", "teams", "webhook", "email", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow"];
 
 function authHeaders(extra: Record<string, string> = {}) {
   const token = localStorage.getItem("janus_token");
@@ -135,6 +151,14 @@ export function NotificationRoutes() {
       splunk_token: cfg.token || "",
       splunk_index: cfg.index || "",
       splunk_sourcetype: cfg.sourcetype || "",
+      jira_email: cfg.email || "",
+      jira_token: cfg.api_token || "",
+      jira_project: cfg.project_key || "",
+      jira_issue_type: cfg.issue_type || "",
+      servicenow_username: cfg.username || "",
+      servicenow_password: cfg.password || "",
+      servicenow_urgency: cfg.urgency || "",
+      servicenow_category: cfg.category || "",
       region: cfg.region || "us",
       min_severity: route.min_severity || 5,
       dedup_minutes: route.dedup_minutes ?? 60,
@@ -165,6 +189,16 @@ export function NotificationRoutes() {
       if (form.splunk_token) config.token = form.splunk_token;
       if (form.splunk_index.trim()) config.index = form.splunk_index.trim();
       if (form.splunk_sourcetype.trim()) config.sourcetype = form.splunk_sourcetype.trim();
+    } else if (form.channel === "jira") {
+      config.email = form.jira_email.trim();
+      if (form.jira_token) config.api_token = form.jira_token;
+      config.project_key = form.jira_project.trim();
+      if (form.jira_issue_type.trim()) config.issue_type = form.jira_issue_type.trim();
+    } else if (form.channel === "servicenow") {
+      config.username = form.servicenow_username.trim();
+      if (form.servicenow_password) config.password = form.servicenow_password;
+      if (form.servicenow_urgency) config.urgency = form.servicenow_urgency;
+      if (form.servicenow_category.trim()) config.category = form.servicenow_category.trim();
     }
     const body = {
       name: form.name,
@@ -269,8 +303,8 @@ export function NotificationRoutes() {
             </select>
           </label>
           <label className="md:col-span-2">
-            {form.channel === "email" ? "Recipient emails (comma-separated)" : form.channel === "pagerduty" ? "PagerDuty routing key" : form.channel === "opsgenie" ? "Opsgenie API key" : form.channel === "splunk_hec" ? "Splunk HEC URL (https; http localhost only)" : "Webhook URL (https; http localhost only)"}
-            <input aria-label="Route target" required value={form.target} onChange={e => setForm({ ...form, target: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder={form.channel === "email" ? "soc@example.com" : form.channel === "slack" || form.channel === "teams" || form.channel === "webhook" ? "https://hooks.example.com/..." : form.channel === "splunk_hec" ? "https://splunk.example:8088/services/collector/event" : "routing-key"} />
+            {form.channel === "email" ? "Recipient emails (comma-separated)" : form.channel === "pagerduty" ? "PagerDuty routing key" : form.channel === "opsgenie" ? "Opsgenie API key" : form.channel === "splunk_hec" ? "Splunk HEC URL (https; http localhost only)" : form.channel === "jira" ? "Jira base URL (https; http localhost only)" : form.channel === "servicenow" ? "ServiceNow instance URL (https; http localhost only)" : "Webhook URL (https; http localhost only)"}
+            <input aria-label="Route target" required value={form.target} onChange={e => setForm({ ...form, target: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder={form.channel === "email" ? "soc@example.com" : form.channel === "slack" || form.channel === "teams" || form.channel === "webhook" ? "https://hooks.example.com/..." : form.channel === "splunk_hec" ? "https://splunk.example:8088/services/collector/event" : form.channel === "jira" ? "https://your-domain.atlassian.net" : form.channel === "servicenow" ? "https://your-instance.service-now.com" : "routing-key"} />
           </label>
           {form.channel === "splunk_hec" && (
             <>
@@ -293,6 +327,51 @@ export function NotificationRoutes() {
               Webhook signing secret (optional, masked)
               <input aria-label="Route secret" value={form.secret} onChange={e => setForm({ ...form, secret: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" type="password" autoComplete="new-password" />
             </label>
+          )}
+          {form.channel === "jira" && (
+            <>
+              <label>
+                Jira email
+                <input aria-label="Jira email" required value={form.jira_email} onChange={e => setForm({ ...form, jira_email: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="soc@example.com" />
+              </label>
+              <label>
+                Jira API token (masked)
+                <input aria-label="Jira API token" required value={form.jira_token} onChange={e => setForm({ ...form, jira_token: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" type="password" autoComplete="new-password" />
+              </label>
+              <label>
+                Project key
+                <input aria-label="Jira project key" required value={form.jira_project} onChange={e => setForm({ ...form, jira_project: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono uppercase dark:bg-[#0d1210]" placeholder="SEC" maxLength={20} />
+              </label>
+              <label>
+                Issue type (optional)
+                <input aria-label="Jira issue type" value={form.jira_issue_type} onChange={e => setForm({ ...form, jira_issue_type: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="Task" />
+              </label>
+            </>
+          )}
+          {form.channel === "servicenow" && (
+            <>
+              <label>
+                ServiceNow username
+                <input aria-label="ServiceNow username" required value={form.servicenow_username} onChange={e => setForm({ ...form, servicenow_username: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="svc-janus" />
+              </label>
+              <label>
+                ServiceNow password (masked)
+                <input aria-label="ServiceNow password" required value={form.servicenow_password} onChange={e => setForm({ ...form, servicenow_password: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" type="password" autoComplete="new-password" />
+              </label>
+              <label>
+                Urgency (optional)
+                <select aria-label="ServiceNow urgency" value={form.servicenow_urgency} onChange={e => setForm({ ...form, servicenow_urgency: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]">
+                  <option value="">Default (2)</option>
+                  <option value="1">1 - High</option>
+                  <option value="2">2 - Medium</option>
+                  <option value="3">3 - Low</option>
+                </select>
+              </label>
+              <label>
+                Category (optional)
+                <input aria-label="ServiceNow category" value={form.servicenow_category} onChange={e => setForm({ ...form, servicenow_category: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="security" />
+              </label>
+            </>
           )}
           {form.channel === "opsgenie" && (
             <label>

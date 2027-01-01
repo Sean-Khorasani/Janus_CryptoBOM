@@ -236,7 +236,7 @@ func (a *API) notificationTest(w http.ResponseWriter, r *http.Request, tenant st
 
 func maskNotificationRoute(route store.NotificationRoute) store.NotificationRoute {
 	switch strings.ToLower(route.Channel) {
-	case "slack", "teams", "webhook", "pagerduty", "opsgenie", "splunk_hec":
+	case "slack", "teams", "webhook", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow":
 		if route.Target != "" {
 			route.Target = maskedSecret
 		}
@@ -244,10 +244,12 @@ func maskNotificationRoute(route store.NotificationRoute) store.NotificationRout
 	masked := map[string]string{}
 	for k, v := range route.Config {
 		lk := strings.ToLower(k)
-		if strings.Contains(lk, "password") || strings.Contains(lk, "secret") || strings.Contains(lk, "token") || strings.Contains(lk, "key") {
-			if v != "" {
-				v = maskedSecret
-			}
+		isSecret := strings.Contains(lk, "password") || strings.Contains(lk, "secret") || strings.Contains(lk, "token")
+		if strings.Contains(lk, "key") && lk != "project_key" {
+			isSecret = true
+		}
+		if isSecret && v != "" {
+			v = maskedSecret
 		}
 		masked[k] = v
 	}
@@ -314,11 +316,13 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		"pagerduty":  {},
 		"opsgenie":   {"region": true},
 		"splunk_hec": {"token": true, "index": true, "source": true, "sourcetype": true},
+		"jira":       {"email": true, "api_token": true, "project_key": true, "issue_type": true},
+		"servicenow": {"username": true, "password": true, "urgency": true, "category": true},
 		"email":      {"smtp_addr": true, "smtp_from": true, "smtp_username": true, "smtp_password": true, "to": true},
 	}
 	keys, ok := allowedKeys[route.Channel]
 	if !ok {
-		return fmt.Errorf("unsupported channel %q (expected slack, teams, webhook, email, pagerduty, opsgenie or splunk_hec)", route.Channel)
+		return fmt.Errorf("unsupported channel %q (expected slack, teams, webhook, email, pagerduty, opsgenie, splunk_hec, jira or servicenow)", route.Channel)
 	}
 	for k, v := range route.Config {
 		if !keys[k] {
@@ -329,7 +333,7 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		}
 	}
 	switch route.Channel {
-	case "slack", "teams", "webhook", "splunk_hec":
+	case "slack", "teams", "webhook", "splunk_hec", "jira", "servicenow":
 		if route.Target == "" {
 			return fmt.Errorf("target URL is required for %s", route.Channel)
 		}
@@ -338,6 +342,31 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		}
 		if route.Channel == "splunk_hec" && strings.TrimSpace(route.Config["token"]) == "" {
 			return fmt.Errorf("splunk_hec route requires config token")
+		}
+		if route.Channel == "jira" {
+			email := strings.TrimSpace(route.Config["email"])
+			if email == "" || !strings.Contains(email, "@") {
+				return fmt.Errorf("jira route requires config email")
+			}
+			if strings.TrimSpace(route.Config["api_token"]) == "" {
+				return fmt.Errorf("jira route requires config api_token")
+			}
+			projectKey := strings.ToUpper(strings.TrimSpace(route.Config["project_key"]))
+			if !validJiraProjectKey(projectKey) {
+				return fmt.Errorf("jira config project_key must be 2-20 letters/digits/underscore starting with a letter")
+			}
+			route.Config["project_key"] = projectKey
+		}
+		if route.Channel == "servicenow" {
+			if strings.TrimSpace(route.Config["username"]) == "" {
+				return fmt.Errorf("servicenow route requires config username")
+			}
+			if route.Config["password"] == "" {
+				return fmt.Errorf("servicenow route requires config password")
+			}
+			if urgency := strings.TrimSpace(route.Config["urgency"]); urgency != "" && urgency != "1" && urgency != "2" && urgency != "3" {
+				return fmt.Errorf("servicenow urgency must be 1, 2 or 3")
+			}
 		}
 	case "pagerduty", "opsgenie":
 		if route.Target == "" {
@@ -355,6 +384,25 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		}
 	}
 	return nil
+}
+
+func validJiraProjectKey(key string) bool {
+	if len(key) < 2 || len(key) > 20 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if i == 0 {
+			if c < 'A' || c > 'Z' {
+				return false
+			}
+			continue
+		}
+		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func firstNonEmptyString(vals ...string) string {

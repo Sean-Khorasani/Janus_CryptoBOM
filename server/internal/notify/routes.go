@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -321,6 +322,16 @@ func SendRoute(ctx context.Context, route store.NotificationRoute, alert Alert, 
 			return fmt.Errorf("splunk_hec route has no HEC token")
 		}
 		return postSplunkHEC(ctx, client, target, token, route.Config, alert)
+	case "jira":
+		if target == "" {
+			return fmt.Errorf("jira route has no base URL target")
+		}
+		return postJiraIssue(ctx, client, target, route.Config, alert)
+	case "servicenow":
+		if target == "" {
+			return fmt.Errorf("servicenow route has no instance URL target")
+		}
+		return postServiceNowIncident(ctx, client, target, route.Config, alert)
 	case "email":
 		return sendEmailRoute(route, alert, smtpSend)
 	default:
@@ -432,6 +443,60 @@ func postSplunkHEC(ctx context.Context, client *http.Client, url, token string, 
 	return postWithHeaders(ctx, client, url, body, map[string]string{
 		"Content-Type":  "application/json",
 		"Authorization": "Splunk " + token,
+	}, func(code int) bool { return code >= 200 && code < 300 })
+}
+
+func itsmDescription(a Alert) string {
+	return fmt.Sprintf("%s\n\nHost: %s\nAlgorithm: %s\nRule: %s\nFinding: %s",
+		a.Description, firstNonEmpty(a.Hostname, a.HostUUID, "unknown"), a.Algorithm, a.PolicyRule, a.FindingID)
+}
+
+func postJiraIssue(ctx context.Context, client *http.Client, baseURL string, cfg map[string]string, a Alert) error {
+	email := strings.TrimSpace(cfg["email"])
+	token := strings.TrimSpace(cfg["api_token"])
+	project := strings.ToUpper(strings.TrimSpace(cfg["project_key"]))
+	if email == "" || token == "" || project == "" {
+		return fmt.Errorf("jira route requires email, api_token and project_key config")
+	}
+	issueType := firstNonEmpty(cfg["issue_type"], "Task")
+	payload := map[string]any{
+		"fields": map[string]any{
+			"project":     map[string]string{"key": project},
+			"summary":     a.summary(),
+			"description": itsmDescription(a),
+			"issuetype":   map[string]string{"name": issueType},
+			"labels":      []string{"janus", "crypto-finding"},
+		},
+	}
+	body, _ := json.Marshal(payload)
+	auth := base64.StdEncoding.EncodeToString([]byte(email + ":" + token))
+	endpoint := strings.TrimRight(baseURL, "/") + "/rest/api/3/issue"
+	return postWithHeaders(ctx, client, endpoint, body, map[string]string{
+		"Content-Type":  "application/json",
+		"Authorization": "Basic " + auth,
+	}, func(code int) bool { return code >= 200 && code < 300 })
+}
+
+func postServiceNowIncident(ctx context.Context, client *http.Client, baseURL string, cfg map[string]string, a Alert) error {
+	username := strings.TrimSpace(cfg["username"])
+	password := cfg["password"]
+	if username == "" || password == "" {
+		return fmt.Errorf("servicenow route requires username and password config")
+	}
+	urgency := firstNonEmpty(cfg["urgency"], "2")
+	payload := map[string]any{
+		"short_description": a.summary(),
+		"description":       itsmDescription(a),
+		"urgency":           urgency,
+		"impact":            urgency,
+		"category":          firstNonEmpty(cfg["category"], "security"),
+	}
+	body, _ := json.Marshal(payload)
+	auth := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+	endpoint := strings.TrimRight(baseURL, "/") + "/api/now/table/incident"
+	return postWithHeaders(ctx, client, endpoint, body, map[string]string{
+		"Content-Type":  "application/json",
+		"Authorization": "Basic " + auth,
 	}, func(code int) bool { return code >= 200 && code < 300 })
 }
 

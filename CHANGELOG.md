@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Jira and ServiceNow ITSM notification channels: tenant notification
+  routes accept `jira` (validated base URL, required `email`/masked
+  `api_token`/`project_key`, optional `issue_type`; POSTs `/rest/api/3/issue`
+  with Basic auth and summary/description/labels) and `servicenow` (instance
+  URL, required `username`/masked `password`, optional `urgency` 1-3/category;
+  POSTs `/api/now/table/incident`). Targets/secrets are masked on reads and
+  preserved when echoed masked on updates; Notification Routes UI exposes
+  both channels. Notify/handler tests and Playwright
+  `notification-itsm.spec.ts` cover payloads/auth/validation/masking and UI.
 - Splunk HEC notification channel: tenant notification routes accept
   `splunk_hec` (validated HTTPS/localhost HTTP HEC URL, required masked
   `token` config plus optional `index`/`source`/`sourcetype`); delivery

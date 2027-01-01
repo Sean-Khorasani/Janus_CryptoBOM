@@ -263,6 +263,13 @@ managed under Fleet Command → Notification Routes or `GET/POST /api/notificati
 (`time`, `host`, optional `index`, `source`, `sourcetype`, and a `janus:crypto:finding`
 event) to the validated HEC URL with `Authorization: Splunk <token>`; the write-only
 `token`, `index`, `source` and `sourcetype` config keys are masked/preserved on updates.
+The `jira` channel POSTs `/rest/api/3/issue` with Basic auth (`config.email` +
+masked `api_token`), project key, issue type (default Task), summary and
+description; the `servicenow` channel POSTs `/api/now/table/incident` with Basic
+auth (`config.username` + masked `password`) and short_description/description/
+urgency/impact/category fields. Both require HTTPS (or localhost HTTP) target
+base URLs, validate config, mask targets/secrets on reads and preserve masked
+secrets on updates; existing test sends and delivery retries apply.
 Failed deliveries retry with exponential backoff
 plus jitter up to five attempts and are visible via `/api/notifications/deliveries`. SIEM
 webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across tenants.
