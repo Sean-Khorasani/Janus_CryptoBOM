@@ -57,7 +57,9 @@ test("multi-tenant user switches active tenant from the header", async ({ page }
   await expect(switcher).toHaveValue("default");
   await expect(switcher.locator("option")).toHaveCount(2);
 
+  const tenantReload = page.waitForEvent("load");
   await switcher.selectOption("tenant-b");
+  await tenantReload;
   await expect.poll(() => page.evaluate(() => localStorage.getItem("janus_token"))).toBe(switchedToken);
   expect(switchedBody).toEqual({ tenant_id: "tenant-b" });
   expect(switchAuth).toBe(`Bearer ${initialToken}`);
