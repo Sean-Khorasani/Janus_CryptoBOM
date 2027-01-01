@@ -106,6 +106,11 @@ type Store interface {
 	SetLocalUserMFA(ctx context.Context, username, secret string, enabled bool) error
 	DeleteLocalUser(ctx context.Context, username string) error
 	ListLocalUsers(ctx context.Context, tenantID string) ([]LocalUser, error)
+	ListTenantMembershipsForTenant(ctx context.Context, tenantID string) ([]TenantMembership, error)
+	ListTenantMembershipsForUser(ctx context.Context, username string) ([]TenantMembership, error)
+	GetTenantMembership(ctx context.Context, username, tenantID string) (*TenantMembership, error)
+	UpsertTenantMembership(ctx context.Context, m *TenantMembership, updatedBy string) (*TenantMembership, error)
+	DeleteTenantMembership(ctx context.Context, tenantID, username string) (bool, error)
 	GetSCIMProfile(ctx context.Context, username string) (*SCIMProfile, error)
 	ListSCIMProfilesForTenant(ctx context.Context, tenantID string) (map[string]SCIMProfile, error)
 	UpsertSCIMProfile(ctx context.Context, p *SCIMProfile) error
@@ -2350,6 +2355,19 @@ ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS approval_by TEXT NOT NULL DEFAULT
 ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS approval_at TIMESTAMPTZ;
 ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS approval_note TEXT NOT NULL DEFAULT '';
 `},
+	{88, "Multi-tenant user memberships for tenant switching", `
+CREATE TABLE IF NOT EXISTS tenant_memberships (
+  username   TEXT NOT NULL REFERENCES local_users(username) ON DELETE CASCADE,
+  tenant_id  TEXT NOT NULL,
+  role       TEXT NOT NULL CHECK (role IN ('viewer','operator','admin')),
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (username, tenant_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_memberships_tenant
+  ON tenant_memberships(tenant_id, username);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4110,6 +4128,17 @@ type LocalUser struct {
 	LastLoginAt    *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+// TenantMembership grants an existing local user access to an additional
+// tenant with a role override scoped to that tenant.
+type TenantMembership struct {
+	Username  string    `json:"username"`
+	TenantID  string    `json:"tenant_id"`
+	Role      string    `json:"role"`
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // SCIMProfile holds the SCIM-managed attributes that are not part of the
@@ -6829,6 +6858,7 @@ type TenantDataExport struct {
 	CustomDashboards       json.RawMessage `json:"custom_dashboards"`
 	SocCases               json.RawMessage `json:"soc_cases"`
 	Departments            json.RawMessage `json:"departments"`
+	TenantMemberships      json.RawMessage `json:"tenant_memberships"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -6944,6 +6974,9 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.CustomDashboards, `SELECT * FROM custom_dashboards WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.SocCases, `SELECT * FROM soc_cases WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Departments, `SELECT * FROM departments WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.TenantMemberships, `SELECT * FROM tenant_memberships
+WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)
+ORDER BY username, tenant_id`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
 		{&out.FindingComments, `SELECT * FROM finding_comments WHERE finding_id IN (` + findingTenant + `) ORDER BY created_at`, nil},
 		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
@@ -7072,6 +7105,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
 		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"api_tokens", `DELETE FROM api_tokens WHERE tenant_id=$1`},
+		{"tenant_memberships", `DELETE FROM tenant_memberships WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"local_users", `DELETE FROM local_users WHERE tenant_id=$1`},
 	}
 	for _, step := range steps {

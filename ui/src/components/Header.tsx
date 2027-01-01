@@ -14,6 +14,26 @@ interface HeaderProps {
   onSearchNavigate: (hit: SearchHit) => void;
 }
 
+type TenantOption = {
+  tenant_id: string;
+  role: string;
+  primary?: boolean;
+  current?: boolean;
+};
+
+function tokenTenant(): string {
+  try {
+    const token = localStorage.getItem("janus_token");
+    if (!token) return "default";
+    const b64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
+    return typeof payload.tenant === "string" && payload.tenant ? payload.tenant : "default";
+  } catch {
+    return "default";
+  }
+}
+
 function freshnessLabel(lastUpdated?: number | null): string {
   if (!lastUpdated) return "";
   const seconds = Math.max(0, Math.round((Date.now() - lastUpdated) / 1000));
@@ -30,7 +50,11 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
   const [usernameInput, setUsernameInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [memberships, setMemberships] = useState<TenantOption[]>([]);
+  const [switchingTenant, setSwitchingTenant] = useState(false);
+  const [tenantError, setTenantError] = useState<string | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const currentTenant = tokenTenant();
 
   useEffect(() => {
     const savedUser = localStorage.getItem("janus_user");
@@ -44,6 +68,61 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
   useEffect(() => {
     setIsLoginOpen(!authenticated);
   }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated || !user) {
+      setMemberships([]);
+      return;
+    }
+    const token = localStorage.getItem("janus_token");
+    if (!token) {
+      setMemberships([]);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/auth/memberships", { headers: { Authorization: `Bearer ${token}` } })
+      .then(async response => {
+        if (!response.ok) return [];
+        const data = await response.json();
+        return Array.isArray(data) ? (data as TenantOption[]) : [];
+      })
+      .then(rows => { if (!cancelled) setMemberships(rows); })
+      .catch(() => { if (!cancelled) setMemberships([]); });
+    return () => { cancelled = true; };
+  }, [authenticated, user]);
+
+  const switchTenant = async (target: string) => {
+    if (!target || target === currentTenant) return;
+    setSwitchingTenant(true);
+    setTenantError(null);
+    try {
+      const token = localStorage.getItem("janus_token") || "";
+      const res = await fetch("/api/auth/switch-tenant", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ tenant_id: target }),
+      });
+      if (!res.ok) {
+        let detail = "Tenant switch failed";
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep default */ }
+        setTenantError(detail);
+        return;
+      }
+      const data = await res.json() as { token: string; role: string; username?: string; tenant_id: string };
+      localStorage.setItem("janus_token", data.token);
+      localStorage.setItem("janus_role", data.role);
+      if (data.username) localStorage.setItem("janus_user", data.username);
+      notifyAuthChanged();
+      window.location.reload();
+    } catch (err) {
+      setTenantError(err instanceof Error ? err.message : "Tenant switch failed");
+    } finally {
+      setSwitchingTenant(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,7 +190,26 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
         <div className="flex flex-wrap items-center gap-3">
           {authenticated && <GlobalSearch onNavigate={onSearchNavigate} />}
           {user ? (
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {memberships.length > 1 && (
+                <label className="flex items-center gap-1">
+                  <span className="sr-only">Switch tenant</span>
+                  <select
+                    aria-label="Switch tenant"
+                    value={currentTenant}
+                    disabled={switchingTenant}
+                    onChange={event => void switchTenant(event.target.value)}
+                    className="h-8 rounded border border-[#dfe5dc] bg-white px-1.5 text-xs dark:border-[#2a3a30] dark:bg-[#121a15] dark:text-[#e8ede9]"
+                  >
+                    {memberships.map(option => (
+                      <option key={option.tenant_id} value={option.tenant_id}>
+                        {option.tenant_id} ({option.role})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {tenantError && <span role="alert" className="text-red-600 dark:text-red-400">{tenantError}</span>}
               <span className="text-[#697469] dark:text-[#8fa991]">
                 Session: <strong className="dark:text-[#e8ede9]">{user}</strong> ({role})
               </span>

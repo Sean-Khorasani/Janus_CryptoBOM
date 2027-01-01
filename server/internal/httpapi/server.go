@@ -256,6 +256,10 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Local-user directory, scoped API tokens (IAM).
 	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))
+	mux.Handle("/api/admin/tenant-memberships", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminTenantMemberships)))
+	mux.Handle("/api/admin/tenant-memberships/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminTenantMembershipItem)))
+	mux.HandleFunc("/api/auth/memberships", api.authMemberships)
+	mux.HandleFunc("/api/auth/switch-tenant", api.authSwitchTenant)
 	// SCIM 2.0 provisioning (tenant-scoped admin bearer credential).
 	mux.Handle("/scim/v2/", RequireRole([]string{"admin"})(http.HandlerFunc(api.scimDispatch)))
 	mux.Handle("/api/admin/api-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokens)))

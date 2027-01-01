@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Multi-tenant memberships and tenant switcher (migration 88):
+  `tenant_memberships` grants an active local user a scoped role in an
+  additional tenant; admin CRUD under `/api/admin/tenant-memberships` with
+  `TENANT_MEMBERSHIP_GRANT`/`UPDATE`/`REVOKE` audits and tenant isolation;
+  `GET /api/auth/memberships` lists primary/additional scopes and
+  `POST /api/auth/switch-tenant` mints a fresh JWT for active local-user
+  sessions only (rejects API tokens, env sessions, inactive accounts,
+  non-members and archived tenants; audits `TENANT_SWITCH`). Header shows a
+  Switch tenant selector for multi-scope users and reloads with the new
+  token/role. Memberships participate in DSAR export/purge. Handler/store/live
+  Postgres tests and Playwright `tenant-switcher.spec.ts` cover the flow.
 - SOC case approval workflow (migration 87): adds `approval_decision`,
   `approval_by`, `approval_at` and `approval_note` to `soc_cases`;
   `POST /api/cases/{case_id}/approval` lets an admin distinct from the case

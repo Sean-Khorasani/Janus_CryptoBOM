@@ -453,8 +453,26 @@ authenticated user:
 > authenticate accordingly until directory sync is implemented.
 
 **Passwords, local users & sessions.** Logins start from env-configured bcrypt hashes
-(`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users`, `DELETE /api/admin/users/{username}` and `POST /api/admin/users/{username}/revoke-sessions` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum; session revocation invalidates that user's existing JWTs across replicas without changing the password). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`. An authenticated user can change their own password
-via `POST /api/auth/change-password` (current password required; 12-char minimum; no
+(`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users`, `DELETE /api/admin/users/{username}` and `POST /api/admin/users/{username}/revoke-sessions` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum; session revocation invalidates that user's existing JWTs across replicas without changing the password). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`.
+
+**Multi-tenant memberships and tenant switcher.** Migration 88 adds
+`tenant_memberships` (`username`, `tenant_id`, `role`, `created_by`, timestamps)
+for additional tenant access beyond a local user's primary tenant. Tenant
+admins manage grants in their own tenant with
+`GET/POST /api/admin/tenant-memberships` and `PUT/DELETE
+/api/admin/tenant-memberships/{username}` (active existing local users only,
+no grants for users whose primary tenant is already the caller tenant, role
+`viewer`/`operator`/`admin`, audits `TENANT_MEMBERSHIP_GRANT`/`UPDATE`/`REVOKE`).
+`GET /api/auth/memberships` lists the caller's primary tenant plus additional
+memberships with `primary`/`current` flags, and `POST /api/auth/switch-tenant`
+mints a fresh JWT scoped to an allowed tenant/role for active local-user
+sessions only (API tokens/environment sessions rejected `403`, target archived
+tenants rejected, audit `TENANT_SWITCH`). The dashboard header shows a
+**Switch tenant** selector whenever the signed-in user has more than one
+tenant scope; switching stores the new token/role and reloads the dashboard.
+Memberships are included in tenant DSAR export/purge.
+
+An authenticated user can change their own password via `POST /api/auth/change-password` (current password required; 12-char minimum; no
 reuse) — the new hash is persisted and supersedes the env hash (or updates the local user), and the change
 **invalidates that user's existing tokens**. Session lifetime is the JWT TTL
 (`JANUS_JWT_TTL`, default 24h); there is no idle/inactivity timeout.

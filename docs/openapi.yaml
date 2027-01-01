@@ -72,6 +72,39 @@ paths:
                 $ref: '#/components/schemas/LoginResponse'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/memberships:
+    get:
+      tags: [Auth]
+      summary: List the caller's primary tenant plus additional tenant memberships available for switching
+      responses:
+        '200':
+          description: Membership options (X-Total-Count header)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TenantMembershipOption' }
+  /api/auth/switch-tenant:
+    post:
+      tags: [Auth]
+      summary: Mint a fresh JWT scoped to an allowed tenant membership (local user sessions only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant_id]
+              properties:
+                tenant_id: { type: string, maxLength: 128 }
+      responses:
+        '200':
+          description: Switched tenant token and effective role
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SwitchTenantResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { description: API token/env session, inactive account, non-member, archived tenant or invalid membership role }
   /api/auth/change-password:
     post:
       tags: [Auth]
@@ -1325,6 +1358,76 @@ paths:
         '200': { description: Revoked; returns status, username, revoked_before and invalid_before cutoff }
         '404': { description: User not found in caller tenant }
         '405': { description: Method not allowed }
+  /api/admin/tenant-memberships:
+    get:
+      tags: [Admin & governance]
+      summary: List additional tenant memberships granted in the caller tenant (admin)
+      responses:
+        '200':
+          description: Tenant memberships (X-Total-Count header)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TenantMembership' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin & governance]
+      summary: Grant or update an additional tenant membership for an existing active local user (admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, role]
+              properties:
+                username: { type: string, maxLength: 128 }
+                role: { type: string, enum: [viewer, operator, admin] }
+      responses:
+        '200': { description: Updated existing membership role }
+        '201':
+          description: Granted new membership
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantMembership' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: User not found }
+        '409': { description: User inactive or already belongs to caller tenant as primary tenant }
+  /api/admin/tenant-memberships/{username}:
+    put:
+      tags: [Admin & governance]
+      summary: Update the role of an existing membership in the caller tenant (admin; audit-logged)
+      parameters:
+        - { name: username, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [viewer, operator, admin] }
+      responses:
+        '200':
+          description: Updated membership
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantMembership' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Membership not found in caller tenant }
+    delete:
+      tags: [Admin & governance]
+      summary: Revoke a membership in the caller tenant (admin; audit-logged)
+      parameters:
+        - { name: username, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Revoked }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Membership not found in caller tenant }
   /api/imports/cyclonedx:
     post:
       tags: [Fleet & inventory]
@@ -2976,6 +3079,29 @@ components:
       properties:
         token: { type: string }
         role: { type: string, enum: [admin, operator, viewer] }
+    TenantMembershipOption:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        role: { type: string, enum: [admin, operator, viewer] }
+        primary: { type: boolean }
+        current: { type: boolean }
+    TenantMembership:
+      type: object
+      properties:
+        username: { type: string }
+        tenant_id: { type: string }
+        role: { type: string, enum: [admin, operator, viewer] }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SwitchTenantResponse:
+      type: object
+      properties:
+        token: { type: string }
+        role: { type: string, enum: [admin, operator, viewer] }
+        username: { type: string }
+        tenant_id: { type: string }
     MFARequest:
       type: object
       required: [password]
