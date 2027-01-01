@@ -163,6 +163,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/cases/approval-policy", api.caseApprovalPolicy)
 	mux.HandleFunc("/api/cases/assignment-rules", api.caseAssignmentRules)
 	mux.HandleFunc("/api/cases/assignment-rules/", api.caseAssignmentRuleItem)
+	mux.HandleFunc("/api/cases/bulk-update", api.socCasesBulkUpdate)
 	mux.HandleFunc("/api/cases/", api.socCaseItem)
 	mux.HandleFunc("/api/case-evidence/", api.caseEvidenceItem)
 	mux.HandleFunc("/api/departments", api.departments)

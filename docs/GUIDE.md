@@ -1099,7 +1099,22 @@ due time and recency. Reads are authenticated; writes require operator/admin,
 audit `CASE_CREATE`/`UPDATE`/`DELETE`, and cases participate in DSAR
 export/purge. The **Cases** tab provides create/edit/delete, inline status
 updates, server-side status/priority filters, viewer read-only mode and
-overdue indicators. Case JSON includes `etag` and responses carry `ETag`:
+overdue indicators, plus a **Table / Kanban** view toggle and **bulk actions**.
+The Kanban board groups cases into workflow-status columns (new, triaged,
+in_progress, pending_approval, resolved, closed) with priority/queue/assignee,
+due/overdue, escalation and approval-progress summary on each card; operators
+and admins can move cards by drag-and-drop or an accessible per-card move
+selector, while viewers get a read-only board. In the Table view, operators
+and admins can select individual cases (or select all visible cases) and apply
+a bulk `status`, `priority`, `assignee` or clear-assignee change to up to 100
+cases through `POST /api/cases/bulk-update`. The endpoint runs one
+`FOR UPDATE` transaction across the requested cases: every ID must exist in
+the caller's tenant (and be inside the department subtree for department-scoped
+sessions) or the whole batch fails atomically with `404`; entering
+`pending_approval` from another status resets prior approval votes/decision
+fields while other edits on an already-pending case preserve votes; requests
+audit `CASE_BULK_UPDATE` and broadcast tenant WS `case_bulk_updated`. Case JSON
+includes `etag` and responses carry `ETag`:
 `GET /api/cases/{case_id}` honors `If-None-Match` (`304`) and `PUT`/`DELETE`
 accept `If-Match` (`412` on mismatch); mutating requests may also send
 `Idempotency-Key` (see the API conventions section in

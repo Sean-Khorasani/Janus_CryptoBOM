@@ -7,6 +7,32 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case bulk actions and Kanban board (JT-042): adds
+  `POST /api/cases/bulk-update` (operator/admin, `case_ids` 1-100 deduped,
+  optional `status`/`priority`/`queue`/`assignee` with empty `assignee`
+  clearing it; at least one field required). The store method
+  `BulkUpdateSOCCases` locks all rows `FOR UPDATE` in one transaction and
+  fails atomically with `ErrSOCCaseNotFound`/`404` if any ID is unknown or
+  cross-tenant, leaving every case unchanged; department-scoped sessions must
+  have every requested case inside their department subtree (fail-closed
+  `404`). Transitioning a case into `pending_approval` from another status
+  clears prior approval voting/decision state, while non-status bulk edits on
+  an already-pending case preserve existing votes. Success returns
+  `{updated, case_ids, fields}`, audits `CASE_BULK_UPDATE` and broadcasts a
+  tenant WS `case_bulk_updated` event; validation errors return `400`,
+  oversized bodies `413`, and >100 IDs `422`. Cases tab adds a Table/Kanban
+  view toggle: the Kanban board renders workflow-status columns with case
+  cards (priority, queue, assignee, due/overdue, escalation, approval
+  progress) and supports drag-and-drop plus an accessible per-card move
+  selector (read-only for viewers); the Table view adds per-row and
+  select-all checkboxes with a bulk action bar (status, priority, assignee,
+  clear-assignee, apply, clear selection) that reports the updated count.
+  Adds handler unit tests (method/role gates, all validation branches,
+  atomic 404 rollback, dedupe, clear assignee, approval-vote preservation and
+  reset, department scope, audit fields), live Postgres transaction/rollback/
+  vote-reset/isolation tests, Playwright `case-bulk-kanban.spec.ts` covering
+  bulk updates, select-all, Kanban moves by selector and drag-and-drop, and
+  viewer read-only behavior, OpenAPI/API reference/GUIDE updates.
 - Trend CSV and compliance HTML scheduled/async report formats (JT-044):
   adds `trends` and `compliance` to `reportScheduleFormats` and
   `validExportJobFormats` (no database migration needed; format columns have
@@ -1363,6 +1389,10 @@ version lives in `VERSION.env`.
 
 ### Fixed
 
+- First-run onboarding banner hint text (`docs/QUICKSTART.md`) now uses the
+  darker muted foreground (`#4d594f`) on the green banner background, raising
+  contrast from 4.46:1 to meet WCAG AA 4.5:1 for 12px text (surfaced by the
+  new axe checks on the Cases tab).
 - `writeError` now maps `*http.MaxBytesError` (including wrapped errors) to
   `413` `{"error":"request body exceeds maximum size","code":"request_body_too_large"}`
   instead of generic `500` with a spurious internal-error log. Handlers using

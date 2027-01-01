@@ -153,6 +153,14 @@ export function CasesPanel() {
   const [createIdempotencyKey, setCreateIdempotencyKey] = useState(() => newIdempotencyKey());
   const [statusFilter, setStatusFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
+  const [viewMode, setViewMode] = useState<"table" | "kanban">("table");
+  const [selectedCaseIDs, setSelectedCaseIDs] = useState<string[]>([]);
+  const [bulkStatus, setBulkStatus] = useState("");
+  const [bulkPriority, setBulkPriority] = useState("");
+  const [bulkAssignee, setBulkAssignee] = useState("");
+  const [bulkClearAssignee, setBulkClearAssignee] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [draggingCaseID, setDraggingCaseID] = useState("");
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState("");
@@ -225,13 +233,72 @@ export function CasesPanel() {
       const res = await fetch(`/api/cases${query ? `?${query}` : ""}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const rows = await res.json();
-      setCases(Array.isArray(rows) ? rows : []);
+      const nextCases: SOCCase[] = Array.isArray(rows) ? rows : [];
+      setCases(nextCases);
+      setSelectedCaseIDs(prev => prev.filter(id => nextCases.some(row => row.case_id === id)));
     } catch {
       setCases([]);
+      setSelectedCaseIDs([]);
     } finally {
       setLoading(false);
     }
   }, [priorityFilter, statusFilter]);
+
+  const clearBulkFields = () => {
+    setBulkStatus("");
+    setBulkPriority("");
+    setBulkAssignee("");
+    setBulkClearAssignee(false);
+  };
+
+  const toggleCaseSelection = (caseID: string) => {
+    setSelectedCaseIDs(prev => prev.includes(caseID) ? prev.filter(id => id !== caseID) : [...prev, caseID]);
+  };
+
+  const toggleSelectAllCases = () => {
+    setSelectedCaseIDs(prev => {
+      const allSelected = cases.length > 0 && cases.every(entry => prev.includes(entry.case_id));
+      return allSelected ? [] : cases.map(entry => entry.case_id);
+    });
+  };
+
+  const bulkUpdateSelectedCases = async () => {
+    if (selectedCaseIDs.length === 0) return;
+    const patch: { status?: string; priority?: string; assignee?: string } = {};
+    if (bulkStatus) patch.status = bulkStatus;
+    if (bulkPriority) patch.priority = bulkPriority;
+    if (bulkClearAssignee) patch.assignee = "";
+    else if (bulkAssignee.trim()) patch.assignee = bulkAssignee.trim();
+    if (Object.keys(patch).length === 0) {
+      setError("Choose a status, priority or assignee for the bulk update.");
+      return;
+    }
+    setNotice("");
+    setError("");
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/cases/bulk-update", {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ case_ids: selectedCaseIDs, ...patch }),
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string; updated?: number };
+      if (!res.ok) {
+        if (res.status === 404) await load();
+        setError(`Bulk update failed: ${body.error || `HTTP ${res.status}`}`);
+        return;
+      }
+      const count = body.updated ?? selectedCaseIDs.length;
+      setSelectedCaseIDs([]);
+      clearBulkFields();
+      await load();
+      setNotice(`Bulk updated ${count} case${count === 1 ? "" : "s"}.`);
+    } catch (err) {
+      setError(`Bulk update failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   useEffect(() => { void load(); }, [load]);
 
@@ -1388,6 +1455,25 @@ export function CasesPanel() {
             {PRIORITY_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
           </select>
         </label>
+        <div role="group" aria-label="Cases view" className="ml-auto flex items-center gap-1">
+          <span className="font-medium">View</span>
+          <button
+            type="button"
+            aria-pressed={viewMode === "table"}
+            onClick={() => setViewMode("table")}
+            className={`rounded border px-2 py-1 font-medium ${viewMode === "table" ? "border-[#17211c] bg-[#17211c] text-white dark:border-[#2a3a32] dark:bg-[#2a3a32]" : "border-[#dfe5dc] dark:border-[#2a3a30]"}`}
+          >
+            Table
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === "kanban"}
+            onClick={() => setViewMode("kanban")}
+            className={`rounded border px-2 py-1 font-medium ${viewMode === "kanban" ? "border-[#17211c] bg-[#17211c] text-white dark:border-[#2a3a32] dark:bg-[#2a3a32]" : "border-[#dfe5dc] dark:border-[#2a3a30]"}`}
+          >
+            Kanban
+          </button>
+        </div>
       </div>
 
       {ticketCase && (
@@ -1651,10 +1737,164 @@ export function CasesPanel() {
         </section>
       )}
 
+      {canManage && selectedCaseIDs.length > 0 && (
+        <div
+          data-testid="case-bulk-bar"
+          role="region"
+          aria-label="Bulk case actions"
+          className="mb-3 flex flex-wrap items-end gap-3 rounded border border-[#edf1ea] p-2.5 text-xs dark:border-[#2a3a30]"
+        >
+          <span className="font-semibold" data-testid="case-bulk-count">{selectedCaseIDs.length} selected</span>
+          <label>
+            Bulk status
+            <select aria-label="Bulk status" value={bulkStatus} onChange={event => setBulkStatus(event.target.value)} className="ml-2 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+              <option value="">No change</option>
+              {STATUS_OPTIONS.map(option => <option key={option} value={option}>{statusLabel(option)}</option>)}
+            </select>
+          </label>
+          <label>
+            Bulk priority
+            <select aria-label="Bulk priority" value={bulkPriority} onChange={event => setBulkPriority(event.target.value)} className="ml-2 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+              <option value="">No change</option>
+              {PRIORITY_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
+            </select>
+          </label>
+          <label>
+            Bulk assignee
+            <input
+              aria-label="Bulk assignee"
+              maxLength={120}
+              value={bulkAssignee}
+              disabled={bulkClearAssignee}
+              onChange={event => setBulkAssignee(event.target.value)}
+              placeholder="Leave unchanged"
+              className="ml-2 w-36 rounded border border-[#dfe5dc] px-2 py-1 disabled:opacity-50 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+            />
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              aria-label="Clear assignee"
+              checked={bulkClearAssignee}
+              onChange={event => { setBulkClearAssignee(event.target.checked); if (event.target.checked) setBulkAssignee(""); }}
+            />
+            Clear assignee
+          </label>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => void bulkUpdateSelectedCases()}
+            className="rounded bg-[#17211c] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50 dark:bg-[#2a3a32]"
+          >
+            {bulkBusy ? "Applying..." : "Apply bulk update"}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSelectedCaseIDs([]); clearBulkFields(); }}
+            className="rounded border border-[#dfe5dc] px-2.5 py-1.5 font-medium dark:border-[#2a3a30]"
+          >
+            Clear selection
+          </button>
+        </div>
+      )}
+
+      {viewMode === "kanban" && (
+        <div className="mb-4">
+          <p className="mb-1 text-[11px] text-[#697469] dark:text-[#8fa991]">
+            Cases grouped by workflow status.{canManage ? " Drag a card to another column or use its move selector to update status." : ""}
+          </p>
+          <div data-testid="case-kanban" className="grid gap-3 overflow-x-auto md:grid-cols-3 xl:grid-cols-6">
+            {STATUS_OPTIONS.map(column => {
+              const columnCases = cases.filter(entry => entry.status === column);
+              return (
+                <section
+                  key={column}
+                  aria-label={`Kanban column ${statusLabel(column)}`}
+                  data-testid={`case-kanban-col-${column}`}
+                  onDragOver={event => { if (canManage) event.preventDefault(); }}
+                  onDrop={event => {
+                    event.preventDefault();
+                    if (!canManage) return;
+                    const draggedID = event.dataTransfer.getData("text/plain") || draggingCaseID;
+                    const entry = cases.find(item => item.case_id === draggedID);
+                    setDraggingCaseID("");
+                    if (entry && entry.status !== column) void updateStatus(entry, column);
+                  }}
+                  className="min-h-24 rounded border border-[#edf1ea] bg-[#f7f9f6] p-2 text-xs dark:border-[#2a3a30] dark:bg-[#16211b]"
+                >
+                  <h3 className="flex items-center justify-between gap-2 font-semibold dark:text-[#e8ede9]">
+                    <span>{statusLabel(column)}</span>
+                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-normal text-[#4d594f] dark:bg-[#0d1210] dark:text-[#8fa991]">{columnCases.length}</span>
+                  </h3>
+                  <div className="mt-2 space-y-1.5">
+                    {columnCases.length === 0 && <p className="text-[11px] text-[#697469] dark:text-[#8fa991]">No cases.</p>}
+                    {columnCases.map(entry => (
+                      <article
+                        key={entry.case_id}
+                        data-testid={`kanban-case-${entry.case_id}`}
+                        draggable={canManage}
+                        onDragStart={event => {
+                          if (!canManage) return;
+                          event.dataTransfer.setData("text/plain", entry.case_id);
+                          event.dataTransfer.effectAllowed = "move";
+                          setDraggingCaseID(entry.case_id);
+                        }}
+                        onDragEnd={() => setDraggingCaseID("")}
+                        className="rounded border border-[#dfe5dc] bg-white p-2 shadow-sm dark:border-[#2a3a30] dark:bg-[#1a2620]"
+                      >
+                        <div className="font-medium dark:text-[#e8ede9]">{entry.title}</div>
+                        <div className="mt-0.5 text-[11px] text-[#697469] dark:text-[#8fa991]">
+                          {entry.priority} · {entry.queue}{entry.assignee ? ` · ${entry.assignee}` : ""}
+                        </div>
+                        {entry.due_at && (
+                          <div className="mt-0.5 text-[11px] text-[#697469] dark:text-[#8fa991]">
+                            Due {new Date(entry.due_at).toLocaleString()}{entry.overdue ? " · Overdue" : ""}
+                          </div>
+                        )}
+                        {(entry.escalation_count ?? 0) > 0 && (
+                          <div className="mt-0.5 text-[11px] font-semibold text-[#9a5b00] dark:text-[#fbbf24]">Escalated {entry.escalation_count}x</div>
+                        )}
+                        {entry.status === "pending_approval" && (
+                          <div className="mt-0.5 text-[11px] text-[#4d594f] dark:text-[#a8bbab]">
+                            Approvals {entry.approval_count ?? 0} of {entry.approval_required ?? approvalPolicy.required_approvals ?? 1}
+                          </div>
+                        )}
+                        {canManage && (
+                          <select
+                            aria-label={`Move case ${entry.title}`}
+                            value={entry.status}
+                            disabled={pendingUpdate === entry.case_id}
+                            onChange={event => void updateStatus(entry, event.target.value)}
+                            className="mt-1 w-full rounded border border-[#dfe5dc] px-1.5 py-1 text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                          >
+                            {STATUS_OPTIONS.map(option => <option key={option} value={option}>{statusLabel(option)}</option>)}
+                          </select>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {viewMode === "table" && (
       <div className="overflow-x-auto">
         <table aria-label="SOC cases" className="w-full min-w-[1000px] text-left text-xs">
           <thead>
             <tr className="border-b border-[#dfe5dc] dark:border-[#2a3a30]">
+              {canManage && (
+                <th className="p-2">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible cases"
+                    checked={cases.length > 0 && cases.every(entry => selectedCaseIDs.includes(entry.case_id))}
+                    onChange={toggleSelectAllCases}
+                  />
+                </th>
+              )}
               <th className="p-2">Case</th><th className="p-2">Priority</th><th className="p-2">Status</th><th className="p-2">Queue</th>
               <th className="p-2">Assignee</th><th className="p-2">Due</th><th className="p-2">Findings</th>
               {canManage && <th className="p-2">Actions</th>}
@@ -1662,9 +1902,19 @@ export function CasesPanel() {
           </thead>
           <tbody>
             {cases.length === 0 ? (
-              <tr><td colSpan={canManage ? 8 : 7} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">{loading ? "Loading cases..." : "No cases."}</td></tr>
+              <tr><td colSpan={canManage ? 9 : 7} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">{loading ? "Loading cases..." : "No cases."}</td></tr>
             ) : cases.map(entry => (
               <tr key={entry.case_id} className="border-b border-[#edf1ea] align-top dark:border-[#2a3a30]" data-testid={`case-${entry.case_id}`}>
+                {canManage && (
+                  <td className="p-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select case ${entry.title}`}
+                      checked={selectedCaseIDs.includes(entry.case_id)}
+                      onChange={() => toggleCaseSelection(entry.case_id)}
+                    />
+                  </td>
+                )}
                 <td className="p-2 max-w-72">
                   <div className="font-medium dark:text-[#e8ede9]">{entry.title}</div>
                   {entry.summary && <div className="mt-0.5 text-[11px] text-[#697469] dark:text-[#8fa991]">{entry.summary}</div>}
@@ -1845,6 +2095,7 @@ export function CasesPanel() {
           </tbody>
         </table>
       </div>
+      )}
     </section>
   );
 }

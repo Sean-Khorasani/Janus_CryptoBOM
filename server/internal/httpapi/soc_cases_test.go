@@ -273,6 +273,50 @@ func (m *socCaseMockStore) UpdateSOCCase(_ context.Context, c *store.SOCCase) (*
 	return nil, pgx.ErrNoRows
 }
 
+func (m *socCaseMockStore) BulkUpdateSOCCases(_ context.Context, tenantID string, caseIDs []string, patch store.SOCCaseBulkPatch, actor string) ([]store.SOCCase, error) {
+	// Pre-validate all IDs so the mock mirrors the PostgreSQL transaction's
+	// all-or-nothing behavior when any ID is missing or cross-tenant.
+	indexByID := make(map[string]int, len(caseIDs))
+	for i := range m.cases[tenantID] {
+		indexByID[m.cases[tenantID][i].CaseID] = i
+	}
+	for _, id := range caseIDs {
+		if _, ok := indexByID[id]; !ok {
+			return nil, store.ErrSOCCaseNotFound
+		}
+	}
+	updated := make([]store.SOCCase, 0, len(caseIDs))
+	for _, id := range caseIDs {
+		c := &m.cases[tenantID][indexByID[id]]
+		prevStatus := c.Status
+		if patch.Status != nil {
+			c.Status = *patch.Status
+		}
+		if patch.Priority != nil {
+			c.Priority = *patch.Priority
+		}
+		if patch.Queue != nil {
+			c.Queue = *patch.Queue
+		}
+		if patch.Assignee != nil {
+			c.Assignee = *patch.Assignee
+		}
+		if patch.Status != nil && c.Status == "pending_approval" && prevStatus != "pending_approval" {
+			delete(m.approvals[tenantID], id)
+			c.ApprovalDecision = ""
+			c.ApprovalBy = ""
+			c.ApprovalAt = nil
+			c.ApprovalNote = ""
+		}
+		c.UpdatedBy = actor
+		c.UpdatedAt = time.Now().UTC()
+		saved := *c
+		m.annotateCase(tenantID, &saved)
+		updated = append(updated, saved)
+	}
+	return updated, nil
+}
+
 func (m *socCaseMockStore) DeleteSOCCase(_ context.Context, tenantID, caseID string) (bool, error) {
 	rows := m.cases[tenantID]
 	for i := range rows {

@@ -187,7 +187,7 @@ function App() {
             <code className="mt-2 inline-block rounded border border-[#cfe3d4] bg-white px-2.5 py-1 font-mono text-xs text-[#3a7d44] dark:border-[#2f6638] dark:bg-[#0d1210] dark:text-[#4ade80]">
               janus-agent --config janus-agent.toml --once
             </code>
-            <p className="mt-2 text-xs text-[#697469] dark:text-[#8fa991]">See <span className="font-medium">docs/QUICKSTART.md</span> for setup, credentials, and env vars.</p>
+            <p className="mt-2 text-xs text-[#4d594f] dark:text-[#8fa991]">See <span className="font-medium">docs/QUICKSTART.md</span> for setup, credentials, and env vars.</p>
           </div>
         )}
 

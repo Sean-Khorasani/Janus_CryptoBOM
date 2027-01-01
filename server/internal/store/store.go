@@ -210,6 +210,7 @@ type Store interface {
 	CreateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	DeleteSOCCase(ctx context.Context, tenantID, caseID string) (bool, error)
+	BulkUpdateSOCCases(ctx context.Context, tenantID string, caseIDs []string, patch SOCCaseBulkPatch, actor string) ([]SOCCase, error)
 	DecideSOCCase(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*SOCCase, error)
 	DecideSOCCaseWithPolicy(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time, requiredApprovals int) (*SOCCase, int, error)
 	GetCaseApprovalPolicy(ctx context.Context, tenantID string) (*CaseApprovalPolicy, error)

@@ -3329,6 +3329,49 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: An identical Idempotency-Key request is currently in progress (code idempotency_request_in_progress) }
         '422': { description: Idempotency-Key was already used for a different request (code idempotency_key_reused) }
+  /api/cases/bulk-update:
+    post:
+      tags: [Fleet & inventory]
+      summary: Atomically update status/priority/queue/assignee for up to 100 tenant SOC cases (operator/admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [case_ids]
+              description: At least one of status, priority, queue or assignee is required
+              properties:
+                case_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: string, maxLength: 128 }
+                status: { type: string, enum: [new, triaged, in_progress, pending_approval, resolved, closed] }
+                priority: { type: string, enum: [low, medium, high, critical] }
+                queue: { type: string, maxLength: 64 }
+                assignee: { type: string, maxLength: 120, description: Empty string clears the assignee }
+      responses:
+        '200':
+          description: Cases updated atomically (all fields applied in one transaction; entering pending_approval clears prior approval votes)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated: { type: integer }
+                  case_ids:
+                    type: array
+                    items: { type: string }
+                  fields:
+                    type: array
+                    items: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: At least one case is unknown, cross-tenant or outside the caller's department scope; nothing was changed }
+        '405': { description: Method not allowed }
+        '413': { description: Request body exceeds 64 KiB (code request_body_too_large) }
+        '422': { description: More than 100 case IDs provided }
   /api/cases/assignment-rules:
     get:
       tags: [Fleet & inventory]

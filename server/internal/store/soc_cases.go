@@ -58,6 +58,20 @@ type SOCCaseFilter struct {
 // ErrSOCCaseFindingLimit is returned when merging would exceed 50 linked findings.
 var ErrSOCCaseFindingLimit = errors.New("merged case exceeds linked finding limit")
 
+// ErrSOCCaseNotFound is returned by BulkUpdateSOCCases when one or more case
+// IDs do not exist in the caller's tenant (nothing is updated in that case).
+var ErrSOCCaseNotFound = errors.New("SOC case not found")
+
+// SOCCaseBulkPatch holds optional field changes applied atomically to many
+// tenant cases by BulkUpdateSOCCases. Nil fields are left unchanged; an empty
+// Assignee clears the assignee.
+type SOCCaseBulkPatch struct {
+	Status   *string
+	Priority *string
+	Queue    *string
+	Assignee *string
+}
+
 const socCaseColumns = `case_id::text, tenant_id, title, summary, status, priority,
 	queue, assignee, due_at, finding_ids::text, created_by, updated_by,
 	created_at, updated_at, escalated_at, escalation_count,
@@ -265,6 +279,96 @@ RETURNING `+socCaseColumns,
 	items := []SOCCase{*saved}
 	p.annotateCaseApprovals(ctx, saved.TenantID, items)
 	return &items[0], nil
+}
+
+// BulkUpdateSOCCases atomically applies patch to every listed tenant case.
+// All IDs must exist in the caller's tenant (otherwise ErrSOCCaseNotFound is
+// returned and nothing is changed); rows are locked FOR UPDATE in one
+// transaction. Moving a case into pending_approval from another status resets
+// prior approval decision fields and votes, mirroring a single-case update;
+// updating other fields on an already-pending case preserves its votes.
+func (p *Postgres) BulkUpdateSOCCases(ctx context.Context, tenantID string, caseIDs []string, patch SOCCaseBulkPatch, actor string) ([]SOCCase, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if len(caseIDs) == 0 {
+		return nil, errors.New("no case ids provided")
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `SELECT `+socCaseColumns+`
+FROM soc_cases WHERE tenant_id=$1 AND case_id::text = ANY($2)
+ORDER BY case_id FOR UPDATE`, tenantID, caseIDs)
+	if err != nil {
+		return nil, err
+	}
+	existing := make(map[string]SOCCase, len(caseIDs))
+	for rows.Next() {
+		c, scanErr := scanSOCCase(rows)
+		if scanErr != nil {
+			rows.Close()
+			return nil, scanErr
+		}
+		existing[c.CaseID] = *c
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(existing) != len(caseIDs) {
+		return nil, ErrSOCCaseNotFound
+	}
+
+	updated := make([]SOCCase, 0, len(caseIDs))
+	for _, id := range caseIDs {
+		current := existing[id]
+		next := current
+		if patch.Status != nil {
+			next.Status = *patch.Status
+		}
+		if patch.Priority != nil {
+			next.Priority = *patch.Priority
+		}
+		if patch.Queue != nil {
+			next.Queue = *patch.Queue
+		}
+		if patch.Assignee != nil {
+			next.Assignee = *patch.Assignee
+		}
+		clearApprovals := patch.Status != nil && next.Status == "pending_approval" && current.Status != "pending_approval"
+		row := tx.QueryRow(ctx, `UPDATE soc_cases SET
+ status=$3, priority=$4, queue=$5, assignee=$6,
+ approval_decision = CASE WHEN $7 THEN '' ELSE approval_decision END,
+ approval_by = CASE WHEN $7 THEN '' ELSE approval_by END,
+ approval_at = CASE WHEN $7 THEN NULL ELSE approval_at END,
+ approval_note = CASE WHEN $7 THEN '' ELSE approval_note END,
+ updated_by=$8, updated_at=now()
+WHERE tenant_id=$1 AND case_id::text=$2
+RETURNING `+socCaseColumns,
+			tenantID, id, next.Status, next.Priority, next.Queue, next.Assignee, clearApprovals, actor)
+		saved, err := scanSOCCase(row)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrSOCCaseNotFound
+			}
+			return nil, err
+		}
+		if clearApprovals {
+			if _, err := tx.Exec(ctx, `DELETE FROM case_approvals WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, saved.CaseID); err != nil {
+				return nil, err
+			}
+		}
+		updated = append(updated, *saved)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	p.annotateCaseApprovals(ctx, tenantID, updated)
+	return updated, nil
 }
 
 // DeleteSOCCase removes a tenant case; false when not found.
