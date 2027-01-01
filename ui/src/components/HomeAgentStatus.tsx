@@ -33,9 +33,9 @@ function formatDate(value?: string) {
 
 function stateFor(asset: Asset) {
   const state = (asset.status || "").toLowerCase();
-  if (state === "offline") return { label: "Offline", color: "bg-[#d33f49]", text: "text-[#b42318]" };
-  if (state && state !== "idle") return { label: asset.status, color: "bg-[#f59e0b]", text: "text-[#a15c00]" };
-  return { label: "Connected", color: "bg-[#11845b]", text: "text-[#08734d]" };
+  if (state === "offline") return { label: "Offline", color: "bg-[#d33f49]", text: "text-[#b42318] dark:text-[#f87171]" };
+  if (state && state !== "idle") return { label: asset.status, color: "bg-[#f59e0b]", text: "text-[#a15c00] dark:text-[#fbbf24]" };
+  return { label: "Connected", color: "bg-[#11845b]", text: "text-[#08734d] dark:text-[#4ade80]" };
 }
 
 const sizeUnits: Record<string, number> = { KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 };

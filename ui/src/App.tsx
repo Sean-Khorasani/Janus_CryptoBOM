@@ -32,7 +32,7 @@ function TabButton({ active, onClick, icon, label, id }: { active: boolean; onCl
       className={`flex h-9 items-center gap-2 rounded px-3 text-sm tab-transition ${
         active
           ? "bg-[#17211c] text-white dark:bg-[#2a3a32] dark:text-[#e8ede9]"
-          : "text-[#4d594f] hover:bg-[#eef2ec] dark:text-[#6b7e6f] dark:hover:bg-[#2a3a32]"
+          : "text-[#4d594f] hover:bg-[#eef2ec] dark:text-[#a8bbab] dark:hover:bg-[#2a3a32]"
       }`}
     >
       {icon}
@@ -184,7 +184,7 @@ function App() {
               className="dark-mode-toggle h-9 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a] flex items-center gap-2"
               data-action="toggle-dark-mode"
               type="button"
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+              aria-label={`Theme: ${theme === "dark" ? "Dark" : "Light"} - switch to ${theme === "dark" ? "light" : "dark"} mode`}
             >
               Theme: {theme === "dark" ? "Dark" : "Light"}
             </button>

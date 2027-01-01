@@ -235,6 +235,16 @@ version lives in `VERSION.env`.
 
 ### Fixed
 
+- Accessibility hardening from new axe-core Playwright gate: finding rows no
+  longer nest focusable controls inside `role="button"` (title is now a real
+  button opening the drawer), Fleet selects have accessible names, download/
+  theme controls include their visible text in accessible names, high-risk
+  severity badge/light-dark contrast ratios pass AA, dark-theme text-dim
+  variable raised for contrast, and agent status/last-seen/real-time labels
+  use AA-contrast colors in both themes. `@axe-core/playwright` dev dependency
+  and `ui/tests/accessibility.spec.ts` scan Overview, Fleet Command,
+  Settings & Admin and Compliance light + Overview dark with zero
+  serious/critical violations; ACCESSIBILITY/GUIDE/ARCHITECTURE updated.
 - Agent update health check retries transient `ETXTBSY` (and Windows sharing
   violations) while a freshly swapped binary's descriptor is still being
   released by a concurrent fork/exec, preventing spurious auto-update

@@ -180,10 +180,10 @@ export function AgentFleetInventory() {
             <Search size={14} className="absolute left-2 top-2.5 text-[#697469]" />
             <input value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} placeholder="Search all agent fields" className="h-9 w-64 rounded border border-[#dfe5dc] pl-7 pr-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
-          <select value={status} onChange={e => { setStatus(e.target.value); setOffset(0); }} className="h-9 rounded border border-[#dfe5dc] px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]">
+          <select aria-label="Filter by agent state" value={status} onChange={e => { setStatus(e.target.value); setOffset(0); }} className="h-9 rounded border border-[#dfe5dc] px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]">
             <option value="">All states</option><option value="offline">Offline</option><option value="Idle">Connected</option><option value="Scanning">Scanning</option>
           </select>
-          <select value={severity} onChange={e => { setSeverity(e.target.value); setOffset(0); }} className="h-9 rounded border border-[#dfe5dc] px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]">
+          <select aria-label="Filter by risk severity" value={severity} onChange={e => { setSeverity(e.target.value); setOffset(0); }} className="h-9 rounded border border-[#dfe5dc] px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]">
             <option value="">All severities</option><option value="5">Critical</option><option value="4">High+</option><option value="3">Medium+</option>
           </select>
           <input type="date" aria-label="Last connection from" value={dateFrom} onChange={e => { setDateFrom(e.target.value); setOffset(0); }} className="h-9 rounded border border-[#dfe5dc] px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]" />

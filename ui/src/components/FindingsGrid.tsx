@@ -7,7 +7,7 @@ import { FindingTimeline } from "./FindingTimeline";
 
 export function SeverityBadge({ severity }: { severity: number }) {
   const label = severity >= 5 ? "Critical" : severity === 4 ? "High" : severity === 3 ? "Medium" : severity === 2 ? "Low" : "Info";
-  const color = severity >= 5 ? "bg-[#d33f49] text-white" : severity === 4 ? "bg-[#e07a2f] text-white" : severity === 3 ? "bg-[#ffd166] text-[#3a2a00]" : "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]";
+  const color = severity >= 5 ? "bg-[#d33f49] text-white" : severity === 4 ? "bg-[#b45309] text-white" : severity === 3 ? "bg-[#ffd166] text-[#3a2a00]" : "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]";
   return <span className={`rounded px-2 py-1 text-xs font-medium ${color}`}>{label}</span>;
 }
 
@@ -484,7 +484,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             disabled={filteredFindings.length === 0}
             className="h-9 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
             type="button"
-            aria-label="Download findings as CSV"
+            aria-label="Download Findings CSV"
           >
             Download Findings CSV
           </button>
@@ -494,7 +494,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             disabled={!components || components.length === 0}
             className="h-9 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
             type="button"
-            aria-label="Download CBOM as JSON"
+            aria-label="Download CBOM JSON"
           >
             Download CBOM JSON
           </button>
@@ -502,7 +502,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             type="button"
             onClick={() => void openAuthenticatedResource("/api/report.html", "text/html")}
             className="flex h-9 items-center justify-center px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
-            aria-label="Open HTML report (opens in new tab)"
+            aria-label="Open HTML Report (opens in new tab)"
           >
             Open HTML Report
           </button>
@@ -608,10 +608,6 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                   key={finding.finding_id}
                   className={rowClass}
                   onClick={() => setSelected(finding)}
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter") setSelected(finding); }}
-                  role="button"
-                  aria-label={`Finding: ${finding.title}, severity: ${finding.severity}`}
                 >
                   {canManage && (
                     <td className="py-2 pr-2" onClick={e => e.stopPropagation()}>
@@ -626,7 +622,17 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                   <td className="py-2 pr-3"><SeverityBadge severity={finding.severity} /></td>
                   <td className="py-2 pr-3">
                     <div className="flex items-center gap-2">
-                      <span className="font-medium dark:text-[#e8ede9]">{finding.title}</span>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelected(finding);
+                        }}
+                        className="text-left font-medium hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[#17211c] dark:text-[#e8ede9]"
+                        aria-label={`Open finding ${finding.title}, severity ${finding.severity}`}
+                      >
+                        {finding.title}
+                      </button>
                       <UsageContextBadge description={finding.description} />
                       {verdicts[finding.finding_id] && <VerdictBadge v={verdicts[finding.finding_id]} />}
                       {status === "accepted_risk" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">Accepted</span>}

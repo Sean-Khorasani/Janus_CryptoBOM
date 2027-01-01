@@ -479,7 +479,7 @@ export function FleetManagement({
               <Server size={18} aria-hidden="true" />
               Host Infrastructure Inventory
             </h2>
-            <span className="rounded bg-[#edf1ea] px-2 py-0.5 text-xs text-[#697469] font-medium dark:bg-[#22302a] dark:text-[#8fa991]">
+            <span className="rounded bg-[#edf1ea] px-2 py-0.5 text-xs text-[#4d594f] font-medium dark:bg-[#22302a] dark:text-[#c7d6ca]">
               Real-time synchronization
             </span>
           </div>
@@ -512,7 +512,7 @@ export function FleetManagement({
                           <div className="text-[10px] text-[#697469] mt-0.5 font-mono dark:text-[#8fa991]">
                             {asset.os_name} {asset.os_version} ({asset.arch})
                           </div>
-                          <div className="text-[9px] text-gray-400 mt-0.5 dark:text-[#6b7e6f]">
+                          <div className="text-[10px] text-[#4d594f] mt-0.5 dark:text-[#8fa991]">
                             Last seen: {new Date(asset.last_seen).toLocaleString()}
                           </div>
                         </td>
@@ -653,11 +653,11 @@ export function FleetManagement({
             </h2>
             <p className="text-[#697469] leading-relaxed dark:text-[#8fa991]">
               The controller exports Prometheus metrics at{" "}
-              <code className="rounded bg-[#edf1ea] px-1 dark:bg-[#22302a]">/metrics</code>{" "}
+              <code className="rounded bg-[#edf1ea] px-1 text-[#17211c] dark:bg-[#22302a] dark:text-[#e8ede9]">/metrics</code>{" "}
               (no auth) — HTTP request rate &amp; latency, findings by severity/status,
               connected agents, webhook outcomes, and DB-pool utilization. Point your
               Prometheus/Grafana stack at it, or set{" "}
-              <code className="rounded bg-[#edf1ea] px-1 dark:bg-[#22302a]">JANUS_METRICS_ADDR</code>{" "}
+              <code className="rounded bg-[#edf1ea] px-1 text-[#17211c] dark:bg-[#22302a] dark:text-[#e8ede9]">JANUS_METRICS_ADDR</code>{" "}
               to expose it on a dedicated port.
             </p>
           </section>

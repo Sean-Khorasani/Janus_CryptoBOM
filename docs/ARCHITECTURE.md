@@ -79,7 +79,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 - **Vite + React + TypeScript** — type-safe component architecture.
 - **Tailwind CSS** — utility-first styling with `dark:` variant (`[data-theme='dark']`).
 - **i18n** — localization scaffolding exists but the UI is currently locked to English while translation/RTL work is completed.
-- **a11y** — FocusTrap, SkipLink, A11yAnnouncer, keyboard navigation (WCAG 2.1 AA).
+- **a11y** - FocusTrap, SkipLink, A11yAnnouncer, keyboard navigation, labeled controls and Playwright axe-core scans of critical flows in light/dark themes (WCAG 2.1/2.2 AA targets).
 - **Real-time** — `useWebSocket` hook on `/api/ws`, 10s polling fallback.
 - Ten tabs: Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis, Settings & Admin (role-aware admin console: system/release checks, local users, scoped API tokens, tenants, audit log filter/verify/export, enrollment tokens, diagnostics download).
 
