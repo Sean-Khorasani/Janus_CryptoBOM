@@ -28,6 +28,15 @@ version lives in `VERSION.env`.
   GUIDE and CHANGELOG updated; tests cover planner transitions/metadata/canary
   decisions, HTTP handlers/validation/audits/dependent blocking, live Postgres
   round-trip of the new columns and a Playwright spec with axe checks.
+- Settings & Admin tenant data encryption key panel: shows the active tenant
+  envelope key id/creation time, key count and key history table (key id,
+  status active/retired, created, creator, retired time) from
+  `GET /api/admin/tenant-key`, and a confirmation-gated Rotate action calling
+  `POST /api/admin/tenant-key/rotate` that reports the new active key and the
+  retained previous key; non-admins see a read-only notice and no table or
+  rotate controls. Playwright `tenant-data-key.spec.ts` covers load, rotation
+  confirmation, key history refresh, wrapped-key non-display, axe checks and
+  the non-admin view.
 - Field-level envelope encryption for tenant secrets (JT-055; migration 116
   adds `tenant_data_keys` with one active wrapped AES-256 DEK per tenant).
   Tenant secrets (LLM API keys, CMDB password, KMS secrets/tokens, PKI/Venafi/
