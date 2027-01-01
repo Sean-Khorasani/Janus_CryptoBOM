@@ -28,6 +28,8 @@ type permissionGroupRequest struct {
 var departmentScopedPermissions = map[string]bool{
 	"inventory:read":  true,
 	"inventory:write": true,
+	"findings:read":   true,
+	"findings:write":  true,
 }
 
 func validateDepartmentScopedPermissions(departmentID string, permissions []string) string {
@@ -36,7 +38,7 @@ func validateDepartmentScopedPermissions(departmentID string, permissions []stri
 	}
 	for _, permission := range permissions {
 		if !departmentScopedPermissions[permission] {
-			return "department-scoped permission groups only support inventory:read and inventory:write"
+			return "department-scoped permission groups only support inventory:read, inventory:write, findings:read and findings:write"
 		}
 	}
 	return ""

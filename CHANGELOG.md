@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Department-scoped findings RBAC: department-scoped permission groups may
+  now include `findings:read` and `findings:write` in addition to inventory
+  permissions. `GET /api/findings` resolves the department subtree and filters
+  results to findings on assets with metadata in scope (stale/missing scope
+  returns an empty list); finding item routes (`timeline`, `comments`,
+  `assign`, `status`) verify the finding's asset department and return `404`
+  outside scope. Bulk updates, saved views, baselines, overview, analytics,
+  search and host findings routes remain fail-closed for department-scoped
+  sessions. Updated permission-group/API/OpenAPI docs and Settings & Admin
+  guidance; handler and live Postgres filtering/resolution tests added.
 - SOC case discussion comments, @mentions and watchers (migration 109): adds
   `case_comments` (sanitized plain-text body plus JSONB mentions) and
   `case_watchers`. Adds `GET/POST /api/cases/{case_id}/comments` with unique

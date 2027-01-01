@@ -51,6 +51,7 @@ type Store interface {
 	AgentByID(context.Context, string) (*Asset, error)
 	AssetTenant(context.Context, string) (string, error)
 	FindingTenant(ctx context.Context, findingID string) (string, error)
+	FindingDepartmentID(ctx context.Context, findingID string) (string, error)
 	ScanRuns(context.Context, ScanQueryParams) ([]ScanRun, int64, error)
 	ConnectionHistory(context.Context, string, QueryParams) ([]ConnectionSession, int64, error)
 	ReportFindings(context.Context, string, QueryParams) ([]Finding, int64, error)
@@ -4098,6 +4099,10 @@ func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([
 	if params.TenantID != "" {
 		add(" AND a.tenant_id=", params.TenantID) // WP-020 row-level scoping via the asset join
 	}
+	if len(params.DepartmentIDs) > 0 {
+		args = append(args, params.DepartmentIDs)
+		where += fmt.Sprintf(" AND a.host_uuid IN (SELECT host_uuid FROM asset_metadata WHERE department_id::text = ANY($%d::text[]))", len(args))
+	}
 	if params.HostUUID != "" {
 		add(" AND cf.host_uuid=", params.HostUUID)
 	}
@@ -4292,6 +4297,20 @@ func (p *Postgres) FindingTenant(ctx context.Context, findingID string) (string,
 		return "", err
 	}
 	return tenant, nil
+}
+
+// FindingDepartmentID returns the asset metadata department of the finding's
+// asset, or "" when the asset has no department metadata.
+func (p *Postgres) FindingDepartmentID(ctx context.Context, findingID string) (string, error) {
+	var departmentID string
+	err := p.pool.QueryRow(ctx, `SELECT COALESCE(m.department_id::text,'')
+FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid
+LEFT JOIN asset_metadata m ON m.host_uuid=a.host_uuid
+WHERE cf.finding_id=$1`, findingID).Scan(&departmentID)
+	if err != nil {
+		return "", err
+	}
+	return departmentID, nil
 }
 
 func (p *Postgres) UpdateFindingStatus(ctx context.Context, findingID, status, updatedBy string) error {

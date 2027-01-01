@@ -82,7 +82,9 @@ func DepartmentScopeFromContext(ctx context.Context) string {
 }
 
 // departmentScopeAllowsPath limits department-scoped sessions to the asset/
-// inventory endpoints whose data is filtered by the department subtree.
+// inventory and finding endpoints whose data is filtered by the department
+// subtree. Tenant-wide views, overview, analytics, search, baselines, saved
+// views and bulk operations remain fail-closed.
 func departmentScopeAllowsPath(r *http.Request) bool {
 	path := r.URL.Path
 	method := r.Method
@@ -97,6 +99,18 @@ func departmentScopeAllowsPath(r *http.Request) bool {
 	case path == "/api/assets/registry/import" && method == http.MethodPost:
 		return true
 	case path == "/api/components" && isReadMethod(method):
+		return true
+	case path == "/api/findings" && isReadMethod(method):
+		return true
+	case strings.HasPrefix(path, "/api/findings/") && strings.HasSuffix(path, "/timeline") && isReadMethod(method):
+		return true
+	case strings.HasPrefix(path, "/api/findings/") && strings.HasSuffix(path, "/comments") &&
+		(method == http.MethodGet || method == http.MethodPost):
+		return true
+	case strings.HasPrefix(path, "/api/findings/") && strings.HasSuffix(path, "/assign") &&
+		(method == http.MethodGet || method == http.MethodPost):
+		return true
+	case strings.HasPrefix(path, "/api/findings/") && strings.HasSuffix(path, "/status") && method == http.MethodPut:
 		return true
 	default:
 		return false

@@ -868,7 +868,7 @@ export function AdminConsole() {
               <Shield size={16} aria-hidden="true" /> Permission groups
             </h3>
             <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-              Tenant-scoped custom roles. Assigning a group to a local user restricts their JWT session to the selected resource permissions; admin routes remain admin-only. Optional department scope restricts the group to inventory:read/inventory:write for assets in that department subtree; leave tenant-wide for other resources.
+              Tenant-scoped custom roles. Assigning a group to a local user restricts their JWT session to the selected resource permissions; admin routes remain admin-only. Optional department scope restricts the group to inventory and findings permissions for assets/findings in that department subtree; leave tenant-wide for other resources.
             </p>
             {groupsError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{groupsError}</div>}
             <div className="mt-3 overflow-x-auto">
@@ -920,6 +920,11 @@ export function AdminConsole() {
                   ))}
                 </select>
               </label>
+              {groupForm.department_id && (
+                <p className="text-[11px] text-[#697469] dark:text-[#8fa991] sm:col-span-3">
+                  Department-scoped groups support inventory:read, inventory:write, findings:read and findings:write only.
+                </p>
+              )}
               <div className="flex items-end gap-2 sm:col-span-3">
                 <button type="submit" className={primaryClass}>{editingGroupID ? "Update permission group" : "Create permission group"}</button>
                 {editingGroupID && <button type="button" className={buttonClass} onClick={resetGroupForm}>Cancel edit</button>}

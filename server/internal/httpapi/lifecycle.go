@@ -19,6 +19,18 @@ func (a *API) findingAllowed(w http.ResponseWriter, r *http.Request, findingID s
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "finding not found"})
 		return false
 	}
+	scope, err := a.departmentScopeSet(r)
+	if err != nil {
+		writeError(w, err)
+		return false
+	}
+	if scope != nil {
+		departmentID, err := a.store.FindingDepartmentID(r.Context(), findingID)
+		if err != nil || !scope[departmentID] {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "finding not found"})
+			return false
+		}
+	}
 	return true
 }
 

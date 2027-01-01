@@ -8,6 +8,7 @@ test("settings and admin creates a department-scoped inventory permission group"
   const permissions = [
     { name: "inventory:read", description: "View assets and inventory" },
     { name: "inventory:write", description: "Manage asset metadata and imports" },
+    { name: "findings:read", description: "View findings" },
     { name: "cases:read", description: "View SOC cases" },
   ];
   const groups: Array<Record<string, unknown>> = [];
@@ -68,19 +69,21 @@ test("settings and admin creates a department-scoped inventory permission group"
   await page.getByLabel("Permission group name").fill("Platform Inventory");
   await page.getByLabel("Permission group description").fill("Scoped to Platform");
   await page.getByLabel("Permission group department").selectOption("dept-child");
+  await expect(page.getByText("Department-scoped groups support inventory:read, inventory:write, findings:read and findings:write only.")).toBeVisible();
   await page.getByLabel("Permission inventory:read").check();
   await page.getByLabel("Permission inventory:write").check();
+  await page.getByLabel("Permission findings:read").check();
   await page.getByRole("button", { name: "Create permission group" }).click();
   await expect(page.getByText("Created permission group Platform Inventory")).toBeVisible();
   expect(captured.group).toEqual({
     name: "Platform Inventory",
     description: "Scoped to Platform",
-    permissions: ["inventory:read", "inventory:write"],
+    permissions: ["inventory:read", "inventory:write", "findings:read"],
     department_id: "dept-child"
   });
   const createdRow = page.getByRole("row").filter({ hasText: "Platform Inventory" });
   await expect(createdRow).toContainText("Platform");
-  await expect(createdRow).toContainText("inventory:read, inventory:write");
+  await expect(createdRow).toContainText("inventory:read, inventory:write, findings:read");
 
   await page.getByRole("button", { name: "Edit permission group Platform Inventory" }).click();
   await expect(page.getByLabel("Permission group department")).toHaveValue("dept-child");
@@ -90,7 +93,7 @@ test("settings and admin creates a department-scoped inventory permission group"
   expect(captured.groupUpdate).toEqual({
     name: "Platform Inventory",
     description: "Scoped to Platform",
-    permissions: ["inventory:read", "inventory:write"],
+    permissions: ["inventory:read", "inventory:write", "findings:read"],
     department_id: "dept-root"
   });
   await expect(page.getByRole("row").filter({ hasText: "Platform Inventory" })).toContainText("Engineering");

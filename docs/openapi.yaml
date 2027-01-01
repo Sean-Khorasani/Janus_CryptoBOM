@@ -1830,7 +1830,7 @@ paths:
               properties:
                 name: { type: string, maxLength: 64 }
                 description: { type: string, maxLength: 256 }
-                department_id: { type: string, format: uuid, description: Optional same-tenant department scope; department-scoped groups only allow inventory:read and inventory:write }
+                department_id: { type: string, format: uuid, description: Optional same-tenant department scope; department-scoped groups only allow inventory:read, inventory:write, findings:read and findings:write }
                 permissions:
                   type: array
                   items: { type: string }
@@ -1876,7 +1876,7 @@ paths:
                 permissions:
                   type: array
                   items: { type: string }
-                  description: Subset of the permission catalog; deduplicated and sorted; department-scoped groups only allow inventory:read and inventory:write
+                  description: Subset of the permission catalog; deduplicated and sorted; department-scoped groups only allow inventory:read, inventory:write, findings:read and findings:write
       responses:
         '200':
           description: Updated permission group
@@ -4322,7 +4322,7 @@ components:
         permissions:
           type: array
           items: { type: string }
-        department_id: { type: string, format: uuid, description: Optional department scope restricting inventory access to this department subtree }
+        department_id: { type: string, format: uuid, description: Optional department scope restricting inventory and finding access to this department subtree }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

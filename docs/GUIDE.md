@@ -511,18 +511,24 @@ token assignments block group deletion with `409`, and tokens whose group is
 missing fail closed.
 
 Permission groups can optionally carry a `department_id` scope (validated
-against caller-tenant departments; department-scoped groups may only hold
-`inventory:read`/`inventory:write`; deleting a department referenced by a
-permission group returns `409`). Login and tenant-switch JWTs include a `dept`
-claim, scoped API tokens resolve the group's department live, and
-department-scoped sessions are restricted to the department subtree across
-`GET /api/assets`, `GET /api/components`, asset metadata list/get/put/delete/
-history (moving metadata outside the subtree is rejected; out-of-scope assets
-appear as `404`), and asset registry export/import. Other paths are denied for
-department-scoped sessions, and a stale/missing scope department fails closed
-with empty lists/`404`s. Settings & Admin adds a Department scope selector and
-column to the Permission groups panel. SAML/LDAP and scoping for non-inventory
-resources remain future work.
+against caller-tenant departments; department-scoped groups may hold
+`inventory:read`/`inventory:write` and `findings:read`/`findings:write`;
+deleting a department referenced by a permission group returns `409`). Login
+and tenant-switch JWTs include a `dept` claim, scoped API tokens resolve the
+group's department live, and department-scoped sessions are restricted to the
+department subtree across `GET /api/assets`, `GET /api/components`, asset
+metadata list/get/put/delete/history (moving metadata outside the subtree is
+rejected; out-of-scope assets appear as `404`), asset registry export/import,
+`GET /api/findings` (restricted to findings on assets with metadata in the
+department subtree), and finding item operations `GET
+/api/findings/{id}/timeline`, `GET/POST /api/findings/{id}/comments`,
+`GET/POST /api/findings/{id}/assign` and `PUT /api/findings/{id}/status` (out-of-
+scope, unassigned or cross-tenant findings return `404`). Other paths,
+including bulk updates, saved views, baselines, overview, analytics, search and
+host findings routes, are denied for department-scoped sessions; a
+stale/missing scope department fails closed with empty lists/`404`s. Settings &
+Admin adds a Department scope selector and column to the Permission groups
+panel. Scoping for cases and other non-inventory resources remains future work.
 
 **Break-glass emergency accounts.** Admins can mint short-lived emergency admin
 accounts through `POST /api/admin/break-glass` with a required non-empty

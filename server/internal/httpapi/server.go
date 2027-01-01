@@ -705,6 +705,19 @@ func (a *API) findings(w http.ResponseWriter, r *http.Request) {
 		SlaBreached:      slaBreached,
 		TenantID:         TenantFromContext(r.Context()),
 	}
+	scope, err := a.departmentScopeSet(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if scope != nil {
+		if len(scope) == 0 {
+			w.Header().Set("X-Total-Count", "0")
+			writeJSON(w, http.StatusOK, []store.Finding{})
+			return
+		}
+		params.DepartmentIDs = departmentScopeSortedIDs(scope)
+	}
 	cursorCompatible := (params.Sort == "" || params.Sort == "severity") &&
 		(params.Order == "" || strings.EqualFold(params.Order, "desc"))
 	if cursorRaw := strings.TrimSpace(r.URL.Query().Get("cursor")); cursorRaw != "" {
