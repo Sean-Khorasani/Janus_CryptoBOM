@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SCIM 2.0 custom permission groups: `GET /scim/v2/Groups` now lists fixed
+  role groups plus tenant custom permission groups, `POST /scim/v2/Groups`
+  creates a permission group (`displayName` -> name, optional Janus extension
+  `urn:janus:params:scim:schemas:extension:janus:2.0:Group` with description,
+  validated/sorted permissions and same-tenant departmentId, optional
+  members), and `GET/PUT/PATCH/DELETE /scim/v2/Groups/{id}` manages custom
+  group attributes and membership (`members` add/replace/remove,
+  `displayName`, extension object or `...:permissions`/`description`/
+  `departmentId`). Membership maps `local_users.permission_group_id`, rejects
+  admin users, revokes affected sessions, and custom delete is blocked while
+  assigned to users or active API tokens; fixed role groups keep existing
+  behavior and reject deletion. Audits `SCIM_GROUP_CREATE`/`REPLACE`/`PATCH`/
+  `DELETE`; OpenAPI/API reference/GUIDE updated; SCIM custom group lifecycle
+  tests added.
 - SCIM 2.0 bulk operations: `POST /scim/v2/Bulk` supports RFC 7644 bulk
   requests for `/Users` and `/Groups` (POST/PUT/PATCH/DELETE) with up to 100
   operations and a 1 MiB payload limit, advertised in `ServiceProviderConfig`.

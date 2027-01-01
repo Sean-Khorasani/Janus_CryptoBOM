@@ -730,20 +730,38 @@ credential — preferably a dedicated admin-scoped `jn_.` API token
 (`POST /api/admin/api-tokens {"name":"idp-scim","role":"admin"}`) sent as
 `Authorization: Bearer`. Implemented endpoints: `ServiceProviderConfig`,
 `ResourceTypes`, `Schemas`, `Users` (GET list/filter/paginate, POST create,
-GET/PUT/PATCH/DELETE by `id`), and the fixed role `Groups` `admin`/`operator`/
-`viewer` (GET, PUT, PATCH membership; create/delete rejected). User attributes:
-`userName`, `externalId`, `displayName`, `name.formatted`, `active`, `emails`,
-optional `password`; SCIM users default to role `viewer`, and accounts created
-without a password use the OIDC-only `!sso` placeholder so they sign in via
-SSO. Supported filters are simple `attr eq "value"` (`userName`, `externalId`,
-`displayName`, `id`, `active`, `emails.value`); pagination uses `startIndex`
-and `count` (max 200). Group membership maps to the single-valued role with
-precedence `admin` > `operator` > `viewer` (viewer is the default floor;
-adding a user to `admin`/`operator` elevates, removing demotes to `viewer`, and
-viewer membership is implicit). The last active admin per tenant cannot be
+GET/PUT/PATCH/DELETE by `id`), fixed role `Groups` `admin`/`operator`/`viewer`
+(GET/PUT/PATCH membership; fixed role create/delete rejected) and custom
+tenant permission `Groups` mapped to the permission-group RBAC store. User
+attributes: `userName`, `externalId`, `displayName`, `name.formatted`,
+`active`, `emails`, optional `password`; SCIM users default to role `viewer`,
+and accounts created without a password use the OIDC-only `!sso` placeholder
+so they sign in via SSO. Supported filters are simple `attr eq "value"`
+(`userName`, `externalId`, `displayName`, `id`, `active`, `emails.value`);
+pagination uses `startIndex` and `count` (max 200). Fixed role group
+membership maps to the single-valued role with precedence `admin` >
+`operator` > `viewer` (viewer is the default floor; adding a user to
+`admin`/`operator` elevates, removing demotes to `viewer`, and viewer
+membership is implicit). The last active admin per tenant cannot be
 deactivated, deleted or removed from the admin group; tenant user quotas and
 self-delete protection apply; all changes are audit-logged as `SCIM_*` without
-credential material. `POST /scim/v2/Bulk` implements RFC 7644 bulk operations
+credential material. Custom groups are created with `POST /scim/v2/Groups`
+(`displayName` 1-64 chars maps to the permission group name; optional Janus
+extension schema `urn:janus:params:scim:schemas:extension:janus:2.0:Group`
+carries `description`, `permissions` subset of the permission catalog
+(deduplicated/sorted, default empty) and optional same-tenant `departmentId`
+with the same department-scoped permission restrictions as the admin API;
+fixed role display names are reserved). `GET /scim/v2/Groups` lists fixed role
+groups plus custom groups (filter by `displayName`/`id`); `GET/PUT/PATCH/DELETE
+/scim/v2/Groups/{id}` reads, renames or replaces members/extension attributes,
+patches `members` (`add`/`replace`/`remove`, including `members[value eq "..."]`),
+`displayName`, the full extension object or `...:permissions`,
+`...:description`, `...:departmentId`, and deletes unassigned custom groups.
+Membership updates assign or clear `local_users.permission_group_id` (admin
+users cannot be assigned; changes revoke affected sessions); deleting a custom
+group still assigned to users or active API tokens returns `409`; custom group
+mutations audit `SCIM_GROUP_CREATE`/`SCIM_GROUP_REPLACE`/`SCIM_GROUP_PATCH`/
+`SCIM_GROUP_DELETE`. `POST /scim/v2/Bulk` implements RFC 7644 bulk operations
 for `/Users` and `/Groups` (POST/PUT/PATCH/DELETE) with up to 100 operations
 and a 1 MiB payload limit (`ServiceProviderConfig` advertises `bulk.supported`
 with those limits). Operations execute sequentially against the standard
@@ -753,8 +771,7 @@ body; failures are isolated (partial execution, no rollback) unless
 values on successful POST creates can be referenced as `bulkId:<value>` in
 later operation paths and data, and a summary `SCIM_BULK` audit is recorded.
 All SCIM routes require the `admin` role and are scoped to the token/session
-tenant. Not yet supported: custom (non-role) groups and group create/delete;
-LDAP/AD login and directory sync are configured separately via
+tenant. LDAP/AD login and directory sync are configured separately via
 `/api/auth/ldap/login` and `/api/admin/ldap-config`.
 
 **Tenant data export and deletion (DSAR).** Tenant admins can export a

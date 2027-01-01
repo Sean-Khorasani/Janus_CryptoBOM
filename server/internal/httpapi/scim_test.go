@@ -3,13 +3,16 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/janus-cbom/janus/server/internal/store"
@@ -17,12 +20,169 @@ import (
 
 type scimMockStore struct {
 	*iamMockStore
-	profiles      map[string]*store.SCIMProfile
-	maxLocalUsers int
+	profiles         map[string]*store.SCIMProfile
+	permissionGroups map[string]*store.PermissionGroup
+	departments      map[string]*store.Department
+	maxLocalUsers    int
+	nextGroupID      int
 }
 
 func newSCIMMockStore() *scimMockStore {
-	return &scimMockStore{iamMockStore: newIAMMockStore(), profiles: map[string]*store.SCIMProfile{}}
+	return &scimMockStore{
+		iamMockStore:     newIAMMockStore(),
+		profiles:         map[string]*store.SCIMProfile{},
+		permissionGroups: map[string]*store.PermissionGroup{},
+		departments:      map[string]*store.Department{},
+	}
+}
+
+func scimCopyPermissionGroup(g *store.PermissionGroup) *store.PermissionGroup {
+	c := *g
+	c.Permissions = append([]string{}, g.Permissions...)
+	return &c
+}
+
+func (m *scimMockStore) ListDepartments(_ context.Context, tenantID string) ([]store.Department, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []store.Department{}
+	for _, d := range m.departments {
+		if d.TenantID == tenantID {
+			out = append(out, *d)
+		}
+	}
+	return out, nil
+}
+
+func (m *scimMockStore) GetDepartment(_ context.Context, tenantID, departmentID string) (*store.Department, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.departments[tenantID+"|"+departmentID]
+	if !ok {
+		return nil, pgx.ErrNoRows
+	}
+	copied := *d
+	return &copied, nil
+}
+
+func (m *scimMockStore) ListPermissionGroups(_ context.Context, tenantID string) ([]store.PermissionGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []store.PermissionGroup{}
+	for _, g := range m.permissionGroups {
+		if g.TenantID == tenantID {
+			out = append(out, *scimCopyPermissionGroup(g))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (m *scimMockStore) GetPermissionGroup(_ context.Context, tenantID, groupID string) (*store.PermissionGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	g, ok := m.permissionGroups[groupID]
+	if !ok || g.TenantID != tenantID {
+		return nil, pgx.ErrNoRows
+	}
+	return scimCopyPermissionGroup(g), nil
+}
+
+func (m *scimMockStore) CreatePermissionGroup(_ context.Context, g *store.PermissionGroup) (*store.PermissionGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.permissionGroups {
+		if existing.TenantID == g.TenantID && existing.Name == g.Name {
+			return nil, &pgconn.PgError{Code: "23505"}
+		}
+	}
+	m.nextGroupID++
+	saved := scimCopyPermissionGroup(g)
+	if saved.GroupID == "" {
+		saved.GroupID = fmt.Sprintf("pg-%d", m.nextGroupID)
+	}
+	now := time.Now().UTC()
+	saved.CreatedAt = now
+	saved.UpdatedAt = now
+	m.permissionGroups[saved.GroupID] = saved
+	return scimCopyPermissionGroup(saved), nil
+}
+
+func (m *scimMockStore) UpdatePermissionGroup(_ context.Context, g *store.PermissionGroup) (*store.PermissionGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.permissionGroups[g.GroupID]
+	if !ok || existing.TenantID != g.TenantID {
+		return nil, pgx.ErrNoRows
+	}
+	for id, other := range m.permissionGroups {
+		if id != g.GroupID && other.TenantID == g.TenantID && other.Name == g.Name {
+			return nil, &pgconn.PgError{Code: "23505"}
+		}
+	}
+	updated := scimCopyPermissionGroup(g)
+	updated.CreatedBy = existing.CreatedBy
+	updated.CreatedAt = existing.CreatedAt
+	updated.UpdatedAt = time.Now().UTC()
+	m.permissionGroups[g.GroupID] = updated
+	return scimCopyPermissionGroup(updated), nil
+}
+
+func (m *scimMockStore) DeletePermissionGroup(_ context.Context, tenantID, groupID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	g, ok := m.permissionGroups[groupID]
+	if !ok || g.TenantID != tenantID {
+		return false, nil
+	}
+	for _, u := range m.users {
+		if u.TenantID == tenantID && u.PermissionGroupID != nil && *u.PermissionGroupID == groupID {
+			return false, nil
+		}
+	}
+	for _, tok := range m.tokensByID {
+		if tok.TenantID == tenantID && tok.RevokedAt == nil && tok.PermissionGroupID != nil && *tok.PermissionGroupID == groupID {
+			return false, nil
+		}
+	}
+	delete(m.permissionGroups, groupID)
+	return true, nil
+}
+
+func (m *scimMockStore) CountLocalUsersWithPermissionGroup(_ context.Context, tenantID, groupID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, u := range m.users {
+		if u.TenantID == tenantID && u.PermissionGroupID != nil && *u.PermissionGroupID == groupID {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *scimMockStore) ListLocalUsersByPermissionGroup(_ context.Context, tenantID, groupID string) ([]store.LocalUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []store.LocalUser{}
+	for _, u := range m.users {
+		if u.TenantID == tenantID && u.PermissionGroupID != nil && *u.PermissionGroupID == groupID {
+			out = append(out, *cloneLocalUser(u))
+		}
+	}
+	return out, nil
+}
+
+func (m *scimMockStore) CountAPITokensWithPermissionGroup(_ context.Context, tenantID, groupID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, tok := range m.tokensByID {
+		if tok.TenantID == tenantID && tok.RevokedAt == nil && tok.PermissionGroupID != nil && *tok.PermissionGroupID == groupID {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (m *scimMockStore) GetSCIMProfile(_ context.Context, username string) (*store.SCIMProfile, error) {
@@ -564,10 +724,10 @@ func TestSCIMGroupsRoleMapping(t *testing.T) {
 		t.Fatalf("PUT renamed group: got %d, want 400", rec.Code)
 	}
 
-	// Unsupported group mutations and unknown members.
+	// Custom group creation is supported; fixed role group deletion remains unsupported.
 	rec = scimDo(t, h, http.MethodPost, "/scim/v2/Groups", `{"displayName":"new"}`, "admin-a", "admin", "tenant-a")
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST groups: got %d, want 405", rec.Code)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST groups: got %d, want 201 (%s)", rec.Code, rec.Body.String())
 	}
 	rec = scimDo(t, h, http.MethodDelete, "/scim/v2/Groups/admin", "", "admin-a", "admin", "tenant-a")
 	if rec.Code != http.StatusMethodNotAllowed {

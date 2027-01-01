@@ -81,11 +81,12 @@ type scimMember struct {
 }
 
 type scimGroup struct {
-	Schemas     []string     `json:"schemas"`
-	ID          string       `json:"id"`
-	DisplayName string       `json:"displayName"`
-	Members     []scimMember `json:"members"`
-	Meta        scimMeta     `json:"meta"`
+	Schemas     []string            `json:"schemas"`
+	ID          string              `json:"id"`
+	DisplayName string              `json:"displayName"`
+	Members     []scimMember        `json:"members"`
+	Extension   *scimGroupExtension `json:"urn:janus:params:scim:schemas:extension:janus:2.0:Group,omitempty"`
+	Meta        scimMeta            `json:"meta"`
 }
 
 type scimListResponse struct {
@@ -192,8 +193,10 @@ func (a *API) scimDispatch(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
 			a.scimListGroups(w, r, base)
+		case http.MethodPost:
+			a.scimCreateGroup(w, r, base)
 		default:
-			writeSCIMError(w, http.StatusMethodNotAllowed, "mutability", "creating SCIM groups is not supported; roles are fixed (admin, operator, viewer)")
+			writeSCIMError(w, http.StatusMethodNotAllowed, "", "method not allowed")
 		}
 	case p == "/scim/v2/Bulk":
 		if r.Method != http.MethodPost {
@@ -239,8 +242,8 @@ func (a *API) scimResourceTypes(w http.ResponseWriter, _ *http.Request, base, pa
 			StartIndex:   1,
 			ItemsPerPage: 2,
 			Resources: []map[string]any{
-				{"id": scimUserSchema, "name": "User", "description": "Janus local user (role assigned via fixed SCIM groups)", "meta": scimMeta{ResourceType: "Schema", Location: base + "/Schemas/" + scimUserSchema}},
-				{"id": scimGroupSchema, "name": "Group", "description": "Fixed Janus role group (admin, operator, viewer)", "meta": scimMeta{ResourceType: "Schema", Location: base + "/Schemas/" + scimGroupSchema}},
+				{"id": scimUserSchema, "name": "User", "description": "Janus local user (role assigned via fixed SCIM groups; permissions via custom groups)", "meta": scimMeta{ResourceType: "Schema", Location: base + "/Schemas/" + scimUserSchema}},
+				{"id": scimGroupSchema, "name": "Group", "description": "Fixed Janus role groups (admin, operator, viewer) and custom tenant permission groups", "meta": scimMeta{ResourceType: "Schema", Location: base + "/Schemas/" + scimGroupSchema}},
 			},
 		})
 		return
@@ -997,13 +1000,33 @@ func (a *API) scimListGroups(w http.ResponseWriter, r *http.Request, base string
 		writeSCIMError(w, http.StatusInternalServerError, "", "failed to load groups")
 		return
 	}
+	matchGroup := func(id, name string) bool {
+		if attr == "" {
+			return true
+		}
+		if strings.EqualFold(attr, "id") {
+			return strings.EqualFold(id, value)
+		}
+		return strings.EqualFold(name, value)
+	}
 	roles := []string{"admin", "operator", "viewer"}
 	all := make([]scimGroup, 0, len(roles))
 	for _, role := range roles {
-		if attr != "" && !strings.EqualFold(role, value) {
+		if !matchGroup(role, role) {
 			continue
 		}
 		all = append(all, scimGroupFromRole(role, users, base))
+	}
+	customGroups, err := a.store.ListPermissionGroups(ctx, tenant)
+	if err != nil {
+		writeSCIMError(w, http.StatusInternalServerError, "", "failed to load custom groups")
+		return
+	}
+	for _, group := range customGroups {
+		if !matchGroup(group.GroupID, group.Name) {
+			continue
+		}
+		all = append(all, scimGroupFromPermissionGroup(group, users, base))
 	}
 	lo, hi := scimPageRange(len(all), start, count)
 	page := append([]scimGroup(nil), all[lo:hi]...)
@@ -1170,7 +1193,7 @@ func (a *API) scimPersistRoleChanges(w http.ResponseWriter, r *http.Request, rol
 	return true
 }
 
-func (a *API) scimGroupItem(w http.ResponseWriter, r *http.Request, base, role string) {
+func (a *API) scimFixedGroupItem(w http.ResponseWriter, r *http.Request, base, role string) {
 	role = strings.ToLower(role)
 	if !validIAMRoles[role] {
 		writeSCIMError(w, http.StatusNotFound, "", "group not found")

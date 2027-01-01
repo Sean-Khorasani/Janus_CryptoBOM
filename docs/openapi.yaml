@@ -2709,9 +2709,20 @@ paths:
               schema: { $ref: '#/components/schemas/SCIMListResponse' }
     post:
       tags: [SCIM]
-      summary: Creating custom SCIM groups is not supported (fixed role groups only)
+      summary: Create a custom tenant permission group (reserved fixed role displayNames rejected; optional Janus extension and members; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { $ref: '#/components/schemas/SCIMGroup' }
       responses:
-        '405': { description: SCIM error (mutability) }
+        '201':
+          description: Created custom SCIM group/permission group (Location header set)
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMGroup' }
+        '400': { description: SCIM error (invalidValue, invalidSyntax) }
+        '409': { description: Duplicate displayName or fixed role conflict }
   /scim/v2/Bulk:
     post:
       tags: [SCIM]
@@ -2765,22 +2776,22 @@ paths:
         '400': { description: SCIM error (invalidSyntax, invalidValue) }
         '405': { description: Method not allowed }
         '413': { description: Too many operations or bulk payload exceeds maximum size }
-  /scim/v2/Groups/{role}:
+  /scim/v2/Groups/{id}:
     parameters:
-      - { name: role, in: path, required: true, schema: { type: string, enum: [admin, operator, viewer] } }
+      - { name: id, in: path, required: true, schema: { type: string }, description: Fixed role name (admin/operator/viewer) or custom permission group UUID }
     get:
       tags: [SCIM]
-      summary: Fetch a fixed role group and its members
+      summary: Fetch a fixed role group or custom permission group and its members
       responses:
         '200':
           description: SCIM group
           content:
             application/scim+json:
               schema: { $ref: '#/components/schemas/SCIMGroup' }
-        '404': { description: Unknown role group }
+        '404': { description: Unknown group }
     put:
       tags: [SCIM]
-      summary: Replace role group membership (displayName immutable; role precedence admin > operator > viewer)
+      summary: Replace group membership (fixed role groups use role precedence admin > operator > viewer; custom groups may rename/update extension attributes and membership)
       requestBody:
         required: true
         content:
@@ -2793,10 +2804,11 @@ paths:
             application/scim+json:
               schema: { $ref: '#/components/schemas/SCIMGroup' }
         '400': { description: SCIM error }
-        '409': { description: Last active admin protection }
+        '404': { description: Unknown group }
+        '409': { description: Last active admin protection, duplicate custom group name, or fixed role displayName conflict }
     patch:
       tags: [SCIM]
-      summary: Add/replace/remove members (members[value eq "..."] remove syntax supported)
+      summary: Patch group members (members[value eq "..."] remove syntax), custom group displayName and Janus extension attributes
       requestBody:
         required: true
         content:
@@ -2819,12 +2831,16 @@ paths:
             application/scim+json:
               schema: { $ref: '#/components/schemas/SCIMGroup' }
         '400': { description: SCIM error }
-        '409': { description: Last active admin protection }
+        '404': { description: Unknown group }
+        '409': { description: Last active admin protection or duplicate custom group name }
     delete:
       tags: [SCIM]
-      summary: Deleting fixed role groups is not supported
+      summary: Delete an unassigned custom permission group (fixed role groups reject with 405; assigned custom groups reject with 409)
       responses:
-        '405': { description: SCIM error (mutability) }
+        '204': { description: Deleted custom group }
+        '404': { description: Unknown group }
+        '405': { description: Fixed role groups cannot be deleted }
+        '409': { description: Custom group assigned to users or active API tokens }
   /api/analytics/snapshot:
     post:
       tags: [Fleet & inventory]
@@ -5096,8 +5112,8 @@ components:
         schemas:
           type: array
           items: { type: string }
-        id: { type: string, enum: [admin, operator, viewer] }
-        displayName: { type: string, enum: [admin, operator, viewer] }
+        id: { type: string, description: Fixed role name (admin/operator/viewer) or custom permission group UUID }
+        displayName: { type: string, description: Fixed role name or custom group name (1-64 chars) }
         members:
           type: array
           items:
@@ -5107,6 +5123,15 @@ components:
               display: { type: string }
               $ref: { type: string }
               type: { type: string }
+        urn:janus:params:scim:schemas:extension:janus:2.0:Group:
+          type: object
+          description: Custom permission group extension (omitted for fixed role groups)
+          properties:
+            description: { type: string, maxLength: 256 }
+            permissions:
+              type: array
+              items: { type: string }
+            departmentId: { type: string, format: uuid }
         meta:
           type: object
     SCIMListResponse:
