@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Global search trigram indexes (schema migration 66): installs `pg_trgm` and
+  adds 16 GIN trigram indexes across asset identity/DNS/IP, asset-metadata
+  owner/business service, finding title/description/algorithm/policy rule,
+  latest-scan component name/BOM ref/path and TLS certificate
+  subject/issuer/target columns. Search queries drop the redundant explicit
+  `ESCAPE` clause so the planner can use the trigram indexes while escaped
+  wildcard queries remain literal. Live Postgres integration test seeds 2,000
+  assets, verifies all four search categories, tenant isolation, wildcard
+  escaping, index existence/plans and a 5s latency bound (measured ~10-13 ms
+  locally); docs/CHANGELOG updated.
 - Disposable PostgreSQL integration CI job (`postgres-integration` with a
   `postgres:16-alpine` service) and `make test-postgres` target running the
   live store integration suite via `JANUS_TEST_DATABASE_URL` (schema

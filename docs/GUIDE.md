@@ -562,7 +562,13 @@ scan (name, version, type, path, BOM ref) and TLS certificates (subject,
 issuer, target, cipher suite). Substring matching is case-insensitive. `limit`
 (1–50, default 20) caps results per category; `type` optionally narrows to
 `asset`, `finding`, `component` and/or `certificate`. The response groups hits
-by category with `total`; other tenants' records are never included.
+by category with `total`; other tenants' records are never included. Schema
+migration 66 installs the `pg_trgm` extension and GIN trigram indexes on the
+searched asset hostname/UUID/IP/DNS, metadata owner/business-service, finding
+title/description/algorithm/rule, latest-scan component name/BOM-ref/path and
+TLS certificate subject/issuer/target columns (LIKE metacharacters are escaped,
+so `%`/`_` are matched literally). Deployments must allow the standard
+`pg_trgm` contrib extension.
 
 **Certificate inventory & expiry alerts.** `GET /api/certificates` lists the
 caller tenant's discovered TLS certificates ordered by soonest expiry (unknown

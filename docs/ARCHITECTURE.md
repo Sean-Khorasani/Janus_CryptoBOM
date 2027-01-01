@@ -168,7 +168,7 @@ transactionally; new migrations are appended to the `migrations` slice in `store
 
 | Area | Tables |
 |------|--------|
-| Inventory | `assets` (agents + heartbeat telemetry; `tenant_id` per WP-020), `telemetry_payloads` (raw CBOM as JSONB), `crypto_findings` (deduplicated, UNIQUE on `asset_ref, algorithm, policy_rule_id`) |
+| Inventory | `assets` (agents + heartbeat telemetry; `tenant_id` per WP-020), `telemetry_payloads` (raw CBOM as JSONB), `crypto_findings` (deduplicated, UNIQUE on `asset_ref, algorithm, policy_rule_id`); `pg_trgm` GIN indexes (schema 66) accelerate global search across assets/findings/components/certificates |
 | Migration | `migration_transactions` (command lifecycle) |
 | Fleet | `fleet_configs`, `config_profiles`, `agent_profile_mappings` |
 | Identity & tenancy | `agent_credentials` (per-agent identity + `tenant_id`, WP-029/WP-020), `tenants` (WP-020) |

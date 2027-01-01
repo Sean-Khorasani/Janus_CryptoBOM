@@ -1958,6 +1958,25 @@ WHERE NOT EXISTS (
   WHERE r.tenant_id = tp.tenant_id AND r.version = tp.version
 );
 `},
+	{66, "Trigram indexes for tenant-scoped global search", `
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX IF NOT EXISTS idx_assets_hostname_trgm ON assets USING gin (hostname gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_assets_host_uuid_trgm ON assets USING gin (host_uuid gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_assets_observed_ip_trgm ON assets USING gin (observed_ip gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_assets_dns_name_trgm ON assets USING gin (dns_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_asset_metadata_owner_trgm ON asset_metadata USING gin (owner gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_asset_metadata_service_trgm ON asset_metadata USING gin (business_service gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_findings_title_trgm ON crypto_findings USING gin (title gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_findings_description_trgm ON crypto_findings USING gin (description gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_findings_algorithm_trgm ON crypto_findings USING gin (algorithm gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_findings_rule_trgm ON crypto_findings USING gin (policy_rule_id gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_components_name_trgm ON scan_components USING gin (name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_components_bom_ref_trgm ON scan_components USING gin (bom_ref gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_components_file_path_trgm ON scan_components USING gin (file_path gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_tls_certs_subject_trgm ON tls_certificates USING gin (subject gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_tls_certs_issuer_trgm ON tls_certificates USING gin (issuer gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_tls_certs_target_trgm ON tls_certificates USING gin (target gin_trgm_ops);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4914,12 +4933,12 @@ func (p *Postgres) SearchTenant(ctx context.Context, tenantID, query string, lim
   COALESCE(m.tags, '{}'::text[])
 FROM assets a LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
 WHERE a.tenant_id=$1 AND (
-  a.hostname ILIKE $2 ESCAPE '\' OR a.host_uuid ILIKE $2 ESCAPE '\' OR
-  a.os_name ILIKE $2 ESCAPE '\' OR a.os_version ILIKE $2 ESCAPE '\' OR
-  a.observed_ip ILIKE $2 ESCAPE '\' OR a.dns_name ILIKE $2 ESCAPE '\' OR
-  COALESCE(m.owner,'') ILIKE $2 ESCAPE '\' OR
-  COALESCE(m.business_service,'') ILIKE $2 ESCAPE '\' OR
-  EXISTS (SELECT 1 FROM unnest(COALESCE(m.tags, '{}'::text[])) tag WHERE tag ILIKE $2 ESCAPE '\')
+  a.hostname ILIKE $2 OR a.host_uuid ILIKE $2 OR
+  a.os_name ILIKE $2 OR a.os_version ILIKE $2 OR
+  a.observed_ip ILIKE $2 OR a.dns_name ILIKE $2 OR
+  COALESCE(m.owner,'') ILIKE $2 OR
+  COALESCE(m.business_service,'') ILIKE $2 OR
+  EXISTS (SELECT 1 FROM unnest(COALESCE(m.tags, '{}'::text[])) tag WHERE tag ILIKE $2)
 )
 ORDER BY a.hostname, a.host_uuid LIMIT $3`, tenantID, pattern, limit)
 	if err != nil {
@@ -4949,10 +4968,10 @@ ORDER BY a.hostname, a.host_uuid LIMIT $3`, tenantID, pattern, limit)
   cf.algorithm, cf.asset_ref, cf.host_uuid, a.hostname
 FROM crypto_findings cf JOIN assets a ON a.host_uuid = cf.host_uuid
 WHERE a.tenant_id=$1 AND (
-  cf.title ILIKE $2 ESCAPE '\' OR cf.description ILIKE $2 ESCAPE '\' OR
-  cf.algorithm ILIKE $2 ESCAPE '\' OR cf.asset_ref ILIKE $2 ESCAPE '\' OR
-  cf.policy_rule_id ILIKE $2 ESCAPE '\' OR cf.host_uuid ILIKE $2 ESCAPE '\' OR
-  cf.migration_profile ILIKE $2 ESCAPE '\'
+  cf.title ILIKE $2 OR cf.description ILIKE $2 OR
+  cf.algorithm ILIKE $2 OR cf.asset_ref ILIKE $2 OR
+  cf.policy_rule_id ILIKE $2 OR cf.host_uuid ILIKE $2 OR
+  cf.migration_profile ILIKE $2
 )
 ORDER BY cf.severity DESC, cf.created_at DESC LIMIT $3`, tenantID, pattern, limit)
 	if err != nil {
@@ -4982,9 +5001,9 @@ FROM scan_components sc JOIN assets a ON a.host_uuid = sc.host_uuid
 WHERE a.tenant_id=$1 AND sc.scan_id IN (
   SELECT DISTINCT ON (host_uuid) scan_id FROM scan_runs ORDER BY host_uuid, scan_finished DESC
 ) AND (
-  sc.name ILIKE $2 ESCAPE '\' OR sc.version ILIKE $2 ESCAPE '\' OR
-  sc.component_type ILIKE $2 ESCAPE '\' OR sc.file_path ILIKE $2 ESCAPE '\' OR
-  sc.bom_ref ILIKE $2 ESCAPE '\'
+  sc.name ILIKE $2 OR sc.version ILIKE $2 OR
+  sc.component_type ILIKE $2 OR sc.file_path ILIKE $2 OR
+  sc.bom_ref ILIKE $2
 )
 ORDER BY sc.name, sc.version LIMIT $3`, tenantID, pattern, limit)
 	if err != nil {
@@ -5012,9 +5031,9 @@ ORDER BY sc.name, sc.version LIMIT $3`, tenantID, pattern, limit)
   tc.host_uuid, a.hostname, tc.not_after
 FROM tls_certificates tc JOIN assets a ON a.host_uuid = tc.host_uuid
 WHERE a.tenant_id=$1 AND (
-  tc.subject ILIKE $2 ESCAPE '\' OR tc.issuer ILIKE $2 ESCAPE '\' OR
-  tc.target ILIKE $2 ESCAPE '\' OR tc.host_uuid ILIKE $2 ESCAPE '\' OR
-  tc.cipher_suite ILIKE $2 ESCAPE '\'
+  tc.subject ILIKE $2 OR tc.issuer ILIKE $2 OR
+  tc.target ILIKE $2 OR tc.host_uuid ILIKE $2 OR
+  tc.cipher_suite ILIKE $2
 )
 ORDER BY tc.not_after ASC NULLS LAST LIMIT $3`, tenantID, pattern, limit)
 	if err != nil {
