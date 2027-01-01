@@ -32,7 +32,7 @@ technical/architecture reference, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 Janus CryptoBOM has four components connected by one protobuf contract:
 
 - **Go server** (`janus-server`) — gRPC ingest (:9443) + HTTP/REST/WS API (:8080), PostgreSQL-backed, policy engine, orchestrator, HSM, sandbox simulator.
-- **React dashboard** (`ui/`) - static SPA built to `ui/dist`; ten tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis, Settings & Admin); dark mode, accessibility scaffolding with Playwright axe-core critical-flow scans, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
+- **React dashboard** (`ui/`) - static SPA built to `ui/dist`; eleven tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Analytics, Wave Plans, LLM Analysis, Settings & Admin); dark mode, accessibility scaffolding with Playwright axe-core critical-flow scans, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
 - **Rust agent** (`janus-agent`) — endpoint scanner + active migration engine; passive by default; CLI `--once`, daemon, and `check` (CI gate) modes.
 - **Interceptor** (`janus_interceptor`) — optional OpenSSL hook cdylib.
 
@@ -629,14 +629,18 @@ artifact only when completed (`409` otherwise, `404` for cross-tenant/unknown
 jobs, `Cache-Control: no-store`, audit `EXPORT_JOB_DOWNLOAD`). Expired jobs are
 pruned by the worker, and job rows are included in tenant DSAR export and purge.
 
-**Dashboard tabs (ten):** **Overview** (fleet stats, quantum-readiness score,
+**Dashboard tabs (eleven):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +
 exception workflow), **Policy Studio** (profile authoring + activation, offline impact preview, revision history/diff and rollback),
 **Migrations** (enqueue, simulate, history), **Fleet Command** (agent inventory,
 per-agent scan config, diagnostics, tenant settings, rollout policy,
 notification routes), **Agility** (crypto-agility scorecard - hardcode index,
-blast radius, negotiation coverage), **Wave Plans** (phased migration planning
+blast radius, negotiation coverage), **Analytics** (tenant posture trend
+snapshots with readiness/findings/critical/stalled deltas, SVG readiness trend
+chart, recent snapshot table, manual snapshot capture, and scan-to-scan
+component/finding diff for a selected host with new/removed/changed and
+resolved/regressed items), **Wave Plans** (phased migration planning
 with readiness checklist + dependency ordering), **LLM Analysis** (provider
 status, prompt registry metadata + offline injection-defense eval report,
 offline prompt dry-run rendering, per-model usage/cost, analysis jobs - provider

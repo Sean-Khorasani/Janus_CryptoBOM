@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Analytics & Reporting dashboard tab: tenant posture trends over a selectable
+  7/30/90/365-day window with latest readiness and readiness/findings/critical/
+  stalled deltas, an accessible SVG readiness trend chart, recent snapshot
+  table, operator/admin "Capture snapshot" action (`POST /api/analytics/snapshot`)
+  and a host scan-to-scan diff viewer (`GET /api/analytics/scan-diff`) showing
+  component new/removed/changed and finding new/resolved/regressed/persisting
+  results. Playwright `analytics.spec.ts` mocks trends, snapshot and diff
+  flows; GUIDE/ARCHITECTURE/CHANGELOG updated.
 - Arremon observability assets: new `deploy/observability/arremon-dashboard.json`
   Grafana dashboard (requests/status/latency, TLS handshakes/failures, gateway
   auth failures by reason, rate limiting by scope, proxy cache hit ratio,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, FileSearch, Gauge, TerminalSquare, Shield, Sliders, Activity, Brain, TrendingUp, Layers, Settings } from "lucide-react";
+import { AlertTriangle, BarChart3, FileSearch, Gauge, TerminalSquare, Shield, Sliders, Activity, Brain, TrendingUp, Layers, Settings } from "lucide-react";
 import { useApi } from "./hooks/useApi";
 import { Header } from "./components/Header";
 import { OverviewView } from "./components/OverviewView";
@@ -11,6 +11,7 @@ import { PolicyStudio } from "./components/PolicyStudio";
 import { FleetManagement } from "./components/FleetManagement";
 import { LLMAnalysis } from "./components/LLMAnalysis";
 import { AgilityDashboard } from "./components/AgilityDashboard";
+import { AnalyticsPanel } from "./components/AnalyticsPanel";
 import { WavePlanning } from "./components/WavePlanning";
 import { AdminConsole } from "./components/AdminConsole";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -65,7 +66,7 @@ function App() {
     fetchAgentDiagnostics,
     updateFindingStatus,
   } = useApi(authenticated);
-  const [tab, setTab] = useState<"overview" | "cbom" | "compliance" | "policy" | "migrations" | "fleet" | "llm" | "agility" | "waves" | "admin">("overview");
+  const [tab, setTab] = useState<"overview" | "cbom" | "compliance" | "policy" | "migrations" | "fleet" | "llm" | "agility" | "analytics" | "waves" | "admin">("overview");
   const { t } = useI18n();
   const { notify } = useToast();
 
@@ -130,6 +131,7 @@ function App() {
     { id: "migrations" as const, label: t("nav.migrations"), icon: <TerminalSquare size={16} /> },
     { id: "fleet" as const, label: t("nav.fleet_command"), icon: <Activity size={16} /> },
     { id: "agility" as const, label: t("nav.agility", "Agility"), icon: <TrendingUp size={16} /> },
+    { id: "analytics" as const, label: t("nav.analytics", "Analytics"), icon: <BarChart3 size={16} /> },
     { id: "waves" as const, label: t("nav.waves", "Wave Plans"), icon: <Layers size={16} /> },
     { id: "llm" as const, label: t("nav.llm", "LLM Analysis"), icon: <Brain size={16} /> },
     { id: "admin" as const, label: t("nav.admin", "Settings & Admin"), icon: <Settings size={16} /> },
@@ -163,7 +165,7 @@ function App() {
         )}
 
         <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-          <nav className="inline-flex rounded-md border border-[#dfe5dc] bg-white p-1 dark:border-[#2a3a30] dark:bg-[#1a2620]" role="tablist" aria-label="Main navigation tabs">
+          <nav className="inline-flex flex-wrap rounded-md border border-[#dfe5dc] bg-white p-1 dark:border-[#2a3a30] dark:bg-[#1a2620]" role="tablist" aria-label="Main navigation tabs">
             {tabs.map((t) => (
               <TabButton
                 key={t.id}
@@ -257,6 +259,11 @@ function App() {
             {tab === "agility" && (
               <div role="tabpanel" id="tabpanel-agility" aria-labelledby="tab-agility">
                 <AgilityDashboard />
+              </div>
+            )}
+            {tab === "analytics" && (
+              <div role="tabpanel" id="tabpanel-analytics" aria-labelledby="tab-analytics">
+                <AnalyticsPanel assets={assets} />
               </div>
             )}
             {tab === "admin" && (
