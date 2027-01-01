@@ -15,29 +15,32 @@ import (
 // SOCCase is a tenant-scoped security operations case with queue, priority,
 // optional SLA due time and linked finding IDs.
 type SOCCase struct {
-	CaseID           string     `json:"case_id"`
-	TenantID         string     `json:"tenant_id,omitempty"`
-	Title            string     `json:"title"`
-	Summary          string     `json:"summary,omitempty"`
-	Status           string     `json:"status"`
-	Priority         string     `json:"priority"`
-	Queue            string     `json:"queue"`
-	Assignee         string     `json:"assignee,omitempty"`
-	DueAt            *time.Time `json:"due_at,omitempty"`
-	Overdue          bool       `json:"overdue"`
-	FindingIDs       []string   `json:"finding_ids"`
-	EscalatedAt      *time.Time `json:"escalated_at,omitempty"`
-	EscalationCount  int        `json:"escalation_count"`
-	ApprovalDecision string     `json:"approval_decision,omitempty"`
-	ApprovalBy       string     `json:"approval_by,omitempty"`
-	ApprovalAt       *time.Time `json:"approval_at,omitempty"`
-	ApprovalNote     string     `json:"approval_note,omitempty"`
-	MergedIntoCaseID string     `json:"merged_into_case_id,omitempty"`
-	MergedAt         *time.Time `json:"merged_at,omitempty"`
-	CreatedBy        string     `json:"created_by,omitempty"`
-	UpdatedBy        string     `json:"updated_by,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	CaseID           string         `json:"case_id"`
+	TenantID         string         `json:"tenant_id,omitempty"`
+	Title            string         `json:"title"`
+	Summary          string         `json:"summary,omitempty"`
+	Status           string         `json:"status"`
+	Priority         string         `json:"priority"`
+	Queue            string         `json:"queue"`
+	Assignee         string         `json:"assignee,omitempty"`
+	DueAt            *time.Time     `json:"due_at,omitempty"`
+	Overdue          bool           `json:"overdue"`
+	FindingIDs       []string       `json:"finding_ids"`
+	EscalatedAt      *time.Time     `json:"escalated_at,omitempty"`
+	EscalationCount  int            `json:"escalation_count"`
+	ApprovalDecision string         `json:"approval_decision,omitempty"`
+	ApprovalBy       string         `json:"approval_by,omitempty"`
+	ApprovalAt       *time.Time     `json:"approval_at,omitempty"`
+	ApprovalNote     string         `json:"approval_note,omitempty"`
+	ApprovalCount    int            `json:"approval_count,omitempty"`
+	ApprovalRequired int            `json:"approval_required,omitempty"`
+	Approvals        []CaseApproval `json:"approvals,omitempty"`
+	MergedIntoCaseID string         `json:"merged_into_case_id,omitempty"`
+	MergedAt         *time.Time     `json:"merged_at,omitempty"`
+	CreatedBy        string         `json:"created_by,omitempty"`
+	UpdatedBy        string         `json:"updated_by,omitempty"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
 }
 
 // SOCCaseFilter narrows tenant case listings.
@@ -150,7 +153,11 @@ func (p *Postgres) ListSOCCases(ctx context.Context, tenantID string, filter SOC
 		}
 		out = append(out, *c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	p.annotateCaseApprovals(ctx, tenantID, out)
+	return out, nil
 }
 
 // GetSOCCase returns one tenant case or pgx.ErrNoRows.
@@ -160,7 +167,13 @@ func (p *Postgres) GetSOCCase(ctx context.Context, tenantID, caseID string) (*SO
 	}
 	row := p.pool.QueryRow(ctx, `SELECT `+socCaseColumns+`
 FROM soc_cases WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, caseID)
-	return scanSOCCase(row)
+	c, err := scanSOCCase(row)
+	if err != nil {
+		return nil, err
+	}
+	items := []SOCCase{*c}
+	p.annotateCaseApprovals(ctx, tenantID, items)
+	return &items[0], nil
 }
 
 // CreateSOCCase inserts a tenant case.
@@ -185,7 +198,13 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12)
 RETURNING `+socCaseColumns,
 		c.CaseID, c.TenantID, c.Title, c.Summary, c.Status, c.Priority,
 		c.Queue, c.Assignee, c.DueAt, raw, c.CreatedBy, c.UpdatedBy)
-	return scanSOCCase(row)
+	saved, err := scanSOCCase(row)
+	if err != nil {
+		return nil, err
+	}
+	items := []SOCCase{*saved}
+	p.annotateCaseApprovals(ctx, saved.TenantID, items)
+	return &items[0], nil
 }
 
 // UpdateSOCCase replaces mutable fields for a tenant case.
@@ -200,7 +219,12 @@ func (p *Postgres) UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, err
 	if err != nil {
 		return nil, err
 	}
-	row := p.pool.QueryRow(ctx, `UPDATE soc_cases SET
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	row := tx.QueryRow(ctx, `UPDATE soc_cases SET
  title=$3, summary=$4, status=$5, priority=$6, queue=$7, assignee=$8,
  due_at=$9, finding_ids=$10::jsonb,
  approval_decision = CASE WHEN $5='pending_approval' THEN '' ELSE approval_decision END,
@@ -212,7 +236,21 @@ WHERE tenant_id=$1 AND case_id::text=$2
 RETURNING `+socCaseColumns,
 		c.TenantID, c.CaseID, c.Title, c.Summary, c.Status, c.Priority,
 		c.Queue, c.Assignee, c.DueAt, raw, c.UpdatedBy)
-	return scanSOCCase(row)
+	saved, err := scanSOCCase(row)
+	if err != nil {
+		return nil, err
+	}
+	if saved.Status == "pending_approval" {
+		if _, err := tx.Exec(ctx, `DELETE FROM case_approvals WHERE tenant_id=$1 AND case_id::text=$2`, saved.TenantID, saved.CaseID); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	items := []SOCCase{*saved}
+	p.annotateCaseApprovals(ctx, saved.TenantID, items)
+	return &items[0], nil
 }
 
 // DeleteSOCCase removes a tenant case; false when not found.
@@ -228,26 +266,100 @@ func (p *Postgres) DeleteSOCCase(ctx context.Context, tenantID, caseID string) (
 	return tag.RowsAffected() > 0, nil
 }
 
-// DecideSOCCase approves or rejects a pending_approval tenant case. The
-// conditional WHERE ensures concurrent decisions/status edits cannot both win;
-// callers map pgx.ErrNoRows to a conflict.
+// DecideSOCCase approves or rejects a pending_approval tenant case with the
+// default single-approval policy.
 func (p *Postgres) DecideSOCCase(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*SOCCase, error) {
+	c, _, err := p.DecideSOCCaseWithPolicy(ctx, tenantID, caseID, decision, actor, note, decidedAt, 1)
+	return c, err
+}
+
+// DecideSOCCaseWithPolicy records one approval vote and applies the decision
+// after requiredApprovals distinct approvals (or immediately on reject).
+func (p *Postgres) DecideSOCCaseWithPolicy(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time, requiredApprovals int) (*SOCCase, int, error) {
 	if tenantID == "" {
 		tenantID = "default"
 	}
-	nextStatus := "in_progress"
-	decisionValue := "rejected"
-	if decision == "approve" {
-		nextStatus = "resolved"
-		decisionValue = "approved"
+	if requiredApprovals < 1 {
+		requiredApprovals = 1
 	}
-	row := p.pool.QueryRow(ctx, `UPDATE soc_cases SET
- status=$3, approval_decision=$4, approval_by=$5, approval_at=$6,
- approval_note=$7, updated_by=$5, updated_at=now()
-WHERE tenant_id=$1 AND case_id::text=$2 AND status='pending_approval'
-RETURNING `+socCaseColumns,
-		tenantID, caseID, nextStatus, decisionValue, actor, decidedAt, note)
-	return scanSOCCase(row)
+	if requiredApprovals > 5 {
+		requiredApprovals = 5
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM soc_cases
+WHERE tenant_id=$1 AND case_id::text=$2 FOR UPDATE`, tenantID, caseID).Scan(&status); err != nil {
+		return nil, 0, err
+	}
+	if status != "pending_approval" {
+		return nil, 0, pgx.ErrNoRows
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO case_approvals (tenant_id, case_id, approver, decision, note, created_at)
+VALUES ($1,$2::uuid,$3,$4,$5,$6)
+ON CONFLICT (case_id, approver) DO NOTHING`, tenantID, caseID, actor, decision, note, decidedAt)
+	if err != nil {
+		return nil, 0, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, 0, ErrSOCCaseAlreadyVoted
+	}
+	rows, err := tx.Query(ctx, `SELECT approver, decision, note, created_at FROM case_approvals
+WHERE tenant_id=$1 AND case_id::text=$2 ORDER BY created_at, approver`, tenantID, caseID)
+	if err != nil {
+		return nil, 0, err
+	}
+	approvals := []CaseApproval{}
+	approveCount := 0
+	for rows.Next() {
+		a := CaseApproval{TenantID: tenantID, CaseID: caseID}
+		if err := rows.Scan(&a.Approver, &a.Decision, &a.Note, &a.CreatedAt); err != nil {
+			rows.Close()
+			return nil, 0, err
+		}
+		if a.Decision == "approve" {
+			approveCount++
+		}
+		approvals = append(approvals, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	totalCount := len(approvals)
+	var row pgx.Row
+	switch {
+	case decision == "reject":
+		row = tx.QueryRow(ctx, `UPDATE soc_cases SET
+ status='in_progress', approval_decision='rejected', approval_by=$3, approval_at=$4,
+ approval_note=$5, updated_by=$3, updated_at=now()
+WHERE tenant_id=$1 AND case_id::text=$2
+RETURNING `+socCaseColumns, tenantID, caseID, actor, decidedAt, note)
+	case approveCount >= requiredApprovals:
+		row = tx.QueryRow(ctx, `UPDATE soc_cases SET
+ status='resolved', approval_decision='approved', approval_by=$3, approval_at=$4,
+ approval_note=$5, updated_by=$3, updated_at=now()
+WHERE tenant_id=$1 AND case_id::text=$2
+RETURNING `+socCaseColumns, tenantID, caseID, actor, decidedAt, note)
+	default:
+		row = tx.QueryRow(ctx, `UPDATE soc_cases SET updated_by=$3, updated_at=now()
+WHERE tenant_id=$1 AND case_id::text=$2
+RETURNING `+socCaseColumns, tenantID, caseID, actor)
+	}
+	c, err := scanSOCCase(row)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, 0, err
+	}
+	c.ApprovalCount = totalCount
+	c.ApprovalRequired = requiredApprovals
+	c.Approvals = approvals
+	return c, totalCount, nil
 }
 
 // MergeSOCCase atomically closes the source case into the target case,

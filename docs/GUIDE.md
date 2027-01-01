@@ -1018,17 +1018,32 @@ one effective policy. `POST /api/cases` without an explicit `due_at` applies
 the matching priority policy (`due_at = now + resolution_hours`, audit details
 include `sla_policy=true`); explicit `due_at` values override the policy. SLA
 policies are tenant-scoped, included in DSAR export/purge, and shown in the
-Cases tab for admin editing (read-only for viewers). Approval
-workflow: `POST /api/cases/{case_id}/approval` (admin-only, distinct from the
-case creator) approves or rejects a `pending_approval` case with an optional
-note; approval sets status `resolved` and `approval_decision=approved`,
-rejection sets `in_progress` and `approval_decision=rejected`, records
-`approval_by`/`approval_at`/`approval_note`, and audits `CASE_APPROVE` or
-`CASE_REJECT` (wrong status, self-approval and concurrent conflicts return
-`409`). Re-entering `pending_approval` clears the previous decision fields.
-The Cases tab shows approval decision/by/note summaries and, for admins other
-than the creator, inline approval-note input plus Approve/Reject controls on
-pending cases. Duplicate cases can be merged via
+Cases tab for admin editing (read-only for viewers). Approval workflow:
+migration 108 adds `case_approval_policies` (tenant-wide
+`required_approvals` 1-5, default 1) and `case_approvals` (one vote per
+distinct approver per case with `approve`/`reject` and note).
+`GET /api/cases/approval-policy` returns the effective policy
+(`required_approvals`, `configured`, `updated_by`/`updated_at`); admins set an
+override via `PUT` (`{required_approvals: 1-5}`, audit
+`CASE_APPROVAL_POLICY_UPDATE`) and remove it via `DELETE` (`404` when unset,
+audit `CASE_APPROVAL_POLICY_DELETE`). `POST /api/cases/{case_id}/approval`
+(admin-only, distinct from the case creator and from previous voters) records
+one vote for a `pending_approval` case with an optional note: approvals remain
+`pending_approval` with `approval_count`/`approval_required` progress until
+`required_approvals` distinct admins approve, then set status `resolved` and
+`approval_decision=approved`; any rejection immediately sets `in_progress` and
+`approval_decision=rejected`. Final decisions record
+`approval_by`/`approval_at`/`approval_note`, and every vote audits
+`CASE_APPROVE` or `CASE_REJECT` with approval counts (wrong status,
+self-approval, duplicate voter and concurrent conflicts return `409`).
+Case responses include `approval_count`, `approval_required` and `approvals`
+(voter/decision/note/time). Re-entering `pending_approval` clears the previous
+decision fields and votes. Approval policies and votes are included in DSAR
+export/purge. The Cases tab adds a Case approval chain panel for admin
+configuration/reset (read-only for viewers), shows approval progress and
+recorded votes on pending cases, and gives admins other than the creator and
+prior voters inline approval-note input plus Approve/Reject controls. Duplicate
+cases can be merged via
 `POST /api/cases/{case_id}/merge` with `{target_case_id}` (operator/admin,
 same tenant, both non-terminal/unmerged): the store transaction locks both
 cases with `FOR UPDATE`, unions deduplicated `finding_ids` into the target

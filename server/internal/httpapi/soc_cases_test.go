@@ -17,11 +17,13 @@ import (
 
 type socCaseMockStore struct {
 	*handlerMockStore
-	cases    map[string][]store.SOCCase
-	policies map[string]map[string]store.CaseSLAPolicy
-	findings map[string]map[string]bool
-	nextID   int
-	audits   []store.AuditLog
+	cases            map[string][]store.SOCCase
+	policies         map[string]map[string]store.CaseSLAPolicy
+	approvalPolicies map[string]store.CaseApprovalPolicy
+	approvals        map[string]map[string][]store.CaseApproval
+	findings         map[string]map[string]bool
+	nextID           int
+	audits           []store.AuditLog
 }
 
 func newSOCCaseMockStore() *socCaseMockStore {
@@ -29,8 +31,56 @@ func newSOCCaseMockStore() *socCaseMockStore {
 		handlerMockStore: &handlerMockStore{},
 		cases:            map[string][]store.SOCCase{},
 		policies:         map[string]map[string]store.CaseSLAPolicy{},
+		approvalPolicies: map[string]store.CaseApprovalPolicy{},
+		approvals:        map[string]map[string][]store.CaseApproval{},
 		findings:         map[string]map[string]bool{},
 	}
+}
+
+func (m *socCaseMockStore) GetCaseApprovalPolicy(_ context.Context, tenantID string) (*store.CaseApprovalPolicy, error) {
+	if policy, ok := m.approvalPolicies[tenantID]; ok {
+		copied := policy
+		return &copied, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *socCaseMockStore) UpsertCaseApprovalPolicy(_ context.Context, policy *store.CaseApprovalPolicy) (*store.CaseApprovalPolicy, error) {
+	saved := *policy
+	now := time.Now().UTC()
+	saved.UpdatedAt = &now
+	m.approvalPolicies[policy.TenantID] = saved
+	copied := saved
+	return &copied, nil
+}
+
+func (m *socCaseMockStore) DeleteCaseApprovalPolicy(_ context.Context, tenantID string) (bool, error) {
+	if _, ok := m.approvalPolicies[tenantID]; !ok {
+		return false, nil
+	}
+	delete(m.approvalPolicies, tenantID)
+	return true, nil
+}
+
+func (m *socCaseMockStore) DeleteCaseApprovals(_ context.Context, tenantID, caseID string) error {
+	delete(m.approvals[tenantID], caseID)
+	return nil
+}
+
+func (m *socCaseMockStore) annotateCase(tenantID string, c *store.SOCCase) {
+	votes := m.approvals[tenantID][c.CaseID]
+	if len(votes) > 0 {
+		c.Approvals = append([]store.CaseApproval(nil), votes...)
+	}
+	if c.Status != "pending_approval" {
+		return
+	}
+	required := 1
+	if policy, ok := m.approvalPolicies[tenantID]; ok && policy.RequiredApprovals > 0 {
+		required = policy.RequiredApprovals
+	}
+	c.ApprovalCount = len(votes)
+	c.ApprovalRequired = required
 }
 
 func (m *socCaseMockStore) ListCaseSLAPolicies(_ context.Context, tenantID string) ([]store.CaseSLAPolicy, error) {
@@ -100,6 +150,7 @@ func (m *socCaseMockStore) ListSOCCases(_ context.Context, tenantID string, filt
 			}
 		}
 		c.Overdue = m.caseOverdue(c)
+		m.annotateCase(tenantID, &c)
 		out = append(out, c)
 	}
 	return out, nil
@@ -110,6 +161,7 @@ func (m *socCaseMockStore) GetSOCCase(_ context.Context, tenantID, caseID string
 		if m.cases[tenantID][i].CaseID == caseID {
 			c := m.cases[tenantID][i]
 			c.Overdue = m.caseOverdue(c)
+			m.annotateCase(tenantID, &c)
 			return &c, nil
 		}
 	}
@@ -124,6 +176,7 @@ func (m *socCaseMockStore) CreateSOCCase(_ context.Context, c *store.SOCCase) (*
 	saved.CreatedAt = time.Now().UTC()
 	saved.UpdatedAt = saved.CreatedAt
 	m.cases[saved.TenantID] = append(m.cases[saved.TenantID], saved)
+	m.annotateCase(saved.TenantID, &saved)
 	return &saved, nil
 }
 
@@ -133,9 +186,17 @@ func (m *socCaseMockStore) UpdateSOCCase(_ context.Context, c *store.SOCCase) (*
 			saved := *c
 			saved.CreatedBy = m.cases[c.TenantID][i].CreatedBy
 			saved.CreatedAt = m.cases[c.TenantID][i].CreatedAt
+			if saved.Status == "pending_approval" {
+				delete(m.approvals[c.TenantID], c.CaseID)
+				saved.ApprovalDecision = ""
+				saved.ApprovalBy = ""
+				saved.ApprovalAt = nil
+				saved.ApprovalNote = ""
+			}
 			saved.Overdue = m.caseOverdue(saved)
 			saved.UpdatedAt = time.Now().UTC()
 			m.cases[c.TenantID][i] = saved
+			m.annotateCase(c.TenantID, &saved)
 			return &saved, nil
 		}
 	}
@@ -147,6 +208,7 @@ func (m *socCaseMockStore) DeleteSOCCase(_ context.Context, tenantID, caseID str
 	for i := range rows {
 		if rows[i].CaseID == caseID {
 			m.cases[tenantID] = append(rows[:i], rows[i+1:]...)
+			delete(m.approvals[tenantID], caseID)
 			return true, nil
 		}
 	}
@@ -163,32 +225,68 @@ func (m *socCaseMockStore) FindMissingTenantFindingIDs(_ context.Context, tenant
 	return missing, nil
 }
 
-func (m *socCaseMockStore) DecideSOCCase(_ context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*store.SOCCase, error) {
+func (m *socCaseMockStore) DecideSOCCase(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*store.SOCCase, error) {
+	c, _, err := m.DecideSOCCaseWithPolicy(ctx, tenantID, caseID, decision, actor, note, decidedAt, 1)
+	return c, err
+}
+
+func (m *socCaseMockStore) DecideSOCCaseWithPolicy(_ context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time, requiredApprovals int) (*store.SOCCase, int, error) {
+	if requiredApprovals < 1 {
+		requiredApprovals = 1
+	}
+	if requiredApprovals > 5 {
+		requiredApprovals = 5
+	}
 	for i := range m.cases[tenantID] {
 		c := &m.cases[tenantID][i]
 		if c.CaseID != caseID {
 			continue
 		}
 		if c.Status != "pending_approval" {
-			return nil, pgx.ErrNoRows
+			return nil, 0, pgx.ErrNoRows
 		}
-		if decision == "approve" {
-			c.Status = "resolved"
-			c.ApprovalDecision = "approved"
-		} else {
+		if m.approvals[tenantID] == nil {
+			m.approvals[tenantID] = map[string][]store.CaseApproval{}
+		}
+		for _, existing := range m.approvals[tenantID][caseID] {
+			if existing.Approver == actor {
+				return nil, 0, store.ErrSOCCaseAlreadyVoted
+			}
+		}
+		m.approvals[tenantID][caseID] = append(m.approvals[tenantID][caseID], store.CaseApproval{
+			TenantID: tenantID, CaseID: caseID, Approver: actor, Decision: decision, Note: note, CreatedAt: decidedAt,
+		})
+		votes := append([]store.CaseApproval(nil), m.approvals[tenantID][caseID]...)
+		approveCount := 0
+		for _, vote := range votes {
+			if vote.Decision == "approve" {
+				approveCount++
+			}
+		}
+		switch {
+		case decision == "reject":
 			c.Status = "in_progress"
 			c.ApprovalDecision = "rejected"
+			c.ApprovalBy = actor
+			c.ApprovalAt = &decidedAt
+			c.ApprovalNote = note
+		case approveCount >= requiredApprovals:
+			c.Status = "resolved"
+			c.ApprovalDecision = "approved"
+			c.ApprovalBy = actor
+			c.ApprovalAt = &decidedAt
+			c.ApprovalNote = note
 		}
-		c.ApprovalBy = actor
-		c.ApprovalAt = &decidedAt
-		c.ApprovalNote = note
 		c.UpdatedBy = actor
 		c.UpdatedAt = decidedAt
 		c.Overdue = m.caseOverdue(*c)
+		c.ApprovalCount = len(votes)
+		c.ApprovalRequired = requiredApprovals
+		c.Approvals = votes
 		copied := *c
-		return &copied, nil
+		return &copied, len(votes), nil
 	}
-	return nil, pgx.ErrNoRows
+	return nil, 0, pgx.ErrNoRows
 }
 
 func (m *socCaseMockStore) MergeSOCCase(_ context.Context, tenantID, sourceCaseID, targetCaseID, actor string, mergedAt time.Time) (*store.SOCCase, *store.SOCCase, error) {

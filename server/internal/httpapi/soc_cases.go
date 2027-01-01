@@ -451,8 +451,21 @@ func (a *API) socCaseApproval(w http.ResponseWriter, r *http.Request, caseID str
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "approver must differ from case creator"})
 		return
 	}
-	saved, err := a.store.DecideSOCCase(r.Context(), tenant, caseID, decision, actor, note, time.Now().UTC())
+	required := 1
+	policy, pErr := a.store.GetCaseApprovalPolicy(r.Context(), tenant)
+	if pErr != nil && !errors.Is(pErr, pgx.ErrNoRows) {
+		writeError(w, pErr)
+		return
+	}
+	if policy != nil && policy.RequiredApprovals > 0 {
+		required = policy.RequiredApprovals
+	}
+	saved, votes, err := a.store.DecideSOCCaseWithPolicy(r.Context(), tenant, caseID, decision, actor, note, time.Now().UTC(), required)
 	if err != nil {
+		if errors.Is(err, store.ErrSOCCaseAlreadyVoted) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "approver has already voted on this case"})
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "case approval conflict"})
 			return
@@ -465,8 +478,9 @@ func (a *API) socCaseApproval(w http.ResponseWriter, r *http.Request, caseID str
 		action = "CASE_APPROVE"
 	}
 	a.insertAudit(r, &store.AuditLog{
-		Action:  action,
-		Details: fmt.Sprintf("case_id=%s decision=%s status=%s", saved.CaseID, saved.ApprovalDecision, saved.Status),
+		Action: action,
+		Details: fmt.Sprintf("case_id=%s decision=%s status=%s approval_count=%d approval_required=%d",
+			saved.CaseID, saved.ApprovalDecision, saved.Status, votes, saved.ApprovalRequired),
 	})
 	writeJSON(w, http.StatusOK, saved)
 }

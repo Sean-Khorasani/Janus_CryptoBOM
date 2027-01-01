@@ -203,6 +203,11 @@ type Store interface {
 	UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	DeleteSOCCase(ctx context.Context, tenantID, caseID string) (bool, error)
 	DecideSOCCase(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*SOCCase, error)
+	DecideSOCCaseWithPolicy(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time, requiredApprovals int) (*SOCCase, int, error)
+	GetCaseApprovalPolicy(ctx context.Context, tenantID string) (*CaseApprovalPolicy, error)
+	UpsertCaseApprovalPolicy(ctx context.Context, policy *CaseApprovalPolicy) (*CaseApprovalPolicy, error)
+	DeleteCaseApprovalPolicy(ctx context.Context, tenantID string) (bool, error)
+	DeleteCaseApprovals(ctx context.Context, tenantID, caseID string) error
 	MergeSOCCase(ctx context.Context, tenantID, sourceCaseID, targetCaseID, actor string, mergedAt time.Time) (*SOCCase, *SOCCase, error)
 	ClaimOverdueSOCCases(ctx context.Context, now, olderThan time.Time, limit int) ([]SOCCase, error)
 	ListCaseSLAPolicies(ctx context.Context, tenantID string) ([]CaseSLAPolicy, error)
@@ -2767,6 +2772,25 @@ CREATE TABLE IF NOT EXISTS saml_identities (
   PRIMARY KEY (tenant_id, issuer, subject)
 );
 CREATE INDEX IF NOT EXISTS idx_saml_identities_user ON saml_identities(user_id);
+`},
+	{108, "SOC case approval-chain policies and approval votes", `
+CREATE TABLE IF NOT EXISTS case_approval_policies (
+  tenant_id          TEXT PRIMARY KEY,
+  required_approvals INTEGER NOT NULL CHECK (required_approvals BETWEEN 1 AND 5),
+  updated_by         TEXT NOT NULL DEFAULT '',
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS case_approvals (
+  tenant_id   TEXT NOT NULL DEFAULT 'default',
+  case_id     UUID NOT NULL REFERENCES soc_cases(case_id) ON DELETE CASCADE,
+  approver    TEXT NOT NULL,
+  decision    TEXT NOT NULL CHECK (decision IN ('approve','reject')),
+  note        TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (case_id, approver)
+);
+CREATE INDEX IF NOT EXISTS idx_case_approvals_tenant
+  ON case_approvals(tenant_id, case_id);
 `},
 }
 
@@ -7350,6 +7374,8 @@ type TenantDataExport struct {
 	CustomDashboards       json.RawMessage `json:"custom_dashboards"`
 	SocCases               json.RawMessage `json:"soc_cases"`
 	CaseSLAPolicies        json.RawMessage `json:"case_sla_policies"`
+	CaseApprovalPolicies   json.RawMessage `json:"case_approval_policies"`
+	CaseApprovals          json.RawMessage `json:"case_approvals"`
 	Departments            json.RawMessage `json:"departments"`
 	TenantMemberships      json.RawMessage `json:"tenant_memberships"`
 	PermissionGroups       json.RawMessage `json:"permission_groups"`
@@ -7485,6 +7511,8 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.CustomDashboards, `SELECT * FROM custom_dashboards WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.SocCases, `SELECT * FROM soc_cases WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseSLAPolicies, `SELECT * FROM case_sla_policies WHERE tenant_id=$1 ORDER BY priority`, nil},
+		{&out.CaseApprovalPolicies, `SELECT * FROM case_approval_policies WHERE tenant_id=$1`, nil},
+		{&out.CaseApprovals, `SELECT * FROM case_approvals WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseEvidence, `SELECT * FROM case_evidence WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseTicketLinks, `SELECT * FROM case_ticket_links WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Departments, `SELECT * FROM departments WHERE tenant_id=$1 ORDER BY created_at`, nil},
@@ -7608,6 +7636,8 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"risk_register_entries", `DELETE FROM risk_register_entries WHERE tenant_id=$1`},
 		{"custom_dashboards", `DELETE FROM custom_dashboards WHERE tenant_id=$1`},
 		{"case_sla_policies", `DELETE FROM case_sla_policies WHERE tenant_id=$1`},
+		{"case_approval_policies", `DELETE FROM case_approval_policies WHERE tenant_id=$1`},
+		{"case_approvals", `DELETE FROM case_approvals WHERE tenant_id=$1`},
 		{"case_evidence", `DELETE FROM case_evidence WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},

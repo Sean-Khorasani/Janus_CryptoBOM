@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case approval-chain policies (migration 108): adds
+  `case_approval_policies` (tenant `required_approvals` 1-5, default 1) and
+  `case_approvals` (one vote per distinct approver per case). Adds
+  `GET/PUT/DELETE /api/cases/approval-policy` for reading, admin
+  configuration/reset and `CASE_APPROVAL_POLICY_UPDATE`/`DELETE` audits.
+  `POST /api/cases/{case_id}/approval` now records distinct-admin votes:
+  approvals stay `pending_approval` with `approval_count`/`approval_required`
+  progress until the policy threshold completes, rejection is immediate,
+  duplicate voters and creator self-approval return `409`, and case responses
+  include the `approvals` vote history. Re-entering `pending_approval` clears
+  votes; policies and votes participate in DSAR export/purge. Cases tab adds
+  an admin-configurable Case approval chain panel with read-only viewer mode,
+  approval progress and vote summaries. Handler/live Postgres tests and
+  Playwright `case-approval-policy` coverage added.
 - SAML 2.0 Service Provider SSO (migration 107): adds `tenant_saml_configs`,
   `saml_auth_states` and `saml_identities`, using
   `russellhaering/goxmldsig` for XML signature validation. Admins configure

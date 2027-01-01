@@ -41,6 +41,20 @@ type CaseSLAPolicy = {
   updated_at?: string;
 };
 
+type CaseApproval = {
+  approver: string;
+  decision: string;
+  note?: string;
+  created_at: string;
+};
+
+type CaseApprovalPolicy = {
+  required_approvals: number;
+  configured: boolean;
+  updated_by?: string;
+  updated_at?: string;
+};
+
 type SOCCase = {
   case_id: string;
   title: string;
@@ -57,6 +71,9 @@ type SOCCase = {
   approval_by?: string;
   approval_at?: string;
   approval_note?: string;
+  approval_count?: number;
+  approval_required?: number;
+  approvals?: CaseApproval[];
   merged_into_case_id?: string;
   merged_at?: string;
   finding_ids: string[];
@@ -136,6 +153,11 @@ export function CasesPanel() {
   const [slaStatus, setSlaStatus] = useState("");
   const [slaError, setSlaError] = useState("");
   const [pendingSla, setPendingSla] = useState("");
+  const [approvalPolicy, setApprovalPolicy] = useState<CaseApprovalPolicy>({ required_approvals: 1, configured: false });
+  const [approvalEdit, setApprovalEdit] = useState("1");
+  const [approvalPolicyStatus, setApprovalPolicyStatus] = useState("");
+  const [approvalPolicyError, setApprovalPolicyError] = useState("");
+  const [pendingApprovalPolicy, setPendingApprovalPolicy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const roleValue = role();
@@ -184,6 +206,84 @@ export function CasesPanel() {
   }, []);
 
   useEffect(() => { void loadSlaPolicies(); }, [loadSlaPolicies]);
+
+  const loadApprovalPolicy = useCallback(async () => {
+    try {
+      const res = await fetch("/api/cases/approval-policy", { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json() as unknown;
+      if (!data || Array.isArray(data) || typeof data !== "object") {
+        setApprovalPolicy({ required_approvals: 1, configured: false });
+        setApprovalEdit("1");
+        return;
+      }
+      const raw = data as Partial<CaseApprovalPolicy>;
+      const required = Number(raw.required_approvals) > 0 ? Number(raw.required_approvals) : 1;
+      setApprovalPolicy({
+        required_approvals: required,
+        configured: Boolean(raw.configured),
+        updated_by: raw.updated_by,
+        updated_at: raw.updated_at
+      });
+      setApprovalEdit(String(required));
+    } catch {
+      setApprovalPolicy({ required_approvals: 1, configured: false });
+      setApprovalEdit("1");
+    }
+  }, []);
+
+  useEffect(() => { void loadApprovalPolicy(); }, [loadApprovalPolicy]);
+
+  const saveApprovalPolicy = async () => {
+    setApprovalPolicyStatus("");
+    setApprovalPolicyError("");
+    setPendingApprovalPolicy(true);
+    try {
+      const res = await fetch("/api/cases/approval-policy", {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ required_approvals: Number(approvalEdit || 0) })
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string; required_approvals?: number; configured?: boolean; updated_by?: string; updated_at?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      const required = Number(body.required_approvals) > 0 ? Number(body.required_approvals) : Number(approvalEdit || 1);
+      setApprovalPolicy({
+        required_approvals: required,
+        configured: body.configured ?? true,
+        updated_by: body.updated_by,
+        updated_at: body.updated_at
+      });
+      setApprovalEdit(String(required));
+      setApprovalPolicyStatus("Approval policy saved.");
+      await load();
+    } catch (err) {
+      setApprovalPolicyError(err instanceof Error ? err.message : "Approval policy save failed");
+    } finally {
+      setPendingApprovalPolicy(false);
+    }
+  };
+
+  const resetApprovalPolicy = async () => {
+    setApprovalPolicyStatus("");
+    setApprovalPolicyError("");
+    setPendingApprovalPolicy(true);
+    try {
+      const res = await fetch("/api/cases/approval-policy", {
+        method: "DELETE",
+        headers: authHeaders()
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setApprovalPolicy({ required_approvals: 1, configured: false });
+      setApprovalEdit("1");
+      setApprovalPolicyStatus("Approval policy reset to default.");
+      await load();
+    } catch (err) {
+      setApprovalPolicyError(err instanceof Error ? err.message : "Approval policy reset failed");
+    } finally {
+      setPendingApprovalPolicy(false);
+    }
+  };
 
   const saveSlaPolicy = async (priority: string) => {
     setSlaStatus("");
@@ -379,7 +479,9 @@ export function CasesPanel() {
       const saved = await res.json() as SOCCase;
       setCases(prev => prev.map(item => item.case_id === saved.case_id ? saved : item));
       setApprovalNotes(prev => ({ ...prev, [entry.case_id]: "" }));
-      setNotice(`Case "${saved.title}" ${decision === "approve" ? "approved" : "rejected"}.`);
+      setNotice(decision === "approve" && saved.status === "pending_approval"
+        ? `Approval recorded for "${saved.title}" (${saved.approval_count ?? 0} of ${saved.approval_required ?? 1}).`
+        : `Case "${saved.title}" ${decision === "approve" ? "approved" : "rejected"}.`);
     } catch (err) {
       setError(`Approval failed: ${err instanceof Error ? err.message : "request failed"}`);
     } finally {
@@ -787,6 +889,57 @@ export function CasesPanel() {
         </p>
       )}
 
+      <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-approval-policy-panel" aria-labelledby="case-approval-policy-title">
+        <h3 id="case-approval-policy-title" className="font-semibold dark:text-[#e8ede9]">Case approval chain</h3>
+        <p className="mt-1 text-[11px] text-[#697469] dark:text-[#8fa991]">
+          Number of distinct admin approvals required before an approved pending case resolves (1-5, default 1). Any rejection immediately returns the case to in progress; re-entering pending approval starts a fresh chain.
+        </p>
+        {approvalPolicyStatus && <p role="status" className="mt-2 rounded bg-[#eef7f0] px-2 py-1 text-[#287243] dark:bg-[#16281e] dark:text-[#4ade80]">{approvalPolicyStatus}</p>}
+        {approvalPolicyError && <p role="alert" className="mt-2 rounded bg-[#fff4ee] px-2 py-1 text-[#8b2d16] dark:bg-[#2a1512] dark:text-[#f87171]">{approvalPolicyError}</p>}
+        <div className="mt-2 flex flex-wrap items-end gap-2 text-[11px]">
+          {isAdmin ? (
+            <>
+              <label>
+                Required approvals
+                <input
+                  aria-label="Required case approvals"
+                  type="number"
+                  min={1}
+                  max={5}
+                  value={approvalEdit}
+                  onChange={event => setApprovalEdit(event.target.value)}
+                  className="ml-2 w-20 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={pendingApprovalPolicy}
+                onClick={() => void saveApprovalPolicy()}
+                className="rounded border border-[#dfe5dc] px-2 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+              >
+                Save approval policy
+              </button>
+              {approvalPolicy.configured && (
+                <button
+                  type="button"
+                  disabled={pendingApprovalPolicy}
+                  onClick={() => void resetApprovalPolicy()}
+                  className="rounded border border-[#dfe5dc] px-2 py-1 disabled:opacity-50 dark:border-[#2a3a30]"
+                >
+                  Reset approval policy
+                </button>
+              )}
+            </>
+          ) : (
+            <span>Required approvals: <strong>{approvalPolicy.required_approvals}</strong></span>
+          )}
+          <span className="text-[#697469] dark:text-[#8fa991]">
+            {approvalPolicy.configured ? "configured" : "default"}
+            {approvalPolicy.updated_by ? ` - updated by ${approvalPolicy.updated_by}` : ""}
+          </span>
+        </div>
+      </section>
+
       {slaPolicies.length > 0 && (
         <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-sla-policies-panel" aria-labelledby="case-sla-policies-title">
           <h3 id="case-sla-policies-title" className="font-semibold dark:text-[#e8ede9]">Case SLA policies</h3>
@@ -1074,6 +1227,16 @@ export function CasesPanel() {
                       {entry.approval_note ? ` — ${entry.approval_note}` : ""}
                     </div>
                   )}
+                  {entry.status === "pending_approval" && (
+                    <div className="mt-0.5 text-[11px] text-[#4d594f] dark:text-[#a8bbab]" data-testid={`case-approval-progress-${entry.case_id}`}>
+                      Approvals {entry.approval_count ?? 0} of {entry.approval_required ?? approvalPolicy.required_approvals ?? 1}
+                    </div>
+                  )}
+                  {(entry.approvals?.length ?? 0) > 0 && (
+                    <div className="mt-0.5 text-[11px] text-[#697469] dark:text-[#8fa991]">
+                      {entry.approvals?.map(vote => `${vote.approver}: ${vote.decision}${vote.note ? ` (${vote.note})` : ""}`).join("; ")}
+                    </div>
+                  )}
                   {entry.merged_into_case_id && (
                     <div className="mt-0.5 text-[11px] text-[#697469] dark:text-[#8fa991]">
                       Merged into {cases.find(option => option.case_id === entry.merged_into_case_id)?.title || entry.merged_into_case_id}
@@ -1147,6 +1310,8 @@ export function CasesPanel() {
                       {isAdmin && entry.status === "pending_approval" && (
                         entry.created_by && entry.created_by === currentUser ? (
                           <span className="text-[10px] text-[#697469] dark:text-[#8fa991]">Awaiting another admin</span>
+                        ) : (entry.approvals || []).some(vote => vote.approver === currentUser) ? (
+                          <span className="text-[10px] text-[#697469] dark:text-[#8fa991]">Your vote recorded; awaiting another admin</span>
                         ) : (
                           <div className="space-y-1 rounded border border-[#edf1ea] p-1.5 dark:border-[#2a3a30]">
                             <input
