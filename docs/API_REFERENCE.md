@@ -300,7 +300,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET | `/api/webhooks/deliveries` | - | Tenant signed-webhook delivery history (`?status=&webhook_id=&limit=`; statuses pending/delivering/retrying/delivered/dlq; metadata only, `X-Total-Count`) |
 | GET | `/api/webhooks/deliveries/{id}` | - | One tenant delivery including JSON payload, attempts, last HTTP status/error, next attempt and delivered timestamp (`404` cross-tenant) |
 | POST | `/api/webhooks/deliveries/{id}/retry` | op/admin | Reset a DLQ/retrying/failed delivery to pending for redrive (audit `WEBHOOK_DELIVERY_RETRY`; `409` delivered, `404` cross-tenant) |
-| GET/POST | `/api/notifications/routes` | - / op/admin | Tenant notification routes (slack, teams, webhook, email, pagerduty, opsgenie) with min severity, dedup window, UTC quiet hours; secrets masked on reads |
+| GET/POST | `/api/notifications/routes` | - / op/admin | Tenant notification routes (slack, teams, webhook, email, pagerduty, opsgenie, splunk_hec) with min severity, dedup window, UTC quiet hours; `splunk_hec` requires an HTTPS (or localhost HTTP) HEC target URL and config `token` plus optional `index`/`source`/`sourcetype`, posts `Authorization: Splunk <token>` HEC events; target/token secrets masked on reads and preserved when echoed masked on updates |
 | GET/PUT/DELETE | `/api/notifications/routes/{id}` | - / op/admin | Read/update/delete one tenant route; 404 for other tenants; masked secrets echoed back are preserved |
 | GET | `/api/notifications/deliveries` | - | Recent tenant delivery attempts (`status`, `attempts`, `last_error`, `next_attempt_at`) |
 | POST | `/api/notifications/test` | op/admin | Send a synthetic critical alert through a tenant route and record the attempt |

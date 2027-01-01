@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Splunk HEC notification channel: tenant notification routes accept
+  `splunk_hec` (validated HTTPS/localhost HTTP HEC URL, required masked
+  `token` config plus optional `index`/`source`/`sourcetype`); delivery
+  POSTs Splunk HEC JSON events with `Authorization: Splunk <token>` and
+  finding fields, masks target/token on reads and preserves masked secrets
+  on update. Notification Routes UI adds channel fields; notify/handler
+  tests and Playwright `notification-splunk.spec.ts` cover payload/auth,
+  validation/masking and UI configuration; GUIDE/API_REFERENCE/OpenAPI
+  updated.
 - SOC case duplicate merge (migration 89): adds `merged_into_case_id`/
   `merged_at` to `soc_cases`; `POST /api/cases/{case_id}/merge` merges a
   source case into `{target_case_id}` in one `FOR UPDATE` transaction,

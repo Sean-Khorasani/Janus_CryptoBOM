@@ -41,6 +41,9 @@ type FormState = {
   smtp_from: string;
   smtp_username: string;
   smtp_password: string;
+  splunk_token: string;
+  splunk_index: string;
+  splunk_sourcetype: string;
   region: string;
   min_severity: number;
   dedup_minutes: number;
@@ -58,6 +61,9 @@ const emptyForm: FormState = {
   smtp_from: "",
   smtp_username: "",
   smtp_password: "",
+  splunk_token: "",
+  splunk_index: "",
+  splunk_sourcetype: "",
   region: "us",
   min_severity: 5,
   dedup_minutes: 60,
@@ -66,7 +72,7 @@ const emptyForm: FormState = {
   enabled: true
 };
 
-const channels = ["slack", "teams", "webhook", "email", "pagerduty", "opsgenie"];
+const channels = ["slack", "teams", "webhook", "email", "pagerduty", "opsgenie", "splunk_hec"];
 
 function authHeaders(extra: Record<string, string> = {}) {
   const token = localStorage.getItem("janus_token");
@@ -126,6 +132,9 @@ export function NotificationRoutes() {
       smtp_from: cfg.smtp_from || "",
       smtp_username: cfg.smtp_username || "",
       smtp_password: cfg.smtp_password || "",
+      splunk_token: cfg.token || "",
+      splunk_index: cfg.index || "",
+      splunk_sourcetype: cfg.sourcetype || "",
       region: cfg.region || "us",
       min_severity: route.min_severity || 5,
       dedup_minutes: route.dedup_minutes ?? 60,
@@ -152,6 +161,10 @@ export function NotificationRoutes() {
       if (form.smtp_password) config.smtp_password = form.smtp_password;
     } else if (form.channel === "opsgenie") {
       config.region = form.region || "us";
+    } else if (form.channel === "splunk_hec") {
+      if (form.splunk_token) config.token = form.splunk_token;
+      if (form.splunk_index.trim()) config.index = form.splunk_index.trim();
+      if (form.splunk_sourcetype.trim()) config.sourcetype = form.splunk_sourcetype.trim();
     }
     const body = {
       name: form.name,
@@ -256,9 +269,25 @@ export function NotificationRoutes() {
             </select>
           </label>
           <label className="md:col-span-2">
-            {form.channel === "email" ? "Recipient emails (comma-separated)" : form.channel === "pagerduty" ? "PagerDuty routing key" : form.channel === "opsgenie" ? "Opsgenie API key" : "Webhook URL (https; http localhost only)"}
-            <input aria-label="Route target" required value={form.target} onChange={e => setForm({ ...form, target: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder={form.channel === "email" ? "soc@example.com" : form.channel === "slack" || form.channel === "teams" || form.channel === "webhook" ? "https://hooks.example.com/..." : "routing-key"} />
+            {form.channel === "email" ? "Recipient emails (comma-separated)" : form.channel === "pagerduty" ? "PagerDuty routing key" : form.channel === "opsgenie" ? "Opsgenie API key" : form.channel === "splunk_hec" ? "Splunk HEC URL (https; http localhost only)" : "Webhook URL (https; http localhost only)"}
+            <input aria-label="Route target" required value={form.target} onChange={e => setForm({ ...form, target: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder={form.channel === "email" ? "soc@example.com" : form.channel === "slack" || form.channel === "teams" || form.channel === "webhook" ? "https://hooks.example.com/..." : form.channel === "splunk_hec" ? "https://splunk.example:8088/services/collector/event" : "routing-key"} />
           </label>
+          {form.channel === "splunk_hec" && (
+            <>
+              <label>
+                HEC token (required, masked)
+                <input aria-label="Splunk HEC token" required value={form.splunk_token} onChange={e => setForm({ ...form, splunk_token: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" type="password" autoComplete="new-password" />
+              </label>
+              <label>
+                Index (optional)
+                <input aria-label="Splunk HEC index" value={form.splunk_index} onChange={e => setForm({ ...form, splunk_index: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="security" />
+              </label>
+              <label>
+                Sourcetype (optional)
+                <input aria-label="Splunk HEC sourcetype" value={form.splunk_sourcetype} onChange={e => setForm({ ...form, splunk_sourcetype: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="janus:crypto:finding" />
+              </label>
+            </>
+          )}
           {(form.channel === "slack" || form.channel === "teams" || form.channel === "webhook") && (
             <label>
               Webhook signing secret (optional, masked)

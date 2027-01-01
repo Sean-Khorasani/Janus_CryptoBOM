@@ -236,7 +236,7 @@ func (a *API) notificationTest(w http.ResponseWriter, r *http.Request, tenant st
 
 func maskNotificationRoute(route store.NotificationRoute) store.NotificationRoute {
 	switch strings.ToLower(route.Channel) {
-	case "slack", "teams", "webhook", "pagerduty", "opsgenie":
+	case "slack", "teams", "webhook", "pagerduty", "opsgenie", "splunk_hec":
 		if route.Target != "" {
 			route.Target = maskedSecret
 		}
@@ -308,29 +308,36 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		}
 	}
 	allowedKeys := map[string]map[string]bool{
-		"slack":     {"secret": true},
-		"teams":     {"secret": true},
-		"webhook":   {"secret": true},
-		"pagerduty": {},
-		"opsgenie":  {"region": true},
-		"email":     {"smtp_addr": true, "smtp_from": true, "smtp_username": true, "smtp_password": true, "to": true},
+		"slack":      {"secret": true},
+		"teams":      {"secret": true},
+		"webhook":    {"secret": true},
+		"pagerduty":  {},
+		"opsgenie":   {"region": true},
+		"splunk_hec": {"token": true, "index": true, "source": true, "sourcetype": true},
+		"email":      {"smtp_addr": true, "smtp_from": true, "smtp_username": true, "smtp_password": true, "to": true},
 	}
 	keys, ok := allowedKeys[route.Channel]
 	if !ok {
-		return fmt.Errorf("unsupported channel %q (expected slack, teams, webhook, email, pagerduty or opsgenie)", route.Channel)
+		return fmt.Errorf("unsupported channel %q (expected slack, teams, webhook, email, pagerduty, opsgenie or splunk_hec)", route.Channel)
 	}
-	for k := range route.Config {
+	for k, v := range route.Config {
 		if !keys[k] {
 			return fmt.Errorf("unsupported config key %q for channel %s", k, route.Channel)
 		}
+		if len(v) > 256 || strings.ContainsAny(v, "\r\n") {
+			return fmt.Errorf("config %s must be at most 256 characters without control characters", k)
+		}
 	}
 	switch route.Channel {
-	case "slack", "teams", "webhook":
+	case "slack", "teams", "webhook", "splunk_hec":
 		if route.Target == "" {
 			return fmt.Errorf("target URL is required for %s", route.Channel)
 		}
 		if err := validateWebhookURL(route.Target); err != nil {
 			return err
+		}
+		if route.Channel == "splunk_hec" && strings.TrimSpace(route.Config["token"]) == "" {
+			return fmt.Errorf("splunk_hec route requires config token")
 		}
 	case "pagerduty", "opsgenie":
 		if route.Target == "" {

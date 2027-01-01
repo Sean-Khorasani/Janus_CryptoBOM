@@ -312,6 +312,15 @@ func SendRoute(ctx context.Context, route store.NotificationRoute, alert Alert, 
 			return fmt.Errorf("opsgenie route has no API key target")
 		}
 		return postOpsgenie(ctx, client, target, route.Config["region"], alert)
+	case "splunk_hec":
+		if target == "" {
+			return fmt.Errorf("splunk_hec route has no HEC URL target")
+		}
+		token := strings.TrimSpace(route.Config["token"])
+		if token == "" {
+			return fmt.Errorf("splunk_hec route has no HEC token")
+		}
+		return postSplunkHEC(ctx, client, target, token, route.Config, alert)
 	case "email":
 		return sendEmailRoute(route, alert, smtpSend)
 	default:
@@ -392,6 +401,37 @@ func postOpsgenie(ctx context.Context, client *http.Client, apiKey, region strin
 	return postWithHeaders(ctx, client, base+"/v2/alerts", body, map[string]string{
 		"Content-Type":  "application/json",
 		"Authorization": "GenieKey " + apiKey,
+	}, func(code int) bool { return code >= 200 && code < 300 })
+}
+
+func postSplunkHEC(ctx context.Context, client *http.Client, url, token string, cfg map[string]string, a Alert) error {
+	host := firstNonEmpty(a.Hostname, a.HostUUID, "janus")
+	event := map[string]any{
+		"title":       a.Title,
+		"severity":    a.Severity,
+		"hostname":    a.Hostname,
+		"host_uuid":   a.HostUUID,
+		"algorithm":   a.Algorithm,
+		"finding_id":  a.FindingID,
+		"policy_rule": a.PolicyRule,
+		"description": a.Description,
+		"dedup_key":   a.dedupKey(),
+		"tenant_id":   a.TenantID,
+	}
+	payload := map[string]any{
+		"time":       time.Now().Unix(),
+		"host":       host,
+		"source":     firstNonEmpty(cfg["source"], "janus"),
+		"sourcetype": firstNonEmpty(cfg["sourcetype"], "janus:crypto:finding"),
+		"event":      event,
+	}
+	if index := strings.TrimSpace(cfg["index"]); index != "" {
+		payload["index"] = index
+	}
+	body, _ := json.Marshal(payload)
+	return postWithHeaders(ctx, client, url, body, map[string]string{
+		"Content-Type":  "application/json",
+		"Authorization": "Splunk " + token,
 	}, func(code int) bool { return code >= 200 && code < 300 })
 }
 

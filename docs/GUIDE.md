@@ -259,7 +259,11 @@ Deployment-level `JANUS_NOTIFY_*` channels are global operator alerts. Tenant-sc
 notification routes (Slack, Teams, generic webhook, email, PagerDuty, Opsgenie) with
 severity gates, dedup windows, UTC quiet hours, test sends and persisted retry history are
 managed under Fleet Command → Notification Routes or `GET/POST /api/notifications/routes`
-(operator/admin; secrets masked on reads). Failed deliveries retry with exponential backoff
+(operator/admin; secrets masked on reads). The `splunk_hec` channel POSTs HEC JSON events
+(`time`, `host`, optional `index`, `source`, `sourcetype`, and a `janus:crypto:finding`
+event) to the validated HEC URL with `Authorization: Splunk <token>`; the write-only
+`token`, `index`, `source` and `sourcetype` config keys are masked/preserved on updates.
+Failed deliveries retry with exponential backoff
 plus jitter up to five attempts and are visible via `/api/notifications/deliveries`. SIEM
 webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across tenants.
 | `JANUS_LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error` |
