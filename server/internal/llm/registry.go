@@ -158,6 +158,7 @@ func RenderPromptDryRun(promptName string, evidenceJSON []byte) (*PromptDryRunRe
 	if len(evidenceJSON) == 0 {
 		evidenceJSON = []byte("{}")
 	}
+	evidenceJSON = SanitizeEvidence(evidenceJSON)
 	var name, version, system string
 	switch promptName {
 	case "", VerdictPromptName:

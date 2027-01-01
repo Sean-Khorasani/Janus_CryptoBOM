@@ -195,7 +195,7 @@ func (s *Service) callLLMForVerdict(ctx context.Context, job *store.LLMAnalysisJ
 	}
 
 	systemPrompt := buildSystemPrompt()
-	userContent := buildUserPrompt(evidenceJSON)
+	userContent := buildUserPrompt(SanitizeEvidence(evidenceJSON))
 
 	reqBody, err := json.Marshal(map[string]any{
 		"model": s.cfg.LLM.ModelAnalysis,

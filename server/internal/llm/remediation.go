@@ -114,7 +114,7 @@ func (s *Service) callLLMForRemediation(ctx context.Context, job *store.LLMAnaly
 		"model": s.cfg.LLM.ModelRemediation,
 		"messages": []map[string]string{
 			{"role": "system", "content": buildRemediationSystemPrompt()},
-			{"role": "user", "content": buildUserPrompt(evidenceJSON)},
+			{"role": "user", "content": buildUserPrompt(SanitizeEvidence(evidenceJSON))},
 		},
 		"temperature": 0.0,
 		"max_tokens":  maxTokens(s.cfg.LLM.MaxTokensPerRequest),

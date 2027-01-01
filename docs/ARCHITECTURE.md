@@ -431,7 +431,7 @@ optional and default-off.
 
 ### 8.1 Architecture invariants (binding; no flag may relax them)
 
-1. **Bounded evidence input** — LLM calls operate only on structured `BoundedEvidencePackage` inputs (algorithm name + ≤512-byte snippet). Raw source files, binaries, full configs, and memory dumps are never sent (prompt-injection / secret-exposure defense).
+1. **Bounded evidence input** — LLM calls operate only on structured `BoundedEvidencePackage` inputs (algorithm name + ≤512-byte snippet). Raw source files, binaries, full configs, and memory dumps are never sent (prompt-injection / secret-exposure defense). A deterministic DLP sanitizer (`internal/llm/dlp.go`) redacts PEM private-key blocks, bearer tokens, common API-key prefixes, secret-like `key=value`/JSON fields and email addresses from evidence before any provider request or prompt dry-run rendering, preserving JSON structure.
 2. **Schema-validated output** — every response is validated against the applicable schema before use; failures are discarded as abstentions. Free-form LLM text never becomes inventory truth, finding state, or migration instructions.
 3. **Mandatory confidence + abstention** — every output carries `confidence` ∈ [0,1]; `abstain` is a first-class output routed to human review; outputs lacking confidence are rejected.
 4. **Mandatory evidence citation** — every verdict/suggestion cites `finding_id`/`evidence_id` values that a citation checker confirms exist in the input set; uncited claims are discarded.

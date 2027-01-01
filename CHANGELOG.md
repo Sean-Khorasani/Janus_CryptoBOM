@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- LLM evidence DLP guard (`server/internal/llm/dlp.go`): outbound evidence is
+  recursively sanitized before verdict/remediation provider calls and prompt
+  dry-run rendering, redacting PEM private-key blocks, bearer tokens, common
+  API-key formats, secret-like key/value or JSON fields and email addresses
+  while preserving valid JSON structure. Unit tests cover JSON redaction,
+  non-JSON fallback and dry-run redaction; GUIDE/ARCHITECTURE updated.
 - Docker Compose evaluation stack passes through optional host
   `JANUS_ADMIN_PASSWORD`, `JANUS_OPERATOR_PASSWORD` and
   `JANUS_VIEWER_PASSWORD` variables to the server (still fail-closed when

@@ -716,8 +716,13 @@ per-case marker/pass counts plus prompt versions (it explicitly does not
 measure live-provider verdict accuracy). Operator/admin `POST
 /api/llm/prompts/dry-run` renders the exact system/user messages that would be
 sent for an evidence payload (max 64 KiB) and reports `injection_detected` and
-markers without calling any provider. The LLM Analysis tab exposes these in the
-**Prompt Registry & Offline Eval** panel.
+markers without calling any provider. Outbound evidence passes a deterministic
+DLP guard before provider requests and dry-run rendering: PEM private-key
+blocks, bearer tokens, common API-key formats (`sk-…`, AWS `AKIA…`),
+`password`/`secret`/`token`/API-key `key=value` pairs and JSON fields, and
+email addresses are replaced with redaction markers while preserving JSON
+structure. The LLM Analysis tab exposes the prompt registry and offline eval in
+the **Prompt Registry & Offline Eval** panel.
 
 **Human review and maker-checker apply.** LLM verdict and remediation-suggestion reviews are advisory and audit-logged; applying an approved suggestion (`POST /api/llm/suggestions/{id}/apply`) requires a deterministically validated candidate patch and enforces separation of duties: the reviewer recorded in `reviewed_by` cannot also apply that suggestion (`409` conflict), and approvals without a recorded reviewer are rejected. The LLM Analysis panel hides the apply action for the reviewer and explains that another operator or admin must apply the approved patch.
 
