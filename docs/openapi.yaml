@@ -665,6 +665,58 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Revision not found }
+  /api/policies/{version}/proposals:
+    get:
+      tags: [Policies & compliance]
+      summary: List tenant policy change proposals (operator/admin)
+      parameters:
+        - { name: version, in: path, required: true, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, all] } }
+      responses:
+        '200':
+          description: Policy proposals with decoded profiles
+          headers:
+            X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Policies & compliance]
+      summary: Create a pending policy change proposal (operator/admin; audit POLICY_PROPOSAL_CREATE)
+      parameters: [ { name: version, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              properties:
+                profile: { type: object }
+                action: { type: string, enum: [update, import], default: update }
+                note: { type: string, maxLength: 256 }
+      responses:
+        '201': { description: Pending proposal }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Pending proposal limit reached }
+  /api/policies/{version}/proposals/{id}/{action}:
+    post:
+      tags: [Policies & compliance]
+      summary: Approve or reject a pending policy proposal (admin, not requester; approval applies profile + revision)
+      parameters:
+        - { name: version, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [approve, reject] } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { note: { type: string, maxLength: 256 } } }
+      responses:
+        '200': { description: Decided proposal }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Proposal already decided }
   /api/policy/rules:
     get:
       tags: [Policies & compliance]

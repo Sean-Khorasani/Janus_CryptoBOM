@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Maker-checker policy change proposals (migration 78): `GET/POST
+  /api/policies/{version}/proposals` and `POST
+  /api/policies/{version}/proposals/{id}/approve|reject` stage tenant policy
+  profile changes for separate-admin approval; validation (version match,
+  action update/import, note ≤256, max 50 pending), requester-cannot-decide
+  guard, cross-tenant 404, already-decided 409, atomic profile+`approved`
+  revision application, `POLICY_PROPOSAL_CREATE`/`APPROVE`/`REJECT` audits,
+  tenant WS notification and DSAR export/purge integration. Handler tests,
+  live Postgres approval/reject/DSAR test and API_REFERENCE/OpenAPI/GUIDE
+  updates included.
 - LLM daily USD cost budgets (migration 77): tenant LLM configs and env
   defaults add `input_cost_per_million_usd`,
   `output_cost_per_million_usd`, and `max_cost_usd_per_day`; validation

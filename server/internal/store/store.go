@@ -128,6 +128,10 @@ type Store interface {
 	SaveTenantPolicyProfileRevision(ctx context.Context, tenantID, version, profileJSON, updatedBy, action string) error
 	ListTenantPolicyRevisions(ctx context.Context, tenantID, version string) ([]TenantPolicyRevision, error)
 	GetTenantPolicyRevision(ctx context.Context, tenantID, version string, revisionID int64) (*TenantPolicyRevision, error)
+	CreateTenantPolicyProposal(ctx context.Context, p *TenantPolicyProposal) (*TenantPolicyProposal, error)
+	ListTenantPolicyProposals(ctx context.Context, tenantID, version, status string) ([]TenantPolicyProposal, error)
+	GetTenantPolicyProposal(ctx context.Context, tenantID, version, proposalID string) (*TenantPolicyProposal, error)
+	DecideTenantPolicyProposal(ctx context.Context, tenantID, version, proposalID, decision, actor, note string) (*TenantPolicyProposal, error)
 	LatestTelemetryForTenant(ctx context.Context, tenantID string, limit int) ([]*pb.CbomTelemetryPayload, error)
 	DeleteTenantPolicyProfile(ctx context.Context, tenantID, version string) error
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
@@ -2172,6 +2176,24 @@ CREATE INDEX IF NOT EXISTS idx_finding_baselines_lookup
 ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS input_cost_per_million_usd DOUBLE PRECISION NOT NULL DEFAULT 0;
 ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS output_cost_per_million_usd DOUBLE PRECISION NOT NULL DEFAULT 0;
 ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS max_cost_usd_per_day DOUBLE PRECISION NOT NULL DEFAULT 0;
+`},
+	{78, "Tenant policy change proposals with maker-checker approval", `
+CREATE TABLE IF NOT EXISTS tenant_policy_proposals (
+  proposal_id    TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  tenant_id      TEXT NOT NULL DEFAULT 'default',
+  version        TEXT NOT NULL,
+  action         TEXT NOT NULL DEFAULT 'update',
+  profile_json   TEXT NOT NULL,
+  note           TEXT NOT NULL DEFAULT '',
+  status         TEXT NOT NULL DEFAULT 'pending',
+  requested_by   TEXT NOT NULL,
+  requested_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_by     TEXT NOT NULL DEFAULT '',
+  decided_at     TIMESTAMPTZ,
+  decision_note  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_policy_proposals_tenant_version
+  ON tenant_policy_proposals(tenant_id, version, status, requested_at DESC);
 `},
 }
 
@@ -6537,6 +6559,7 @@ type TenantDataExport struct {
 	TenantFeatureFlags     json.RawMessage `json:"tenant_feature_flags"`
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
+	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -6646,6 +6669,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.LLMBatchItems, `SELECT i.* FROM llm_batch_items i JOIN llm_batches b ON b.batch_id=i.batch_id WHERE b.tenant_id=$1 ORDER BY i.created_at, i.finding_id`, nil},
 		{&out.ScanRuns, `SELECT * FROM scan_runs WHERE host_uuid IN (` + assetTenant + `) ORDER BY scan_finished DESC`, nil},
 		{&out.TelemetrySummary, `SELECT telemetry_id, host_uuid, scan_started, scan_finished, component_count, finding_count, network_observation_count, received_at FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `) ORDER BY received_at DESC`, nil},
+		{&out.TenantPolicyProposals, `SELECT * FROM tenant_policy_proposals WHERE tenant_id=$1 ORDER BY requested_at DESC`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
 		{&out.FindingComments, `SELECT * FROM finding_comments WHERE finding_id IN (` + findingTenant + `) ORDER BY created_at`, nil},
 		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
@@ -6758,6 +6782,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"report_schedules", `DELETE FROM report_schedules WHERE tenant_id=$1`},
 		{"tenant_policy_profiles", `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1`},
 		{"tenant_policy_revisions", `DELETE FROM tenant_policy_revisions WHERE tenant_id=$1`},
+		{"tenant_policy_proposals", `DELETE FROM tenant_policy_proposals WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
 		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},

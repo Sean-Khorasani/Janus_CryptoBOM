@@ -73,6 +73,10 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 			a.policyRevisionDiff(w, r, version)
 		case len(parts) == 2 && parts[1] == "rollback":
 			a.policyRollback(w, r, version)
+		case len(parts) == 2 && parts[1] == "proposals":
+			a.policyProposals(w, r, version)
+		case len(parts) == 4 && parts[1] == "proposals" && (parts[3] == "approve" || parts[3] == "reject"):
+			a.policyProposalDecision(w, r, version, parts[2], parts[3])
 		default:
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		}
