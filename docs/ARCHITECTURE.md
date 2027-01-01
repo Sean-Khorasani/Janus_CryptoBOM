@@ -623,6 +623,9 @@ Server-side Postgres is not encrypted at rest by default; use TDE/filesystem enc
 **No Anthropic API is used at runtime** — Claude Code (this dev tooling) is not the
 runtime LLM. When `JANUS_LLM_BASE_URL` points at a cloud provider, bounded evidence
 packages reach that provider; point it at an on-prem/Ollama endpoint to keep residency.
+Tenants can set a `data_region` tag and each tenant LLM configuration can declare a
+`provider_region` (falling back to `JANUS_LLM_PROVIDER_REGION`); mismatch fails closed
+with `data_residency_mismatch` for analyze/batch/proxy and queued batch items.
 
 ### 10.5 Operator responsibilities
 

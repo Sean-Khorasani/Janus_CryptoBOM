@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- LLM provider data-residency enforcement (migration 74): tenant LLM configs
+  gain optional `provider_region` (`[A-Za-z0-9_.:-]{1,64}`, empty inherits
+  `JANUS_LLM_PROVIDER_REGION`), validated/audited and exposed in the Tenant LLM
+  Configuration panel. When a tenant sets `data_region`, `/api/llm/analyze`,
+  `/api/llm/analyze/batch`, `/api/llm/proxy` and queued batch worker items fail
+  closed with `data_residency_mismatch` unless the effective provider region
+  matches case-insensitively; `/api/llm/status` reports `provider_region`.
+  Handler/worker tests, live Postgres config round-trip and Playwright coverage
+  added; API_REFERENCE/OpenAPI/GUIDE/ARCHITECTURE updated.
 - Tenant Record of Processing Activities (ROPA) export: admin-only
   `GET /api/tenant/ropa` (no-store JSON attachment) generates a machine-readable
   `janus-ropa-v1` record from live tenant settings/retention/LLM summary without

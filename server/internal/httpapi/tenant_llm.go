@@ -49,6 +49,7 @@ type tenantLLMConfigRequest struct {
 	MaxTokensPerRequest    int    `json:"max_tokens_per_request"`
 	MaxTokensPerDay        int    `json:"max_tokens_per_day"`
 	MaxTokensPerUserPerDay int    `json:"max_tokens_per_user_per_day"`
+	ProviderRegion         string `json:"provider_region"`
 	TimeoutSeconds         int    `json:"timeout_seconds"`
 }
 
@@ -93,6 +94,7 @@ func envLLMConfigForTenant(base config.LLMConfig, tenant string) store.TenantLLM
 		MaxTokensPerRequest:    base.MaxTokensPerRequest,
 		MaxTokensPerDay:        base.MaxTokensPerDay,
 		MaxTokensPerUserPerDay: base.MaxTokensPerUserPerDay,
+		ProviderRegion:         base.ProviderRegion,
 		TimeoutSeconds:         timeout,
 	}
 }
@@ -139,6 +141,9 @@ func (a *API) effectiveLLMConfigForTenant(ctx context.Context, tenant string) (c
 	merged.MaxTokensPerRequest = c.MaxTokensPerRequest
 	merged.MaxTokensPerDay = c.MaxTokensPerDay
 	merged.MaxTokensPerUserPerDay = c.MaxTokensPerUserPerDay
+	if strings.TrimSpace(c.ProviderRegion) != "" {
+		merged.ProviderRegion = strings.TrimSpace(c.ProviderRegion)
+	}
 	merged.TenantID = tenant
 	if !c.Enabled {
 		merged.CapabilityMode = "disabled"
@@ -272,6 +277,11 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		providerRegion := strings.TrimSpace(req.ProviderRegion)
+		if providerRegion != "" && !dataRegionPattern.MatchString(providerRegion) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider_region must be 1-64 characters of letters, digits, _, ., : or -"})
+			return
+		}
 		existing, _ := llmStore.GetTenantLLMConfig(r.Context(), tenant)
 		ciphertext := ""
 		if existing != nil {
@@ -337,6 +347,7 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 			MaxTokensPerRequest:    req.MaxTokensPerRequest,
 			MaxTokensPerDay:        req.MaxTokensPerDay,
 			MaxTokensPerUserPerDay: req.MaxTokensPerUserPerDay,
+			ProviderRegion:         providerRegion,
 			TimeoutSeconds:         timeout,
 		}
 		if err := llmStore.UpsertTenantLLMConfig(r.Context(), tenant, c, actor); err != nil {
@@ -347,8 +358,8 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "TENANT_LLM_CONFIG_UPDATE",
-			Details: fmt.Sprintf("enabled=%t capability_mode=%s base_url=%s api_key_configured=%t api_key_rotated=%t",
-				c.Enabled, c.CapabilityMode, c.BaseURL, c.APIKeyCiphertext != "", apiKeyRotated),
+			Details: fmt.Sprintf("enabled=%t capability_mode=%s base_url=%s provider_region=%s api_key_configured=%t api_key_rotated=%t",
+				c.Enabled, c.CapabilityMode, c.BaseURL, c.ProviderRegion, c.APIKeyCiphertext != "", apiKeyRotated),
 		})
 		writeJSON(w, http.StatusOK, maskTenantLLMConfig(c, "tenant"))
 	case http.MethodDelete:

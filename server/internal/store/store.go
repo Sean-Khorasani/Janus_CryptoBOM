@@ -2072,6 +2072,9 @@ ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS consent_llm_processing BOOL
 ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS consent_binary_analysis BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS consent_memory_scraping BOOLEAN NOT NULL DEFAULT true;
 `},
+	{74, "Tenant LLM provider region for data residency enforcement", `
+ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS provider_region TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3821,6 +3824,7 @@ type TenantLLMConfig struct {
 	MaxTokensPerRequest    int       `json:"max_tokens_per_request"`
 	MaxTokensPerDay        int       `json:"max_tokens_per_day"`
 	MaxTokensPerUserPerDay int       `json:"max_tokens_per_user_per_day"`
+	ProviderRegion         string    `json:"provider_region,omitempty"`
 	TimeoutSeconds         int       `json:"timeout_seconds"`
 	UpdatedBy              string    `json:"updated_by,omitempty"`
 	UpdatedAt              time.Time `json:"updated_at,omitempty"`
@@ -4738,12 +4742,12 @@ func (p *Postgres) GetTenantLLMConfig(ctx context.Context, tenantID string) (*Te
 	var c TenantLLMConfig
 	err := p.pool.QueryRow(ctx, `SELECT tenant_id, enabled, capability_mode, base_url, api_key_ciphertext,
   model_analysis, model_remediation, max_requests_per_minute, max_tokens_per_request,
-  max_tokens_per_day, max_tokens_per_user_per_day, timeout_seconds,
+  max_tokens_per_day, max_tokens_per_user_per_day, provider_region, timeout_seconds,
   updated_by, updated_at
 FROM tenant_llm_configs WHERE tenant_id=$1`, tenantID).Scan(
 		&c.TenantID, &c.Enabled, &c.CapabilityMode, &c.BaseURL, &c.APIKeyCiphertext,
 		&c.ModelAnalysis, &c.ModelRemediation, &c.MaxRequestsPerMinute, &c.MaxTokensPerRequest,
-		&c.MaxTokensPerDay, &c.MaxTokensPerUserPerDay, &c.TimeoutSeconds,
+		&c.MaxTokensPerDay, &c.MaxTokensPerUserPerDay, &c.ProviderRegion, &c.TimeoutSeconds,
 		&c.UpdatedBy, &c.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -4759,18 +4763,19 @@ func (p *Postgres) UpsertTenantLLMConfig(ctx context.Context, tenantID string, c
 	_, err := p.pool.Exec(ctx, `INSERT INTO tenant_llm_configs
 (tenant_id, enabled, capability_mode, base_url, api_key_ciphertext, model_analysis, model_remediation,
  max_requests_per_minute, max_tokens_per_request, max_tokens_per_day, max_tokens_per_user_per_day,
- timeout_seconds, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())
+ provider_region, timeout_seconds, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   enabled=EXCLUDED.enabled, capability_mode=EXCLUDED.capability_mode, base_url=EXCLUDED.base_url,
   api_key_ciphertext=EXCLUDED.api_key_ciphertext, model_analysis=EXCLUDED.model_analysis,
   model_remediation=EXCLUDED.model_remediation, max_requests_per_minute=EXCLUDED.max_requests_per_minute,
   max_tokens_per_request=EXCLUDED.max_tokens_per_request, max_tokens_per_day=EXCLUDED.max_tokens_per_day,
-  max_tokens_per_user_per_day=EXCLUDED.max_tokens_per_user_per_day, timeout_seconds=EXCLUDED.timeout_seconds,
+  max_tokens_per_user_per_day=EXCLUDED.max_tokens_per_user_per_day, provider_region=EXCLUDED.provider_region,
+  timeout_seconds=EXCLUDED.timeout_seconds,
   updated_by=EXCLUDED.updated_by, updated_at=now()`,
 		tenantID, c.Enabled, c.CapabilityMode, c.BaseURL, c.APIKeyCiphertext,
 		c.ModelAnalysis, c.ModelRemediation, c.MaxRequestsPerMinute, c.MaxTokensPerRequest,
-		c.MaxTokensPerDay, c.MaxTokensPerUserPerDay, c.TimeoutSeconds, updatedBy)
+		c.MaxTokensPerDay, c.MaxTokensPerUserPerDay, c.ProviderRegion, c.TimeoutSeconds, updatedBy)
 	return err
 }
 

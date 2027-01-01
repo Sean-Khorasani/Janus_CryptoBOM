@@ -94,6 +94,23 @@ func TestLLMBatchWorkerAndTTLConfig(t *testing.T) {
 	}
 }
 
+func TestLLMProviderRegionConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+	t.Setenv("JANUS_LLM_BASE_URL", "https://provider.example/v1")
+	t.Setenv("JANUS_LLM_PROVIDER_REGION", " eu-central-1 ")
+	if got := FromEnv().LLM.ProviderRegion; got != "eu-central-1" {
+		t.Fatalf("ProviderRegion = %q, want eu-central-1", got)
+	}
+	t.Setenv("JANUS_LLM_PROVIDER_REGION", "bad region")
+	defer func() {
+		if recover() == nil {
+			t.Fatal("FromEnv did not panic for invalid JANUS_LLM_PROVIDER_REGION")
+		}
+	}()
+	FromEnv()
+}
+
 func TestWebhookWorkerConfig(t *testing.T) {
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")

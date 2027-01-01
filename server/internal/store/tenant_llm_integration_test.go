@@ -34,7 +34,7 @@ func TestTenantLLMConfigStoreAndDSARLive(t *testing.T) {
 		BaseURL: "https://provider.example/v1", APIKeyCiphertext: "v1:sealed-secret-ciphertext",
 		ModelAnalysis: "analysis-a", ModelRemediation: "remediation-a",
 		MaxRequestsPerMinute: 25, MaxTokensPerRequest: 900,
-		MaxTokensPerDay: 50000, MaxTokensPerUserPerDay: 10000, TimeoutSeconds: 40,
+		MaxTokensPerDay: 50000, MaxTokensPerUserPerDay: 10000, ProviderRegion: "eu-central-1", TimeoutSeconds: 40,
 	}
 	if err := pg.UpsertTenantLLMConfig(ctx, tenant, cfg, "admin"); err != nil {
 		t.Fatalf("upsert: %v", err)
@@ -47,7 +47,7 @@ func TestTenantLLMConfigStoreAndDSARLive(t *testing.T) {
 		got.APIKeyCiphertext != cfg.APIKeyCiphertext || got.ModelAnalysis != "analysis-a" ||
 		got.ModelRemediation != "remediation-a" || got.MaxRequestsPerMinute != 25 ||
 		got.MaxTokensPerRequest != 900 || got.MaxTokensPerDay != 50000 || got.MaxTokensPerUserPerDay != 10000 ||
-		got.TimeoutSeconds != 40 || got.UpdatedBy != "admin" {
+		got.ProviderRegion != "eu-central-1" || got.TimeoutSeconds != 40 || got.UpdatedBy != "admin" {
 		t.Fatalf("stored config = %+v", got)
 	}
 	if _, err := pg.GetTenantLLMConfig(ctx, other); !errors.Is(err, pgx.ErrNoRows) {

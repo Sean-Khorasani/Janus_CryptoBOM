@@ -196,6 +196,45 @@ func applyHostConsentToScanConfig(cfg *store.AgentScanConfig, settings *store.Te
 	}
 }
 
+// llmDataResidencyViolation compares the tenant's declared data_region with
+// the effective LLM provider_region whenever LLM processing is configured.
+// Missing settings or unconfigured/disabled LLM processing do not restrict
+// routing because no provider call is possible.
+func (a *API) llmDataResidencyViolation(ctx context.Context, tenant string) (dataRegion, providerRegion string, violated bool) {
+	settings, err := a.store.GetTenantSettings(ctx, tenant)
+	if err != nil || settings == nil || settings.DataRegion == "" {
+		return "", "", false
+	}
+	eff, _, _, cfgErr := a.effectiveLLMConfigForTenant(ctx, tenant)
+	if cfgErr != nil && (eff.BaseURL == "" || eff.CapabilityMode == "disabled") {
+		return "", "", false
+	}
+	if eff.BaseURL == "" || eff.CapabilityMode == "disabled" {
+		return "", "", false
+	}
+	providerRegion = strings.TrimSpace(eff.ProviderRegion)
+	if strings.EqualFold(providerRegion, settings.DataRegion) {
+		return "", "", false
+	}
+	return settings.DataRegion, providerRegion, true
+}
+
+// requireLLMDataResidency enforces the tenant's declared data_region against
+// the effective LLM provider_region for LLM HTTP endpoints.
+func (a *API) requireLLMDataResidency(w http.ResponseWriter, r *http.Request) bool {
+	dataRegion, providerRegion, violated := a.llmDataResidencyViolation(r.Context(), TenantFromContext(r.Context()))
+	if !violated {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]string{
+		"error":           "LLM provider region does not match tenant data_region",
+		"code":            "data_residency_mismatch",
+		"data_region":     dataRegion,
+		"provider_region": providerRegion,
+	})
+	return false
+}
+
 // requireLLMProcessingConsent enforces the tenant's privacy consent registry
 // for LLM evidence processing. Missing settings default to allowed.
 func (a *API) requireLLMProcessingConsent(w http.ResponseWriter, r *http.Request) bool {

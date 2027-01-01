@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -112,6 +113,9 @@ func (a *API) llmAnalyzeBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.requireLLMProcessingConsent(w, r) {
+		return
+	}
+	if !a.requireLLMDataResidency(w, r) {
 		return
 	}
 	tenant := TenantFromContext(r.Context())
@@ -412,6 +416,9 @@ func (a *API) ProcessNextLLMBatchItem(ctx context.Context) (bool, error) {
 	svc := a.llmServiceForTenant(ctx, tenant)
 	if !svc.IsEnabled() {
 		return true, fail("LLM capability is disabled")
+	}
+	if dataRegion, providerRegion, violated := a.llmDataResidencyViolation(ctx, tenant); violated {
+		return true, fail(fmt.Sprintf("data residency mismatch: tenant region %s, provider region %s", dataRegion, providerRegion))
 	}
 	ictx := context.WithValue(ctx, TenantContextKey, tenant)
 	finding, ok := a.findFindingByID(ictx, item.FindingID)

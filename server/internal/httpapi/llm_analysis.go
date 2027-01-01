@@ -35,6 +35,9 @@ func (a *API) llmAnalyze(w http.ResponseWriter, r *http.Request) {
 	if !a.requireLLMProcessingConsent(w, r) {
 		return
 	}
+	if !a.requireLLMDataResidency(w, r) {
+		return
+	}
 	svc := a.llmServiceForTenant(r.Context(), TenantFromContext(r.Context()))
 	if !svc.IsEnabled() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
@@ -341,6 +344,7 @@ func (a *API) llmStatus(w http.ResponseWriter, r *http.Request) {
 		"feature_enabled":        a.tenantFeatureEnabled(r.Context(), "llm_analysis"),
 		"consent_llm_processing": consentSent,
 		"data_region":            dataRegion,
+		"provider_region":        eff.ProviderRegion,
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +84,7 @@ type LLMConfig struct {
 	MaxRequestsPerMinute   int    // JANUS_LLM_MAX_REQUESTS_PER_MINUTE: rate limit guard (0 = no limit)
 	MaxTokensPerDay        int    // JANUS_LLM_MAX_TOKENS_PER_DAY: per-tenant daily token budget (0 = no limit)
 	MaxTokensPerUserPerDay int    // JANUS_LLM_MAX_TOKENS_PER_USER_PER_DAY: per-user daily token budget (0 = no limit)
+	ProviderRegion         string // JANUS_LLM_PROVIDER_REGION: operator-declared provider region for residency checks
 	TenantID               string // internal: tenant scope for quota attribution (not read from env)
 }
 
@@ -545,6 +547,10 @@ func FromEnv() Config {
 		if maxTokensPerUserPerDay < 0 {
 			maxTokensPerUserPerDay = 0
 		}
+		providerRegion := strings.TrimSpace(getStr("JANUS_LLM_PROVIDER_REGION"))
+		if providerRegion != "" && !providerRegionPattern.MatchString(providerRegion) {
+			panic("JANUS_LLM_PROVIDER_REGION must be 1-64 characters of letters, digits, _, ., : or -")
+		}
 		cfg.LLM = LLMConfig{
 			Enabled:                true,
 			BaseURL:                baseURL,
@@ -560,11 +566,14 @@ func FromEnv() Config {
 			MaxRequestsPerMinute:   maxRPM,
 			MaxTokensPerDay:        maxTokensPerDay,
 			MaxTokensPerUserPerDay: maxTokensPerUserPerDay,
+			ProviderRegion:         providerRegion,
 		}
 	}
 
 	return cfg
 }
+
+var providerRegionPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
 
 // fileVals holds KEY=VALUE pairs from the optional config file (JANUS_CONFIG_FILE).
 // FromEnv populates it; callers that resolve settings outside FromEnv (e.g. the hsm

@@ -11,6 +11,7 @@ type TenantLLMConfig = {
   max_tokens_per_request: number;
   max_tokens_per_day?: number;
   max_tokens_per_user_per_day?: number;
+  provider_region?: string;
   timeout_seconds: number;
   api_key_configured: boolean;
   config_source: string;
@@ -46,6 +47,7 @@ export function TenantLLMConfigPanel() {
   const [maxTokens, setMaxTokens] = useState(0);
   const [maxTokensPerDay, setMaxTokensPerDay] = useState(0);
   const [maxTokensPerUserPerDay, setMaxTokensPerUserPerDay] = useState(0);
+  const [providerRegion, setProviderRegion] = useState("");
   const [timeoutSeconds, setTimeoutSeconds] = useState(30);
   const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
   const [source, setSource] = useState("env");
@@ -64,6 +66,7 @@ export function TenantLLMConfigPanel() {
     setMaxTokens(cfg.max_tokens_per_request || 0);
     setMaxTokensPerDay(cfg.max_tokens_per_day || 0);
     setMaxTokensPerUserPerDay(cfg.max_tokens_per_user_per_day || 0);
+    setProviderRegion(cfg.provider_region || "");
     setTimeoutSeconds(cfg.timeout_seconds || 30);
     setApiKeyConfigured(Boolean(cfg.api_key_configured));
     setSource(cfg.config_source || "env");
@@ -109,6 +112,7 @@ export function TenantLLMConfigPanel() {
           max_tokens_per_request: Number(maxTokens),
           max_tokens_per_day: Number(maxTokensPerDay),
           max_tokens_per_user_per_day: Number(maxTokensPerUserPerDay),
+          provider_region: providerRegion.trim(),
           timeout_seconds: Number(timeoutSeconds),
         }),
       });
@@ -243,6 +247,19 @@ export function TenantLLMConfigPanel() {
                 Keys are encrypted at rest and never returned by the API.
               </span>
             </div>
+            <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
+              Provider region (data residency)
+              <input
+                type="text"
+                value={providerRegion}
+                disabled={!canManage}
+                onChange={event => setProviderRegion(event.target.value)}
+                placeholder="e.g. eu-central-1"
+                maxLength={64}
+                className={inputClass}
+                aria-label="Tenant LLM provider region"
+              />
+            </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
               Analysis model
               <input

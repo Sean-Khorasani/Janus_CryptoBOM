@@ -28,6 +28,16 @@ type batchMockStore struct {
 	items      map[string][]store.LLMBatchItem
 	audits     []store.AuditLog
 	provenance []store.LLMProvenance
+	settings   *store.TenantSettings
+}
+
+func (m *batchMockStore) GetTenantSettings(_ context.Context, tenantID string) (*store.TenantSettings, error) {
+	if m.settings != nil {
+		c := *m.settings
+		c.TenantID = tenantID
+		return &c, nil
+	}
+	return store.DefaultTenantSettings(tenantID), nil
 }
 
 func newBatchMockStore() *batchMockStore {
@@ -581,7 +591,9 @@ func TestLLMBatchStatusListCancelRetry(t *testing.T) {
 func TestLLMBatchWorkerProcessesAndFailsItems(t *testing.T) {
 	t.Setenv("JANUS_TEST_LLM_KEY", "test-key")
 	failProvider := false
+	providerCalls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls++
 		if failProvider {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"error":"upstream boom"}`))
@@ -676,5 +688,38 @@ func TestLLMBatchWorkerProcessesAndFailsItems(t *testing.T) {
 	}
 	if disabledItem.Status != "failed" || !strings.Contains(disabledItem.Error, "disabled") {
 		t.Fatalf("disabled item = %+v", disabledItem)
+	}
+
+	// Queued work fails closed when tenant data residency no longer matches the
+	// effective provider region, without calling the provider.
+	st.settings = &store.TenantSettings{TenantID: "acme", DataRegion: "eu-central-1"}
+	mismatchCfg := batchTestConfig(srv.URL, "analysis_only")
+	mismatchCfg.LLM.ProviderRegion = "us-east-1"
+	mismatch := &API{store: st, cfg: mismatchCfg}
+	st.jobs["j4"] = &store.LLMAnalysisJob{JobID: "j4", FindingID: "f1", JobType: llm.JobTypeFalsePositiveTriage, Status: llm.JobStatusQueued}
+	if err := st.CreateLLMBatch(context.Background(), &store.LLMBatch{
+		BatchID: "b-residency", TenantID: "acme", CreatedBy: "alice", JobType: llm.JobTypeFalsePositiveTriage,
+	}, []store.LLMBatchItem{{BatchID: "b-residency", FindingID: "f1", JobID: "j4", Status: "queued"}}); err != nil {
+		t.Fatal(err)
+	}
+	callsBefore := providerCalls
+	handled, err = mismatch.ProcessNextLLMBatchItem(ctx)
+	if err != nil || !handled {
+		t.Fatalf("residency process: handled=%v err=%v", handled, err)
+	}
+	var residencyItem store.LLMBatchItem
+	for _, batches := range st.items {
+		for _, it := range batches {
+			if it.BatchID == "b-residency" {
+				residencyItem = it
+			}
+		}
+	}
+	if residencyItem.Status != "failed" || !strings.Contains(residencyItem.Error, "data residency mismatch") ||
+		!strings.Contains(residencyItem.Error, "eu-central-1") || !strings.Contains(residencyItem.Error, "us-east-1") {
+		t.Fatalf("residency item = %+v", residencyItem)
+	}
+	if providerCalls != callsBefore {
+		t.Fatalf("provider called %d times despite residency mismatch", providerCalls-callsBefore)
 	}
 }

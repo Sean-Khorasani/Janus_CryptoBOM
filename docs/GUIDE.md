@@ -302,6 +302,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_LLM_MAX_REQUESTS_PER_MINUTE` | `0` | Per-service request rate limit (0 = unlimited) |
 | `JANUS_LLM_MAX_TOKENS_PER_DAY` | `0` | Per-tenant daily token budget enforced before provider calls (0 = unlimited) |
 | `JANUS_LLM_MAX_TOKENS_PER_USER_PER_DAY` | `0` | Per-user daily token budget within the tenant (0 = unlimited) |
+| `JANUS_LLM_PROVIDER_REGION` | — | Operator-declared provider region (`[A-Za-z0-9_.:-]{1,64}`) used for tenant `data_region` enforcement when a tenant LLM config omits `provider_region` |
 | `JANUS_LLM_BATCH_WORKER_INTERVAL` | `2s` | Poll interval for the durable LLM batch worker (`<=0` disables; queued items resume on restart) |
 | `JANUS_LLM_BATCH_TTL` | `168h` | Retention before completed/expired batch metadata and items are pruned (7 days) |
 | `JANUS_WEBHOOK_WORKER_INTERVAL` | `2s` | Poll interval for durable signed webhook delivery/retry/DLQ worker (`<=0` disables; queued deliveries resume on restart) |
@@ -451,8 +452,13 @@ schema 67 `tenant_llm_configs`): `enabled`, `capability_mode`, SSRF-validated
 `JANUS_SECRET_ENCRYPTION_KEY` or the command signing key fallback; blank updates
 preserve the stored key), `model_analysis`/`model_remediation`,
 `max_requests_per_minute`, `max_tokens_per_request`, `max_tokens_per_day`
-(per-tenant daily quota), `max_tokens_per_user_per_day` (per-creator quota) and
-`timeout_seconds`. Before any provider call the service sums `llm_provenance`
+(per-tenant daily quota), `max_tokens_per_user_per_day` (per-creator quota),
+`provider_region` (optional data-residency region; empty inherits the server
+`JANUS_LLM_PROVIDER_REGION`) and `timeout_seconds`. When a tenant sets
+`data_region`, `/api/llm/analyze`, `/api/llm/analyze/batch`, `/api/llm/proxy`
+and queued batch processing fail closed with `data_residency_mismatch` unless
+the effective `provider_region` matches the tenant region (case-insensitive).
+Before any provider call the service sums `llm_provenance`
 tokens for the tenant and job creator since UTC midnight and fails closed with a
 quota error when either configured daily budget is reached (0 = unlimited).
 Responses never return the key - only `api_key_configured` and `config_source`
