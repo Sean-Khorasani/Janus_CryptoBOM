@@ -71,7 +71,7 @@ func (a *API) loadLDAPConfig(ctx context.Context, tenant string) (*ldapdir.Confi
 	}
 	cfg := ldapConfigFromStore(stored)
 	if stored.BindPasswordCiphertext != "" {
-		plain, decryptErr := decryptTenantSecret(a.tenantSecretKey(), stored.BindPasswordCiphertext)
+		plain, decryptErr := a.decryptTenantField(ctx, tenant, stored.BindPasswordCiphertext)
 		if decryptErr != nil {
 			return nil, stored, errors.New("stored LDAP bind password could not be decrypted")
 		}
@@ -133,7 +133,7 @@ func (a *API) adminLDAPConfig(w http.ResponseWriter, r *http.Request) {
 			ciphertext = existing.BindPasswordCiphertext
 			cfg.BindPassword = ""
 		case cfg.BindPassword != "":
-			enc, encErr := encryptTenantSecret(a.tenantSecretKey(), cfg.BindPassword)
+			enc, encErr := a.encryptTenantField(r.Context(), tenant, cfg.BindPassword)
 			if encErr != nil {
 				writeError(w, encErr)
 				return

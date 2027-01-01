@@ -389,7 +389,7 @@ func (a *API) adminCMDB(w http.ResponseWriter, r *http.Request) {
 		case req.ClearPassword:
 			cfg.PasswordCiphertext = ""
 		case req.Password != "":
-			encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.Password)
+			encrypted, err := a.encryptTenantField(r.Context(), tenant, req.Password)
 			if err != nil {
 				writeError(w, err)
 				return
@@ -468,7 +468,7 @@ func (a *API) adminCMDBSync(w http.ResponseWriter, r *http.Request) {
 	}
 	password := ""
 	if cfg.PasswordCiphertext != "" {
-		plain, dErr := decryptTenantSecret(a.tenantSecretKey(), cfg.PasswordCiphertext)
+		plain, dErr := a.decryptTenantField(r.Context(), tenant, cfg.PasswordCiphertext)
 		if dErr != nil {
 			a.recordCMDBSyncFailure(r.Context(), r, tenant, "stored password could not be decrypted")
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored CMDB password could not be decrypted"})

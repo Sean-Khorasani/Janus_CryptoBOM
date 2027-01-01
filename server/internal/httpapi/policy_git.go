@@ -253,7 +253,7 @@ func (a *API) adminPolicyGit(w http.ResponseWriter, r *http.Request) {
 		case req.ClearToken:
 			cfg.TokenCiphertext = ""
 		case req.Token != "":
-			encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.Token)
+			encrypted, err := a.encryptTenantField(r.Context(), tenant, req.Token)
 			if err != nil {
 				writeError(w, err)
 				return
@@ -536,7 +536,7 @@ func (a *API) adminPolicyGitSync(w http.ResponseWriter, r *http.Request) {
 	syncCfg = cfg
 	token := ""
 	if cfg.TokenCiphertext != "" {
-		plain, dErr := decryptTenantSecret(a.tenantSecretKey(), cfg.TokenCiphertext)
+		plain, dErr := a.decryptTenantField(r.Context(), tenant, cfg.TokenCiphertext)
 		if dErr != nil {
 			a.recordPolicyGitSyncFailure(r.Context(), r, tenant, "stored access token could not be decrypted")
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored git access token could not be decrypted"})

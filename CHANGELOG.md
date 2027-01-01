@@ -7,6 +7,26 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Field-level envelope encryption for tenant secrets (JT-055; migration 116
+  adds `tenant_data_keys` with one active wrapped AES-256 DEK per tenant).
+  Tenant secrets (LLM API keys, CMDB password, KMS secrets/tokens, PKI/Venafi/
+  Keyfactor tokens, LDAP bind password, policy-Git token) now encrypt as
+  `v2:<key_id>:<base64(nonce||ciphertext)>` under the tenant's active DEK with
+  tenant+key_id bound as GCM additional data; DEKs are wrapped by the
+  `JANUS_SECRET_ENCRYPTION_KEY` KEK and lazily created on first use with a
+  per-tenant advisory lock so concurrent first writes converge on one key.
+  Legacy `v1:` KEK-encrypted ciphertext still decrypts (compatibility
+  fallback), and stores without data-key support fall back to legacy v1.
+  Adds admin-only `GET /api/admin/tenant-key` (active key metadata and history
+  without wrapped key material) and `POST /api/admin/tenant-key/rotate`
+  (retires the previous DEK for decrypt-only while keeping it wrapped,
+  activates a fresh DEK for new writes, audits `TENANT_DATA_KEY_ROTATE`);
+  `tenant_data_keys` participates in DSAR export with `wrapped_key` stripped
+  and in FK-safe tenant purge. OpenAPI, API reference and GUIDE updated. Tests
+  cover envelope encrypt/decrypt, cross-tenant key isolation, tampering and
+  malformed ciphertext, legacy v1 fallback and non-key-store fallback,
+  rotation keeping old ciphertext readable, key-status redaction/audit, and a
+  live Postgres create-or-get/rotation/concurrent-first-use/DSAR/purge test.
 - Dashboard web performance budgets (JT-077): `ui/performance-budget.json`
   defines deterministic gzip/raw asset-size budgets (entry JS 245,000 bytes
   gzip, all JS 265,000, all CSS 20,000, all dist gzip 320,000, all dist raw

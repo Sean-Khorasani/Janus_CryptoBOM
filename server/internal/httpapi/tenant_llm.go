@@ -180,7 +180,7 @@ func (a *API) effectiveLLMConfigForTenant(ctx context.Context, tenant string) (c
 		merged.APIKeyValue = ""
 		return merged, "tenant", true, nil
 	}
-	plain, err := decryptTenantSecret(a.tenantSecretKey(), c.APIKeyCiphertext)
+	plain, err := a.decryptTenantField(ctx, tenant, c.APIKeyCiphertext)
 	if err != nil {
 		merged.CapabilityMode = "disabled"
 		return merged, "tenant", true, fmt.Errorf("decrypt tenant LLM API key: %w", err)
@@ -342,7 +342,7 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "api_key is too long"})
 				return
 			}
-			enc, err := encryptTenantSecret(a.tenantSecretKey(), key)
+			enc, err := a.encryptTenantField(r.Context(), tenant, key)
 			if err != nil {
 				writeError(w, err)
 				return

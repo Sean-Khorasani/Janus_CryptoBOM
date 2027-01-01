@@ -313,7 +313,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_AGENT_AUTH_MODE` | `shared` | Agent→server auth: `shared` (legacy) or `per-agent` (per-agent HMAC keys + revocation, WP-029 P1) |
 | `JANUS_AGENT_KEY_MASTER` / `_FILE` | — | Master key deriving per-agent keys; required when mode is `per-agent` |
 | `JANUS_AGENT_AUTH_WINDOW_SECONDS` | `300` | Per-agent request-token freshness window (replay guard) |
-| `JANUS_SECRET_ENCRYPTION_KEY` / `_FILE` | command signing key | KEK for tenant-owned encrypted secrets (tenant LLM API keys, AES-256-GCM with domain separation); set a distinct value in production. Rotating it requires re-entering stored tenant secrets |
+| `JANUS_SECRET_ENCRYPTION_KEY` / `_FILE` | command signing key | KEK for tenant-owned encrypted secrets (tenant LLM, CMDB, PKI, KMS, LDAP, policy-Git secrets). Secrets use per-tenant AES-256-GCM envelope data keys (migration 116 `tenant_data_keys`): DEKs are wrapped by this KEK and ciphertext is `v2:<key_id>:<base64>`; legacy `v1:` ciphertext remains decryptable. `GET /api/admin/tenant-key` shows active key metadata and `POST /api/admin/tenant-key/rotate` rotates the tenant DEK (retired keys stay wrapped so existing ciphertext still decrypts; new writes use the active key, audit `TENANT_DATA_KEY_ROTATE`). Set a distinct value in production; changing the KEK itself requires re-entering secrets or a planned re-encryption |
 | `JANUS_HSM_MODE` | `software` | HSM backend: `disabled` / `software` (in-process, real ML-DSA) / `pkcs11` (real token, fail-closed) |
 | `JANUS_HSM_MODULE_PATH` | — | PKCS#11 module path (`pkcs11` mode) |
 | `JANUS_HSM_TOKEN_LABEL` / `JANUS_HSM_SLOT` | — | Token selection by label (preferred) or slot id |

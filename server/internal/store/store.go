@@ -2920,6 +2920,20 @@ ALTER TABLE tenant_llm_configs
   ADD COLUMN IF NOT EXISTS max_cost_usd_per_user_per_day DOUBLE PRECISION NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS air_gapped BOOLEAN NOT NULL DEFAULT false;
 `},
+	{116, "Per-tenant envelope data encryption keys (field-level encryption)", `
+CREATE TABLE IF NOT EXISTS tenant_data_keys (
+  tenant_id   TEXT NOT NULL,
+  key_id      TEXT NOT NULL,
+  wrapped_key TEXT NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+  created_by  TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  retired_at  TIMESTAMPTZ,
+  PRIMARY KEY (tenant_id, key_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_data_keys_active
+  ON tenant_data_keys(tenant_id) WHERE status = 'active';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -7520,6 +7534,7 @@ type TenantDataExport struct {
 	CaseTicketLinks           json.RawMessage `json:"case_ticket_links"`
 	TenantPolicyState         json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs          json.RawMessage `json:"tenant_llm_configs"`
+	TenantDataKeys            json.RawMessage `json:"tenant_data_keys"`
 	ReadinessConfigs          json.RawMessage `json:"tenant_readiness_configs"`
 	AgentUpdatePolicies       json.RawMessage `json:"agent_update_policies"`
 	OIDCConfigs               json.RawMessage `json:"tenant_oidc_configs"`
@@ -7617,6 +7632,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
 		{&out.TenantLLMConfigs, `SELECT * FROM tenant_llm_configs WHERE tenant_id=$1`, []string{"api_key_ciphertext"}},
+		{&out.TenantDataKeys, `SELECT * FROM tenant_data_keys WHERE tenant_id=$1 ORDER BY created_at DESC, key_id DESC`, []string{"wrapped_key"}},
 		{&out.ReadinessConfigs, `SELECT * FROM tenant_readiness_configs WHERE tenant_id=$1`, nil},
 		{&out.AgentUpdatePolicies, `SELECT * FROM agent_update_policies WHERE tenant_id=$1`, nil},
 		{&out.OIDCConfigs, `SELECT * FROM tenant_oidc_configs WHERE tenant_id=$1`, []string{"client_secret"}},
@@ -7769,6 +7785,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"fleet_configs", `DELETE FROM fleet_configs WHERE tenant_id=$1`},
 		{"fleet_retention_policies", `DELETE FROM fleet_retention_policies WHERE tenant_id=$1`},
 		{"agent_enrollment_tokens", `DELETE FROM agent_enrollment_tokens WHERE tenant_id=$1`},
+		{"tenant_data_keys", `DELETE FROM tenant_data_keys WHERE tenant_id=$1`},
 		{"tenant_llm_configs", `DELETE FROM tenant_llm_configs WHERE tenant_id=$1`},
 		{"report_schedules", `DELETE FROM report_schedules WHERE tenant_id=$1`},
 		{"tenant_policy_profiles", `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1`},

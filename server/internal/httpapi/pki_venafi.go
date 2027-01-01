@@ -119,7 +119,7 @@ func (a *API) syncVenafiPKI(w http.ResponseWriter, r *http.Request, tenant, acto
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored Venafi API key is missing"})
 		return
 	}
-	token, dErr := decryptTenantSecret(a.tenantSecretKey(), cfg.TokenCiphertext)
+	token, dErr := a.decryptTenantField(r.Context(), tenant, cfg.TokenCiphertext)
 	if dErr != nil {
 		a.recordPKIInventoryFailure(r.Context(), r, tenant, "stored Venafi API key could not be decrypted")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored Venafi API key could not be decrypted"})

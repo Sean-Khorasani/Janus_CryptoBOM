@@ -1543,6 +1543,47 @@ paths:
       responses:
         '200': { description: Checks, warnings and rotation guide }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/tenant-key:
+    get:
+      tags: [Admin & governance]
+      summary: Caller-tenant envelope data-encryption key status and history (admin; never returns key material)
+      responses:
+        '200':
+          description: Active key metadata, key history and supported ciphertext formats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant_id: { type: string }
+                  active_key_id: { type: string }
+                  active_key_created_at: { type: string, format: date-time }
+                  key_count: { type: integer }
+                  ciphertext_formats:
+                    type: array
+                    items: { type: string }
+                  keys:
+                    type: array
+                    items: { $ref: '#/components/schemas/TenantDataKey' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/tenant-key/rotate:
+    post:
+      tags: [Admin & governance]
+      summary: Rotate the caller-tenant envelope data key (admin; retires previous key for decrypt-only; audit-logged)
+      responses:
+        '200':
+          description: New active key id and retired previous key id (retired keys remain stored wrapped for decrypting existing ciphertext)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant_id: { type: string }
+                  rotated: { type: boolean }
+                  active_key_id: { type: string }
+                  previous_key_id: { type: string }
+                  key: { $ref: '#/components/schemas/TenantDataKey' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/admin/demo-data:
     post:
       tags: [Admin & governance]
@@ -4945,6 +4986,16 @@ components:
         approvals:
           type: array
           items: { $ref: '#/components/schemas/MigrationApprovalVote' }
+    TenantDataKey:
+      type: object
+      description: Per-tenant AES-256 data-encryption key metadata (wrapped key material is never returned)
+      properties:
+        tenant_id: { type: string }
+        key_id: { type: string }
+        status: { type: string, enum: [active, retired] }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        retired_at: { type: string, format: date-time, nullable: true }
     MitigationWindow:
       type: object
       properties:

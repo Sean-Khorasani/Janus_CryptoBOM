@@ -94,7 +94,7 @@ func (a *API) syncKeyfactorPKI(w http.ResponseWriter, r *http.Request, tenant, a
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored Keyfactor token is missing"})
 		return
 	}
-	token, dErr := decryptTenantSecret(a.tenantSecretKey(), cfg.TokenCiphertext)
+	token, dErr := a.decryptTenantField(r.Context(), tenant, cfg.TokenCiphertext)
 	if dErr != nil {
 		a.recordPKIInventoryFailure(r.Context(), r, tenant, "stored Keyfactor token could not be decrypted")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored Keyfactor token could not be decrypted"})

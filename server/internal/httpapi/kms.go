@@ -177,7 +177,7 @@ func (a *API) adminKMS(w http.ResponseWriter, r *http.Request) {
 			case req.ClearSecret:
 				cfg.SecretCiphertext = ""
 			case req.SecretAccessKey != "":
-				encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.SecretAccessKey)
+				encrypted, err := a.encryptTenantField(r.Context(), tenant, req.SecretAccessKey)
 				if err != nil {
 					writeError(w, err)
 					return
@@ -194,7 +194,7 @@ func (a *API) adminKMS(w http.ResponseWriter, r *http.Request) {
 			case req.ClearSessionToken:
 				cfg.SessionTokenCiphertext = ""
 			case req.SessionToken != "":
-				encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.SessionToken)
+				encrypted, err := a.encryptTenantField(r.Context(), tenant, req.SessionToken)
 				if err != nil {
 					writeError(w, err)
 					return
@@ -212,7 +212,7 @@ func (a *API) adminKMS(w http.ResponseWriter, r *http.Request) {
 			case req.ClearToken:
 				cfg.SecretCiphertext = ""
 			case req.Token != "":
-				encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.Token)
+				encrypted, err := a.encryptTenantField(r.Context(), tenant, req.Token)
 				if err != nil {
 					writeError(w, err)
 					return
@@ -437,7 +437,7 @@ func (a *API) adminKMSSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored AWS secret access key is missing"})
 		return
 	}
-	secret, dErr := decryptTenantSecret(a.tenantSecretKey(), cfg.SecretCiphertext)
+	secret, dErr := a.decryptTenantField(r.Context(), tenant, cfg.SecretCiphertext)
 	if dErr != nil {
 		a.recordKMSFailure(r.Context(), r, tenant, "stored AWS secret access key could not be decrypted")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored AWS secret access key could not be decrypted"})
@@ -445,7 +445,7 @@ func (a *API) adminKMSSync(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionToken := ""
 	if cfg.SessionTokenCiphertext != "" {
-		plain, tErr := decryptTenantSecret(a.tenantSecretKey(), cfg.SessionTokenCiphertext)
+		plain, tErr := a.decryptTenantField(r.Context(), tenant, cfg.SessionTokenCiphertext)
 		if tErr != nil {
 			a.recordKMSFailure(r.Context(), r, tenant, "stored AWS session token could not be decrypted")
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored AWS session token could not be decrypted"})

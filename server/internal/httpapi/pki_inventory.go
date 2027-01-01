@@ -101,7 +101,7 @@ func (a *API) adminPKISync(w http.ResponseWriter, r *http.Request) {
 	}
 	token := ""
 	if cfg.TokenCiphertext != "" {
-		plain, dErr := decryptTenantSecret(a.tenantSecretKey(), cfg.TokenCiphertext)
+		plain, dErr := a.decryptTenantField(r.Context(), tenant, cfg.TokenCiphertext)
 		if dErr != nil {
 			a.recordPKIInventoryFailure(r.Context(), r, tenant, "stored Vault token could not be decrypted")
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored Vault token could not be decrypted"})

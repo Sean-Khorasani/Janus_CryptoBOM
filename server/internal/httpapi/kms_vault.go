@@ -78,7 +78,7 @@ func (a *API) syncVaultTransitKMS(w http.ResponseWriter, r *http.Request, tenant
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored Vault transit token is missing"})
 		return
 	}
-	token, dErr := decryptTenantSecret(a.tenantSecretKey(), cfg.SecretCiphertext)
+	token, dErr := a.decryptTenantField(r.Context(), tenant, cfg.SecretCiphertext)
 	if dErr != nil {
 		a.recordKMSFailure(r.Context(), r, tenant, "stored Vault transit token could not be decrypted")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored Vault transit token could not be decrypted"})

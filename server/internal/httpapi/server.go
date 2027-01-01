@@ -278,6 +278,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/release-check", RequireRole([]string{"admin"})(http.HandlerFunc(api.releaseCheck)))
 	// Secret configuration / rotation health (no secret material exposed).
 	mux.Handle("/api/admin/security-health", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminSecurityHealth)))
+	// Per-tenant envelope data-encryption key status and rotation (field-level encryption, JT-055).
+	mux.Handle("/api/admin/tenant-key", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminTenantDataKey)))
+	mux.Handle("/api/admin/tenant-key/rotate", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminTenantDataKeyRotate)))
 	// Guided onboarding checklist status for Settings & Admin (no secret material).
 	mux.Handle("/api/admin/onboarding-status", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOnboardingStatus)))
 	// Admin-only sample dataset seeding for evaluating the dashboard.

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/janus-cbom/janus/server/internal/config"
@@ -17,13 +18,19 @@ import (
 
 type memoryTenantLLMStore struct {
 	handlerMockStore
-	mu      sync.Mutex
-	configs map[string]*store.TenantLLMConfig
-	audits  []store.AuditLog
+	mu        sync.Mutex
+	configs   map[string]*store.TenantLLMConfig
+	audits    []store.AuditLog
+	dataKeys  map[string]map[string]*store.TenantDataKey
+	activeKey map[string]string
 }
 
 func newMemoryTenantLLMStore() *memoryTenantLLMStore {
-	return &memoryTenantLLMStore{configs: map[string]*store.TenantLLMConfig{}}
+	return &memoryTenantLLMStore{
+		configs:   map[string]*store.TenantLLMConfig{},
+		dataKeys:  map[string]map[string]*store.TenantDataKey{},
+		activeKey: map[string]string{},
+	}
 }
 
 func (m *memoryTenantLLMStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {
@@ -161,9 +168,12 @@ func TestTenantLLMConfigValidationMaskingPreservationAndAudit(t *testing.T) {
 	if stored.APIKeyCiphertext == "" || strings.Contains(stored.APIKeyCiphertext, "unit-test-api-key") {
 		t.Fatalf("stored ciphertext invalid: %q", stored.APIKeyCiphertext)
 	}
-	plain, err := decryptTenantSecret(api.tenantSecretKey(), stored.APIKeyCiphertext)
-	if err != nil || plain != "unit-test-api-key" {
-		t.Fatalf("stored ciphertext decrypt = %q err=%v", plain, err)
+	if !strings.HasPrefix(stored.APIKeyCiphertext, "v2:") {
+		t.Fatalf("expected envelope v2 ciphertext, got %q", stored.APIKeyCiphertext)
+	}
+	envPlain, envErr := api.decryptTenantField(context.Background(), "tenant-a", stored.APIKeyCiphertext)
+	if envErr != nil || envPlain != "unit-test-api-key" {
+		t.Fatalf("envelope decrypt = %q err=%v", envPlain, envErr)
 	}
 
 	// Tenant isolation: tenant-b still sees env config.
@@ -499,4 +509,99 @@ func TestTenantLLMAirGappedAndPerUserCostBudget(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "api_key is required") {
 		t.Fatalf("non-air-gapped enabled without key: %d %s", w.Code, w.Body.String())
 	}
+}
+
+func copyTenantDataKey(k *store.TenantDataKey) *store.TenantDataKey {
+	copied := *k
+	if k.RetiredAt != nil {
+		t := *k.RetiredAt
+		copied.RetiredAt = &t
+	}
+	return &copied
+}
+
+func (m *memoryTenantLLMStore) GetActiveTenantDataKey(_ context.Context, tenantID string) (*store.TenantDataKey, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	keyID := m.activeKey[tenantID]
+	if keyID == "" {
+		return nil, pgx.ErrNoRows
+	}
+	k := m.dataKeys[tenantID][keyID]
+	if k == nil {
+		return nil, pgx.ErrNoRows
+	}
+	return copyTenantDataKey(k), nil
+}
+
+func (m *memoryTenantLLMStore) GetTenantDataKey(_ context.Context, tenantID, keyID string) (*store.TenantDataKey, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := m.dataKeys[tenantID][keyID]
+	if k == nil {
+		return nil, pgx.ErrNoRows
+	}
+	return copyTenantDataKey(k), nil
+}
+
+func (m *memoryTenantLLMStore) CreateOrGetTenantDataKey(_ context.Context, tenantID, keyID, wrappedKey, createdBy string) (*store.TenantDataKey, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if active := m.activeKey[tenantID]; active != "" {
+		if k := m.dataKeys[tenantID][active]; k != nil {
+			return copyTenantDataKey(k), nil
+		}
+	}
+	if m.dataKeys[tenantID] == nil {
+		m.dataKeys[tenantID] = map[string]*store.TenantDataKey{}
+	}
+	k := &store.TenantDataKey{
+		TenantID: tenantID, KeyID: keyID, WrappedKey: wrappedKey, Status: "active",
+		CreatedBy: createdBy, CreatedAt: time.Now().UTC(),
+	}
+	m.dataKeys[tenantID][keyID] = k
+	m.activeKey[tenantID] = keyID
+	return copyTenantDataKey(k), nil
+}
+
+func (m *memoryTenantLLMStore) RotateTenantDataKey(_ context.Context, tenantID, newKeyID, wrappedKey, createdBy string) (*store.TenantDataKey, *store.TenantDataKey, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.dataKeys[tenantID] == nil {
+		m.dataKeys[tenantID] = map[string]*store.TenantDataKey{}
+	}
+	var retired *store.TenantDataKey
+	if active := m.activeKey[tenantID]; active != "" {
+		if prev := m.dataKeys[tenantID][active]; prev != nil {
+			now := time.Now().UTC()
+			prev.Status = "retired"
+			prev.RetiredAt = &now
+			retired = copyTenantDataKey(prev)
+		}
+	}
+	k := &store.TenantDataKey{
+		TenantID: tenantID, KeyID: newKeyID, WrappedKey: wrappedKey, Status: "active",
+		CreatedBy: createdBy, CreatedAt: time.Now().UTC(),
+	}
+	m.dataKeys[tenantID][newKeyID] = k
+	m.activeKey[tenantID] = newKeyID
+	return copyTenantDataKey(k), retired, nil
+}
+
+func (m *memoryTenantLLMStore) ListTenantDataKeys(_ context.Context, tenantID string) ([]store.TenantDataKey, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]store.TenantDataKey, 0, len(m.dataKeys[tenantID]))
+	for _, k := range m.dataKeys[tenantID] {
+		out = append(out, *copyTenantDataKey(k))
+	}
+	// newest first, key_id descending (deterministic)
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].CreatedAt.After(out[i].CreatedAt) || (out[j].CreatedAt.Equal(out[i].CreatedAt) && out[j].KeyID > out[i].KeyID) {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out, nil
 }
