@@ -315,6 +315,25 @@ func TestConcurrencyGuardInvariantUnderConcurrentLoad(t *testing.T) {
 func TestConcurrencyGuardWedgedStreamFaultInjection(t *testing.T) {
 	const tenantMax, userMax = 4, 4
 	g := newConcurrencyGuard(tenantMax, userMax)
+	// waitTenantActiveAtMost polls the guard's tracked tenant count until it
+	// drops to wantOrLess or the deadline expires. Release happens on the
+	// server goroutine after it observes EOF/reset and the handler returns,
+	// which is asynchronous with respect to the client closing the pipe.
+	waitTenantActiveAtMost := func(tenant string, wantOrLess int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		var current int
+		for time.Now().Before(deadline) {
+			g.mu.Lock()
+			current = g.tenants[tenant]
+			g.mu.Unlock()
+			if current <= wantOrLess {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("tenant %q active in-flight count = %d, want <= %d before deadline", tenant, current, wantOrLess)
+	}
 	entered := make(chan struct{}, 16)
 	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entered <- struct{}{}
@@ -409,6 +428,10 @@ func TestConcurrencyGuardWedgedStreamFaultInjection(t *testing.T) {
 		_ = pipes[i].pw.Close()
 		_ = pipes[i].pr.Close()
 	}
+	// Wait until the server goroutines have observed EOF and released the two
+	// slots before probing with new traffic (guards against scheduler latency
+	// causing a legitimate 429 while handlers are still unwinding).
+	waitTenantActiveAtMost("default", tenantMax-2)
 	// New requests for the same tenant now succeed again (up to limit).
 	for i := 0; i < 2; i++ {
 		resp, err := probeClient.Post(srv.URL+"/upload", "application/octet-stream", bytes.NewReader([]byte("after-release")))
@@ -428,21 +451,6 @@ func TestConcurrencyGuardWedgedStreamFaultInjection(t *testing.T) {
 		_ = pipes[i].pr.CloseWithError(errors.New("simulated client reset"))
 	}
 
-	// All tracked tenant-a slots must return to zero.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		g.mu.Lock()
-		remaining := g.tenants["default"]
-		g.mu.Unlock()
-		if remaining == 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	g.mu.Lock()
-	remaining := g.tenants["default"]
-	g.mu.Unlock()
-	if remaining != 0 {
-		t.Fatalf("leaked %d wedged tenant slots after client resets", remaining)
-	}
+	// All tracked tenant-a slots must return to zero after client resets.
+	waitTenantActiveAtMost("default", 0)
 }
