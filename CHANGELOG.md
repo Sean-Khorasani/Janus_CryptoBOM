@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- LLM prompt governance slice: `GET /api/llm/prompts` exposes versioned prompt
+  metadata + SHA-256/char counts, `GET /api/llm/evals` reports deterministic
+  offline injection-defense results over the embedded corpus (with prompt
+  versions and per-case markers/pass flags; explicitly not a live-provider
+  accuracy claim), and operator/admin `POST /api/llm/prompts/dry-run` renders
+  exact system/user messages plus injection markers for evidence JSON (64 KiB
+  cap) without any provider call. LLM Analysis adds a Prompt Registry & Offline
+  Eval panel with prompt metadata, eval metrics and dry-run preview; unit tests
+  and Playwright coverage added; OpenAPI/API reference/GUIDE/CHANGELOG updated.
 - Settings & Admin console additions: OIDC SSO configuration panel backed by
   `GET/PUT/DELETE /api/admin/oidc-config` (issuer, client ID/secret masked,
   redirect URL, scopes, allowed domains, group claim/role mappings; save/remove

@@ -245,7 +245,10 @@ curl -X POST http://localhost:8080/api/migrations/enqueue \
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | GET | `/api/llm/status` | — | capability mode, models, config source |
-| GET | `/api/llm/usage` | — | token/cost rollup + job success rate (OPS/LLM-023) |
+| GET | `/api/llm/usage` | - | token/cost rollup + job success rate (OPS/LLM-023) |
+| GET | `/api/llm/prompts` | - | versioned prompt registry metadata (`name`, `version`, `system_sha256`, `system_chars`) |
+| POST | `/api/llm/prompts/dry-run` | op/admin | offline render of exact system/user messages for `{prompt_name?: "finding-verdict"|"remediation-suggestion", evidence?: object}` (max 64 KiB) with `injection_detected`/`injection_markers`, prompt version/SHA-256 and evidence bytes; no provider call |
+| GET | `/api/llm/evals` | - | deterministic offline injection-defense corpus report (`mode=offline_injection_defense`, prompt versions, total/injection/benign/passed/failed, pass_rate, cases, failed_cases); does not measure live-provider accuracy |
 | POST | `/api/llm/analyze`, `/analyze/batch` | op/admin | submit finding analysis (async job); `/analyze/batch` persists a durable tenant batch (`llm_batches`/`llm_batch_items`, 7-day default TTL, audit `LLM_ANALYZE_BATCH`) drained by the background worker (`JANUS_LLM_BATCH_WORKER_INTERVAL`, default 2s) |
 | GET | `/api/llm/jobs`, `/jobs/{id}` | — | list / fetch analysis jobs (+verdict) |
 | GET | `/api/llm/verdicts/{finding_id}` | — | latest verdict for a finding (`404` if none yet) |

@@ -209,6 +209,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/llm/provenance/", api.llmProvenance)
 	mux.HandleFunc("/api/llm/status", api.llmStatus)
 	mux.HandleFunc("/api/llm/usage", api.llmUsage) // token/cost/latency rollup (LLM-023)
+	mux.HandleFunc("/api/llm/prompts", api.llmPrompts)
+	mux.Handle("/api/llm/prompts/dry-run", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.llmPromptDryRun)))
+	mux.HandleFunc("/api/llm/evals", api.llmEvals)
 	// Autonomous remediation (LLM-017): wire the governor (env-configured, OFF by default)
 	// + the command enqueuer onto the LLM service. No-op unless JANUS_LLM_AUTOREMEDIATE_ENABLED.
 	api.llmService().EnableAutonomousRemediation(llm.LoadGovernorFromEnv(), api.autoApplyRemediation)

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, Fragment } from "react";
 import { Brain, AlertCircle, CheckCircle, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import { formatDate } from "./FindingsGrid";
+import { LLMGovernancePanel } from "./LLMGovernancePanel";
 
 interface LLMStatus {
   capability_mode: string;
@@ -707,6 +708,7 @@ export function LLMAnalysis() {
   return (
     <div className="space-y-6">
       <StatusCard status={status} loading={statusLoading} />
+      <LLMGovernancePanel />
 
       <div className="flex flex-wrap items-center gap-3">
         <button

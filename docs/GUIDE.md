@@ -638,8 +638,9 @@ per-agent scan config, diagnostics, tenant settings, rollout policy,
 notification routes), **Agility** (crypto-agility scorecard - hardcode index,
 blast radius, negotiation coverage), **Wave Plans** (phased migration planning
 with readiness checklist + dependency ordering), **LLM Analysis** (provider
-status, per-model usage/cost, analysis jobs - active only when an LLM provider
-is configured), and **Settings & Admin** (system health/version and release
+status, prompt registry metadata + offline injection-defense eval report,
+offline prompt dry-run rendering, per-model usage/cost, analysis jobs - provider
+calls active only when an LLM provider is configured), and **Settings & Admin** (system health/version and release
 checks, local-user CRUD, scoped API-token issue/revoke with one-time plaintext
 display, tenant list/create, OIDC SSO provider configuration, audit-log
 filter/verify/export, agent enrollment tokens, documentation/setup links, and
@@ -647,6 +648,17 @@ tenant-scoped agent diagnostics download; admin-only sections are hidden with
 an access notice for other roles). Fleet Command includes the Tenant Settings,
 Tenant LLM Configuration, Agent Update Rollout and Notification Routes panels.
 All data shown is scoped to the signed-in user's tenant (WP-020).
+
+**Prompt registry, offline eval and dry-run.** `GET /api/llm/prompts` returns
+the versioned prompt families (`finding-verdict`, `remediation-suggestion`) with
+system-prompt SHA-256 hashes and character counts. `GET /api/llm/evals` runs the
+checked-in synthetic injection-defense corpus offline and reports deterministic
+per-case marker/pass counts plus prompt versions (it explicitly does not
+measure live-provider verdict accuracy). Operator/admin `POST
+/api/llm/prompts/dry-run` renders the exact system/user messages that would be
+sent for an evidence payload (max 64 KiB) and reports `injection_detected` and
+markers without calling any provider. The LLM Analysis tab exposes these in the
+**Prompt Registry & Offline Eval** panel.
 
 **Durable LLM analysis batches.** `POST /api/llm/analyze/batch` persists a
 tenant-scoped batch and one queued item per finding (schema migration 63:

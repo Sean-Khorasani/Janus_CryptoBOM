@@ -693,6 +693,34 @@ paths:
       tags: [LLM]
       summary: Token/cost rollup + job success rate
       responses: { '200': { description: Usage }, '503': { $ref: '#/components/responses/LLMDisabled' } }
+  /api/llm/prompts:
+    get:
+      tags: [LLM]
+      summary: Versioned prompt registry metadata (name, version, system-prompt SHA-256/char count)
+      responses: { '200': { description: Prompt catalog } }
+  /api/llm/prompts/dry-run:
+    post:
+      tags: [LLM]
+      summary: Render exact system/user messages and injection markers for evidence offline without a provider call (operator/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prompt_name: { type: string, description: finding-verdict (default) or remediation-suggestion }
+                evidence: { type: object, description: Evidence JSON, max 64 KiB }
+      responses:
+        '200': { description: Rendered prompt, prompt version/SHA-256 and injection markers }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { description: Evidence payload exceeds 64 KiB }
+  /api/llm/evals:
+    get:
+      tags: [LLM]
+      summary: Deterministic offline injection-defense corpus report and prompt versions
+      responses: { '200': { description: Offline eval report (mode, counts, pass rate, cases, failed cases) } }
   /api/llm/analyze:
     post:
       tags: [LLM]
