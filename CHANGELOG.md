@@ -208,6 +208,10 @@ version lives in `VERSION.env`.
 
 ### Fixed
 
+- Agent update health check retries transient `ETXTBSY` (and Windows sharing
+  violations) while a freshly swapped binary's descriptor is still being
+  released by a concurrent fork/exec, preventing spurious auto-update
+  rollbacks; regression test holds a writable descriptor and verifies retry.
 - Dashboard asset pagination clamp (`AssetsPaginated` previously capped requests
   to 50), asset filter/sort query handling with `X-Total-Count`.
 - Readiness score excludes triaged findings from open critical/high counts.

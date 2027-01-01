@@ -405,10 +405,19 @@ pub fn health_check_binary(path: &Path) -> bool {
         // CREATE_NO_WINDOW
         cmd.creation_flags(0x0800_0000);
     }
-    let Ok(mut child) = cmd.spawn() else {
-        return false;
-    };
     let deadline = Instant::now() + Duration::from_secs(10);
+    // ETXTBSY (or Windows sharing violation) can occur transiently when
+    // another thread forked while the freshly written binary was still open
+    // for writing; retry until the child clears the descriptor.
+    let mut child = loop {
+        match cmd.spawn() {
+            Ok(child) => break child,
+            Err(err) if executable_transiently_busy(&err) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return false,
+        }
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -434,6 +443,24 @@ pub fn health_check_binary(path: &Path) -> bool {
         }
     }
     stdout.contains("janus-agent")
+}
+
+fn executable_transiently_busy(err: &std::io::Error) -> bool {
+    // ETXTBSY on Unix; ERROR_SHARING_VIOLATION (32) / ERROR_ACCESS_DENIED (5)
+    // during an in-progress swap on Windows.
+    #[cfg(unix)]
+    {
+        err.raw_os_error() == Some(26)
+    }
+    #[cfg(windows)]
+    {
+        matches!(err.raw_os_error(), Some(5) | Some(32))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = err;
+        false
+    }
 }
 
 /// Atomically replace `target_exe` with verified `new_bytes`.
@@ -767,6 +794,28 @@ mod tests {
             // directly so tests only exercise real PE health checks there.
             let _ = (path, version_line, exit_code);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn health_check_retries_transient_text_busy() {
+        let dir = tempfile_dir("update-busy");
+        let target = dir.join("janus-agent");
+        write_fake_agent(&target, "janus-agent 0.15.0", 0);
+        // Holding a writable descriptor makes exec fail with ETXTBSY until it
+        // is released (mirrors a forked child briefly inheriting the staging
+        // file descriptor during an update swap).
+        let handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            drop(handle);
+        });
+        assert!(health_check_binary(&target));
+        releaser.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
