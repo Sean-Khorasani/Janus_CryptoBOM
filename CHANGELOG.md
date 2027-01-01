@@ -7,6 +7,24 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Reproducible benchmark and accuracy harness (JT-079): `scripts/bench.sh`
+  with `make bench` and `make accuracy`. Bench mode discovers Go packages with
+  `Benchmark` functions (currently `internal/policy` `BenchmarkAssess`),
+  runs them with `-benchmem`, builds the release agent, generates a temporary
+  481-file corpus (120 Go RSA keygen files, 120 JS MD5 files, 120 TS
+  localization-label files, 120 Go `*_test.go` RSA files, one modern
+  TLS 1.3/hybrid config), runs `janus-agent check --format json` three times
+  and reports median duration/files-per-second alongside JSON findings and
+  coverage counts. Accuracy mode runs the language/detector benchmark and the
+  adversarial policy-finding corpus with `--nocapture`, extracts their printed
+  metrics, and writes `accuracy.md`/`summary.json` explicitly labeling them as
+  curated corpora rather than field estimates. Both modes record
+  `metadata.txt` (timestamp, commit/worktree state, source version, OS, CPU
+  model/cores, memory, Go/Rust/Cargo/Node versions) and emit `report.md` or
+  `accuracy.md` plus `summary.json` under `dist/benchmarks/`. `docs/BENCHMARKS.md`
+  documents methodology, a reference single-machine run, reproduction steps
+  and limits, and is linked from the README documentation table; shellcheck
+  clean and verified by running both modes locally.
 - Detection quality hardening and adversarial corpus (JT-029): test-file matches
   (`*_test.go`, `test_*.py`, `*.spec.*`, `__tests__/`, `tests/`, ...) remain in
   the CBOM as `test-only` inventory but no longer produce policy findings in

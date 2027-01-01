@@ -119,6 +119,7 @@ Report vulnerabilities privately as described in [`SECURITY.md`](SECURITY.md).
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System design, protocol, data model, security and privacy |
 | [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) | Endpoint catalog and authentication |
 | [`docs/SDKS.md`](docs/SDKS.md) | Official Go and Python API clients (auth, pagination, ETags, idempotency, retries) |
+| [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Reproducible benchmark and curated detection-accuracy harness (`make bench`, `make accuracy`) |
 | [`docs/openapi.yaml`](docs/openapi.yaml) | Machine-readable OpenAPI 3.0 specification |
 | [`docs/PLUGIN_GUIDE.md`](docs/PLUGIN_GUIDE.md) | Writing agent discovery plugins |
 | [`docs/ENTERPRISE.md`](docs/ENTERPRISE.md) | Multi-department and SOC operating guidance |
