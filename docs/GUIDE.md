@@ -573,7 +573,10 @@ expired or wrong-user/tenant tokens return `403` with `{"code":
 "step_up_required"}`; dry-run operations remain ungated and `disableAuth`
 deployments bypass the check. API-token sessions cannot mint step-up tokens.
 Settings & Admin shows an inline step-up form after a `step_up_required`
-response for tenant archive/restore and break-glass mint/revoke.
+response for tenant archive/restore and break-glass mint/revoke. Active
+migrations also pass through the tenant maintenance/blackout window gate and
+m-of-n command approval policy (see Migration m-of-n command approvals
+below).
 
 **Multi-tenant memberships and tenant switcher.** Migration 88 adds
 `tenant_memberships` (`username`, `tenant_id`, `role`, `created_by`, timestamps)
@@ -1019,6 +1022,42 @@ blocked by windows. Migration 80 `mitigation_windows` are included in DSAR
 export/purge. The Analytics Mitigation Windows panel selects window `kind` and
 shows kind badges, and Tenant Settings includes an admin maintenance-window
 enforcement checkbox.
+
+**Migration m-of-n command approvals.** Migration 114 adds
+`migration_approval_policies` (per-tenant `required_approvals` 1-10),
+`migration_approvals` (one vote per distinct approver per command) and
+`migration_transactions` columns `approval_status` (`''` = ungated, `pending`,
+`approved`, `rejected`), `approval_required` (threshold snapshotted at enqueue
+time) and `requested_by`. By default no policy row exists, so active migration
+behavior is unchanged. When an admin configures `PUT
+/api/migrations/approval-policy` (`{required_approvals: 1-10}`; `GET` returns
+`{required_approvals: 0, configured: false}` when unset; `DELETE` removes the
+override and affects only future enqueues; audits
+`MIGRATION_APPROVAL_POLICY_UPDATE`/`DELETE`), every subsequent active
+(`dry_run:false`) migration command from both `POST /api/migrations/enqueue`
+and LLM remediation apply (`dry_run:false`, manual and autonomous) is stored
+with `delivery_status='pending_approval'` and `approval_status='pending'`
+instead of `'queued'`. `DrainMigrationCommands` only claims `'queued'`
+commands and also filters `approval_status NOT IN ('pending','rejected')` as
+defense-in-depth, so **unapproved commands are never delivered to agents**.
+Policy lookup failures fail closed (`503` `code:
+migration_approval_policy_unavailable`) for active enqueues and never affect
+dry-run. Approval voting uses `GET /api/migrations/approvals?status=pending|
+approved|rejected|all` (default `pending`, `X-Total-Count`, caller-tenant only)
+and admin-only `POST /api/migrations/approvals/{command_id}` with
+`{decision: approve|reject, note? <=500}`: votes require built-in admin (custom
+permission-group sessions never qualify), `approver != requested_by`
+(separation from requester), distinct from prior voters and command in
+`pending` (violations return `409`, cross-tenant `404`). Reaching
+`approval_required` distinct approvals flips `approval_status='approved'` and
+`delivery_status='queued'` under a row lock; any `reject` immediately sets
+`approval_status='rejected'` and `delivery_status='rejected'` permanently
+(non-deliverable). Votes audit `MIGRATION_APPROVE` or `MIGRATION_REJECT` with
+approval counts and enqueue audits include `approval_status` and
+`approval_required`. Policies and votes are included in DSAR export and
+purged in FK-safe order. The Migrations tab adds a **Migration m-of-n
+approvals** panel (admin policy config/remove and Approve/Reject with
+self-approval/prior-voter notices; non-admins read-only).
 
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
 by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,

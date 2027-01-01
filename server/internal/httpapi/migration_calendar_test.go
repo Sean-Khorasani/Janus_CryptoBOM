@@ -21,15 +21,18 @@ import (
 
 type calendarMockStore struct {
 	store.Store
-	windows     []store.MitigationWindow
-	settings    *store.TenantSettings
-	windowErr   error
-	settingsErr error
-	hostOwners  map[string]string
-	hash        string
-	commands    int
-	lastCmdDry  *bool
-	audits      []store.AuditLog
+	windows      []store.MitigationWindow
+	settings     *store.TenantSettings
+	windowErr    error
+	settingsErr  error
+	policy       *store.MigrationApprovalPolicy
+	policyErr    error
+	hostOwners   map[string]string
+	hash         string
+	commands     int
+	lastCmdDry   *bool
+	lastDelivery string
+	audits       []store.AuditLog
 }
 
 func (m *calendarMockStore) ListMitigationWindows(_ context.Context, tenantID string, from, to *time.Time) ([]store.MitigationWindow, error) {
@@ -89,11 +92,31 @@ func (m *calendarMockStore) GetLatestConfigHash(_ context.Context, _, _ string) 
 	return m.hash, nil
 }
 
+func (m *calendarMockStore) GetMigrationApprovalPolicy(_ context.Context, _ string) (*store.MigrationApprovalPolicy, error) {
+	if m.policyErr != nil {
+		return nil, m.policyErr
+	}
+	if m.policy == nil {
+		return nil, pgx.ErrNoRows
+	}
+	cp := *m.policy
+	return &cp, nil
+}
+
 func (m *calendarMockStore) InsertMigrationCommand(_ context.Context, c *pb.MigrationCommand) error {
+	_, err := m.InsertMigrationCommandWithApproval(context.Background(), c, "", 0, "")
+	return err
+}
+
+func (m *calendarMockStore) InsertMigrationCommandWithApproval(_ context.Context, c *pb.MigrationCommand, _ string, requiredApprovals int, _ string) (string, error) {
 	m.commands++
 	dry := c.DryRun
 	m.lastCmdDry = &dry
-	return nil
+	m.lastDelivery = "queued"
+	if requiredApprovals > 0 && !c.DryRun {
+		m.lastDelivery = "pending_approval"
+	}
+	return m.lastDelivery, nil
 }
 
 func (m *calendarMockStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {

@@ -7,6 +7,27 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Migration command m-of-n approval policies (migration 114): adds
+  `migration_approval_policies` (`required_approvals` 1-10 per tenant),
+  `migration_approvals` (distinct-approver votes) and
+  `migration_transactions` `approval_status`/`approval_required`/
+  `requested_by` columns. Policy is disabled by default (existing enqueue
+  behavior unchanged). With a policy configured, non-dry-run commands from
+  both manual enqueue and LLM remediation apply are held with
+  `delivery_status='pending_approval'` and never delivered by
+  `DrainMigrationCommands` (which also filters `approval_status NOT IN
+  ('pending','rejected')` as defense-in-depth). Adds
+  `GET/PUT/DELETE /api/migrations/approval-policy`, `GET
+  /api/migrations/approvals?status=...` and admin-only `POST
+  /api/migrations/approvals/{command_id}` with separation from requester and
+  prior voters, atomic threshold release to `queued`/`approved` under row
+  lock, immediate permanent rejection (`rejected`), fail-closed policy
+  lookup (`503`) and full `MIGRATION_APPROVAL_POLICY_*` /
+  `MIGRATION_APPROVE` / `MIGRATION_REJECT` audit trail. Policies and votes
+  participate in DSAR export and FK-safe purge. Migrations tab adds a
+  Migration m-of-n approvals panel (admin policy/votes, non-admin read-only).
+  Handler and live Postgres drain/approval/DSAR tests plus Playwright
+  `migration-approvals` coverage added.
 - Migration maintenance and blackout window enforcement (migration 113):
   adds `kind` (`annotation` default, `blackout`, `maintenance`) to
   `mitigation_windows` and `enforce_maintenance_windows` (default false) to

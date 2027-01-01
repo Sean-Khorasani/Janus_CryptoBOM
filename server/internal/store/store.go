@@ -40,6 +40,13 @@ type Store interface {
 	UpsertAgent(context.Context, *pb.AgentRegistration, string, string) error
 	InsertTelemetry(context.Context, *pb.CbomTelemetryPayload) error
 	InsertMigrationCommand(context.Context, *pb.MigrationCommand) error
+	InsertMigrationCommandWithApproval(ctx context.Context, cmd *pb.MigrationCommand, tenantID string, requiredApprovals int, requestedBy string) (string, error)
+	GetMigrationApprovalPolicy(ctx context.Context, tenantID string) (*MigrationApprovalPolicy, error)
+	UpsertMigrationApprovalPolicy(ctx context.Context, policy *MigrationApprovalPolicy) (*MigrationApprovalPolicy, error)
+	DeleteMigrationApprovalPolicy(ctx context.Context, tenantID string) (bool, error)
+	GetMigrationCommandApproval(ctx context.Context, tenantID, commandID string) (*MigrationCommandApprovalView, error)
+	ListMigrationCommandApprovals(ctx context.Context, tenantID, statusFilter string) ([]MigrationCommandApprovalView, error)
+	DecideMigrationCommandApproval(ctx context.Context, tenantID, commandID, decision, actor, note string, decidedAt time.Time) (*MigrationCommandApprovalView, error)
 	DrainMigrationCommands(context.Context, string) ([]*pb.MigrationCommand, error)
 	MarkMigrationCommandDelivered(context.Context, string) error
 	RequeueMigrationCommands(context.Context, string) error
@@ -2882,6 +2889,31 @@ CREATE INDEX IF NOT EXISTS idx_mitigation_windows_tenant_kind
 ALTER TABLE tenant_settings
   ADD COLUMN IF NOT EXISTS enforce_maintenance_windows BOOLEAN NOT NULL DEFAULT false;
 `},
+	{114, "Migration command m-of-n approval policies and votes", `
+CREATE TABLE IF NOT EXISTS migration_approval_policies (
+  tenant_id          TEXT PRIMARY KEY,
+  required_approvals INTEGER NOT NULL CHECK (required_approvals BETWEEN 1 AND 10),
+  updated_by         TEXT NOT NULL DEFAULT '',
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE migration_transactions
+  ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS approval_required INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS requested_by TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS migration_approvals (
+  tenant_id   TEXT NOT NULL DEFAULT 'default',
+  command_id  TEXT NOT NULL REFERENCES migration_transactions(command_id) ON DELETE CASCADE,
+  approver    TEXT NOT NULL,
+  decision    TEXT NOT NULL CHECK (decision IN ('approve','reject')),
+  note        TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (command_id, approver)
+);
+CREATE INDEX IF NOT EXISTS idx_migration_approvals_tenant
+  ON migration_approvals(tenant_id, command_id);
+CREATE INDEX IF NOT EXISTS idx_migration_transactions_approval
+  ON migration_transactions(approval_status, issued_at);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3194,29 +3226,7 @@ ON CONFLICT (cert_id) DO UPDATE SET
 }
 
 func (p *Postgres) InsertMigrationCommand(ctx context.Context, cmd *pb.MigrationCommand) error {
-	raw, err := json.Marshal(cmd)
-	if err != nil {
-		return err
-	}
-	_, err = p.pool.Exec(ctx, `
-INSERT INTO migration_transactions (
-  command_id, host_uuid, target_service, migration_profile, target_kem,
-  target_signature, config_path, state, dry_run, issued_at, updated_at,
-  command_payload, delivery_status
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), now(), $11::jsonb, 'queued')
-ON CONFLICT (command_id) DO NOTHING`,
-		cmd.CommandId,
-		cmd.HostUuid,
-		cmd.TargetService,
-		cmd.MigrationProfile,
-		cmd.TargetKem,
-		cmd.TargetSignature,
-		cmd.ConfigPath,
-		pb.MigrationStatePending,
-		cmd.DryRun,
-		cmd.IssuedAtUnix,
-		string(raw),
-	)
+	_, err := p.InsertMigrationCommandWithApproval(ctx, cmd, "", 0, "")
 	return err
 }
 
@@ -3228,7 +3238,8 @@ func (p *Postgres) DrainMigrationCommands(ctx context.Context, hostUUID string) 
 	rows, err := p.pool.Query(ctx, `
 WITH picked AS (
   SELECT command_id FROM migration_transactions
-  WHERE host_uuid=$1 AND delivery_status='queued' AND command_payload IS NOT NULL
+  WHERE host_uuid=$1 AND delivery_status='queued'
+    AND approval_status NOT IN ('pending','rejected') AND command_payload IS NOT NULL
   ORDER BY issued_at
   FOR UPDATE SKIP LOCKED
   LIMIT 50
@@ -7462,79 +7473,81 @@ RETURNING updated_at`, tenantID, pol.Channel, pol.RolloutPercent, pol.Paused,
 // (password hashes, MFA secrets, API/enrollment token hashes, OIDC client
 // secrets, agent key material, LLM API keys) is stripped from every section.
 type TenantDataExport struct {
-	ExportVersion          int             `json:"export_version"`
-	ExportedAt             time.Time       `json:"exported_at"`
-	TenantID               string          `json:"tenant_id"`
-	Tenant                 *Tenant         `json:"tenant,omitempty"`
-	TenantSettings         json.RawMessage `json:"tenant_settings"`
-	TenantFeatureFlags     json.RawMessage `json:"tenant_feature_flags"`
-	TenantPolicyGitConfigs json.RawMessage `json:"tenant_policy_git_configs"`
-	TenantLDAPConfigs      json.RawMessage `json:"tenant_ldap_configs"`
-	LDAPUserProfiles       json.RawMessage `json:"ldap_user_profiles"`
-	TenantCMDBConfigs      json.RawMessage `json:"tenant_cmdb_configs"`
-	TenantPKIConfigs       json.RawMessage `json:"tenant_pki_configs"`
-	TenantPKICertificates  json.RawMessage `json:"tenant_pki_certificates"`
-	TenantKMSConfigs       json.RawMessage `json:"tenant_kms_configs"`
-	TenantKMSKeys          json.RawMessage `json:"tenant_kms_keys"`
-	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
-	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
-	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
-	MitigationWindows      json.RawMessage `json:"mitigation_windows"`
-	RiskRegister           json.RawMessage `json:"risk_register"`
-	CustomDashboards       json.RawMessage `json:"custom_dashboards"`
-	SocCases               json.RawMessage `json:"soc_cases"`
-	CaseSLAPolicies        json.RawMessage `json:"case_sla_policies"`
-	CaseApprovalPolicies   json.RawMessage `json:"case_approval_policies"`
-	CaseApprovals          json.RawMessage `json:"case_approvals"`
-	Departments            json.RawMessage `json:"departments"`
-	TenantMemberships      json.RawMessage `json:"tenant_memberships"`
-	PermissionGroups       json.RawMessage `json:"permission_groups"`
-	BreakGlassAccounts     json.RawMessage `json:"break_glass_accounts"`
-	CaseEvidence           json.RawMessage `json:"case_evidence"`
-	CaseComments           json.RawMessage `json:"case_comments"`
-	CaseWatchers           json.RawMessage `json:"case_watchers"`
-	CaseAssignmentRules    json.RawMessage `json:"case_assignment_rules"`
-	CaseTicketLinks        json.RawMessage `json:"case_ticket_links"`
-	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
-	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
-	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
-	AgentUpdatePolicies    json.RawMessage `json:"agent_update_policies"`
-	OIDCConfigs            json.RawMessage `json:"tenant_oidc_configs"`
-	OIDCIdentities         json.RawMessage `json:"oidc_identities"`
-	TenantSAMLConfigs      json.RawMessage `json:"tenant_saml_configs"`
-	SAMLIdentities         json.RawMessage `json:"saml_identities"`
-	LocalUsers             json.RawMessage `json:"local_users"`
-	SCIMProfiles           json.RawMessage `json:"scim_user_profiles"`
-	APITokens              json.RawMessage `json:"api_tokens"`
-	EnrollmentTokens       json.RawMessage `json:"agent_enrollment_tokens"`
-	AgentCredentials       json.RawMessage `json:"agent_credentials"`
-	Assets                 json.RawMessage `json:"assets"`
-	AssetMetadata          json.RawMessage `json:"asset_metadata"`
-	AssetMetadataHistory   json.RawMessage `json:"asset_metadata_history"`
-	ExportJobs             json.RawMessage `json:"export_jobs"`
-	WebhookDeliveries      json.RawMessage `json:"webhook_deliveries"`
-	LLMBatches             json.RawMessage `json:"llm_batches"`
-	LLMBatchItems          json.RawMessage `json:"llm_batch_items"`
-	ScanRuns               json.RawMessage `json:"scan_runs"`
-	TelemetrySummary       json.RawMessage `json:"telemetry_summary"`
-	Findings               json.RawMessage `json:"crypto_findings"`
-	FindingComments        json.RawMessage `json:"finding_comments"`
-	FindingAssignments     json.RawMessage `json:"finding_assignments"`
-	FindingLifecycleEvents json.RawMessage `json:"finding_lifecycle_events"`
-	FindingOutcomes        json.RawMessage `json:"finding_outcomes"`
-	FindingSavedViews      json.RawMessage `json:"finding_saved_views"`
-	FindingBaselines       json.RawMessage `json:"finding_baselines"`
-	AuditLogs              json.RawMessage `json:"audit_logs"`
-	FleetConfigs           json.RawMessage `json:"fleet_configs"`
-	ConfigProfiles         json.RawMessage `json:"config_profiles"`
-	RetentionPolicies      json.RawMessage `json:"fleet_retention_policies"`
-	ComplianceExceptions   json.RawMessage `json:"compliance_exceptions"`
-	WavePlans              json.RawMessage `json:"wave_plans"`
-	Webhooks               json.RawMessage `json:"fleet_webhooks"`
-	NotificationRoutes     json.RawMessage `json:"notification_routes"`
-	NotificationDeliveries json.RawMessage `json:"notification_deliveries"`
-	ReportSchedules        json.RawMessage `json:"report_schedules"`
-	Notes                  string          `json:"notes,omitempty"`
+	ExportVersion             int             `json:"export_version"`
+	ExportedAt                time.Time       `json:"exported_at"`
+	TenantID                  string          `json:"tenant_id"`
+	Tenant                    *Tenant         `json:"tenant,omitempty"`
+	TenantSettings            json.RawMessage `json:"tenant_settings"`
+	TenantFeatureFlags        json.RawMessage `json:"tenant_feature_flags"`
+	TenantPolicyGitConfigs    json.RawMessage `json:"tenant_policy_git_configs"`
+	TenantLDAPConfigs         json.RawMessage `json:"tenant_ldap_configs"`
+	LDAPUserProfiles          json.RawMessage `json:"ldap_user_profiles"`
+	TenantCMDBConfigs         json.RawMessage `json:"tenant_cmdb_configs"`
+	TenantPKIConfigs          json.RawMessage `json:"tenant_pki_configs"`
+	TenantPKICertificates     json.RawMessage `json:"tenant_pki_certificates"`
+	TenantKMSConfigs          json.RawMessage `json:"tenant_kms_configs"`
+	TenantKMSKeys             json.RawMessage `json:"tenant_kms_keys"`
+	TenantPolicyProfiles      json.RawMessage `json:"tenant_policy_profiles"`
+	TenantPolicyRevisions     json.RawMessage `json:"tenant_policy_revisions"`
+	TenantPolicyProposals     json.RawMessage `json:"tenant_policy_proposals"`
+	MitigationWindows         json.RawMessage `json:"mitigation_windows"`
+	RiskRegister              json.RawMessage `json:"risk_register"`
+	CustomDashboards          json.RawMessage `json:"custom_dashboards"`
+	SocCases                  json.RawMessage `json:"soc_cases"`
+	CaseSLAPolicies           json.RawMessage `json:"case_sla_policies"`
+	CaseApprovalPolicies      json.RawMessage `json:"case_approval_policies"`
+	CaseApprovals             json.RawMessage `json:"case_approvals"`
+	Departments               json.RawMessage `json:"departments"`
+	TenantMemberships         json.RawMessage `json:"tenant_memberships"`
+	PermissionGroups          json.RawMessage `json:"permission_groups"`
+	BreakGlassAccounts        json.RawMessage `json:"break_glass_accounts"`
+	CaseEvidence              json.RawMessage `json:"case_evidence"`
+	CaseComments              json.RawMessage `json:"case_comments"`
+	CaseWatchers              json.RawMessage `json:"case_watchers"`
+	CaseAssignmentRules       json.RawMessage `json:"case_assignment_rules"`
+	MigrationApprovalPolicies json.RawMessage `json:"migration_approval_policies"`
+	MigrationApprovals        json.RawMessage `json:"migration_approvals"`
+	CaseTicketLinks           json.RawMessage `json:"case_ticket_links"`
+	TenantPolicyState         json.RawMessage `json:"tenant_policy_state"`
+	TenantLLMConfigs          json.RawMessage `json:"tenant_llm_configs"`
+	ReadinessConfigs          json.RawMessage `json:"tenant_readiness_configs"`
+	AgentUpdatePolicies       json.RawMessage `json:"agent_update_policies"`
+	OIDCConfigs               json.RawMessage `json:"tenant_oidc_configs"`
+	OIDCIdentities            json.RawMessage `json:"oidc_identities"`
+	TenantSAMLConfigs         json.RawMessage `json:"tenant_saml_configs"`
+	SAMLIdentities            json.RawMessage `json:"saml_identities"`
+	LocalUsers                json.RawMessage `json:"local_users"`
+	SCIMProfiles              json.RawMessage `json:"scim_user_profiles"`
+	APITokens                 json.RawMessage `json:"api_tokens"`
+	EnrollmentTokens          json.RawMessage `json:"agent_enrollment_tokens"`
+	AgentCredentials          json.RawMessage `json:"agent_credentials"`
+	Assets                    json.RawMessage `json:"assets"`
+	AssetMetadata             json.RawMessage `json:"asset_metadata"`
+	AssetMetadataHistory      json.RawMessage `json:"asset_metadata_history"`
+	ExportJobs                json.RawMessage `json:"export_jobs"`
+	WebhookDeliveries         json.RawMessage `json:"webhook_deliveries"`
+	LLMBatches                json.RawMessage `json:"llm_batches"`
+	LLMBatchItems             json.RawMessage `json:"llm_batch_items"`
+	ScanRuns                  json.RawMessage `json:"scan_runs"`
+	TelemetrySummary          json.RawMessage `json:"telemetry_summary"`
+	Findings                  json.RawMessage `json:"crypto_findings"`
+	FindingComments           json.RawMessage `json:"finding_comments"`
+	FindingAssignments        json.RawMessage `json:"finding_assignments"`
+	FindingLifecycleEvents    json.RawMessage `json:"finding_lifecycle_events"`
+	FindingOutcomes           json.RawMessage `json:"finding_outcomes"`
+	FindingSavedViews         json.RawMessage `json:"finding_saved_views"`
+	FindingBaselines          json.RawMessage `json:"finding_baselines"`
+	AuditLogs                 json.RawMessage `json:"audit_logs"`
+	FleetConfigs              json.RawMessage `json:"fleet_configs"`
+	ConfigProfiles            json.RawMessage `json:"config_profiles"`
+	RetentionPolicies         json.RawMessage `json:"fleet_retention_policies"`
+	ComplianceExceptions      json.RawMessage `json:"compliance_exceptions"`
+	WavePlans                 json.RawMessage `json:"wave_plans"`
+	Webhooks                  json.RawMessage `json:"fleet_webhooks"`
+	NotificationRoutes        json.RawMessage `json:"notification_routes"`
+	NotificationDeliveries    json.RawMessage `json:"notification_deliveries"`
+	ReportSchedules           json.RawMessage `json:"report_schedules"`
+	Notes                     string          `json:"notes,omitempty"`
 }
 
 // exportJSON aggregates a SELECT (aliased as t) into a JSON array, optionally
@@ -7630,6 +7643,8 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.CaseComments, `SELECT * FROM case_comments WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseWatchers, `SELECT * FROM case_watchers WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseAssignmentRules, `SELECT * FROM case_assignment_rules WHERE tenant_id=$1 ORDER BY queue`, nil},
+		{&out.MigrationApprovalPolicies, `SELECT * FROM migration_approval_policies WHERE tenant_id=$1`, nil},
+		{&out.MigrationApprovals, `SELECT * FROM migration_approvals WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseTicketLinks, `SELECT * FROM case_ticket_links WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Departments, `SELECT * FROM departments WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.TenantMemberships, `SELECT * FROM tenant_memberships
@@ -7726,6 +7741,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"agent_progress_events", `DELETE FROM agent_progress_events WHERE host_uuid IN (` + assetTenant + `)`},
 		{"agent_scan_configs", `DELETE FROM agent_scan_configs WHERE host_uuid IN (` + assetTenant + `)`},
 		{"agility_metrics", `DELETE FROM agility_metrics WHERE host_uuid IN (` + assetTenant + `)`},
+		{"migration_approvals", `DELETE FROM migration_approvals WHERE tenant_id=$1`},
 		{"migration_transactions", `DELETE FROM migration_transactions WHERE host_uuid IN (` + assetTenant + `)`},
 		{"tls_certificates", `DELETE FROM tls_certificates WHERE host_uuid IN (` + assetTenant + `)`},
 		{"agent_credentials", `DELETE FROM agent_credentials WHERE tenant_id=$1`},
@@ -7759,6 +7775,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"case_watchers", `DELETE FROM case_watchers WHERE tenant_id=$1`},
 		{"case_assignment_rules", `DELETE FROM case_assignment_rules WHERE tenant_id=$1`},
 		{"idempotency_keys", `DELETE FROM idempotency_keys WHERE tenant_id=$1`},
+		{"migration_approval_policies", `DELETE FROM migration_approval_policies WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
 		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},

@@ -193,6 +193,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Require operator or admin role to enqueue migrations; active (non-dry-run)
 	// migrations require MFA step-up inside the handler.
 	mux.Handle("/api/migrations/enqueue", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.enqueueMigration)))
+	mux.HandleFunc("/api/migrations/approval-policy", api.migrationApprovalPolicy)
+	mux.HandleFunc("/api/migrations/approvals", api.migrationApprovalsList)
+	mux.HandleFunc("/api/migrations/approvals/", api.migrationApprovalDecision)
 
 	mux.HandleFunc("/api/export/cyclonedx", api.exportCycloneDX)
 	mux.HandleFunc("/api/export/csv", api.exportCSV)
@@ -968,6 +971,18 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	requiredApprovals := 0
+	if !req.DryRun {
+		policyApprovals, polErr := a.lookupMigrationApprovalRequirement(r.Context(), tenant)
+		if polErr != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error": "migration approval policy lookup failed; active migration refused",
+				"code":  "migration_approval_policy_unavailable",
+			})
+			return
+		}
+		requiredApprovals = policyApprovals
+	}
 	hash, err := a.store.GetLatestConfigHash(r.Context(), req.HostUUID, req.ConfigPath)
 	if err != nil {
 		writeError(w, err)
@@ -975,27 +990,37 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 	}
 	activeProfile := a.activeProfileForTenant(r.Context())
 	cmd := a.orch.BuildCommand(req.HostUUID, req.TargetService, req.MigrationProfile, req.ConfigPath, req.PatchUnifiedDiff, hash, req.DryRun, activeProfile.PreferredKEM, activeProfile.PreferredSignature)
-	if err := a.store.InsertMigrationCommand(r.Context(), cmd); err != nil {
-		writeError(w, err)
+	actor := auditActor(r)
+	_, approvalStatus, insErr := a.insertMigrationCommandForTenant(r.Context(), cmd, tenant, requiredApprovals, actor)
+	if insErr != nil {
+		writeError(w, insErr)
 		return
 	}
 
+	w.Header().Set("X-Janus-Approval-Status", approvalStatus)
 	username, _ := r.Context().Value(UserContextKey).(string)
 	if username == "" {
 		username = "admin"
 	}
+	auditDetails := fmt.Sprintf("Service: %s, Profile: %s, Config: %s, DryRun: %t, CommandId: %s", req.TargetService, req.MigrationProfile, req.ConfigPath, req.DryRun, cmd.CommandId)
+	if requiredApprovals > 0 && !req.DryRun {
+		auditDetails += fmt.Sprintf(" approval_status=%s approval_required=%d", approvalStatus, requiredApprovals)
+	}
 	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "ENQUEUE_MIGRATION",
-		Details:  fmt.Sprintf("Service: %s, Profile: %s, Config: %s, DryRun: %t, CommandId: %s", req.TargetService, req.MigrationProfile, req.ConfigPath, req.DryRun, cmd.CommandId),
+		Details:  auditDetails,
 	})
 
-	a.wsHub.BroadcastTenant(TenantFromContext(r.Context()), "migration_enqueued", map[string]string{
-		"command_id":        cmd.CommandId,
-		"host_uuid":         cmd.HostUuid,
-		"target_service":    cmd.TargetService,
-		"migration_profile": cmd.MigrationProfile,
-	})
+	if a.wsHub != nil {
+		a.wsHub.BroadcastTenant(TenantFromContext(r.Context()), "migration_enqueued", map[string]string{
+			"command_id":        cmd.CommandId,
+			"host_uuid":         cmd.HostUuid,
+			"target_service":    cmd.TargetService,
+			"migration_profile": cmd.MigrationProfile,
+			"approval_status":   approvalStatus,
+		})
+	}
 	writeJSON(w, http.StatusAccepted, cmd)
 }
 

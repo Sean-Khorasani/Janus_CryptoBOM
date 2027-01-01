@@ -958,6 +958,84 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Migration' }
+  /api/migrations/approval-policy:
+    get:
+      tags: [Migrations]
+      summary: Get the tenant m-of-n migration command approval policy
+      responses:
+        '200':
+          description: Approval policy (configured=false, required_approvals=0 when no policy row exists)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationApprovalPolicy' }
+    put:
+      tags: [Migrations]
+      summary: Set the tenant m-of-n migration command approval policy (admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [required_approvals]
+              properties:
+                required_approvals: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        '200':
+          description: Saved approval policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationApprovalPolicy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Migrations]
+      summary: Remove the tenant m-of-n migration command approval policy (admin; future enqueues only; audit-logged)
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No approval policy configured }
+  /api/migrations/approvals:
+    get:
+      tags: [Migrations]
+      summary: List caller-tenant migration command approval items (default status=pending; X-Total-Count header)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, all], default: pending } }
+      responses:
+        '200':
+          description: Policy-gated migration command approval views
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MigrationCommandApprovalView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/migrations/approvals/{command_id}:
+    parameters:
+      - { name: command_id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Migrations]
+      summary: Vote approve/reject on a pending migration command (admin distinct from requester and prior voters; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, reject] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: Updated command approval view (threshold reached -> approved/queued; reject -> rejected)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationCommandApprovalView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Command not found in caller tenant }
+        '409': { description: Approver is requester, approver already voted, or command is not pending approval }
   /api/migrations/enqueue:
     post:
       tags: [Migrations]
@@ -979,11 +1057,14 @@ paths:
                 patch_unified_diff: { type: string }
                 dry_run: { type: boolean, default: true }
       responses:
-        '202': { description: Command queued }
+        '202':
+          description: Command queued (held for approval when m-of-n policy applies; see X-Janus-Approval-Status)
+          headers:
+            X-Janus-Approval-Status: { schema: { type: string, enum: [pending, approved, not_required] } }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: 'Active migration blocked by maintenance/blackout calendar (code migration_blackout_window or outside_maintenance_window)' }
-        '503': { description: 'Maintenance window lookup failed (code migration_window_unavailable); active migration fails closed' }
+        '503': { description: 'Maintenance window or approval policy lookup failed (code migration_window_unavailable or migration_approval_policy_unavailable); active migration fails closed' }
   /api/sandbox/simulate:
     post:
       tags: [Migrations]
@@ -4773,6 +4854,41 @@ components:
         high_count: { type: integer }
         max_severity: { type: integer }
         network_observation_count: { type: integer }
+    MigrationApprovalPolicy:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        required_approvals: { type: integer, minimum: 0, maximum: 10 }
+        configured: { type: boolean }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+    MigrationApprovalVote:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        command_id: { type: string }
+        approver: { type: string }
+        decision: { type: string, enum: [approve, reject] }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+    MigrationCommandApprovalView:
+      type: object
+      properties:
+        command_id: { type: string }
+        tenant_id: { type: string }
+        host_uuid: { type: string }
+        target_service: { type: string }
+        config_path: { type: string }
+        dry_run: { type: boolean }
+        delivery_status: { type: string }
+        approval_status: { type: string }
+        approval_required: { type: integer }
+        approval_count: { type: integer }
+        requester: { type: string }
+        issued_at: { type: string, format: date-time }
+        approvals:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationApprovalVote' }
     MitigationWindow:
       type: object
       properties:

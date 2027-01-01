@@ -203,14 +203,20 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 	if dryRunReq != nil {
 		dryRun = *dryRunReq
 	}
+	tenant := TenantFromContext(ctx)
+	if tenant == "" {
+		tenant = "default"
+	}
+	requiredApprovals := 0
 	if !dryRun {
-		tenant := TenantFromContext(ctx)
-		if tenant == "" {
-			tenant = "default"
-		}
 		if status, _, msg := a.checkActiveMigrationWindow(ctx, tenant, actor, "llm_remediation_"+mode, f.HostUUID, func(al *store.AuditLog) { insertAuditFor(ctx, a.store, al) }); status != 0 {
 			return nil, status, msg
 		}
+		policyApprovals, polErr := a.lookupMigrationApprovalRequirement(ctx, tenant)
+		if polErr != nil {
+			return nil, http.StatusServiceUnavailable, "migration approval policy lookup failed; active migration refused"
+		}
+		requiredApprovals = policyApprovals
 	}
 	profile := f.MigrationProfile
 	if profile == "" {
@@ -221,16 +227,21 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 	hash, _ := a.store.GetLatestConfigHash(ctx, f.HostUUID, configPath)
 	ap := a.activeProfileForTenant(ctx)
 	cmd := a.orch.BuildCommand(f.HostUUID, service, profile, configPath, s.CandidatePatch, hash, dryRun, ap.PreferredKEM, ap.PreferredSignature)
-	if err := a.store.InsertMigrationCommand(ctx, cmd); err != nil {
-		slog.Error("llm remediation: persist migration command", "error", err, "suggestion_id", s.SuggestionID)
+	_, approvalStatus, insErr := a.insertMigrationCommandForTenant(ctx, cmd, tenant, requiredApprovals, actor)
+	if insErr != nil {
+		slog.Error("llm remediation: persist migration command", "error", insErr, "suggestion_id", s.SuggestionID)
 		return nil, http.StatusInternalServerError, "internal server error"
 	}
 
+	auditDetails := fmt.Sprintf("mode=%s suggestion=%s finding=%s host=%s command=%s dry_run=%t target=%s",
+		mode, s.SuggestionID, s.FindingID, f.HostUUID, cmd.CommandId, dryRun, target)
+	if requiredApprovals > 0 && !dryRun {
+		auditDetails += fmt.Sprintf(" approval_status=%s approval_required=%d", approvalStatus, requiredApprovals)
+	}
 	insertAuditFor(ctx, a.store, &store.AuditLog{
 		Username: actor,
 		Action:   "LLM_APPLY_REMEDIATION",
-		Details: fmt.Sprintf("mode=%s suggestion=%s finding=%s host=%s command=%s dry_run=%t target=%s",
-			mode, s.SuggestionID, s.FindingID, f.HostUUID, cmd.CommandId, dryRun, target),
+		Details:  auditDetails,
 	})
 	a.wsHub.Broadcast("migration_enqueued", map[string]string{
 		"command_id":     cmd.CommandId,

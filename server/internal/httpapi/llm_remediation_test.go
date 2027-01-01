@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -100,6 +101,18 @@ func (m *suggestionMockStore) GetLatestConfigHash(_ context.Context, _, _ string
 func (m *suggestionMockStore) InsertMigrationCommand(_ context.Context, c *pb.MigrationCommand) error {
 	m.commands = append(m.commands, c)
 	return nil
+}
+
+func (m *suggestionMockStore) GetMigrationApprovalPolicy(_ context.Context, _ string) (*store.MigrationApprovalPolicy, error) {
+	return nil, pgx.ErrNoRows
+}
+
+func (m *suggestionMockStore) InsertMigrationCommandWithApproval(_ context.Context, c *pb.MigrationCommand, _ string, requiredApprovals int, _ string) (string, error) {
+	m.commands = append(m.commands, c)
+	if requiredApprovals > 0 && !c.DryRun {
+		return "pending_approval", nil
+	}
+	return "queued", nil
 }
 func (m *suggestionMockStore) VerifyAuditChain(_ context.Context) (*store.AuditChainResult, error) {
 	return &store.AuditChainResult{Valid: true}, nil
