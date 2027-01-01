@@ -54,6 +54,12 @@ the underlying `go test`, `cargo test`, and `npm run build` commands directly.
 3. Ensure the CI checks pass. Do not force-push shared branches.
 4. By contributing you agree your contributions are licensed under the Apache
    License 2.0 (see [LICENSE](LICENSE)) and you have the right to submit them.
+5. Sign off commits (`git commit -s`) to certify the Developer Certificate of
+   Origin in [DCO](DCO).
+
+See also [privacy notes](docs/PRIVACY.md), [accessibility statement](docs/ACCESSIBILITY.md),
+[export-control notice](docs/EXPORT_CONTROL.md), and the
+[DPA template](docs/DPA_TEMPLATE.md).
 
 ## Reporting security issues
 
