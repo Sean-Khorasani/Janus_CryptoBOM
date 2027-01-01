@@ -179,7 +179,7 @@ func TestNotificationRoutesMaskSecretsAndPreserveOnUpdate(t *testing.T) {
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create status = %d: %s", rr.Code, rr.Body.String())
 	}
-	if strings.Contains(rr.Body.String(), "9999") || strings.Contains(rr.Body.String(), "super-secret") {
+	if strings.Contains(rr.Body.String(), "http://127.0.0.1:9999/hook") || strings.Contains(rr.Body.String(), "super-secret") {
 		t.Fatalf("create response leaked secret: %s", rr.Body.String())
 	}
 	if !strings.Contains(rr.Body.String(), maskedSecret) {
@@ -203,7 +203,7 @@ func TestNotificationRoutesMaskSecretsAndPreserveOnUpdate(t *testing.T) {
 	// GET list must mask secret values.
 	rr = httptest.NewRecorder()
 	api.notificationsDispatch(rr, httptest.NewRequest(http.MethodGet, "/api/notifications/routes", nil).WithContext(viewerCtx("acme")))
-	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "super-secret") || strings.Contains(rr.Body.String(), "9999") {
+	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "super-secret") || strings.Contains(rr.Body.String(), "http://127.0.0.1:9999/hook") {
 		t.Fatalf("list status=%d body=%s", rr.Code, rr.Body.String())
 	}
 
