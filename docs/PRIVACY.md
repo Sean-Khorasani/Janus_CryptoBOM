@@ -41,6 +41,6 @@ finding metadata to the configured provider. Prompt templates and redaction run
 before transmission; do not enable LLM analysis for data that may not leave the
 operator's jurisdiction or provider boundary.
 
-For security reports, follow [`SECURITY.md`](SECURITY.md). For commercial or
+For security reports, follow [`SECURITY.md`](../SECURITY.md). For commercial or
 regulatory questions, consult qualified counsel; the project documentation is
 not legal advice.

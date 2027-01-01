@@ -14,4 +14,4 @@ end-user restrictions. This notice is not legal advice; consult qualified counse
 before distribution or commercial deployment.
 
 Janus CryptoBOM is provided under the Apache License 2.0 without warranty; see
-[`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+[`LICENSE`](../LICENSE) and [`NOTICE`](../NOTICE).

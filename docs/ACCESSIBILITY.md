@@ -23,4 +23,4 @@ workflows.
 
 Open a public issue with the page/tab, browser/assistive technology, steps to
 reproduce and expected behavior. Do not include vulnerability details in a
-public issue; use [`SECURITY.md`](SECURITY.md) for security reports.
+public issue; use [`SECURITY.md`](../SECURITY.md) for security reports.
