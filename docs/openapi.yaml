@@ -1434,7 +1434,7 @@ paths:
               required: [name]
               properties:
                 name: { type: string, maxLength: 120 }
-                format: { type: string, enum: [json, pdf, csv, sarif, cyclonedx, siem, ocsf, cef], default: json }
+                format: { type: string, enum: [json, pdf, csv, sarif, cyclonedx, siem, ocsf, cef, trends, compliance], default: json, description: 'json/pdf = posture summary; trends = 90-day snapshot CSV (up to 1000 points); compliance = tenant HTML compliance report' }
                 interval_hours: { type: integer, minimum: 1, maximum: 720, default: 24 }
                 delivery_channel: { type: string, enum: [webhook, email], default: webhook }
                 webhook_url: { type: string, description: Required for webhook delivery; cleared for email delivery }
@@ -3976,7 +3976,7 @@ paths:
   /api/exports:
     post:
       tags: [Exports]
-      summary: Queue an asynchronous tenant export job (cyclonedx/csv/sarif/siem/ocsf/cef/pdf)
+      summary: Queue an asynchronous tenant export job (cyclonedx/csv/sarif/siem/ocsf/cef/pdf/trends/compliance)
       requestBody:
         required: true
         content:
@@ -3985,7 +3985,7 @@ paths:
               type: object
               required: [format]
               properties:
-                format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef, pdf] }
+                format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef, pdf, trends, compliance] }
       responses:
         '202':
           description: Queued export job
@@ -5151,7 +5151,7 @@ components:
       properties:
         job_id: { type: string }
         tenant_id: { type: string }
-        format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef, pdf] }
+        format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef, pdf, trends, compliance] }
         requested_by: { type: string }
         status: { type: string, enum: [pending, running, completed, failed] }
         filename: { type: string }

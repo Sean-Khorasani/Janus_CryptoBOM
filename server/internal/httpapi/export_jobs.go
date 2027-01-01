@@ -18,19 +18,25 @@ import (
 )
 
 var validExportJobFormats = map[string]bool{
-	"cyclonedx": true,
-	"csv":       true,
-	"sarif":     true,
-	"siem":      true,
-	"ocsf":      true,
-	"cef":       true,
-	"pdf":       true,
+	"cyclonedx":  true,
+	"csv":        true,
+	"sarif":      true,
+	"siem":       true,
+	"ocsf":       true,
+	"cef":        true,
+	"pdf":        true,
+	"trends":     true,
+	"compliance": true,
 }
 
 func exportJobDefaultType(format string) (filename, contentType string) {
 	switch format {
 	case "pdf":
 		return "janus-posture-summary.pdf", "application/pdf"
+	case "trends":
+		return "janus-posture-trends.csv", "text/csv; charset=utf-8"
+	case "compliance":
+		return "janus-compliance-report.html", "text/html; charset=utf-8"
 	case "cyclonedx":
 		return "janus-cbom.cdx.json", "application/vnd.cyclonedx+json"
 	case "csv":
@@ -65,7 +71,7 @@ func (a *API) exports(w http.ResponseWriter, r *http.Request) {
 		}
 		format := strings.ToLower(strings.TrimSpace(body.Format))
 		if !validExportJobFormats[format] {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be cyclonedx, csv, sarif, siem, ocsf, cef or pdf"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be one of cyclonedx, csv, sarif, siem, ocsf, cef, pdf, trends or compliance"})
 			return
 		}
 		tenant := TenantFromContext(r.Context())
@@ -209,6 +215,14 @@ func (a *API) generateExportJob(ctx context.Context, job *store.ExportJob) ([]by
 		filename, _ := exportJobDefaultType("pdf")
 		return body, filename, contentType, nil
 	}
+	if job.Format == "trends" {
+		body, trErr := a.buildTrendsCSV(ctx, job.TenantID)
+		if trErr != nil {
+			return nil, "", "", trErr
+		}
+		filename, contentType := exportJobDefaultType("trends")
+		return body, filename, contentType, nil
+	}
 	switch job.Format {
 	case "cyclonedx":
 		a.exportCycloneDX(rec, req)
@@ -222,6 +236,8 @@ func (a *API) generateExportJob(ctx context.Context, job *store.ExportJob) ([]by
 		a.exportOCSF(rec, req)
 	case "cef":
 		a.exportCEF(rec, req)
+	case "compliance":
+		a.complianceReport(rec, req)
 	default:
 		return nil, "", "", fmt.Errorf("unsupported export format %q", job.Format)
 	}

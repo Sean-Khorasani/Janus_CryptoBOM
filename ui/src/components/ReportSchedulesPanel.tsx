@@ -207,7 +207,7 @@ export function ReportSchedulesPanel() {
             Scheduled reports
           </h2>
           <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#a8bbab]">
-            Periodically deliver tenant posture summaries (JSON or PDF) or CSV/SARIF/CycloneDX/SIEM exports to a signed webhook or as an email attachment through a tenant email notification route. Blank secrets are preserved on updates.
+            Periodically deliver tenant posture summaries (JSON or PDF), 90-day trend CSV (`trends`), compliance HTML reports (`compliance`), or CSV/SARIF/CycloneDX/SIEM exports to a signed webhook or as an email attachment through a tenant email notification route. Blank secrets are preserved on updates.
           </p>
         </div>
         <button type="button" className={buttonClass} onClick={() => void load()} disabled={loading}>
@@ -316,6 +316,8 @@ export function ReportSchedulesPanel() {
               <select aria-label="Report schedule format" className={inputClass} value={form.format} onChange={event => setForm(prev => ({ ...prev, format: event.target.value }))}>
                 <option value="json">json (posture summary)</option>
                 <option value="pdf">pdf (posture summary)</option>
+                <option value="trends">trends (90-day posture CSV)</option>
+                <option value="compliance">compliance (HTML report)</option>
                 <option value="csv">csv</option>
                 <option value="sarif">sarif</option>
                 <option value="cyclonedx">cyclonedx</option>

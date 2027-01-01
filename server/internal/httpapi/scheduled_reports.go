@@ -27,14 +27,16 @@ import (
 // route as a MIME attachment.
 
 var reportScheduleFormats = map[string]bool{
-	"json":      true,
-	"pdf":       true,
-	"csv":       true,
-	"sarif":     true,
-	"cyclonedx": true,
-	"siem":      true,
-	"ocsf":      true,
-	"cef":       true,
+	"json":       true,
+	"pdf":        true,
+	"csv":        true,
+	"sarif":      true,
+	"cyclonedx":  true,
+	"siem":       true,
+	"ocsf":       true,
+	"cef":        true,
+	"trends":     true,
+	"compliance": true,
 }
 
 type reportScheduleInput struct {
@@ -112,7 +114,7 @@ func normalizeReportScheduleInput(in *reportScheduleInput, existing *store.Repor
 		}
 	}
 	if !reportScheduleFormats[format] {
-		return nil, "format must be json, pdf, csv, sarif, cyclonedx, siem, ocsf or cef"
+		return nil, "format must be one of json, pdf, csv, sarif, cyclonedx, siem, ocsf, cef, trends or compliance"
 	}
 	interval := in.IntervalHours
 	if interval == 0 && existing != nil {

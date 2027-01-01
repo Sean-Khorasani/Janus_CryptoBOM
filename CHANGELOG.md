@@ -7,6 +7,31 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Trend CSV and compliance HTML scheduled/async report formats (JT-044):
+  adds `trends` and `compliance` to `reportScheduleFormats` and
+  `validExportJobFormats` (no database migration needed; format columns have
+  no CHECK constraint). `trends` renders 90-day caller-tenant
+  `posture_snapshots` (`ListPostureSnapshots` window query, up to 1000 points,
+  chronological ascending) as RFC 4180 CSV `janus-posture-trends.csv`
+  (`text/csv; charset=utf-8`, 11 columns: captured_at, readiness_score,
+  assets, components, findings, critical/high/medium/low findings,
+  open_migrations, stalled_agents; header-only CSV when no snapshots exist;
+  store lookup errors fail the job rather than delivering fake empty data).
+  `compliance` renders the tenant-scoped HTML compliance report via
+  `complianceReport` (`janus-compliance-report.html`,
+  `text/html; charset=utf-8`) with active compliance exceptions applied to
+  critical/high counts and findings tables, identical to
+  `GET /api/report/compliance`. Both work for webhook delivery and email MIME
+  attachments in scheduled reports (`POST`/`PUT`/`.../run`/background worker)
+  and for `POST /api/exports` async jobs downloaded via
+  `GET /api/exports/{id}/download` (cross-tenant 404, `no-store`, attachment
+  filename). Scheduled reports UI format dropdown adds both options;
+  OpenAPI enums/descriptions, API reference, GUIDE and screenshots
+  Playwright spec (`report-trends-compliance.spec.ts`) updated/added.
+  Handler unit tests (CSV structure, 90-day window, empty vs error paths,
+  exception suppression, schedule validation, full async queue -> worker ->
+  download lifecycle, cross-tenant 404, invalid format 400) and live Postgres
+  persistence/state-machine/window/isolation tests added.
 - Per-tenant and per-user HTTP in-flight concurrency quotas with wedged-stream
   fault-injection coverage (JT-027): new concurrency guard runs after auth
   inside global body limits (`JANUS_TENANT_MAX_INFLIGHT` default 256,
