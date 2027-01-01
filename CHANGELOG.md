@@ -7,6 +7,24 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Keyfactor Command certificate inventory provider (migration 103):
+  `tenant_pki_configs` allows `provider: keyfactor` and adds `username`;
+  `GET/PUT/DELETE /api/admin/pki` accepts a Keyfactor base URL, optional
+  Basic-auth username (preserved when blank, clearable with `clear_username`)
+  and encrypted/masked/preserved/clearable token (Basic password when username
+  is set, otherwise Bearer token). `POST /api/admin/pki/sync` lists
+  `GET {base_url}/KeyfactorAPI/Certificates` (or `{base_url}/Certificates` when
+  the base URL ends with `/KeyfactorAPI`) with paging/revoked/expired query
+  parameters, `x-keyfactor-requested-with: APIClient` and Basic/Bearer
+  authorization through the SSRF-safe client, maps serial
+  (`SerialNumber`/`Thumbprint`/`Id` fallback), CN/DN/issuer (CA name
+  fallback), validity timestamps and revoked state/`RevocationDate`,
+  deduplicates by serial, atomically replaces the provider-scoped cache
+  (failures preserve the last good inventory), records last-inventory metadata
+  and audits `PKI_INVENTORY_SYNC`. Settings & Admin PKI panel adds Keyfactor
+  provider selection, username/token fields and keyfactor sync status/table
+  display; CSR issuance remains Vault-only. Handler/store/live Postgres tests
+  and Playwright `pki-keyfactor` coverage added.
 - Venafi TLS Protect Cloud certificate inventory provider (migration 102):
   `tenant_pki_configs` allows `provider: venafi`; `GET/PUT/DELETE
   /api/admin/pki` accepts Venafi base URL (optional, default

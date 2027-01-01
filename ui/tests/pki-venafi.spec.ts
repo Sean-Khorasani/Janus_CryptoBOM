@@ -77,7 +77,7 @@ test("settings and admin configures Venafi PKI inventory and syncs certificates"
   await page.goto("/");
   await page.waitForFunction(() => document.getElementById("tab-admin") !== null);
   await page.evaluate(() => document.getElementById("tab-admin")?.click());
-  await expect(page.getByRole("heading", { name: "External PKI (Vault / Venafi)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "External PKI (Vault / Venafi / Keyfactor)" })).toBeVisible();
   await page.getByLabel("PKI provider").selectOption("venafi");
   await expect(page.getByLabel("PKI role")).toHaveCount(0);
   await expect(page.getByLabel("PKI mount")).toHaveCount(0);

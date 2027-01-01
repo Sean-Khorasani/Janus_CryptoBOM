@@ -90,6 +90,10 @@ func (a *API) adminPKISync(w http.ResponseWriter, r *http.Request) {
 		a.syncVenafiPKI(w, r, tenant, actor, cfg, reqBody.Limit)
 		return
 	}
+	if cfg.Provider == "keyfactor" {
+		a.syncKeyfactorPKI(w, r, tenant, actor, cfg, reqBody.Limit)
+		return
+	}
 	if cfg.Provider != "" && cfg.Provider != "vault" {
 		a.recordPKIInventoryFailure(r.Context(), r, tenant, "unsupported PKI provider")
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported PKI provider"})

@@ -9,15 +9,16 @@ import (
 )
 
 // TenantPKIConfig stores a tenant's external PKI issuance or certificate
-// inventory connector configuration (Vault PKI or Venafi TLS Protect Cloud).
-// TokenCiphertext (Vault token or Venafi API key) is encrypted at rest and
-// never serialized.
+// inventory connector configuration (Vault PKI, Venafi TLS Protect Cloud or
+// Keyfactor Command). TokenCiphertext (Vault token, Venafi API key or
+// Keyfactor API token/password) is encrypted at rest and never serialized.
 type TenantPKIConfig struct {
 	TenantID              string     `json:"tenant_id"`
 	Provider              string     `json:"provider"`
 	BaseURL               string     `json:"base_url"`
 	Mount                 string     `json:"mount"`
 	Role                  string     `json:"role"`
+	Username              string     `json:"username,omitempty"`
 	TokenCiphertext       string     `json:"-"`
 	Namespace             string     `json:"namespace,omitempty"`
 	UpdatedBy             string     `json:"updated_by,omitempty"`
@@ -33,14 +34,14 @@ type TenantPKIConfig struct {
 	LastInventoryCount    int        `json:"last_inventory_count"`
 }
 
-const pkiColumns = `tenant_id, provider, base_url, mount, role, token_ciphertext, namespace,
+const pkiColumns = `tenant_id, provider, base_url, mount, role, username, token_ciphertext, namespace,
   updated_by, updated_at, last_issued_at, last_issued_serial, last_issued_common_name,
   last_issue_status, last_issue_error, last_inventory_synced_at, last_inventory_status,
   last_inventory_error, last_inventory_count`
 
 func scanPKIConfig(row pgx.Row) (*TenantPKIConfig, error) {
 	var c TenantPKIConfig
-	if err := row.Scan(&c.TenantID, &c.Provider, &c.BaseURL, &c.Mount, &c.Role, &c.TokenCiphertext,
+	if err := row.Scan(&c.TenantID, &c.Provider, &c.BaseURL, &c.Mount, &c.Role, &c.Username, &c.TokenCiphertext,
 		&c.Namespace, &c.UpdatedBy, &c.UpdatedAt, &c.LastIssuedAt, &c.LastIssuedSerial,
 		&c.LastIssuedCommonName, &c.LastIssueStatus, &c.LastIssueError,
 		&c.LastInventorySyncedAt, &c.LastInventoryStatus, &c.LastInventoryError, &c.LastInventoryCount); err != nil {
@@ -67,23 +68,24 @@ func (p *Postgres) UpsertTenantPKIConfig(ctx context.Context, c *TenantPKIConfig
 	if c.TenantID == "" {
 		c.TenantID = "default"
 	}
-	if c.Mount == "" && c.Provider != "venafi" {
+	if c.Mount == "" && (c.Provider == "vault" || c.Provider == "") {
 		c.Mount = "pki"
 	}
 	row := p.pool.QueryRow(ctx, `INSERT INTO tenant_pki_configs
-(tenant_id, provider, base_url, mount, role, token_ciphertext, namespace, updated_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+(tenant_id, provider, base_url, mount, role, username, token_ciphertext, namespace, updated_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 ON CONFLICT (tenant_id) DO UPDATE SET
   provider=EXCLUDED.provider,
   base_url=EXCLUDED.base_url,
   mount=EXCLUDED.mount,
   role=EXCLUDED.role,
+  username=EXCLUDED.username,
   token_ciphertext=EXCLUDED.token_ciphertext,
   namespace=EXCLUDED.namespace,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING `+pkiColumns,
-		c.TenantID, c.Provider, c.BaseURL, c.Mount, c.Role, c.TokenCiphertext, c.Namespace, c.UpdatedBy)
+		c.TenantID, c.Provider, c.BaseURL, c.Mount, c.Role, c.Username, c.TokenCiphertext, c.Namespace, c.UpdatedBy)
 	return scanPKIConfig(row)
 }
 

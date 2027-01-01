@@ -740,45 +740,58 @@ Credentials are encrypted at rest, stripped from DSAR exports, and configs are
 purged with the tenant. Settings & Admin adds a CMDB inventory sync panel for
 config, sync, last-sync visibility and deletion.
 
-**External PKI (HashiCorp Vault issuance / Venafi inventory).** Admins configure
-a tenant-scoped external PKI connector via `GET/PUT/DELETE /api/admin/pki`
-with `provider: vault` or `provider: venafi`. For Vault, the configuration
-carries an HTTPS or localhost-HTTP `base_url`, safe `mount` path default `pki`,
-`role`, optional Vault `namespace`, and encrypted `token` masked as
-`token_configured`. For Venafi TLS Protect Cloud, the configuration carries
-`base_url` (optional, default `https://api.venafi.cloud`, HTTPS or localhost
-HTTP) and the API key in the encrypted `token` field. Tokens are preserved when
-blank only for the same provider, removable with `clear_token`, and switching
-providers requires entering the new provider's token. Operators/admins submit
-a PEM certificate request to `POST /api/certificates/issue` (`{csr_pem}`) on a
-Vault configuration: Janus parses and signature-checks the CSR, calls Vault
+**External PKI (HashiCorp Vault issuance / Venafi and Keyfactor inventory).**
+Admins configure a tenant-scoped external PKI connector via `GET/PUT/DELETE
+/api/admin/pki` with `provider: vault`, `provider: venafi` or `provider:
+keyfactor`. For Vault, the configuration carries an HTTPS or localhost-HTTP
+`base_url`, safe `mount` path default `pki`, `role`, optional Vault
+`namespace`, and encrypted `token` masked as `token_configured`. For Venafi
+TLS Protect Cloud, the configuration carries `base_url` (optional, default
+`https://api.venafi.cloud`, HTTPS or localhost HTTP) and the API key in the
+encrypted `token` field. For Keyfactor Command, `base_url` is required,
+`username` is optional (Basic auth username stored in the view, preserved when
+blank for the same provider and removable with `clear_username`), and `token`
+holds the Basic-auth password when `username` is set or a Bearer token when no
+username is configured. Tokens are preserved when blank only for the same
+provider, removable with `clear_token`, and switching providers requires
+entering the new provider's token. Operators/admins submit a PEM certificate
+request to `POST /api/certificates/issue` (`{csr_pem}`) on a Vault
+configuration: Janus parses and signature-checks the CSR, calls Vault
 `POST /v1/{mount}/sign/{role}` with `X-Vault-Token` (and optional
 `X-Vault-Namespace`) through the SSRF-safe client, and verifies the returned
 certificate parses and carries the same public key as the CSR before returning
 `{certificate, issuing_ca, ca_chain, serial_number, common_name, not_before,
-not_after, issued_at}`; Venafi configurations reject issuance with `400`
-because Venafi is inventory-only. Issuance failures or mismatched public keys
-record `last_issue_status=error`/`last_issue_error` on the config, audit
-`PKI_ISSUE` with success/error and serial/common-name metadata, and never log
-the Vault token; config changes audit `PKI_CONFIG_UPDATE`/`PKI_CONFIG_DELETE`.
-Tokens and API keys are stripped from DSAR exports and configs are purged with
-the tenant. `POST /api/admin/pki/sync` (admin, optional `{limit}` 1-500 default
-200) syncs cached certificate metadata: for Vault it lists `GET
-/v1/{mount}/certs?list=true`, fetches each serial (`GET
-/v1/{mount}/cert/{serial}`), parses subject/issuer/validity and revocation;
-for Venafi it calls `GET /outagedetection/v1/certificates?limit=N` with the
-`tppl-api-key` header through the SSRF-safe client and maps serial, common
-name/subject, issuer, validity timestamps, status/retirement modification date
-and ID/fingerprint fallbacks (certificate PEM content is not fetched). Both
-providers deduplicate by serial, atomically replace the tenant's
+not_after, issued_at}`; Venafi and Keyfactor configurations reject issuance
+with `400` because they are inventory-only. Issuance failures or mismatched
+public keys record `last_issue_status=error`/`last_issue_error` on the config,
+audit `PKI_ISSUE` with success/error and serial/common-name metadata, and
+never log the Vault token; config changes audit
+`PKI_CONFIG_UPDATE`/`PKI_CONFIG_DELETE`. Tokens and API keys are stripped from
+DSAR exports and configs are purged with the tenant. `POST /api/admin/pki/sync`
+(admin, optional `{limit}` 1-500 default 200) syncs cached certificate
+metadata: for Vault it lists `GET /v1/{mount}/certs?list=true`, fetches each
+serial (`GET /v1/{mount}/cert/{serial}`), parses subject/issuer/validity and
+revocation; for Venafi it calls `GET /outagedetection/v1/certificates?limit=N`
+with the `tppl-api-key` header and maps serial, common name/subject, issuer,
+validity timestamps, status/retirement modification date and ID/fingerprint
+fallbacks; for Keyfactor it calls
+`GET {base_url}/KeyfactorAPI/Certificates` (or `{base_url}/Certificates` when
+`base_url` already ends with `/KeyfactorAPI`) with
+`PageReturned=1&ReturnLimit=N&includeRevoked=true&includeExpired=true`,
+`x-keyfactor-requested-with: APIClient` and Basic or Bearer authorization,
+mapping `IssuedCN`/`IssuedDN`/`IssuerDN` (or `CertificateAuthorityName`),
+`NotBefore`/`NotAfter`, `SerialNumber`/`Thumbprint`/`Id` fallback,
+`CertState`/`CertStateString` revoked status with optional `RevocationDate`.
+All three providers deduplicate by serial, atomically replace the tenant's
 provider-scoped cache (removing stale serials, never wiping the last good
 inventory on failure), record `last_inventory_status`/`error`/`count`/
-`synced_at` on the config and audit `PKI_INVENTORY_SYNC`. The cached inventory
-is readable by authenticated tenant users via `GET /api/pki/certificates`
+`synced_at` on the config and audit `PKI_INVENTORY_SYNC` (certificate PEM
+content is not fetched for Venafi or Keyfactor). The cached inventory is
+readable by authenticated tenant users via `GET /api/pki/certificates`
 (`X-Total-Count`, ordered by expiry), is included in DSAR export/purge, and is
 displayed in the Settings & Admin PKI panel with a **Sync PKI inventory**
-action; the panel exposes provider selection, Vault signing fields and the
-Vault-only CSR issuance form. Keyfactor connectors remain future work.
+action; the panel exposes provider selection, Vault signing fields, Keyfactor
+username/token fields and the Vault-only CSR issuance form.
 
 **External KMS key inventory (AWS KMS and Vault Transit).** Admins configure
 tenant-scoped read-only credentials via `GET/PUT/DELETE /api/admin/kms`.

@@ -21,13 +21,15 @@ import (
 )
 
 type pkiConfigRequest struct {
-	Provider   string `json:"provider"`
-	BaseURL    string `json:"base_url"`
-	Mount      string `json:"mount"`
-	Role       string `json:"role"`
-	Namespace  string `json:"namespace"`
-	Token      string `json:"token"`
-	ClearToken bool   `json:"clear_token"`
+	Provider      string `json:"provider"`
+	BaseURL       string `json:"base_url"`
+	Mount         string `json:"mount"`
+	Role          string `json:"role"`
+	Username      string `json:"username"`
+	Namespace     string `json:"namespace"`
+	Token         string `json:"token"`
+	ClearToken    bool   `json:"clear_token"`
+	ClearUsername bool   `json:"clear_username"`
 }
 
 type pkiConfigView struct {
@@ -37,6 +39,7 @@ type pkiConfigView struct {
 	BaseURL               string     `json:"base_url,omitempty"`
 	Mount                 string     `json:"mount,omitempty"`
 	Role                  string     `json:"role,omitempty"`
+	Username              string     `json:"username,omitempty"`
 	Namespace             string     `json:"namespace,omitempty"`
 	TokenConfigured       bool       `json:"token_configured"`
 	UpdatedBy             string     `json:"updated_by,omitempty"`
@@ -59,8 +62,9 @@ func pkiConfigViewFor(c *store.TenantPKIConfig) pkiConfigView {
 	updated := c.UpdatedAt
 	return pkiConfigView{
 		Configured: true, TenantID: c.TenantID, Provider: c.Provider, BaseURL: c.BaseURL,
-		Mount: c.Mount, Role: c.Role, Namespace: c.Namespace, TokenConfigured: c.TokenCiphertext != "",
-		UpdatedBy: c.UpdatedBy, UpdatedAt: &updated, LastIssuedAt: c.LastIssuedAt,
+		Mount: c.Mount, Role: c.Role, Username: c.Username, Namespace: c.Namespace,
+		TokenConfigured: c.TokenCiphertext != "",
+		UpdatedBy:       c.UpdatedBy, UpdatedAt: &updated, LastIssuedAt: c.LastIssuedAt,
 		LastIssuedSerial: c.LastIssuedSerial, LastIssuedCommonName: c.LastIssuedCommonName,
 		LastIssueStatus: c.LastIssueStatus, LastIssueError: c.LastIssueError,
 		LastInventorySyncedAt: c.LastInventorySyncedAt, LastInventoryStatus: c.LastInventoryStatus,
@@ -125,8 +129,8 @@ func (a *API) adminPKI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
-		if req.Provider != "vault" && req.Provider != "venafi" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider must be vault or venafi"})
+		if req.Provider != "vault" && req.Provider != "venafi" && req.Provider != "keyfactor" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider must be vault, venafi or keyfactor"})
 			return
 		}
 		rawBaseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
@@ -157,10 +161,21 @@ func (a *API) adminPKI(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "namespace must be a safe Vault namespace path"})
 				return
 			}
+			req.Username = ""
+		} else if req.Provider == "venafi" {
+			req.Mount = ""
+			req.Role = ""
+			req.Namespace = ""
+			req.Username = ""
 		} else {
 			req.Mount = ""
 			req.Role = ""
 			req.Namespace = ""
+			req.Username = strings.TrimSpace(req.Username)
+			if len(req.Username) > 256 || strings.ContainsAny(req.Username, "\r\n") {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username must be at most 256 characters without control characters"})
+				return
+			}
 		}
 		req.Token = strings.TrimSpace(req.Token)
 		if len(req.Token) > 512 || strings.ContainsAny(req.Token, "\r\n") {
@@ -175,7 +190,17 @@ func (a *API) adminPKI(w http.ResponseWriter, r *http.Request) {
 		sameProvider := existing != nil && existing.Provider == req.Provider
 		cfg := &store.TenantPKIConfig{
 			TenantID: tenant, Provider: req.Provider, BaseURL: baseURL, Mount: req.Mount,
-			Role: req.Role, Namespace: req.Namespace, UpdatedBy: actor,
+			Role: req.Role, Username: req.Username, Namespace: req.Namespace, UpdatedBy: actor,
+		}
+		if req.Provider == "keyfactor" {
+			switch {
+			case req.ClearUsername:
+				cfg.Username = ""
+			case req.Username != "":
+				cfg.Username = req.Username
+			case sameProvider:
+				cfg.Username = existing.Username
+			}
 		}
 		switch {
 		case req.ClearToken:
@@ -201,8 +226,9 @@ func (a *API) adminPKI(w http.ResponseWriter, r *http.Request) {
 		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor, Action: "PKI_CONFIG_UPDATE",
-			Details: fmt.Sprintf("provider=%s base_url=%s mount=%s role=%s namespace=%s token_configured=%t tenant=%s",
-				saved.Provider, saved.BaseURL, saved.Mount, saved.Role, saved.Namespace, saved.TokenCiphertext != "", tenant),
+			Details: fmt.Sprintf("provider=%s base_url=%s mount=%s role=%s namespace=%s username_configured=%t token_configured=%t tenant=%s",
+				saved.Provider, saved.BaseURL, saved.Mount, saved.Role, saved.Namespace,
+				saved.Username != "", saved.TokenCiphertext != "", tenant),
 		})
 		writeJSON(w, http.StatusOK, pkiConfigViewFor(saved))
 	case http.MethodDelete:

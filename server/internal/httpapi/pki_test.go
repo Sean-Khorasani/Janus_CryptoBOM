@@ -242,7 +242,7 @@ func TestAdminPKIConfigAndVaultIssuance(t *testing.T) {
 	// Validation matrix.
 	for _, bad := range []string{
 		`not-json`,
-		`{"provider":"keyfactor","base_url":"https://vault.example","role":"web","token":"x"}`,
+		`{"provider":"ejbca","base_url":"https://vault.example","role":"web","token":"x"}`,
 		`{"provider":"vault","base_url":"ftp://vault.example","role":"web","token":"x"}`,
 		`{"provider":"vault","base_url":"http://vault.example","role":"web","token":"x"}`,
 		`{"provider":"vault","base_url":"https://vault.example?x=1","role":"web","token":"x"}`,

@@ -2643,6 +2643,14 @@ ALTER TABLE tenant_pki_configs
 ALTER TABLE tenant_pki_configs
   ALTER COLUMN role SET DEFAULT '';
 `},
+	{103, "Keyfactor certificate inventory provider and username", `
+ALTER TABLE tenant_pki_configs
+  DROP CONSTRAINT IF EXISTS tenant_pki_configs_provider_check;
+ALTER TABLE tenant_pki_configs
+  ADD CONSTRAINT tenant_pki_configs_provider_check CHECK (provider IN ('vault', 'venafi', 'keyfactor'));
+ALTER TABLE tenant_pki_configs
+  ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.

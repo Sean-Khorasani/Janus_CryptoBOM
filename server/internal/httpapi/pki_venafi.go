@@ -35,7 +35,7 @@ type venafiCertificateListResponse struct {
 	Certificates []venafiCertificateResponse `json:"certificates"`
 }
 
-func parseVenafiTimestamp(raw string) (*time.Time, error) {
+func parsePKITimestamp(raw string) (*time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil
@@ -89,18 +89,18 @@ func venafiCertificateMapping(rec venafiCertificateResponse) (*store.TenantPKICe
 			issuer = "CN=" + issuerCN
 		}
 	}
-	notBefore, err := parseVenafiTimestamp(rec.ValidityStart)
+	notBefore, err := parsePKITimestamp(rec.ValidityStart)
 	if err != nil {
 		return nil, fmt.Errorf("invalid Venafi certificate timestamp for %s", serial)
 	}
-	notAfter, err := parseVenafiTimestamp(rec.ValidityEnd)
+	notAfter, err := parsePKITimestamp(rec.ValidityEnd)
 	if err != nil {
 		return nil, fmt.Errorf("invalid Venafi certificate timestamp for %s", serial)
 	}
 	var revokedAt *time.Time
 	switch strings.ToUpper(strings.TrimSpace(rec.CertificateStatus)) {
 	case "RETIRED", "REVOKED":
-		if parsed, parseErr := parseVenafiTimestamp(rec.ModificationDate); parseErr == nil && parsed != nil {
+		if parsed, parseErr := parsePKITimestamp(rec.ModificationDate); parseErr == nil && parsed != nil {
 			revokedAt = parsed
 		}
 	}

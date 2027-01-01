@@ -1468,7 +1468,7 @@ paths:
   /api/admin/pki:
     get:
       tags: [Admin & governance]
-      summary: Get caller-tenant external PKI configuration for Vault or Venafi (admin; token masked)
+      summary: Get caller-tenant external PKI configuration for Vault, Venafi or Keyfactor (admin; token masked)
       responses:
         '200':
           description: Configuration view with configured/token_configured and last issue metadata
@@ -1478,7 +1478,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     put:
       tags: [Admin & governance]
-      summary: Save caller-tenant external PKI configuration for Vault or Venafi (admin; token encrypted/masked; audit-logged)
+      summary: Save caller-tenant external PKI configuration for Vault, Venafi or Keyfactor (admin; token encrypted/masked; audit-logged)
       requestBody:
         required: true
         content:
@@ -1487,13 +1487,15 @@ paths:
               type: object
               required: [provider]
               properties:
-                provider: { type: string, enum: [vault, venafi] }
-                base_url: { type: string, description: HTTPS or localhost HTTP URL without query/fragment; required for vault, optional for venafi (defaults to https://api.venafi.cloud) }
+                provider: { type: string, enum: [vault, venafi, keyfactor] }
+                base_url: { type: string, description: HTTPS or localhost HTTP URL without query/fragment; required for vault and keyfactor, optional for venafi (defaults to https://api.venafi.cloud) }
                 mount: { type: string, default: pki, description: Vault PKI mount path (vault provider only) }
                 role: { type: string, description: Vault PKI role (required for vault provider) }
+                username: { type: string, description: Optional Keyfactor Basic-auth username (keyfactor provider only; empty uses Bearer token) }
                 namespace: { type: string, description: Optional Vault namespace (vault provider only) }
-                token: { type: string, description: Vault token or Venafi API key; encrypted at rest; required when creating or switching provider; blank preserves existing for the same provider }
+                token: { type: string, description: Vault token, Venafi API key or Keyfactor password/Bearer token; encrypted at rest; required when creating or switching provider; blank preserves existing for the same provider }
                 clear_token: { type: boolean, default: false }
+                clear_username: { type: boolean, default: false, description: Clear stored Keyfactor username (keyfactor provider only) }
       responses:
         '200':
           description: Saved configuration view (token masked)
@@ -1511,7 +1513,7 @@ paths:
   /api/admin/pki/sync:
     post:
       tags: [Admin & governance]
-      summary: Sync the Vault PKI or Venafi certificate inventory into the tenant cache (admin; audit-logged)
+      summary: Sync the Vault PKI, Venafi or Keyfactor certificate inventory into the tenant cache (admin; audit-logged)
       requestBody:
         required: false
         content:
@@ -1524,8 +1526,8 @@ paths:
         '200': { description: Synced inventory with status, provider, count, total_keys, truncated and synced_at }
         '400': { description: PKI not configured or invalid limit }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '500': { description: Stored Vault token or Venafi API key missing or undecryptable }
-        '502': { description: Vault or Venafi list/certificate fetch/parse error (last good inventory preserved) }
+        '500': { description: Stored Vault token, Venafi API key or Keyfactor token/password missing or undecryptable }
+        '502': { description: Vault, Venafi or Keyfactor list/certificate fetch/parse error (last good inventory preserved) }
   /api/pki/certificates:
     get:
       tags: [Certificates]
@@ -3832,10 +3834,11 @@ components:
       properties:
         configured: { type: boolean }
         tenant_id: { type: string }
-        provider: { type: string, enum: [vault, venafi] }
+        provider: { type: string, enum: [vault, venafi, keyfactor] }
         base_url: { type: string }
         mount: { type: string }
         role: { type: string }
+        username: { type: string }
         namespace: { type: string }
         token_configured: { type: boolean }
         updated_by: { type: string }

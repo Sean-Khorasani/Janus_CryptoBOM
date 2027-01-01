@@ -9,6 +9,7 @@ type PKIConfig = {
   base_url?: string;
   mount?: string;
   role?: string;
+  username?: string;
   namespace?: string;
   token_configured?: boolean;
   updated_by?: string;
@@ -80,15 +81,17 @@ export function AdminPKIPanel() {
     base_url: "",
     mount: "pki",
     role: "",
+    username: "",
     namespace: "",
     token: "",
-    clear_token: false
+    clear_token: false,
+    clear_username: false
   });
 
   const applyConfig = useCallback((view: PKIConfig) => {
     setConfig(view);
     if (!view.configured) {
-      setForm({ provider: "vault", base_url: "", mount: "pki", role: "", namespace: "", token: "", clear_token: false });
+      setForm({ provider: "vault", base_url: "", mount: "pki", role: "", username: "", namespace: "", token: "", clear_token: false, clear_username: false });
       return;
     }
     const provider = view.provider || "vault";
@@ -97,9 +100,11 @@ export function AdminPKIPanel() {
       base_url: view.base_url || "",
       mount: view.mount || (provider === "vault" ? "pki" : ""),
       role: view.role || "",
+      username: view.username || "",
       namespace: view.namespace || "",
       token: "",
-      clear_token: false
+      clear_token: false,
+      clear_username: false
     });
   }, []);
 
@@ -146,6 +151,15 @@ export function AdminPKIPanel() {
             base_url: form.base_url.trim(),
             token: form.token,
             clear_token: form.clear_token
+          }
+        : form.provider === "keyfactor"
+        ? {
+            provider: form.provider,
+            base_url: form.base_url.trim(),
+            username: form.username.trim(),
+            token: form.token,
+            clear_token: form.clear_token,
+            clear_username: form.clear_username
           }
         : {
             provider: form.provider,
@@ -202,7 +216,7 @@ export function AdminPKIPanel() {
       });
       if (!response.ok) throw new Error(await errorMessage(response));
       const result = await response.json() as { provider?: string; count?: number; total_keys?: number; truncated?: boolean };
-      const providerLabel = result.provider === "venafi" ? "Venafi" : "Vault";
+      const providerLabel = result.provider === "venafi" ? "Venafi" : result.provider === "keyfactor" ? "Keyfactor" : "Vault";
       setStatus(`Synced ${result.count ?? 0} ${providerLabel} certificate(s)${result.truncated ? ` (truncated from ${result.total_keys ?? 0})` : ""}.`);
       await load();
     } catch (err) {
@@ -247,10 +261,10 @@ export function AdminPKIPanel() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 id="admin-pki-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
-            <ShieldCheck size={16} aria-hidden="true" /> External PKI (Vault / Venafi)
+            <ShieldCheck size={16} aria-hidden="true" /> External PKI (Vault / Venafi / Keyfactor)
           </h3>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-            Sign certificate requests and sync inventory through a tenant HashiCorp Vault PKI mount/role, or sync TLS Protect Cloud certificate inventory from Venafi. Tokens and API keys are encrypted at rest and masked after saving.
+            Sign certificate requests and sync inventory through a tenant HashiCorp Vault PKI mount/role, or sync certificate inventory from Venafi TLS Protect Cloud or Keyfactor Command. Tokens, passwords and API keys are encrypted at rest and masked after saving.
           </p>
         </div>
         <button type="button" className={buttonClass} onClick={() => void load()} disabled={loading}>
@@ -268,7 +282,13 @@ export function AdminPKIPanel() {
           )}
           {config.configured && (
             <div className="mt-2 grid gap-1 rounded border border-[#edf1ea] p-2 text-[11px] dark:border-[#2a3a30] sm:grid-cols-2">
-              {config.provider === "venafi" ? (
+              {config.provider === "keyfactor" ? (
+                <>
+                  <div>Provider: keyfactor ({config.base_url || "-"})</div>
+                  <div>Username: {config.username || "(bearer token)"}</div>
+                  <div>Token: {config.token_configured ? "configured (masked)" : "not set"}</div>
+                </>
+              ) : config.provider === "venafi" ? (
                 <>
                   <div>Provider: venafi ({config.base_url || "https://api.venafi.cloud"})</div>
                   <div>Token: {config.token_configured ? "configured (masked)" : "not set"}</div>
@@ -292,11 +312,12 @@ export function AdminPKIPanel() {
               <select aria-label="PKI provider" className={inputClass} value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value })}>
                 <option value="vault">vault</option>
                 <option value="venafi">venafi</option>
+                <option value="keyfactor">keyfactor</option>
               </select>
             </label>
             <label className="flex flex-col gap-1">
-              <span>{form.provider === "venafi" ? "Venafi base URL (optional)" : "Vault base URL"}</span>
-              <input aria-label="PKI base URL" className={inputClass} required={form.provider === "vault"} value={form.base_url} onChange={event => setForm({ ...form, base_url: event.target.value })} placeholder={form.provider === "venafi" ? "https://api.venafi.cloud" : "https://vault.example:8200"} />
+              <span>{form.provider === "venafi" ? "Venafi base URL (optional)" : form.provider === "keyfactor" ? "Keyfactor base URL" : "Vault base URL"}</span>
+              <input aria-label="PKI base URL" className={inputClass} required={form.provider === "vault" || form.provider === "keyfactor"} value={form.base_url} onChange={event => setForm({ ...form, base_url: event.target.value })} placeholder={form.provider === "venafi" ? "https://api.venafi.cloud" : form.provider === "keyfactor" ? "https://keyfactor.example.com" : "https://vault.example:8200"} />
             </label>
             {form.provider === "vault" && (
               <>
@@ -314,14 +335,28 @@ export function AdminPKIPanel() {
                 </label>
               </>
             )}
+            {form.provider === "keyfactor" && (
+              <>
+                <label className="flex flex-col gap-1">
+                  <span>Username (optional, Basic auth)</span>
+                  <input aria-label="Keyfactor username" className={inputClass} value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} placeholder="domain\\service-account" />
+                </label>
+                {config.username && (
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" aria-label="Clear stored Keyfactor username" checked={form.clear_username} onChange={event => setForm({ ...form, clear_username: event.target.checked })} />
+                    <span>Clear stored Keyfactor username</span>
+                  </label>
+                )}
+              </>
+            )}
             <label className="flex flex-col gap-1">
-              <span>{form.provider === "venafi" ? "Venafi API key (masked)" : "Vault token (masked)"}</span>
-              <input aria-label="PKI token" type="password" autoComplete="new-password" className={`${inputClass} font-mono`} value={form.token} onChange={event => setForm({ ...form, token: event.target.value })} placeholder={config.token_configured ? "configured — leave blank to keep" : form.provider === "venafi" ? "API key" : "token"} />
+              <span>{form.provider === "venafi" ? "Venafi API key (masked)" : form.provider === "keyfactor" ? "Keyfactor API token / password (masked)" : "Vault token (masked)"}</span>
+              <input aria-label="PKI token" type="password" autoComplete="new-password" className={`${inputClass} font-mono`} value={form.token} onChange={event => setForm({ ...form, token: event.target.value })} placeholder={config.token_configured ? "configured — leave blank to keep" : form.provider === "venafi" ? "API key" : form.provider === "keyfactor" ? "token or password" : "token"} />
             </label>
             {config.token_configured && (
               <label className="flex items-center gap-2 sm:col-span-3">
                 <input type="checkbox" aria-label="Clear PKI token" checked={form.clear_token} onChange={event => setForm({ ...form, clear_token: event.target.checked })} />
-                <span>Clear stored {form.provider === "venafi" ? "Venafi API key" : "Vault token"}</span>
+                <span>Clear stored {form.provider === "venafi" ? "Venafi API key" : form.provider === "keyfactor" ? "Keyfactor token" : "Vault token"}</span>
               </label>
             )}
             <div className="flex flex-wrap items-end gap-2 sm:col-span-3">
@@ -339,7 +374,7 @@ export function AdminPKIPanel() {
             </div>
           </form>
 
-          {config.provider !== "venafi" && (
+          {config.provider !== "venafi" && config.provider !== "keyfactor" && (
           <form className="mt-4 grid gap-2 border-t border-[#edf1ea] pt-3 text-xs dark:border-[#22302a]" onSubmit={event => void issueCertificate(event)} aria-label="Issue certificate via Vault PKI">
             <p className="flex items-center gap-1.5 font-semibold dark:text-[#e8ede9]"><KeyRound size={14} aria-hidden="true" /> Issue certificate from CSR</p>
             {issueError && <p role="alert" className="rounded border border-[#efb7a5] bg-[#fff4ee] px-2 py-1 text-[11px] text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{issueError}</p>}

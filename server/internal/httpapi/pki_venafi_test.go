@@ -28,7 +28,7 @@ func TestAdminPKIVenafiConfig(t *testing.T) {
 	}
 	for _, bad := range []string{
 		`not-json`,
-		`{"provider":"keyfactor","base_url":"https://api.venafi.cloud","token":"x"}`,
+		`{"provider":"ejbca","base_url":"https://api.venafi.cloud","token":"x"}`,
 		`{"provider":"venafi","base_url":"ftp://api.venafi.cloud","token":"x"}`,
 		`{"provider":"venafi","base_url":"http://api.venafi.cloud","token":"x"}`,
 		`{"provider":"venafi","base_url":"https://api.venafi.cloud?x=1","token":"x"}`,
