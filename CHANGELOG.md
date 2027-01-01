@@ -7,6 +7,27 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Wave rollback campaigns and canary promotion/auto-rollback (JT-047; migration
+  117 adds `rolled_back_at`, `rolled_back_by`, `rollback_reason`,
+  `canary_decision` and `canary_evaluated_at` to `wave_plans`). Adds terminal
+  `rolled_back` wave status and transitions `active|completed → rolled_back`;
+  `PUT /api/waves/{id}` rejects direct `rolled_back` so rollback metadata and
+  audit are always recorded. Adds `POST /api/waves/{id}/rollback` (operator/
+  admin; optional reason ≤500 chars, no control chars; records actor,
+  timestamp, reason and `canary_decision=manual_rollback`; audit
+  `WAVE_PLAN_ROLLBACK`; dependent waves remain blocked). Adds `POST
+  /api/waves/{id}/canary/evaluate` for active waves with canary targets:
+  evaluates each target's latest non-dry-run migration state (missing, pending/
+  in_progress, succeeded, failed or rolling_back) — any failure auto-rolls the
+  wave back (`auto_rolled_back`, reason naming failed hosts, audit
+  `WAVE_PLAN_CANARY_ROLLBACK`), all succeeded promotes to `completed`
+  (`promoted`, audit `WAVE_PLAN_CANARY_PROMOTE`), otherwise returns `pending`
+  and records `canary_evaluated_at` without changing status or auditing.
+  Wave Plan UI shows rolled-back status/metadata and canary decisions and adds
+  Evaluate canary and confirmed Roll back actions. OpenAPI, API reference,
+  GUIDE and CHANGELOG updated; tests cover planner transitions/metadata/canary
+  decisions, HTTP handlers/validation/audits/dependent blocking, live Postgres
+  round-trip of the new columns and a Playwright spec with axe checks.
 - Field-level envelope encryption for tenant secrets (JT-055; migration 116
   adds `tenant_data_keys` with one active wrapped AES-256 DEK per tenant).
   Tenant secrets (LLM API keys, CMDB password, KMS secrets/tokens, PKI/Venafi/

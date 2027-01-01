@@ -100,3 +100,64 @@ func TestWavePlanLiveRoundTrip(t *testing.T) {
 		t.Fatalf("agility metric did not round-trip: %+v", got)
 	}
 }
+
+// Live-DB check for migration 117 wave rollback/canary columns through the
+// CreateWavePlan and UpdateWavePlan SQL paths.
+func TestWavePlanRollbackAndCanaryFieldsLive(t *testing.T) {
+	ctx := context.Background()
+	pg := liveTestPostgres(t, ctx)
+	plan := &WavePlan{
+		Name: "rollback-live", WaveNumber: 9, Status: "active",
+		CanaryTargets: []string{"host-1", "host-2"},
+	}
+	if err := pg.CreateWavePlan(ctx, plan); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	t.Cleanup(func() { _ = pg.DeleteWavePlan(ctx, plan.PlanID) })
+	// Fresh plans have empty rollback/canary state.
+	plans, err := pg.GetWavePlans(ctx, "default")
+	if err != nil {
+		t.Fatalf("get plans: %v", err)
+	}
+	var got *WavePlan
+	for i := range plans {
+		if plans[i].PlanID == plan.PlanID {
+			got = &plans[i]
+		}
+	}
+	if got == nil {
+		t.Fatal("created plan not returned")
+	}
+	if got.RolledBackAt != nil || got.RolledBackBy != "" || got.RollbackReason != "" || got.CanaryDecision != "" || got.CanaryEvaluatedAt != nil {
+		t.Fatalf("fresh plan rollback fields = %+v", got)
+	}
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	got.Status = "rolled_back"
+	got.RolledBackAt = &now
+	got.RolledBackBy = "operator-live"
+	got.RollbackReason = "canary target host-2 failed"
+	got.CanaryDecision = "auto_rolled_back"
+	got.CanaryEvaluatedAt = &now
+	if err := pg.UpdateWavePlan(ctx, got); err != nil {
+		t.Fatalf("update rollback fields: %v", err)
+	}
+	plans, err = pg.GetWavePlans(ctx, "default")
+	if err != nil {
+		t.Fatalf("get plans after update: %v", err)
+	}
+	var after *WavePlan
+	for i := range plans {
+		if plans[i].PlanID == plan.PlanID {
+			after = &plans[i]
+		}
+	}
+	if after == nil {
+		t.Fatal("updated plan not returned")
+	}
+	if after.Status != "rolled_back" || after.RolledBackAt == nil || !after.RolledBackAt.Equal(now) ||
+		after.RolledBackBy != "operator-live" || after.RollbackReason != "canary target host-2 failed" ||
+		after.CanaryDecision != "auto_rolled_back" || after.CanaryEvaluatedAt == nil || !after.CanaryEvaluatedAt.Equal(now) {
+		t.Fatalf("rollback fields after update = %+v", after)
+	}
+}

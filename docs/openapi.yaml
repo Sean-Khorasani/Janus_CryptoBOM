@@ -1099,14 +1099,71 @@ paths:
   /api/waves/{id}:
     put:
       tags: [Wave planning]
-      summary: Wave state transition (operator/admin)
+      summary: Wave state transition planned->active/cancelled, active->completed/cancelled (operator/admin; rollback uses /rollback)
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
-      responses: { '200': { description: Updated } }
+      responses: { '200': { description: Updated }, '422': { description: Invalid transition or dependency not completed } }
     delete:
       tags: [Wave planning]
       summary: Delete a planned/cancelled wave (operator/admin)
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
       responses: { '204': { description: Deleted } }
+  /api/waves/{id}/rollback:
+    post:
+      tags: [Wave planning]
+      summary: Operator rollback campaign for an active or completed wave (operator/admin; audit-logged)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500, description: Optional rollback reason (no control characters) }
+      responses:
+        '200':
+          description: Wave plan in terminal rolled_back state with rolled_back_at/by, rollback_reason and canary_decision=manual_rollback
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Wave plan not found in caller tenant }
+        '409': { description: Wave is not active or completed }
+        '422': { description: Invalid rollback reason }
+  /api/waves/{id}/canary/evaluate:
+    post:
+      tags: [Wave planning]
+      summary: Evaluate canary targets from latest non-dry-run migration outcomes (operator/admin; promotes or auto-rolls back)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200':
+          description: Canary evaluation with decision pending, promoted or rolled_back and per-target migration states (missing, pending, in_progress, rolling_back, succeeded, failed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan_id: { type: string }
+                  wave_status: { type: string }
+                  decision: { type: string, enum: [pending, promoted, rolled_back] }
+                  reason: { type: string }
+                  canary_target_count: { type: integer }
+                  succeeded_count: { type: integer }
+                  failed_count: { type: integer }
+                  pending_count: { type: integer }
+                  targets:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        host_uuid: { type: string }
+                        command_id: { type: string }
+                        state: { type: string, enum: [missing, pending, in_progress, rolling_back, succeeded, failed] }
+                        migration_state: { type: integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Wave plan not found in caller tenant }
+        '409': { description: Wave is not active or has no canary targets configured }
 
   /api/agility/scorecard:
     get:

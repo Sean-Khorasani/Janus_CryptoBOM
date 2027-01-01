@@ -329,8 +329,10 @@ curl -X POST http://localhost:8080/api/migrations/enqueue \
 |---|---|---|---|
 | GET | `/api/waves` | op/admin | wave plans + readiness checklist |
 | POST | `/api/waves` | op/admin | create (`name`, `wave_number≥1`, optional asset/target/dates) → `201` |
-| PUT | `/api/waves/{id}` | op/admin | `{status}` state transition (planned→active→completed; →cancelled) |
-| DELETE | `/api/waves/{id}` | op/admin | delete (only `planned`/`cancelled`) |
+| PUT | `/api/waves/{id}` | op/admin | `{status}` state transition (planned→active/cancelled, active→completed/cancelled); `rolled_back` cannot be set here (`422`, use `/rollback`); activating a dependent before its dependencies are `completed` returns `422` |
+| DELETE | `/api/waves/{id}` | op/admin | delete (only `planned`/`cancelled`; `rolled_back` is terminal and undeletable) |
+| POST | `/api/waves/{id}/rollback` | op/admin | operator rollback campaign: active or completed wave → terminal `rolled_back` with `rolled_back_at`, `rolled_back_by`, optional `reason` (≤500 chars, no control chars) and `canary_decision=manual_rollback`; dependent waves stay blocked; returns updated plan; audit `WAVE_PLAN_ROLLBACK`; `400` invalid JSON, `404` unknown/cross-tenant, `409` not active/completed, `422` invalid reason |
+| POST | `/api/waves/{id}/canary/evaluate` | op/admin | evaluate canary targets of an active wave using each target's latest non-dry-run migration state: any `failed`/`rolling_back` → automatic rollback (`rolled_back`, `canary_decision=auto_rolled_back`, `rolled_back_by`=actor, reason listing failed hosts, audit `WAVE_PLAN_CANARY_ROLLBACK`); all `succeeded` → promotion (`completed`, `canary_decision=promoted`, audit `WAVE_PLAN_CANARY_PROMOTE`); otherwise `pending` (wave stays active, `canary_evaluated_at` recorded, no audit). Response includes `decision`, `wave_status`, target signals (`state`: missing/pending/in_progress/rolling_back/succeeded/failed) and counts; `409` when not active or no canary targets, `404` unknown/cross-tenant |
 
 ## Crypto-agility (AGILE-01)
 

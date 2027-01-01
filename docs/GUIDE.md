@@ -1885,14 +1885,44 @@ HMAC-signed `MigrationCommand`s with human approval.
 **Lifecycle** (terminal states have no outbound transitions):
 
 ```
-planned ── activate ─► active ── complete ─► completed (terminal)
+planned ── activate ─► active ── complete ─► completed ── rollback ─► rolled_back (terminal)
    │                      │
-   └─ cancel ─► cancelled └─ cancel ─► cancelled (terminal)
+   │                      ├─ rollback ──────────────────────────────► rolled_back (terminal)
+   │                      └─ canary evaluate: any target failed ────► rolled_back (terminal)
+   └─ cancel ─► cancelled ┘
+                  active ── cancel ─► cancelled (terminal)
 ```
 
-Only `planned`/`cancelled` waves may be deleted; a `completed` wave is a permanent,
-undeletable audit record. There is no pause state — an active wave in difficulty must
-be cancelled.
+Only `planned`/`cancelled` waves may be deleted; `completed` and `rolled_back` waves are
+permanent, undeletable audit records. There is no pause state — an active wave in
+difficulty is cancelled or rolled back.
+
+**Rollback campaigns and canary promotion.** Operators roll back an `active` or
+`completed` wave with `POST /api/waves/{id}/rollback` (optional `{"reason": "..."}`, ≤500
+chars, no control characters). The wave becomes terminal `rolled_back` with
+`rolled_back_at`, `rolled_back_by`, `rollback_reason` and `canary_decision=manual_rollback`;
+the transition is audited as `WAVE_PLAN_ROLLBACK`, and dependent waves remain blocked
+because a rolled-back dependency is not `completed`.
+
+Active waves with `canary_targets` can be evaluated with `POST
+/api/waves/{id}/canary/evaluate`. The server inspects the latest non-dry-run
+`migration_transactions` outcome for each canary host (dry-run commands and hosts outside
+the canary list are ignored):
+
+- **any target `failed` or `rolling_back`** → automatic rollback: the wave becomes
+  `rolled_back` with `canary_decision=auto_rolled_back`, `rolled_back_by` set to the actor,
+  and a reason naming the failed hosts; audit `WAVE_PLAN_CANARY_ROLLBACK`; dependent waves
+  stay blocked;
+- **every target `succeeded`** → promotion: the wave becomes `completed` with
+  `canary_decision=promoted`; audit `WAVE_PLAN_CANARY_PROMOTE`;
+- **otherwise** (missing, pending or in-progress migrations) → `pending`: the wave stays
+  active, `canary_evaluated_at` is recorded, and no audit entry is written.
+
+The response reports `decision`, `wave_status`, counts and per-target signals
+(`state`: `missing`/`pending`/`in_progress`/`rolling_back`/`succeeded`/`failed`).
+Wave Plan cards show the canary decision, target count and rollback actor/reason, and
+expose **Evaluate canary** (active waves with canary targets) and **Roll back** buttons
+with confirmation. `PUT /api/waves/{id}` cannot set `rolled_back` directly.
 
 **Create** via `POST /api/waves` (operator/admin): `name` (non-empty), `wave_number`
 (≥1), optional `description`, `asset_ids[]`, `algorithm_targets[]`, `start_date`,

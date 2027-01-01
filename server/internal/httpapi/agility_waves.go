@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -177,12 +180,33 @@ func (a *API) wavePlans(w http.ResponseWriter, r *http.Request) {
 // PUT    /api/waves/{id}  — update wave plan status
 // DELETE /api/waves/{id}  — delete a wave plan
 func (a *API) wavePlanByID(w http.ResponseWriter, r *http.Request) {
-	planID := strings.TrimPrefix(r.URL.Path, "/api/waves/")
-	if planID == "" {
+	rawPath := strings.TrimPrefix(r.URL.Path, "/api/waves/")
+	if rawPath == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "plan_id is required"})
 		return
 	}
 	planner := waveplan.New(a.store, TenantFromContext(r.Context()))
+
+	// Wave rollback campaigns and canary promotion/rollback evaluation (JT-047).
+	if strings.HasSuffix(rawPath, "/rollback") {
+		planID := strings.TrimSuffix(rawPath, "/rollback")
+		if planID == "" || strings.Contains(planID, "/") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "wave plan not found"})
+			return
+		}
+		a.waveRollback(w, r, planner, planID)
+		return
+	}
+	if strings.HasSuffix(rawPath, "/canary/evaluate") {
+		planID := strings.TrimSuffix(rawPath, "/canary/evaluate")
+		if planID == "" || strings.Contains(planID, "/") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "wave plan not found"})
+			return
+		}
+		a.waveCanaryEvaluate(w, r, planner, planID)
+		return
+	}
+	planID := rawPath
 
 	// GET /api/waves/graph — dependency graph + budget rollup (WP-022).
 	if planID == "graph" {
@@ -245,4 +269,88 @@ func (a *API) wavePlanByID(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// waveRollback handles POST /api/waves/{plan_id}/rollback: an operator/admin
+// rollback campaign that moves an active or completed wave to the terminal
+// rolled_back state with actor, timestamp and optional reason.
+func (a *API) waveRollback(w http.ResponseWriter, r *http.Request, planner *waveplan.Planner, planID string) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+	}
+	actor := auditActor(r)
+	plan, err := planner.Rollback(r.Context(), planID, actor, body.Reason)
+	if err != nil {
+		switch {
+		case errors.Is(err, waveplan.ErrPlanNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		case strings.Contains(err.Error(), "cannot roll back"):
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		default:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		}
+		return
+	}
+	a.insertAudit(r, &store.AuditLog{
+		Username: actor,
+		Action:   "WAVE_PLAN_ROLLBACK",
+		Details:  fmt.Sprintf("plan_id=%s status=%s actor=%s reason=%s", plan.PlanID, plan.Status, actor, plan.RollbackReason),
+	})
+	writeJSON(w, http.StatusOK, plan)
+}
+
+// waveCanaryEvaluate handles POST /api/waves/{plan_id}/canary/evaluate:
+// promotes an active wave to completed when every canary target's latest
+// non-dry-run migration succeeded, automatically rolls the wave back (and
+// blocks dependents) when any canary target failed or is rolling back, or
+// reports pending while migrations are still outstanding.
+func (a *API) waveCanaryEvaluate(w http.ResponseWriter, r *http.Request, planner *waveplan.Planner, planID string) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	actor := auditActor(r)
+	ev, err := planner.EvaluateCanary(r.Context(), planID, actor)
+	if err != nil {
+		switch {
+		case errors.Is(err, waveplan.ErrPlanNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		case strings.Contains(err.Error(), "requires an active wave plan"), strings.Contains(err.Error(), "no canary targets"):
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		default:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		}
+		return
+	}
+	switch ev.Decision {
+	case "promoted":
+		a.insertAudit(r, &store.AuditLog{
+			Username: actor,
+			Action:   "WAVE_PLAN_CANARY_PROMOTE",
+			Details:  fmt.Sprintf("plan_id=%s canary_targets=%d status=completed decision=promoted", ev.PlanID, ev.CanaryTargetCount),
+		})
+	case "rolled_back":
+		failed := make([]string, 0, ev.FailedCount)
+		for _, t := range ev.Targets {
+			if t.State == "failed" || t.State == "rolling_back" {
+				failed = append(failed, t.HostUUID)
+			}
+		}
+		a.insertAudit(r, &store.AuditLog{
+			Username: actor,
+			Action:   "WAVE_PLAN_CANARY_ROLLBACK",
+			Details:  fmt.Sprintf("plan_id=%s failed_targets=%s status=rolled_back decision=rolled_back reason=%s", ev.PlanID, strings.Join(failed, ","), ev.Reason),
+		})
+	}
+	writeJSON(w, http.StatusOK, ev)
 }

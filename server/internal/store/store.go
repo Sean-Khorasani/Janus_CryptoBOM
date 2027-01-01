@@ -1157,6 +1157,14 @@ type WavePlan struct {
 	DependsOn []string `json:"depends_on,omitempty" db:"depends_on"`
 	// TenantID scopes the plan to a tenant (WP-020); defaults to "default".
 	TenantID string `json:"tenant_id,omitempty" db:"tenant_id"`
+	// Rollback campaign state (JT-047): set when a wave is rolled back manually
+	// or automatically after canary failures; rolled_back is a terminal status.
+	RolledBackAt   *time.Time `json:"rolled_back_at,omitempty" db:"rolled_back_at"`
+	RolledBackBy   string     `json:"rolled_back_by,omitempty" db:"rolled_back_by"`
+	RollbackReason string     `json:"rollback_reason,omitempty" db:"rollback_reason"`
+	// Canary evaluation state: "", promoted, auto_rolled_back or manual_rollback.
+	CanaryDecision    string     `json:"canary_decision,omitempty" db:"canary_decision"`
+	CanaryEvaluatedAt *time.Time `json:"canary_evaluated_at,omitempty" db:"canary_evaluated_at"`
 }
 
 type FindingLifecycleEvent struct {
@@ -2933,6 +2941,14 @@ CREATE TABLE IF NOT EXISTS tenant_data_keys (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_data_keys_active
   ON tenant_data_keys(tenant_id) WHERE status = 'active';
+`},
+	{117, "Wave rollback campaigns and canary promotion/rollback state", `
+ALTER TABLE wave_plans
+  ADD COLUMN IF NOT EXISTS rolled_back_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS rolled_back_by TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS rollback_reason TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS canary_decision TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS canary_evaluated_at TIMESTAMPTZ;
 `},
 }
 
@@ -9295,14 +9311,16 @@ func (p *Postgres) CreateWavePlan(ctx context.Context, plan *WavePlan) error {
 INSERT INTO wave_plans (plan_id, name, description, wave_number, asset_ids, algorithm_targets,
   start_date, target_date, status, created_by, created_at, updated_at,
   canary_targets, maintenance_window, approval_policy,
-  budget_hours, actual_hours, component_count, depends_on, tenant_id)
-VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,now(),now(),$11,$12,$13,$14,$15,$16,$17::jsonb,$18)
+  budget_hours, actual_hours, component_count, depends_on, tenant_id,
+  rolled_back_at, rolled_back_by, rollback_reason, canary_decision, canary_evaluated_at)
+VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,now(),now(),$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21,$22,$23)
 ON CONFLICT (plan_id) DO NOTHING`,
 		plan.PlanID, plan.Name, plan.Description, plan.WaveNumber,
 		string(assetIDs), string(algTargets),
 		plan.StartDate, plan.TargetDate, plan.Status, plan.CreatedBy,
 		canaryTargets, plan.MaintenanceWindow, plan.ApprovalPolicy,
-		plan.BudgetHours, plan.ActualHours, plan.ComponentCount, string(dependsOn), plan.TenantID)
+		plan.BudgetHours, plan.ActualHours, plan.ComponentCount, string(dependsOn), plan.TenantID,
+		plan.RolledBackAt, plan.RolledBackBy, plan.RollbackReason, plan.CanaryDecision, plan.CanaryEvaluatedAt)
 	return err
 }
 
@@ -9340,7 +9358,9 @@ SELECT plan_id, name, description, wave_number, asset_ids, algorithm_targets,
   start_date, target_date, status, created_by, created_at, updated_at,
   COALESCE(canary_targets, '{}'), COALESCE(maintenance_window, ''), COALESCE(approval_policy, 'operator'),
   COALESCE(budget_hours, 0), COALESCE(actual_hours, 0), COALESCE(component_count, 0),
-  COALESCE(depends_on, '[]'::jsonb), COALESCE(tenant_id, 'default')
+  COALESCE(depends_on, '[]'::jsonb), COALESCE(tenant_id, 'default'),
+  rolled_back_at, COALESCE(rolled_back_by, ''), COALESCE(rollback_reason, ''),
+  COALESCE(canary_decision, ''), canary_evaluated_at
 FROM wave_plans`+where+` ORDER BY wave_number, created_at`, args...)
 	if err != nil {
 		return nil, err
@@ -9354,7 +9374,8 @@ FROM wave_plans`+where+` ORDER BY wave_number, created_at`, args...)
 			&assetIDs, &algTargets, &wp.StartDate, &wp.TargetDate,
 			&wp.Status, &wp.CreatedBy, &wp.CreatedAt, &wp.UpdatedAt,
 			&wp.CanaryTargets, &wp.MaintenanceWindow, &wp.ApprovalPolicy,
-			&wp.BudgetHours, &wp.ActualHours, &wp.ComponentCount, &dependsOn, &wp.TenantID); err != nil {
+			&wp.BudgetHours, &wp.ActualHours, &wp.ComponentCount, &dependsOn, &wp.TenantID,
+			&wp.RolledBackAt, &wp.RolledBackBy, &wp.RollbackReason, &wp.CanaryDecision, &wp.CanaryEvaluatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(assetIDs, &wp.AssetIDs)
@@ -9389,12 +9410,16 @@ func (p *Postgres) UpdateWavePlan(ctx context.Context, plan *WavePlan) error {
 UPDATE wave_plans SET name=$2, description=$3, wave_number=$4, asset_ids=$5::jsonb,
   algorithm_targets=$6::jsonb, start_date=$7, target_date=$8, status=$9,
   canary_targets=$10, maintenance_window=$11, approval_policy=$12,
-  budget_hours=$13, actual_hours=$14, component_count=$15, depends_on=$16::jsonb, updated_at=now()
+  budget_hours=$13, actual_hours=$14, component_count=$15, depends_on=$16::jsonb,
+  rolled_back_at=$17, rolled_back_by=$18, rollback_reason=$19,
+  canary_decision=$20, canary_evaluated_at=$21, updated_at=now()
 WHERE plan_id=$1`,
 		plan.PlanID, plan.Name, plan.Description, plan.WaveNumber,
 		string(assetIDs), string(algTargets), plan.StartDate, plan.TargetDate, plan.Status,
 		canaryTargets, plan.MaintenanceWindow, plan.ApprovalPolicy,
-		plan.BudgetHours, plan.ActualHours, plan.ComponentCount, string(dependsOn))
+		plan.BudgetHours, plan.ActualHours, plan.ComponentCount, string(dependsOn),
+		plan.RolledBackAt, plan.RolledBackBy, plan.RollbackReason,
+		plan.CanaryDecision, plan.CanaryEvaluatedAt)
 	return err
 }
 

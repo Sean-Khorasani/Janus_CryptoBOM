@@ -12,7 +12,13 @@ interface WavePlan {
   algorithm_targets: string[];
   start_date?: string;
   target_date?: string;
-  status: "planned" | "active" | "completed" | "cancelled";
+  status: "planned" | "active" | "completed" | "cancelled" | "rolled_back";
+  canary_targets?: string[];
+  rolled_back_at?: string;
+  rolled_back_by?: string;
+  rollback_reason?: string;
+  canary_decision?: string;
+  canary_evaluated_at?: string;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -71,12 +77,15 @@ function StatusBadge({ status }: { status: WavePlan["status"] }) {
       "bg-[#dff3e9] text-[#0f6847] dark:bg-[#0f2a1a] dark:text-[#4ade80]",
     cancelled:
       "bg-[#ffe3dc] text-[#8b2d16] dark:bg-[#2d1518] dark:text-[#f87171]",
+    rolled_back:
+      "bg-[#fff0d6] text-[#7a3e00] dark:bg-[#2d1f0f] dark:text-[#fbbf24]",
   };
   const labels: Record<WavePlan["status"], string> = {
     planned: "Planned",
     active: "Active",
     completed: "Completed",
     cancelled: "Cancelled",
+    rolled_back: "Rolled back",
   };
   return (
     <span className={`rounded px-2 py-0.5 text-xs font-semibold ${styles[status]}`}>
@@ -389,6 +398,11 @@ type PendingAction =
       label: string;
     }
   | {
+      type: "rollback";
+      planId: string;
+      planName: string;
+    }
+  | {
       type: "delete";
       planId: string;
       planName: string;
@@ -401,6 +415,7 @@ export function WavePlanning() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [actionInFlight, setActionInFlight] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -454,6 +469,76 @@ export function WavePlanning() {
     }
   };
 
+  const handleCanaryEvaluate = async (planId: string) => {
+    setActionError(null);
+    setActionNotice(null);
+    setActionInFlight(planId);
+    try {
+      const res = await fetch(`/api/waves/${planId}/canary/evaluate`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        decision?: string;
+        reason?: string;
+        succeeded_count?: number;
+        canary_target_count?: number;
+      };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (body.decision === "promoted") {
+        setPlans((prev) =>
+          prev.map((p) =>
+            p.plan_id === planId
+              ? { ...p, status: "completed", canary_decision: "promoted", canary_evaluated_at: new Date().toISOString() }
+              : p
+          )
+        );
+        setActionNotice("Canary evaluation passed: wave promoted to Completed.");
+        await loadWaves();
+      } else if (body.decision === "rolled_back") {
+        setPlans((prev) =>
+          prev.map((p) =>
+            p.plan_id === planId
+              ? { ...p, status: "rolled_back", canary_decision: "auto_rolled_back", updated_at: new Date().toISOString() }
+              : p
+          )
+        );
+        setActionNotice(`Canary evaluation failed: wave automatically rolled back.${body.reason ? ` ${body.reason}` : ""}`);
+        await loadWaves();
+      } else {
+        setActionNotice(
+          `Canary evaluation pending: ${body.succeeded_count ?? 0} of ${body.canary_target_count ?? 0} target(s) succeeded.`
+        );
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Canary evaluation failed.");
+    } finally {
+      setActionInFlight(null);
+    }
+  };
+
+  const handleRollback = async (planId: string) => {
+    setActionError(null);
+    setActionNotice(null);
+    setActionInFlight(planId);
+    try {
+      const res = await fetch(`/api/waves/${planId}/rollback`, {
+        method: "POST",
+        headers: getAuthHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ reason: "operator rollback campaign" }),
+      });
+      if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+      const updated = (await res.json()) as WavePlan;
+      setPlans((prev) => prev.map((p) => (p.plan_id === planId ? { ...p, ...updated } : p)));
+      setActionNotice(`Rolled back wave "${updated.name}". Dependent waves remain blocked.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Rollback failed.");
+    } finally {
+      setActionInFlight(null);
+    }
+  };
+
   const handleDelete = async (planId: string) => {
     setActionError(null);
     setActionInFlight(planId);
@@ -492,6 +577,8 @@ export function WavePlanning() {
     setPendingAction(null);
     if (action.type === "status") {
       await handleStatusTransition(action.planId, action.newStatus);
+    } else if (action.type === "rollback") {
+      await handleRollback(action.planId);
     } else {
       await handleDelete(action.planId);
     }
@@ -509,6 +596,13 @@ export function WavePlanning() {
               : pendingAction.newStatus === "active"
               ? "bg-[#1e40af] hover:bg-[#1a35a0]"
               : "bg-[#3a7d44] hover:bg-[#2e6b38]",
+        }
+      : pendingAction.type === "rollback"
+      ? {
+          title: "Roll Back Wave Plan",
+          message: `Roll back "${pendingAction.planName}"? The wave becomes rolled_back and dependent waves remain blocked until re-planned.`,
+          confirmLabel: "Roll Back",
+          confirmClass: "bg-[#8b2d16] hover:bg-[#6b2010]",
         }
       : {
           title: "Delete Wave Plan",
@@ -554,8 +648,16 @@ export function WavePlanning() {
       {/* Global load error */}
       {error && <InlineError message={error} />}
 
-      {/* Action error (status/delete) */}
+      {/* Action error (status/rollback/canary/delete) */}
       {actionError && <InlineError message={actionError} />}
+      {actionNotice && (
+        <p
+          role="status"
+          className="rounded border border-[#cfe3d4] bg-[#eef7f0] px-3 py-2 text-xs text-[#287243] dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]"
+        >
+          {actionNotice}
+        </p>
+      )}
 
       {/* Dependency graph, topological order, blocked plans + budget rollup (UX-007). */}
       <WaveDependencyGraph />
@@ -713,6 +815,30 @@ export function WavePlanning() {
                       >
                         Complete
                       </button>
+                      {(plan.canary_targets ?? []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCanaryEvaluate(plan.plan_id)}
+                          aria-label={`Evaluate canary for wave ${plan.name}`}
+                          className="rounded border border-[#1e40af] bg-[#dbeafe] px-3 py-1 text-xs font-semibold text-[#1e40af] hover:bg-[#bfdbfe] transition dark:border-[#60a5fa] dark:bg-[#152238] dark:text-[#60a5fa] dark:hover:bg-[#1e3a5f]"
+                        >
+                          Evaluate canary
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingAction({
+                            type: "rollback",
+                            planId: plan.plan_id,
+                            planName: plan.name,
+                          })
+                        }
+                        aria-label={`Roll back wave ${plan.name}`}
+                        className="rounded border border-[#f3c3b3] bg-[#fff4ee] px-3 py-1 text-xs font-semibold text-[#8b2d16] hover:bg-[#ffe3dc] transition dark:border-[#f87171] dark:bg-[#2d1518] dark:text-[#f87171] dark:hover:bg-[#3d2020]"
+                      >
+                        Roll back
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -728,6 +854,23 @@ export function WavePlanning() {
                         Cancel
                       </button>
                     </>
+                  )}
+
+                  {plan.status === "completed" && !inFlight && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingAction({
+                          type: "rollback",
+                          planId: plan.plan_id,
+                          planName: plan.name,
+                        })
+                      }
+                      aria-label={`Roll back wave ${plan.name}`}
+                      className="rounded border border-[#f3c3b3] bg-[#fff4ee] px-3 py-1 text-xs font-semibold text-[#8b2d16] hover:bg-[#ffe3dc] transition dark:border-[#f87171] dark:bg-[#2d1518] dark:text-[#f87171] dark:hover:bg-[#3d2020]"
+                    >
+                      Roll back
+                    </button>
                   )}
 
                   {canDelete && !inFlight && (
@@ -773,6 +916,33 @@ export function WavePlanning() {
                   <span className="font-medium text-[#4d594f] dark:text-[#8fa991]">Updated:</span>{" "}
                   {formatDate(plan.updated_at)}
                 </span>
+
+                {(plan.canary_targets ?? []).length > 0 && (
+                  <span className="text-xs text-[#697469] dark:text-[#8fa991]">
+                    <span className="font-medium text-[#4d594f] dark:text-[#8fa991]">Canary targets:</span>{" "}
+                    {(plan.canary_targets ?? []).length}
+                  </span>
+                )}
+
+                {plan.canary_decision && (
+                  <span
+                    data-testid={`wave-canary-decision-${plan.plan_id}`}
+                    className="rounded bg-[#edf1ea] px-2 py-0.5 text-[11px] text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]"
+                  >
+                    Canary: {plan.canary_decision}
+                    {plan.canary_evaluated_at ? ` (${formatDate(plan.canary_evaluated_at)})` : ""}
+                  </span>
+                )}
+
+                {plan.rolled_back_at && (
+                  <span
+                    data-testid={`wave-rollback-${plan.plan_id}`}
+                    className="text-xs text-[#8b2d16] dark:text-[#f87171]"
+                  >
+                    Rolled back by {plan.rolled_back_by || "unknown"}
+                    {plan.rollback_reason ? `: ${plan.rollback_reason}` : ""}
+                  </span>
+                )}
               </div>
 
               {(plan.algorithm_targets ?? []).length > 0 && (

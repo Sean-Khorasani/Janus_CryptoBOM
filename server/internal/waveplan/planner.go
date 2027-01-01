@@ -10,26 +10,42 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
 // WaveStatus values.
 const (
-	StatusPlanned   = "planned"
-	StatusActive    = "active"
-	StatusCompleted = "completed"
-	StatusCancelled = "cancelled"
+	StatusPlanned    = "planned"
+	StatusActive     = "active"
+	StatusCompleted  = "completed"
+	StatusCancelled  = "cancelled"
+	StatusRolledBack = "rolled_back"
 )
+
+// CanaryDecision values recorded on a wave plan after evaluation.
+const (
+	CanaryDecisionPromoted       = "promoted"
+	CanaryDecisionAutoRolledBack = "auto_rolled_back"
+	CanaryDecisionManualRollback = "manual_rollback"
+)
+
+// ErrPlanNotFound is returned by Rollback and EvaluateCanary (and Delete) when
+// the plan ID does not exist in the planner's tenant scope.
+var ErrPlanNotFound = errors.New("wave plan not found")
 
 // ValidStatuses is the complete set of allowed wave plan statuses.
 var ValidStatuses = map[string]bool{
-	StatusPlanned:   true,
-	StatusActive:    true,
-	StatusCompleted: true,
-	StatusCancelled: true,
+	StatusPlanned:    true,
+	StatusActive:     true,
+	StatusCompleted:  true,
+	StatusCancelled:  true,
+	StatusRolledBack: true,
 }
 
 // Planner provides wave plan CRUD operations and basic validation.
@@ -82,7 +98,12 @@ func (p *Planner) List(ctx context.Context) ([]store.WavePlan, error) {
 
 // UpdateStatus transitions a wave plan to a new status, enforcing allowed transitions.
 // Allowed: planned→active, active→completed, active→cancelled, planned→cancelled.
+// Rolling back must go through Rollback or EvaluateCanary so rollback metadata
+// and audit details are recorded.
 func (p *Planner) UpdateStatus(ctx context.Context, planID, newStatus string) error {
+	if newStatus == StatusRolledBack {
+		return errors.New("rolling back a wave requires the rollback endpoint")
+	}
 	if !ValidStatuses[newStatus] {
 		return fmt.Errorf("invalid status %q", newStatus)
 	}
@@ -142,13 +163,237 @@ func (p *Planner) Delete(ctx context.Context, planID string) error {
 	}
 	for _, wp := range plans {
 		if wp.PlanID == planID {
-			if wp.Status == StatusActive || wp.Status == StatusCompleted {
+			if wp.Status == StatusActive || wp.Status == StatusCompleted || wp.Status == StatusRolledBack {
 				return fmt.Errorf("cannot delete a %s wave plan; cancel it first", wp.Status)
 			}
 			return p.store.DeleteWavePlan(ctx, planID)
 		}
 	}
-	return errors.New("wave plan not found")
+	return ErrPlanNotFound
+}
+
+// Rollback records an operator-initiated rollback campaign for a wave plan in
+// active or completed state. The wave becomes terminally rolled_back with
+// actor, timestamp and optional reason recorded; dependent waves remain
+// blocked because a rolled_back dependency is not completed.
+func (p *Planner) Rollback(ctx context.Context, planID, actor, reason string) (*store.WavePlan, error) {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > 500 {
+		return nil, errors.New("rollback reason must be at most 500 characters")
+	}
+	if strings.ContainsAny(reason, "\r\n\x00") {
+		return nil, errors.New("rollback reason must not contain control characters")
+	}
+	plans, err := p.store.GetWavePlans(ctx, p.tenant)
+	if err != nil {
+		return nil, err
+	}
+	var plan *store.WavePlan
+	for i := range plans {
+		if plans[i].PlanID == planID {
+			plan = &plans[i]
+			break
+		}
+	}
+	if plan == nil {
+		return nil, ErrPlanNotFound
+	}
+	if err := checkTransition(plan.Status, StatusRolledBack); err != nil {
+		return nil, fmt.Errorf("cannot roll back: %w", err)
+	}
+	now := time.Now().UTC()
+	plan.Status = StatusRolledBack
+	plan.RolledBackAt = &now
+	plan.RolledBackBy = actor
+	plan.RollbackReason = reason
+	plan.CanaryDecision = CanaryDecisionManualRollback
+	plan.CanaryEvaluatedAt = &now
+	plan.UpdatedAt = now
+	if err := p.store.UpdateWavePlan(ctx, plan); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// CanaryTargetSignal reports the latest non-dry-run migration state for one
+// canary target host. State is one of missing, pending, in_progress,
+// rolling_back, succeeded or failed.
+type CanaryTargetSignal struct {
+	HostUUID       string `json:"host_uuid"`
+	CommandID      string `json:"command_id,omitempty"`
+	State          string `json:"state"`
+	MigrationState int32  `json:"migration_state,omitempty"`
+	LastError      string `json:"last_error,omitempty"`
+}
+
+// CanaryEvaluation is the result of evaluating a wave plan's canary cohort
+// against migration outcomes. Decision is pending, promoted or rolled_back.
+type CanaryEvaluation struct {
+	PlanID            string               `json:"plan_id"`
+	WaveStatus        string               `json:"wave_status"`
+	Decision          string               `json:"decision"`
+	Reason            string               `json:"reason,omitempty"`
+	Targets           []CanaryTargetSignal `json:"targets"`
+	CanaryTargetCount int                  `json:"canary_target_count"`
+	SucceededCount    int                  `json:"succeeded_count"`
+	FailedCount       int                  `json:"failed_count"`
+	PendingCount      int                  `json:"pending_count"`
+	EvaluatedAt       time.Time            `json:"evaluated_at"`
+}
+
+func migrationSignalState(state int32) string {
+	switch state {
+	case int32(pb.MigrationStateSucceeded):
+		return "succeeded"
+	case int32(pb.MigrationStateFailed):
+		return "failed"
+	case int32(pb.MigrationStateRollingBack):
+		return "rolling_back"
+	case int32(pb.MigrationStatePending), int32(pb.MigrationStateLocked),
+		int32(pb.MigrationStateApplying), int32(pb.MigrationStateValidating):
+		return "in_progress"
+	default:
+		return "pending"
+	}
+}
+
+// migrationMoreRecent reports whether candidate is newer than current.
+func migrationMoreRecent(candidate, current store.Migration) bool {
+	ct, cur := candidate.UpdatedAt, current.UpdatedAt
+	if ct.IsZero() {
+		ct = candidate.IssuedAt
+	}
+	if cur.IsZero() {
+		cur = current.IssuedAt
+	}
+	if !ct.Equal(cur) {
+		return ct.After(cur)
+	}
+	return candidate.IssuedAt.After(current.IssuedAt)
+}
+
+// EvaluateCanary evaluates the canary phase of an active wave plan against the
+// latest non-dry-run migration outcome for each configured canary target:
+//   - any failed/rolling_back target → automatic rollback: wave becomes
+//     rolled_back with canary_decision auto_rolled_back and stops dependents;
+//   - every target succeeded → promotion: wave becomes completed with
+//     canary_decision promoted;
+//   - otherwise (missing/in-progress migrations) → pending: the evaluation
+//     timestamp is recorded and the wave stays active.
+func (p *Planner) EvaluateCanary(ctx context.Context, planID, actor string) (*CanaryEvaluation, error) {
+	plans, err := p.store.GetWavePlans(ctx, p.tenant)
+	if err != nil {
+		return nil, err
+	}
+	var plan *store.WavePlan
+	for i := range plans {
+		if plans[i].PlanID == planID {
+			plan = &plans[i]
+			break
+		}
+	}
+	if plan == nil {
+		return nil, ErrPlanNotFound
+	}
+	if plan.Status != StatusActive {
+		return nil, fmt.Errorf("canary evaluation requires an active wave plan (current status %q)", plan.Status)
+	}
+	seen := map[string]bool{}
+	targets := make([]string, 0, len(plan.CanaryTargets))
+	for _, host := range plan.CanaryTargets {
+		host = strings.TrimSpace(host)
+		if host == "" || seen[host] {
+			continue
+		}
+		seen[host] = true
+		targets = append(targets, host)
+	}
+	if len(targets) == 0 {
+		return nil, errors.New("wave plan has no canary targets configured")
+	}
+
+	migrations, err := p.store.Migrations(ctx, p.tenant)
+	if err != nil {
+		return nil, err
+	}
+	latestByHost := map[string]store.Migration{}
+	for _, m := range migrations {
+		if m.DryRun || !seen[m.HostUUID] {
+			continue
+		}
+		if cur, ok := latestByHost[m.HostUUID]; !ok || migrationMoreRecent(m, cur) {
+			latestByHost[m.HostUUID] = m
+		}
+	}
+
+	now := time.Now().UTC()
+	ev := &CanaryEvaluation{
+		PlanID:            plan.PlanID,
+		WaveStatus:        plan.Status,
+		Targets:           make([]CanaryTargetSignal, 0, len(targets)),
+		CanaryTargetCount: len(targets),
+		EvaluatedAt:       now,
+	}
+	failedHosts := make([]string, 0)
+	for _, host := range targets {
+		sig := CanaryTargetSignal{HostUUID: host, State: "missing"}
+		if m, ok := latestByHost[host]; ok {
+			sig.CommandID = m.CommandID
+			sig.MigrationState = m.State
+			sig.State = migrationSignalState(m.State)
+			sig.LastError = m.LastError
+		}
+		switch sig.State {
+		case "succeeded":
+			ev.SucceededCount++
+		case "failed", "rolling_back":
+			ev.FailedCount++
+			failedHosts = append(failedHosts, host)
+		default:
+			ev.PendingCount++
+		}
+		ev.Targets = append(ev.Targets, sig)
+	}
+
+	switch {
+	case len(failedHosts) > 0:
+		reason := fmt.Sprintf("canary target(s) failed: %s", strings.Join(failedHosts, ", "))
+		if len(reason) > 500 {
+			reason = reason[:500]
+		}
+		plan.Status = StatusRolledBack
+		plan.RolledBackAt = &now
+		plan.RolledBackBy = actor
+		plan.RollbackReason = reason
+		plan.CanaryDecision = CanaryDecisionAutoRolledBack
+		plan.CanaryEvaluatedAt = &now
+		plan.UpdatedAt = now
+		ev.Decision = "rolled_back"
+		ev.Reason = reason
+		ev.WaveStatus = StatusRolledBack
+		if err := p.store.UpdateWavePlan(ctx, plan); err != nil {
+			return nil, err
+		}
+	case ev.SucceededCount == ev.CanaryTargetCount:
+		plan.Status = StatusCompleted
+		plan.CanaryDecision = CanaryDecisionPromoted
+		plan.CanaryEvaluatedAt = &now
+		plan.UpdatedAt = now
+		ev.Decision = "promoted"
+		ev.WaveStatus = StatusCompleted
+		if err := p.store.UpdateWavePlan(ctx, plan); err != nil {
+			return nil, err
+		}
+	default:
+		plan.CanaryEvaluatedAt = &now
+		plan.UpdatedAt = now
+		ev.Decision = "pending"
+		ev.Reason = fmt.Sprintf("%d of %d canary target(s) succeeded; awaiting remaining migrations", ev.SucceededCount, ev.CanaryTargetCount)
+		if err := p.store.UpdateWavePlan(ctx, plan); err != nil {
+			return nil, err
+		}
+	}
+	return ev, nil
 }
 
 // SuggestCanaryCohort returns a deterministic canary subset of a wave plan's assets — the
@@ -233,10 +478,11 @@ func validate(plan *store.WavePlan) error {
 
 func checkTransition(from, to string) error {
 	allowed := map[string]map[string]bool{
-		StatusPlanned:   {StatusActive: true, StatusCancelled: true},
-		StatusActive:    {StatusCompleted: true, StatusCancelled: true},
-		StatusCompleted: {},
-		StatusCancelled: {},
+		StatusPlanned:    {StatusActive: true, StatusCancelled: true},
+		StatusActive:     {StatusCompleted: true, StatusCancelled: true, StatusRolledBack: true},
+		StatusCompleted:  {StatusRolledBack: true},
+		StatusCancelled:  {},
+		StatusRolledBack: {},
 	}
 	if !allowed[from][to] {
 		return fmt.Errorf("cannot transition wave plan from %q to %q", from, to)

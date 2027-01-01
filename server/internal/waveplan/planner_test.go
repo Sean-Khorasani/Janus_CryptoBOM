@@ -2,15 +2,19 @@ package waveplan
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
 // mockStore implements the subset of store.Store needed for waveplan tests.
 type mockStore struct {
-	plans []store.WavePlan
+	plans      []store.WavePlan
+	migrations []store.Migration
 }
 
 func (m *mockStore) CreateWavePlan(_ context.Context, plan *store.WavePlan) error {
@@ -60,6 +64,9 @@ func (s *storeMock) UpdateWavePlan(ctx context.Context, plan *store.WavePlan) er
 }
 func (s *storeMock) DeleteWavePlan(ctx context.Context, planID string) error {
 	return s.mock.DeleteWavePlan(ctx, planID)
+}
+func (s *storeMock) Migrations(_ context.Context, _ string) ([]store.Migration, error) {
+	return s.mock.migrations, nil
 }
 
 func newTestPlanner() (*Planner, *mockStore) {
@@ -366,5 +373,180 @@ func TestWavePlanActualHoursCanExceedBudget(t *testing.T) {
 	}
 	if m.plans[0].BudgetHours != 20.0 {
 		t.Errorf("expected budget_hours=20.0, got %f", m.plans[0].BudgetHours)
+	}
+}
+
+func TestRollback_TransitionsMetadataAndErrors(t *testing.T) {
+	for _, from := range []string{StatusActive, StatusCompleted} {
+		p, m := newTestPlanner()
+		m.plans = []store.WavePlan{{PlanID: "p1", Name: "T", Status: from, WaveNumber: 1}}
+		rolled, err := p.Rollback(context.Background(), "p1", "operator-1", "  certificate errors  ")
+		if err != nil {
+			t.Fatalf("rollback from %s failed: %v", from, err)
+		}
+		if rolled.Status != StatusRolledBack || rolled.RolledBackBy != "operator-1" ||
+			rolled.RollbackReason != "certificate errors" || rolled.RolledBackAt == nil ||
+			rolled.CanaryDecision != CanaryDecisionManualRollback || rolled.CanaryEvaluatedAt == nil {
+			t.Fatalf("rollback from %s result = %+v", from, rolled)
+		}
+		if m.plans[0].Status != StatusRolledBack || m.plans[0].RolledBackBy != "operator-1" || m.plans[0].RollbackReason != "certificate errors" {
+			t.Fatalf("stored rolled-back plan from %s = %+v", from, m.plans[0])
+		}
+	}
+	for _, from := range []string{StatusPlanned, StatusCancelled, StatusRolledBack} {
+		p, m := newTestPlanner()
+		m.plans = []store.WavePlan{{PlanID: "p1", Name: "T", Status: from, WaveNumber: 1}}
+		if _, err := p.Rollback(context.Background(), "p1", "operator-1", ""); err == nil {
+			t.Fatalf("rollback from %s must fail", from)
+		}
+	}
+	p, m := newTestPlanner()
+	m.plans = []store.WavePlan{{PlanID: "p1", Name: "T", Status: StatusActive, WaveNumber: 1}}
+	if _, err := p.Rollback(context.Background(), "missing", "operator-1", ""); !errors.Is(err, ErrPlanNotFound) {
+		t.Fatalf("missing plan rollback err = %v, want ErrPlanNotFound", err)
+	}
+	if _, err := p.Rollback(context.Background(), "p1", "operator-1", strings.Repeat("r", 501)); err == nil {
+		t.Fatal("overlong reason must fail")
+	}
+	if _, err := p.Rollback(context.Background(), "p1", "operator-1", "line1\nline2"); err == nil {
+		t.Fatal("multiline reason must fail")
+	}
+	// Direct status update cannot fake a rollback, and rolled-back plans cannot be deleted.
+	if err := p.UpdateStatus(context.Background(), "p1", StatusRolledBack); err == nil {
+		t.Fatal("UpdateStatus to rolled_back must be rejected; use Rollback")
+	}
+	m.plans[0].Status = StatusRolledBack
+	if err := p.Delete(context.Background(), "p1"); err == nil {
+		t.Fatal("rolled_back plan must not be deletable")
+	}
+	if err := p.Delete(context.Background(), "missing"); !errors.Is(err, ErrPlanNotFound) {
+		t.Fatalf("delete missing plan err = %v, want ErrPlanNotFound", err)
+	}
+}
+
+func TestEvaluateCanary_Promote(t *testing.T) {
+	p, m := newTestPlanner()
+	now := time.Now().UTC()
+	m.plans = []store.WavePlan{{
+		PlanID: "p1", Name: "Canary wave", Status: StatusActive, WaveNumber: 1,
+		AssetIDs: []string{"h1", "h2"}, CanaryTargets: []string{"h2", "h1", "h1", ""},
+	}}
+	m.migrations = []store.Migration{
+		// Older failure for h1 must be ignored in favor of the newer success.
+		{CommandID: "c-old", HostUUID: "h1", State: int32(pb.MigrationStateFailed), IssuedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour)},
+		{CommandID: "c-h1", HostUUID: "h1", State: int32(pb.MigrationStateSucceeded), IssuedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)},
+		{CommandID: "c-h2", HostUUID: "h2", State: int32(pb.MigrationStateSucceeded), IssuedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-30 * time.Minute)},
+		// Dry-run failures and unrelated hosts are ignored.
+		{CommandID: "c-dry", HostUUID: "h2", DryRun: true, State: int32(pb.MigrationStateFailed), UpdatedAt: now},
+		{CommandID: "c-other", HostUUID: "h9", State: int32(pb.MigrationStateFailed), UpdatedAt: now},
+	}
+	ev, err := p.EvaluateCanary(context.Background(), "p1", "operator-1")
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if ev.Decision != "promoted" || ev.WaveStatus != StatusCompleted || ev.CanaryTargetCount != 2 ||
+		ev.SucceededCount != 2 || ev.FailedCount != 0 || ev.PendingCount != 0 {
+		t.Fatalf("promotion evaluation = %+v", ev)
+	}
+	if len(ev.Targets) != 2 || ev.Targets[0].HostUUID != "h2" || ev.Targets[0].State != "succeeded" || ev.Targets[0].CommandID != "c-h2" {
+		t.Fatalf("promotion targets = %+v", ev.Targets)
+	}
+	stored := m.plans[0]
+	if stored.Status != StatusCompleted || stored.CanaryDecision != CanaryDecisionPromoted || stored.CanaryEvaluatedAt == nil || stored.RolledBackAt != nil {
+		t.Fatalf("stored promoted plan = %+v", stored)
+	}
+}
+
+func TestEvaluateCanary_AutoRollbackStopsWaveAndDependents(t *testing.T) {
+	p, m := newTestPlanner()
+	now := time.Now().UTC()
+	m.plans = []store.WavePlan{
+		{PlanID: "p1", Name: "Canary wave", Status: StatusActive, WaveNumber: 1, CanaryTargets: []string{"h1", "h2"}},
+		{PlanID: "p2", Name: "Dependent wave", Status: StatusPlanned, WaveNumber: 2, DependsOn: []string{"p1"}},
+	}
+	m.migrations = []store.Migration{
+		{CommandID: "c-h1", HostUUID: "h1", State: int32(pb.MigrationStateSucceeded), UpdatedAt: now.Add(-time.Minute)},
+		{CommandID: "c-h2", HostUUID: "h2", State: int32(pb.MigrationStateFailed), LastError: "reload failed", UpdatedAt: now.Add(-time.Minute)},
+	}
+	ev, err := p.EvaluateCanary(context.Background(), "p1", "operator-1")
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if ev.Decision != "rolled_back" || ev.WaveStatus != StatusRolledBack || ev.FailedCount != 1 || ev.SucceededCount != 1 {
+		t.Fatalf("auto rollback evaluation = %+v", ev)
+	}
+	if !strings.Contains(ev.Reason, "h2") {
+		t.Fatalf("rollback reason = %q, want failed host h2", ev.Reason)
+	}
+	stored := m.plans[0]
+	if stored.Status != StatusRolledBack || stored.CanaryDecision != CanaryDecisionAutoRolledBack ||
+		stored.RolledBackAt == nil || stored.RolledBackBy != "operator-1" || !strings.Contains(stored.RollbackReason, "h2") {
+		t.Fatalf("stored auto-rolled-back plan = %+v", stored)
+	}
+	// The rolled-back dependency blocks activation of dependent waves.
+	g := BuildGraph(m.plans)
+	for _, n := range g.Nodes {
+		if n.PlanID == "p2" {
+			if n.Activatable || len(n.BlockedBy) != 1 || n.BlockedBy[0] != "p1" {
+				t.Fatalf("dependent wave should be blocked by rolled-back p1: %+v", n)
+			}
+		}
+	}
+	if err := p.UpdateStatus(context.Background(), "p2", StatusActive); err == nil || !strings.Contains(err.Error(), "dependency") {
+		t.Fatalf("activating dependent wave err = %v, want dependency block", err)
+	}
+}
+
+func TestEvaluateCanary_RollingBackStateAlsoRollsBack(t *testing.T) {
+	p, m := newTestPlanner()
+	m.plans = []store.WavePlan{{PlanID: "p1", Name: "W", Status: StatusActive, WaveNumber: 1, CanaryTargets: []string{"h1"}}}
+	m.migrations = []store.Migration{{HostUUID: "h1", State: int32(pb.MigrationStateRollingBack)}}
+	ev, err := p.EvaluateCanary(context.Background(), "p1", "operator-1")
+	if err != nil || ev.Decision != "rolled_back" || ev.Targets[0].State != "rolling_back" {
+		t.Fatalf("rolling_back evaluation = %+v err=%v", ev, err)
+	}
+}
+
+func TestEvaluateCanary_PendingAndValidationErrors(t *testing.T) {
+	p, m := newTestPlanner()
+	now := time.Now().UTC()
+	m.plans = []store.WavePlan{{
+		PlanID: "p1", Name: "W", Status: StatusActive, WaveNumber: 1,
+		CanaryTargets: []string{"h1", "h2", "h3"},
+	}}
+	m.migrations = []store.Migration{
+		{HostUUID: "h1", State: int32(pb.MigrationStateSucceeded), UpdatedAt: now},
+		{HostUUID: "h2", State: int32(pb.MigrationStateApplying), UpdatedAt: now},
+	}
+	ev, err := p.EvaluateCanary(context.Background(), "p1", "operator-1")
+	if err != nil {
+		t.Fatalf("evaluate pending: %v", err)
+	}
+	if ev.Decision != "pending" || ev.WaveStatus != StatusActive || ev.SucceededCount != 1 || ev.PendingCount != 2 || ev.FailedCount != 0 {
+		t.Fatalf("pending evaluation = %+v", ev)
+	}
+	stateByHost := map[string]string{}
+	for _, sig := range ev.Targets {
+		stateByHost[sig.HostUUID] = sig.State
+	}
+	if stateByHost["h1"] != "succeeded" || stateByHost["h2"] != "in_progress" || stateByHost["h3"] != "missing" {
+		t.Fatalf("pending target states = %v", stateByHost)
+	}
+	if m.plans[0].Status != StatusActive || m.plans[0].CanaryEvaluatedAt == nil || m.plans[0].CanaryDecision != "" {
+		t.Fatalf("pending plan = %+v", m.plans[0])
+	}
+
+	// Non-active wave, no canary targets, and missing plan errors.
+	m.plans[0].Status = StatusCompleted
+	if _, err := p.EvaluateCanary(context.Background(), "p1", "operator-1"); err == nil || !strings.Contains(err.Error(), "active wave plan") {
+		t.Fatalf("completed wave evaluation err = %v", err)
+	}
+	m.plans[0].Status = StatusActive
+	m.plans[0].CanaryTargets = []string{"  "}
+	if _, err := p.EvaluateCanary(context.Background(), "p1", "operator-1"); err == nil || !strings.Contains(err.Error(), "no canary targets") {
+		t.Fatalf("no canary targets err = %v", err)
+	}
+	if _, err := p.EvaluateCanary(context.Background(), "missing", "operator-1"); !errors.Is(err, ErrPlanNotFound) {
+		t.Fatalf("missing plan evaluate err = %v, want ErrPlanNotFound", err)
 	}
 }
