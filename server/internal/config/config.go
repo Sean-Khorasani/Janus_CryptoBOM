@@ -68,6 +68,7 @@ type LLMConfig struct {
 	BaseURL              string // JANUS_LLM_BASE_URL, validated as https:// or http://localhost
 	APIKeyEnv            string // JANUS_LLM_API_KEY_ENV: name of env var holding the actual key
 	APIKeyFile           string // JANUS_LLM_API_KEY_FILE: path to file containing the key (takes precedence)
+	APIKeyValue          string // In-memory resolved key (per-tenant config); never persisted or logged
 	ModelAnalysis        string // JANUS_LLM_MODEL_ANALYSIS
 	ModelRemediation     string // JANUS_LLM_MODEL_REMEDIATION
 	TimeoutSeconds       int    // JANUS_LLM_TIMEOUT_SECONDS
@@ -78,9 +79,12 @@ type LLMConfig struct {
 	MaxRequestsPerMinute int    // JANUS_LLM_MAX_REQUESTS_PER_MINUTE: rate limit guard (0 = no limit)
 }
 
-// APIKey resolves the LLM API key at call time from file or env var.
-// Returns empty string if not configured.
+// APIKey resolves the LLM API key at call time from an in-memory override,
+// a file, or an env var. Returns empty string if not configured.
 func (c *LLMConfig) APIKey() string {
+	if c.APIKeyValue != "" {
+		return c.APIKeyValue
+	}
 	if c.APIKeyFile != "" {
 		raw, err := os.ReadFile(c.APIKeyFile)
 		if err != nil {
@@ -194,7 +198,13 @@ type Config struct {
 	AgentAuthMode          string
 	AgentKeyMaster         []byte
 	AgentAuthWindowSeconds int
-	LLM                    LLMConfig
+	// SecretEncryptionKey is the optional KEK for tenant-owned encrypted secrets
+	// (currently per-tenant LLM API keys). JANUS_SECRET_ENCRYPTION_KEY(_FILE);
+	// defaults to the command signing key so existing deployments need no new
+	// secret, but a distinct key is recommended. Rotating it requires re-entering
+	// tenant secrets.
+	SecretEncryptionKey []byte
+	LLM                 LLMConfig
 	// Notify holds operator notification-channel settings (OPS-003). All optional;
 	// a channel is enabled only when its settings are present.
 	Notify NotifyConfig
@@ -363,6 +373,18 @@ func FromEnv() Config {
 		agentKeyMaster = []byte(strings.TrimRight(string(raw), "\r\n"))
 	}
 
+	secretEncryptionKey := []byte(getStr("JANUS_SECRET_ENCRYPTION_KEY"))
+	if path := getStr("JANUS_SECRET_ENCRYPTION_KEY_FILE"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			panic(fmt.Sprintf("read JANUS_SECRET_ENCRYPTION_KEY_FILE: %v", err))
+		}
+		secretEncryptionKey = []byte(strings.TrimRight(string(raw), "\r\n"))
+	}
+	if len(secretEncryptionKey) == 0 {
+		secretEncryptionKey = commandSigningKey
+	}
+
 	databaseURL := env("JANUS_DATABASE_URL", DefaultDatabaseURL)
 	if path := getStr("JANUS_DATABASE_URL_FILE"); path != "" {
 		raw, err := os.ReadFile(path)
@@ -412,6 +434,7 @@ func FromEnv() Config {
 		AgentAuthMode:           env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),
 		AgentKeyMaster:          agentKeyMaster,
 		AgentAuthWindowSeconds:  intEnv("JANUS_AGENT_AUTH_WINDOW_SECONDS", DefaultAgentAuthWindowSeconds),
+		SecretEncryptionKey:     secretEncryptionKey,
 		Notify:                  loadNotify(),
 		Credentials:             loadCredentials(),
 	}

@@ -6,6 +6,7 @@ import { FocusTrap } from "../a11y/FocusTrap";
 import { AgentFleetInventory } from "./AgentFleetInventory";
 import { AgentUpdatePolicyPanel } from "./AgentUpdatePolicyPanel";
 import { TenantSettingsPanel } from "./TenantSettingsPanel";
+import { TenantLLMConfigPanel } from "./TenantLLMConfigPanel";
 import { NotificationRoutes } from "./NotificationRoutes";
 
 interface FleetManagementProps {
@@ -425,6 +426,7 @@ export function FleetManagement({
       <AgentFleetInventory />
       <AgentUpdatePolicyPanel assets={assets} />
       <TenantSettingsPanel />
+      <TenantLLMConfigPanel />
       <NotificationRoutes />
       {/* Toast Alert */}
       {toastMessage && (

@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Per-tenant LLM provider configuration (schema 67 `tenant_llm_configs`):
+  admin-only `GET/PUT/DELETE /api/tenant/llm-config` stores enabled/capability
+  mode, SSRF-validated base URL, AES-256-GCM encrypted API key
+  (`JANUS_SECRET_ENCRYPTION_KEY`/`_FILE`, defaulting to the command signing
+  key), models, request/token budgets and timeout per tenant; responses only
+  expose `api_key_configured`/`config_source`. Tenant configs override server
+  env for analyze/analyze-batch/durable batch workers/proxy/test-connection and
+  status, fail closed when disabled or undecryptable, are audited without
+  secrets, included in DSAR export with ciphertext stripped, and editable in
+  the Fleet Command Tenant LLM Configuration panel. Unit/live/Playwright
+  coverage added; docs/OpenAPI/GUIDE/API reference updated.
 - Secret-management documentation: GUIDE maintenance section now documents
   rotation behavior for command-signing/JWT/per-agent/local-user/LLM secrets
   and a file-based integration pattern for external Vault/KMS providers

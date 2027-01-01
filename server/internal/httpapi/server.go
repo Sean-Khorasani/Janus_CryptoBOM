@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,19 +35,21 @@ import (
 )
 
 type API struct {
-	store      store.Store
-	orch       *orchestrator.Orchestrator
-	engine     *policy.Engine
-	wsHub      *ws.Hub
-	simulator  *sandbox.Simulator
-	confidence *policy.ConfidenceAnalyzer
-	hsmClient  hsm.HSM
-	cfg        config.Config
-	llmSvc     *llm.Service // set lazily in llmService()
-	jwtSecret  []byte
-	creds      []config.Credential
-	revoked    *revocationCache // session invalidation on password change (AUTH-002)
-	tracer     *telemetry.Tracer
+	store         store.Store
+	orch          *orchestrator.Orchestrator
+	engine        *policy.Engine
+	wsHub         *ws.Hub
+	simulator     *sandbox.Simulator
+	confidence    *policy.ConfidenceAnalyzer
+	hsmClient     hsm.HSM
+	cfg           config.Config
+	llmSvc        *llm.Service // set lazily in llmService()
+	llmMu         sync.Mutex
+	llmTenantSvcs map[string]*llm.Service
+	jwtSecret     []byte
+	creds         []config.Credential
+	revoked       *revocationCache // session invalidation on password change (AUTH-002)
+	tracer        *telemetry.Tracer
 	// shutdownCtx is cancelled when draining begins so detached background work
 	// (e.g. LLM batch jobs) stops promptly on SIGTERM instead of running on an
 	// uncancellable context.Background() (OPS-001 / REM-2).
@@ -225,6 +228,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/enrollment-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminEnrollmentTokens)))
 	mux.HandleFunc("/api/tenant/settings", api.tenantSettings)
 	mux.HandleFunc("/api/tenant/update-policy", api.tenantUpdatePolicy)
+	mux.Handle("/api/tenant/llm-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantLLMConfig)))
 	// Tenant data subject export and purge (admin-only, caller tenant).
 	mux.Handle("/api/tenant/data-export", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataExport)))
 	mux.Handle("/api/tenant/data", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataDelete)))
@@ -1861,30 +1865,35 @@ func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 	// Raw passthrough is an operator-only escape hatch: it bypasses the normal
 	// analysis/remediation service (provenance, schema validation, budgets), so
 	// it must be closed unless an LLM capability mode is explicitly enabled.
-	mode := a.cfg.LLM.CapabilityMode
-	if mode == "" || mode == "disabled" || a.cfg.LLM.BaseURL == "" || a.cfg.LLM.APIKey() == "" {
+	eff, source, _, cfgErr := a.effectiveLLMConfigForTenant(r.Context(), TenantFromContext(r.Context()))
+	if cfgErr != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "LLM capability is disabled. Set JANUS_LLM_CAPABILITY_MODE, JANUS_LLM_BASE_URL and JANUS_LLM_API_KEY_FILE to enable.",
+			"error": "tenant LLM configuration is unavailable",
+		})
+		return
+	}
+	mode := eff.CapabilityMode
+	if mode == "" || mode == "disabled" || eff.BaseURL == "" || eff.APIKey() == "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "LLM capability is disabled. Configure JANUS_LLM_* or the tenant LLM configuration to enable.",
 		})
 		return
 	}
 	const maxLLMProxyResponse = 4 << 20 // 4 MiB response bound
 	r.Body = http.MaxBytesReader(w, r.Body, maxLLMProxyResponse)
 
-	// Forward request to the validated LLM provider base URL (SSRF-safe: set at startup via env, not from DB)
-	targetURL := a.cfg.LLM.BaseURL + "/chat/completions"
+	// Forward request to the validated LLM provider base URL (validated on env
+	// load or tenant config write; never client-supplied per request).
+	targetURL := strings.TrimRight(eff.BaseURL, "/") + "/chat/completions"
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, r.Body)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+a.cfg.LLM.APIKey())
+	req.Header.Set("Authorization", "Bearer "+eff.APIKey())
 
-	timeout := time.Duration(a.cfg.LLM.TimeoutSeconds) * time.Second
-	if timeout == 0 {
-		timeout = 30 * time.Second
-	}
+	timeout := tenantLLMTimeout(eff.TimeoutSeconds)
 	client := netguard.NewNoRedirectSafeClient(timeout)
 	resp, err := client.Do(req)
 	if err != nil {
@@ -1907,7 +1916,7 @@ func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 		actor = "operator"
 	}
 	a.insertAudit(r, &store.AuditLog{
-		Username: actor, Action: "LLM_PROXY", Details: "status=" + fmt.Sprint(resp.StatusCode) + " response_bytes=" + fmt.Sprint(len(body)),
+		Username: actor, Action: "LLM_PROXY", Details: "status=" + fmt.Sprint(resp.StatusCode) + " response_bytes=" + fmt.Sprint(len(body)) + " config_source=" + source,
 	})
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1933,17 +1942,26 @@ func (a *API) llmTestConnection(w http.ResponseWriter, r *http.Request) {
 		Error                     string `json:"error,omitempty"`
 	}
 
-	if a.cfg.LLM.APIKey() == "" {
+	eff, _, _, cfgErr := a.effectiveLLMConfigForTenant(r.Context(), TenantFromContext(r.Context()))
+	if cfgErr != nil {
+		writeJSON(w, http.StatusOK, testResult{OK: false, Error: "tenant LLM configuration unavailable"})
+		return
+	}
+	if eff.APIKey() == "" {
 		writeJSON(w, http.StatusOK, testResult{OK: false, Error: "LLM API key not configured"})
 		return
 	}
+	if eff.BaseURL == "" {
+		writeJSON(w, http.StatusOK, testResult{OK: false, Error: "LLM base URL not configured"})
+		return
+	}
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, a.cfg.LLM.BaseURL+"/models", nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, strings.TrimRight(eff.BaseURL, "/")+"/models", nil)
 	if err != nil {
 		writeJSON(w, http.StatusOK, testResult{OK: false, Error: err.Error()})
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+a.cfg.LLM.APIKey())
+	req.Header.Set("Authorization", "Bearer "+eff.APIKey())
 
 	client := netguard.NewSafeClient(10 * time.Second)
 	resp, err := client.Do(req)
@@ -1956,9 +1974,9 @@ func (a *API) llmTestConnection(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		res := testResult{
 			OK:               true,
-			BaseURL:          a.cfg.LLM.BaseURL,
-			ModelAnalysis:    a.cfg.LLM.ModelAnalysis,
-			ModelRemediation: a.cfg.LLM.ModelRemediation,
+			BaseURL:          eff.BaseURL,
+			ModelAnalysis:    eff.ModelAnalysis,
+			ModelRemediation: eff.ModelRemediation,
 		}
 		// Model-compatibility check (LLM-004): confirm the configured models exist in
 		// the provider's catalog. Advisory only — some OpenAI-compatible gateways omit
@@ -1974,14 +1992,14 @@ func (a *API) llmTestConnection(w http.ResponseWriter, r *http.Request) {
 			for _, m := range catalog.Data {
 				have[m.ID] = true
 			}
-			aOK, rOK := have[a.cfg.LLM.ModelAnalysis], have[a.cfg.LLM.ModelRemediation]
+			aOK, rOK := have[eff.ModelAnalysis], have[eff.ModelRemediation]
 			res.ModelAnalysisAvailable, res.ModelRemediationAvailable = &aOK, &rOK
 			var missing []string
 			if !aOK {
-				missing = append(missing, "analysis model "+a.cfg.LLM.ModelAnalysis)
+				missing = append(missing, "analysis model "+eff.ModelAnalysis)
 			}
-			if !rOK && a.cfg.LLM.ModelRemediation != "" {
-				missing = append(missing, "remediation model "+a.cfg.LLM.ModelRemediation)
+			if !rOK && eff.ModelRemediation != "" {
+				missing = append(missing, "remediation model "+eff.ModelRemediation)
 			}
 			if len(missing) > 0 {
 				res.Warning = "provider catalog does not list: " + strings.Join(missing, ", ")

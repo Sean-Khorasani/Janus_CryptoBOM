@@ -1142,6 +1142,43 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Tenant not found }
         '409': { description: Tenant is not archived or is purged }
+  /api/tenant/llm-config:
+    get:
+      tags: [Tenants]
+      summary: Get caller-tenant LLM provider/model/budget configuration (admin only; API key never returned, only api_key_configured)
+      responses:
+        '200': { description: Tenant LLM config or effective server env summary with config_source env|tenant }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Tenants]
+      summary: Create/update tenant LLM provider URL, encrypted API key, models, capability mode and budgets (admin only; audit TENANT_LLM_CONFIG_UPDATE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                capability_mode: { type: string, enum: [disabled, analysis_only, suggest_remediation] }
+                base_url: { type: string, description: Validated https URL (http only for localhost) }
+                api_key: { type: string, description: Plaintext only on write; blank preserves stored key; encrypted at rest }
+                clear_api_key: { type: boolean }
+                model_analysis: { type: string }
+                model_remediation: { type: string }
+                max_requests_per_minute: { type: integer, minimum: 0, maximum: 10000 }
+                max_tokens_per_request: { type: integer, minimum: 0, maximum: 1000000 }
+                timeout_seconds: { type: integer, minimum: 5, maximum: 300 }
+      responses:
+        '200': { description: Saved masked config }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Tenants]
+      summary: Remove the tenant LLM override and fall back to server env config (admin only; audit TENANT_LLM_CONFIG_DELETE)
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/tenant/settings:
     get:
       tags: [Tenants]

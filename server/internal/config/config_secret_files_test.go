@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+func TestSecretEncryptionKeyFileAndFallback(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "secret-encryption.key")
+	if err := os.WriteFile(keyPath, []byte("file-encryption-key-0123456789abcdef\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("JANUS_SECRET_ENCRYPTION_KEY", "")
+	t.Setenv("JANUS_SECRET_ENCRYPTION_KEY_FILE", "")
+	t.Cleanup(func() { fileVals = nil; fileValsLoaded = false })
+	if cfg := FromEnv(); string(cfg.SecretEncryptionKey) != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("fallback SecretEncryptionKey = %q", cfg.SecretEncryptionKey)
+	}
+	t.Setenv("JANUS_SECRET_ENCRYPTION_KEY_FILE", keyPath)
+	if cfg := FromEnv(); string(cfg.SecretEncryptionKey) != "file-encryption-key-0123456789abcdef" {
+		t.Fatalf("file SecretEncryptionKey = %q", cfg.SecretEncryptionKey)
+	}
+	t.Setenv("JANUS_SECRET_ENCRYPTION_KEY_FILE", "")
+	t.Setenv("JANUS_SECRET_ENCRYPTION_KEY", "inline-encryption-key-0123456789abcdef")
+	if cfg := FromEnv(); string(cfg.SecretEncryptionKey) != "inline-encryption-key-0123456789abcdef" {
+		t.Fatalf("inline SecretEncryptionKey = %q", cfg.SecretEncryptionKey)
+	}
+}
+
 func TestSecretFileEnvironmentVariants(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "database.url")

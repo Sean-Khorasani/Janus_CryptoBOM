@@ -29,10 +29,10 @@ func (a *API) llmAnalyze(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	svc := a.llmService()
+	svc := a.llmServiceForTenant(r.Context(), TenantFromContext(r.Context()))
 	if !svc.IsEnabled() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "LLM capability is disabled. Set JANUS_LLM_BASE_URL and JANUS_LLM_API_KEY_FILE to enable.",
+			"error": "LLM capability is disabled. Configure the server JANUS_LLM_* settings or a tenant LLM configuration.",
 		})
 		return
 	}
@@ -313,20 +313,19 @@ func (a *API) llmStatus(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	svc := a.llmService()
+	tenant := TenantFromContext(r.Context())
+	svc := a.llmServiceForTenant(r.Context(), tenant)
+	eff, source := a.effectiveTenantLLMSummary(r.Context(), tenant)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"capability_mode":     string(svc.Mode()),
 		"enabled":             svc.IsEnabled(),
 		"suggest_remediation": svc.CanSuggestRemediation(),
-		"model_analysis":      a.cfg.LLM.ModelAnalysis,
-		"model_remediation":   a.cfg.LLM.ModelRemediation,
-		"base_url_configured": a.cfg.LLM.BaseURL != "",
-		"api_key_configured":  a.cfg.LLM.APIKey() != "",
-		// LLM-021: the env config (JANUS_LLM_*) is the single authoritative source for
-		// live provider calls. The fleet_configs/config_profiles llm_api_key/llm_api_url
-		// columns are legacy and intentionally NOT used for outbound calls (using a
-		// DB-stored URL would re-open the SSRF hole closed in LLM-20).
-		"config_source": "env",
+		"model_analysis":      eff.ModelAnalysis,
+		"model_remediation":   eff.ModelRemediation,
+		"base_url_configured": eff.BaseURL != "",
+		"api_key_configured":  eff.APIKey() != "",
+		"config_source":       source,
+		"tenant_configured":   source == "tenant",
 	})
 }
 

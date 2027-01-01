@@ -280,13 +280,14 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_AGENT_AUTH_MODE` | `shared` | Agent→server auth: `shared` (legacy) or `per-agent` (per-agent HMAC keys + revocation, WP-029 P1) |
 | `JANUS_AGENT_KEY_MASTER` / `_FILE` | — | Master key deriving per-agent keys; required when mode is `per-agent` |
 | `JANUS_AGENT_AUTH_WINDOW_SECONDS` | `300` | Per-agent request-token freshness window (replay guard) |
+| `JANUS_SECRET_ENCRYPTION_KEY` / `_FILE` | command signing key | KEK for tenant-owned encrypted secrets (tenant LLM API keys, AES-256-GCM with domain separation); set a distinct value in production. Rotating it requires re-entering stored tenant secrets |
 | `JANUS_HSM_MODE` | `software` | HSM backend: `disabled` / `software` (in-process, real ML-DSA) / `pkcs11` (real token, fail-closed) |
 | `JANUS_HSM_MODULE_PATH` | — | PKCS#11 module path (`pkcs11` mode) |
 | `JANUS_HSM_TOKEN_LABEL` / `JANUS_HSM_SLOT` | — | Token selection by label (preferred) or slot id |
 | `JANUS_HSM_PIN` / `JANUS_HSM_PIN_FILE` | — | Token user PIN (file variant preferred) |
 | `JANUS_HSM_SIGN_COMMANDS` | `false` | Hold the migration-command signing key in the HSM (HMAC-SHA256 computed in the token) |
 | `JANUS_HSM_COMMAND_KEY_LABEL` | `janus-command-signing` | HSM object label for the command key |
-| `JANUS_LLM_BASE_URL` | — | LLM provider base URL (https; enables LLM features) |
+| `JANUS_LLM_BASE_URL` | - | Global LLM provider base URL (https; tenant admins can override per tenant via `/api/tenant/llm-config`) |
 | `JANUS_LLM_CAPABILITY_MODE` | `analysis_only` | `disabled` / `analysis_only` / `suggest_remediation` — active only when a base URL is set |
 | `JANUS_LLM_API_KEY_FILE` | — | Path to a file holding the LLM API key (preferred) |
 | `JANUS_LLM_API_KEY_ENV` | `JANUS_LLM_API_KEY` | Env var name holding the LLM API key |
@@ -426,6 +427,22 @@ via `POST /api/auth/change-password` (current password required; 12-char minimum
 reuse) — the new hash is persisted and supersedes the env hash (or updates the local user), and the change
 **invalidates that user's existing tokens**. Session lifetime is the JWT TTL
 (`JANUS_JWT_TTL`, default 24h); there is no idle/inactivity timeout.
+
+**Tenant LLM configuration.** Tenant admins can configure a per-tenant LLM
+provider and budgets via `GET/PUT/DELETE /api/tenant/llm-config` (admin-only;
+schema 67 `tenant_llm_configs`): `enabled`, `capability_mode`, SSRF-validated
+`base_url`, write-only `api_key` (AES-256-GCM encrypted with
+`JANUS_SECRET_ENCRYPTION_KEY` or the command signing key fallback; blank updates
+preserve the stored key), `model_analysis`/`model_remediation`,
+`max_requests_per_minute`, `max_tokens_per_request` and `timeout_seconds`.
+Responses never return the key - only `api_key_configured` and `config_source`
+(`env` or `tenant`). When a tenant row exists it overrides the server `JANUS_LLM_*`
+settings for `/api/llm/analyze`, `/api/llm/analyze/batch`, the batch worker,
+`/api/llm/proxy`, `/api/llm/test-connection` and `/api/llm/status`; a disabled or
+undecryptable tenant row fails closed (disabled). Updates/deletes are audited
+(`TENANT_LLM_CONFIG_UPDATE`/`TENANT_LLM_CONFIG_DELETE`, no secret material) and
+the API key ciphertext is stripped from tenant DSAR exports. Fleet Command exposes
+a **Tenant LLM Configuration** panel for these settings.
 
 **Tenant settings.** Each tenant has its own branding, support contacts and
 quotas via `GET /api/tenant/settings` (any authenticated user in that tenant)

@@ -1977,6 +1977,22 @@ CREATE INDEX IF NOT EXISTS idx_tls_certs_subject_trgm ON tls_certificates USING 
 CREATE INDEX IF NOT EXISTS idx_tls_certs_issuer_trgm ON tls_certificates USING gin (issuer gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_tls_certs_target_trgm ON tls_certificates USING gin (target gin_trgm_ops);
 `},
+	{67, "Tenant-scoped LLM provider configuration with encrypted API key", `
+CREATE TABLE IF NOT EXISTS tenant_llm_configs (
+  tenant_id                TEXT PRIMARY KEY,
+  enabled                  BOOLEAN NOT NULL DEFAULT false,
+  capability_mode          TEXT NOT NULL DEFAULT 'disabled',
+  base_url                 TEXT NOT NULL DEFAULT '',
+  api_key_ciphertext       TEXT NOT NULL DEFAULT '',
+  model_analysis           TEXT NOT NULL DEFAULT '',
+  model_remediation        TEXT NOT NULL DEFAULT '',
+  max_requests_per_minute  INTEGER NOT NULL DEFAULT 0,
+  max_tokens_per_request   INTEGER NOT NULL DEFAULT 0,
+  timeout_seconds          INTEGER NOT NULL DEFAULT 30,
+  updated_by               TEXT NOT NULL DEFAULT '',
+  updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3684,6 +3700,25 @@ type TenantPolicyProfile struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// TenantLLMConfig is a tenant-scoped LLM provider configuration. The API key
+// is stored encrypted (APIKeyCiphertext, serialized as JSON "-") and never
+// returned by the API; CapabilityMode is one of disabled/analysis_only/
+// suggest_remediation.
+type TenantLLMConfig struct {
+	TenantID             string    `json:"tenant_id"`
+	Enabled              bool      `json:"enabled"`
+	CapabilityMode       string    `json:"capability_mode"`
+	BaseURL              string    `json:"base_url"`
+	APIKeyCiphertext     string    `json:"-"`
+	ModelAnalysis        string    `json:"model_analysis"`
+	ModelRemediation     string    `json:"model_remediation"`
+	MaxRequestsPerMinute int       `json:"max_requests_per_minute"`
+	MaxTokensPerRequest  int       `json:"max_tokens_per_request"`
+	TimeoutSeconds       int       `json:"timeout_seconds"`
+	UpdatedBy            string    `json:"updated_by,omitempty"`
+	UpdatedAt            time.Time `json:"updated_at,omitempty"`
+}
+
 // TenantPolicyRevision is an immutable snapshot of a tenant policy profile
 // written by create/update/import/rollback. Revisions are tenant-scoped and
 // append-only; the current profile lives in tenant_policy_profiles.
@@ -4568,6 +4603,55 @@ func (p *Postgres) DeleteTenantPolicyProfile(ctx context.Context, tenantID, vers
 		tenantID = "default"
 	}
 	_, err := p.pool.Exec(ctx, `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1 AND version=$2`, tenantID, version)
+	return err
+}
+
+// GetTenantLLMConfig returns the tenant's LLM configuration (pgx.ErrNoRows if unset).
+func (p *Postgres) GetTenantLLMConfig(ctx context.Context, tenantID string) (*TenantLLMConfig, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var c TenantLLMConfig
+	err := p.pool.QueryRow(ctx, `SELECT tenant_id, enabled, capability_mode, base_url, api_key_ciphertext,
+  model_analysis, model_remediation, max_requests_per_minute, max_tokens_per_request, timeout_seconds,
+  updated_by, updated_at
+FROM tenant_llm_configs WHERE tenant_id=$1`, tenantID).Scan(
+		&c.TenantID, &c.Enabled, &c.CapabilityMode, &c.BaseURL, &c.APIKeyCiphertext,
+		&c.ModelAnalysis, &c.ModelRemediation, &c.MaxRequestsPerMinute, &c.MaxTokensPerRequest, &c.TimeoutSeconds,
+		&c.UpdatedBy, &c.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// UpsertTenantLLMConfig stores a tenant LLM configuration.
+func (p *Postgres) UpsertTenantLLMConfig(ctx context.Context, tenantID string, c *TenantLLMConfig, updatedBy string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `INSERT INTO tenant_llm_configs
+(tenant_id, enabled, capability_mode, base_url, api_key_ciphertext, model_analysis, model_remediation,
+ max_requests_per_minute, max_tokens_per_request, timeout_seconds, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+ON CONFLICT (tenant_id) DO UPDATE SET
+  enabled=EXCLUDED.enabled, capability_mode=EXCLUDED.capability_mode, base_url=EXCLUDED.base_url,
+  api_key_ciphertext=EXCLUDED.api_key_ciphertext, model_analysis=EXCLUDED.model_analysis,
+  model_remediation=EXCLUDED.model_remediation, max_requests_per_minute=EXCLUDED.max_requests_per_minute,
+  max_tokens_per_request=EXCLUDED.max_tokens_per_request, timeout_seconds=EXCLUDED.timeout_seconds,
+  updated_by=EXCLUDED.updated_by, updated_at=now()`,
+		tenantID, c.Enabled, c.CapabilityMode, c.BaseURL, c.APIKeyCiphertext,
+		c.ModelAnalysis, c.ModelRemediation, c.MaxRequestsPerMinute, c.MaxTokensPerRequest,
+		c.TimeoutSeconds, updatedBy)
+	return err
+}
+
+// DeleteTenantLLMConfig removes a tenant LLM override (falls back to env config).
+func (p *Postgres) DeleteTenantLLMConfig(ctx context.Context, tenantID string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	_, err := p.pool.Exec(ctx, `DELETE FROM tenant_llm_configs WHERE tenant_id=$1`, tenantID)
 	return err
 }
 
@@ -6149,6 +6233,7 @@ type TenantDataExport struct {
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
+	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
 	AgentUpdatePolicies    json.RawMessage `json:"agent_update_policies"`
 	OIDCConfigs            json.RawMessage `json:"tenant_oidc_configs"`
@@ -6231,6 +6316,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
 		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
+		{&out.TenantLLMConfigs, `SELECT * FROM tenant_llm_configs WHERE tenant_id=$1`, []string{"api_key_ciphertext"}},
 		{&out.ReadinessConfigs, `SELECT * FROM tenant_readiness_configs WHERE tenant_id=$1`, nil},
 		{&out.AgentUpdatePolicies, `SELECT * FROM agent_update_policies WHERE tenant_id=$1`, nil},
 		{&out.OIDCConfigs, `SELECT * FROM tenant_oidc_configs WHERE tenant_id=$1`, []string{"client_secret"}},
@@ -6354,6 +6440,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"fleet_configs", `DELETE FROM fleet_configs WHERE tenant_id=$1`},
 		{"fleet_retention_policies", `DELETE FROM fleet_retention_policies WHERE tenant_id=$1`},
 		{"agent_enrollment_tokens", `DELETE FROM agent_enrollment_tokens WHERE tenant_id=$1`},
+		{"tenant_llm_configs", `DELETE FROM tenant_llm_configs WHERE tenant_id=$1`},
 		{"tenant_policy_profiles", `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1`},
 		{"tenant_policy_revisions", `DELETE FROM tenant_policy_revisions WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},

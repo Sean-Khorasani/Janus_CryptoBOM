@@ -108,10 +108,11 @@ func (a *API) llmAnalyzeBatch(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	svc := a.llmService()
+	tenant := TenantFromContext(r.Context())
+	svc := a.llmServiceForTenant(r.Context(), tenant)
 	if !svc.IsEnabled() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "LLM capability is disabled. Set JANUS_LLM_BASE_URL and JANUS_LLM_API_KEY_FILE to enable.",
+			"error": "LLM capability is disabled. Configure the server JANUS_LLM_* settings or a tenant LLM configuration.",
 		})
 		return
 	}
@@ -128,7 +129,6 @@ func (a *API) llmAnalyzeBatch(w http.ResponseWriter, r *http.Request) {
 	if username == "" {
 		username = "admin"
 	}
-	tenant := TenantFromContext(r.Context())
 
 	// Resolve the candidate finding set from the full findings list (in-memory
 	// filter keeps the store interface small; capped read).
@@ -399,13 +399,13 @@ func (a *API) ProcessNextLLMBatchItem(ctx context.Context) (bool, error) {
 		requeue()
 		return true, nil
 	}
-	svc := a.llmService()
-	if !svc.IsEnabled() {
-		return true, fail("LLM capability is disabled")
-	}
 	tenant := item.TenantID
 	if tenant == "" {
 		tenant = "default"
+	}
+	svc := a.llmServiceForTenant(ctx, tenant)
+	if !svc.IsEnabled() {
+		return true, fail("LLM capability is disabled")
 	}
 	ictx := context.WithValue(ctx, TenantContextKey, tenant)
 	finding, ok := a.findFindingByID(ictx, item.FindingID)
