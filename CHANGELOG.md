@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Dashboard **Asset Metadata** panel in the agent detail drawer
+  (`ui/src/components/AssetMetadataPanel.tsx`): view/edit owner, business
+  service, criticality, tags, lifecycle status and decommission reason,
+  save/clear through the tenant metadata APIs, and show recent snapshot
+  history with actor/time; Playwright coverage mocks the metadata flow and
+  verifies save/clear payloads, state updates and history rendering.
 - Asset metadata history (schema 58 `asset_metadata_history`): every metadata
   upsert records an `updated` snapshot and deletion records a `deleted`
   snapshot of prior values with actor/timestamp; `GET

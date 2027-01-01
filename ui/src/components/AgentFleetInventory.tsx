@@ -3,6 +3,7 @@ import { Search, X, Download } from "lucide-react";
 import type { Asset, Finding, ScanRun } from "../hooks/useApi";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { openAuthenticatedResource } from "../authenticatedResource";
+import { AssetMetadataPanel } from "./AssetMetadataPanel";
 
 type Connection = {
   session_id: string;
@@ -291,6 +292,7 @@ export function AgentFleetInventory() {
             <div><dt className="font-semibold">Files</dt><dd>{selected.total_files_scanned || 0} scanned{(selected.files_skipped ?? 0) > 0 ? ` · ${selected.files_skipped} unchanged skipped` : ""}</dd></div>
           </dl>
           {detailsStatus && <div className="my-3 rounded bg-[#edf1ea] p-3 text-xs dark:bg-[#22302a]" role="status">{detailsStatus}</div>}
+          <AssetMetadataPanel hostUuid={selected.host_uuid} />
           <h3 className="mt-5 font-semibold">Latest Scan Findings</h3>
           {latestFindings.length === 0 ? (
             <p className="mt-2 rounded border border-dashed border-[#dfe5dc] p-3 text-xs text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">The latest completed scan reported no findings.</p>

@@ -509,6 +509,13 @@ asset and included in tenant DSAR export/purge); viewers can read the latest
 200 snapshots newest-first via `GET /api/assets/metadata/{host_uuid}/history`
 (caller-tenant asset required, `X-Total-Count`, `no-store`).
 
+In the dashboard, opening an agent from **Fleet Command → Agent Inventory**
+shows an **Asset Metadata** panel (owner, business service, criticality, comma-
+separated tags, lifecycle status, decommission reason) with **Save metadata** /
+**Clear metadata** actions and the latest snapshot history. The panel uses the
+same tenant-scoped metadata APIs, so operator/admin saves are audited while
+viewer attempts surface the server's permission error.
+
 Operators can bulk-manage metadata with the asset registry API:
 `GET /api/assets/registry/export` returns the caller tenant's assets with host
 identity plus metadata (`X-Total-Count`, `no-store`, audited
