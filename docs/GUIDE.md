@@ -688,6 +688,18 @@ export/purge includes the table. The Analytics tab renders a Risk Register panel
 with score preview, create form, inline status changes and delete controls for
 manager roles.
 
+**Custom dashboards.** `GET/POST /api/dashboards` and
+`GET/PUT/DELETE /api/dashboards/{dashboard_id}` store tenant-scoped named
+dashboard layouts (migration 82 `custom_dashboards`) with a unique name per
+tenant, optional description and up to 30 ordered widgets stored as JSONB.
+Widget types are `overview`, `posture_trends`, `remediation`,
+`mitigation_windows`, `risk_register`, `findings_by_severity`, `asset_posture`
+and `compliance_matrix`; each widget accepts an optional title and `full`/`half`
+width (default `full`). Reads are authenticated; writes require operator/admin,
+are capped at 50 dashboards per tenant, audit `DASHBOARD_CREATE`/`UPDATE`/
+`DELETE`, and participate in DSAR export/purge. The Analytics tab renders a
+Custom Dashboards panel for managing layouts.
+
 **Async export jobs.** Beside the synchronous `/api/export/*` endpoints,
 `POST /api/exports` with `{"format":"cyclonedx|csv|sarif|siem"}` queues a
 tenant-scoped export job (schema 61 `export_jobs`, `202`, audit
@@ -812,7 +824,8 @@ table), scan-to-scan component/finding diff for a selected host with
 new/removed/changed and resolved/regressed items, an operator/admin Mitigation
 Windows panel to annotate planned migration/change-freeze windows, an
 operator/admin Risk Register panel with 5x5 scoring/status/treatment tracking,
-and an operator/admin Scheduled reports panel to
+a Custom Dashboards panel for saved tenant widget layouts (create/edit/delete
+for manager roles), and an operator/admin Scheduled reports panel to
 create, enable/disable, run now and delete signed-webhook report schedules),
 **Wave Plans** (phased migration planning
 with readiness checklist + dependency ordering), **LLM Analysis** (provider

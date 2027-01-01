@@ -17,6 +17,7 @@ import { AnalyticsPanel } from "./components/AnalyticsPanel";
 import { ReportSchedulesPanel } from "./components/ReportSchedulesPanel";
 import { MitigationWindowsPanel } from "./components/MitigationWindowsPanel";
 import { RiskRegisterPanel } from "./components/RiskRegisterPanel";
+import { CustomDashboardsPanel } from "./components/CustomDashboardsPanel";
 import { WavePlanning } from "./components/WavePlanning";
 import { AdminConsole } from "./components/AdminConsole";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -288,6 +289,7 @@ function App() {
                 <AnalyticsPanel assets={assets} />
                 <div className="mt-4"><MitigationWindowsPanel /></div>
                 <div className="mt-4"><RiskRegisterPanel /></div>
+                <div className="mt-4"><CustomDashboardsPanel /></div>
                 <div className="mt-4"><ReportSchedulesPanel /></div>
               </div>
             )}

@@ -144,6 +144,11 @@ type Store interface {
 	CreateRiskRegisterEntry(ctx context.Context, e *RiskRegisterEntry) (*RiskRegisterEntry, error)
 	UpdateRiskRegisterEntry(ctx context.Context, e *RiskRegisterEntry) (*RiskRegisterEntry, error)
 	DeleteRiskRegisterEntry(ctx context.Context, tenantID, entryID string) (bool, error)
+	ListCustomDashboards(ctx context.Context, tenantID string) ([]CustomDashboard, error)
+	GetCustomDashboard(ctx context.Context, tenantID, dashboardID string) (*CustomDashboard, error)
+	CreateCustomDashboard(ctx context.Context, d *CustomDashboard) (*CustomDashboard, error)
+	UpdateCustomDashboard(ctx context.Context, d *CustomDashboard) (*CustomDashboard, error)
+	DeleteCustomDashboard(ctx context.Context, tenantID, dashboardID string) (bool, error)
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
 	ListAgentEnrollmentTokensForTenant(ctx context.Context, tenantID string) ([]AgentEnrollmentToken, error)
@@ -2255,6 +2260,22 @@ CREATE TABLE IF NOT EXISTS risk_register_entries (
 );
 CREATE INDEX IF NOT EXISTS idx_risk_register_tenant
   ON risk_register_entries(tenant_id, score DESC, updated_at DESC);
+`},
+	{82, "Tenant custom saved dashboards", `
+CREATE TABLE IF NOT EXISTS custom_dashboards (
+  dashboard_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id    TEXT NOT NULL DEFAULT 'default',
+  name         TEXT NOT NULL,
+  description  TEXT NOT NULL DEFAULT '',
+  widgets      JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_by   TEXT NOT NULL DEFAULT '',
+  updated_by   TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_custom_dashboards_tenant
+  ON custom_dashboards(tenant_id, updated_at DESC);
 `},
 }
 
@@ -6686,6 +6707,7 @@ type TenantDataExport struct {
 	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
 	MitigationWindows      json.RawMessage `json:"mitigation_windows"`
 	RiskRegister           json.RawMessage `json:"risk_register"`
+	CustomDashboards       json.RawMessage `json:"custom_dashboards"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -6798,6 +6820,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.TenantPolicyProposals, `SELECT * FROM tenant_policy_proposals WHERE tenant_id=$1 ORDER BY requested_at DESC`, nil},
 		{&out.MitigationWindows, `SELECT * FROM mitigation_windows WHERE tenant_id=$1 ORDER BY starts_at DESC`, nil},
 		{&out.RiskRegister, `SELECT * FROM risk_register_entries WHERE tenant_id=$1 ORDER BY score DESC, updated_at DESC`, nil},
+		{&out.CustomDashboards, `SELECT * FROM custom_dashboards WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
 		{&out.FindingComments, `SELECT * FROM finding_comments WHERE finding_id IN (` + findingTenant + `) ORDER BY created_at`, nil},
 		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
@@ -6913,6 +6936,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_policy_proposals", `DELETE FROM tenant_policy_proposals WHERE tenant_id=$1`},
 		{"mitigation_windows", `DELETE FROM mitigation_windows WHERE tenant_id=$1`},
 		{"risk_register_entries", `DELETE FROM risk_register_entries WHERE tenant_id=$1`},
+		{"custom_dashboards", `DELETE FROM custom_dashboards WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
 		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},

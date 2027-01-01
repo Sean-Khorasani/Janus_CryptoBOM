@@ -2232,6 +2232,97 @@ paths:
         '200': { description: Deleted risk register entry }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Risk register entry not found in caller tenant }
+  /api/dashboards:
+    get:
+      tags: [Fleet & inventory]
+      summary: List tenant custom saved dashboards (most recently updated first)
+      responses:
+        '200':
+          description: Saved dashboards (X-Total-Count header)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CustomDashboard' }
+    post:
+      tags: [Fleet & inventory]
+      summary: Create a tenant custom dashboard (operator/admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, widgets]
+              properties:
+                name: { type: string, maxLength: 120 }
+                description: { type: string, maxLength: 512 }
+                widgets:
+                  type: array
+                  minItems: 1
+                  maxItems: 30
+                  items: { $ref: '#/components/schemas/DashboardWidget' }
+      responses:
+        '201':
+          description: Created custom dashboard
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomDashboard' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Duplicate dashboard name or per-tenant limit (50) reached }
+  /api/dashboards/{dashboard_id}:
+    get:
+      tags: [Fleet & inventory]
+      summary: Get a caller-tenant custom dashboard
+      parameters:
+        - { name: dashboard_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Custom dashboard
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomDashboard' }
+        '404': { description: Dashboard not found in caller tenant }
+    put:
+      tags: [Fleet & inventory]
+      summary: Replace a caller-tenant custom dashboard (operator/admin; audit-logged)
+      parameters:
+        - { name: dashboard_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, widgets]
+              properties:
+                name: { type: string, maxLength: 120 }
+                description: { type: string, maxLength: 512 }
+                widgets:
+                  type: array
+                  minItems: 1
+                  maxItems: 30
+                  items: { $ref: '#/components/schemas/DashboardWidget' }
+      responses:
+        '200':
+          description: Updated custom dashboard
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomDashboard' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Dashboard not found in caller tenant }
+        '409': { description: Duplicate dashboard name }
+    delete:
+      tags: [Fleet & inventory]
+      summary: Delete a caller-tenant custom dashboard (operator/admin; audit-logged)
+      parameters:
+        - { name: dashboard_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted custom dashboard }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Dashboard not found in caller tenant }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -2911,6 +3002,29 @@ components:
         asset_ref: { type: string }
         finding_id: { type: string }
         review_due_at: { type: string, format: date-time }
+        created_by: { type: string }
+        updated_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DashboardWidget:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [overview, posture_trends, remediation, mitigation_windows, risk_register, findings_by_severity, asset_posture, compliance_matrix]
+        title: { type: string, maxLength: 120 }
+        width: { type: string, enum: [full, half], default: full }
+    CustomDashboard:
+      type: object
+      properties:
+        dashboard_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        widgets:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardWidget' }
         created_by: { type: string }
         updated_by: { type: string }
         created_at: { type: string, format: date-time }

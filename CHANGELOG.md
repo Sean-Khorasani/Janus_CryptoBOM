@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant custom saved dashboards (migration 82): `GET/POST /api/dashboards`
+  and `GET/PUT/DELETE /api/dashboards/{dashboard_id}` store named JSONB widget
+  layouts (overview, posture trends, remediation, mitigation windows, risk
+  register, findings by severity, asset posture, compliance matrix) with
+  per-widget title/width validation, unique tenant names, per-tenant limit 50,
+  operator/admin writes, `DASHBOARD_CREATE`/`UPDATE`/`DELETE` audits, tenant
+  isolation and DSAR export/purge integration. Analytics adds a Custom
+  Dashboards panel with widget composer, create/edit/delete controls and
+  read-only viewer mode. Handler/store/live Postgres tests, Playwright
+  `custom-dashboards.spec.ts` and API_REFERENCE/OpenAPI/GUIDE updates included.
 - Tenant risk register (migration 81): `GET/POST /api/risk-register` and
   `GET/PUT/DELETE /api/risk-register/{entry_id}` maintain 5x5
   likelihood/impact scored entries (computed score) with status, owner,

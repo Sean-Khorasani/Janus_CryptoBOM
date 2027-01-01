@@ -377,6 +377,11 @@ default floor), and all SCIM operations emit `SCIM_*` audit entries.
 | GET | `/api/risk-register/{entry_id}` | - | get a caller-tenant risk register entry; `404` for unknown/cross-tenant entries |
 | PUT | `/api/risk-register/{entry_id}` | op/admin | replace a caller-tenant risk register entry (validates fields and status, recomputes score); `200`, audit `RISK_REGISTER_UPDATE`, `400`/`404` validation or unknown/cross-tenant entry |
 | DELETE | `/api/risk-register/{entry_id}` | op/admin | delete a caller-tenant risk register entry; `200`, audit `RISK_REGISTER_DELETE`, `404` for unknown/cross-tenant entries |
+| GET | `/api/dashboards` | - | list tenant custom saved dashboards most-recently-updated first; returns array and `X-Total-Count` |
+| POST | `/api/dashboards` | op/admin | create a saved dashboard (`name` 1-120 chars unique per tenant, optional `description` <=512, 1-30 `widgets` with `type` in overview/posture_trends/remediation/mitigation_windows/risk_register/findings_by_severity/asset_posture/compliance_matrix, optional `title` <=120, `width` full/half default full); `201`, audit `DASHBOARD_CREATE`, `409` duplicate name or per-tenant limit (50) |
+| GET | `/api/dashboards/{dashboard_id}` | - | get a caller-tenant saved dashboard; `404` for unknown/cross-tenant dashboards |
+| PUT | `/api/dashboards/{dashboard_id}` | op/admin | replace a caller-tenant saved dashboard (validates fields/widgets, unique name); `200`, audit `DASHBOARD_UPDATE`, `400`/`404`/`409` validation, missing or duplicate name |
+| DELETE | `/api/dashboards/{dashboard_id}` | op/admin | delete a caller-tenant saved dashboard; `200`, audit `DASHBOARD_DELETE`, `404` for unknown/cross-tenant dashboards |
 
 ## Agent ingest
 
