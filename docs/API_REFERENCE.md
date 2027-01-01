@@ -306,7 +306,8 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | POST | `/api/agent/command-ack` | agent | record terminal outcome (`command_id`, `success`, `output`) for a claimed command (host-bound) |
 | POST | `/api/agent/diagnostics` | agent | upload diagnostics buffer (auth + `?host_uuid=`) |
 | GET | `/api/agent/diagnostics?host_uuid=` | - | read diagnostics buffer (tenant-scoped) |
-| GET | `/api/agent/upgrade` | — | server version + protocol; pass `?agent_version=&agent_protocol=` for a compatibility advisory (`agent_outdated`, `upgrade_recommended`, `recommended_version`, `reason`) |
+| GET | `/api/agent/upgrade` | - | server version + protocol; pass `?agent_version=&agent_protocol=` for a compatibility advisory (`agent_outdated`, `upgrade_recommended`, `recommended_version`, `reason`). With `JANUS_AGENT_UPDATE_DIR`, returns signed `artifacts` (`os`, `arch`, `sha256`, `size`, `url`) and `auto_upgrade_available:true` in the HMAC-signed manifest |
+| GET | `/api/agent/upgrade/artifact/{os}/{arch}` | agent | download a configured agent update binary (`linux\|windows`, `amd64\|arm64`; host-bound agent auth + `?host_uuid=`); response carries `X-Checksum-SHA256` matching the signed manifest |
 
 ## Observability
 

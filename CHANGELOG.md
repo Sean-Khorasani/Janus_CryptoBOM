@@ -86,6 +86,13 @@ version lives in `VERSION.env`.
 - CI now enforces critical Go package coverage floors and uploads coverage
   profiles/artifacts; a scheduled nightly workflow runs the full Linux gate, Go
   policy fuzz smoke and agent regression tests.
+- Signed agent update distribution (`JANUS_AGENT_UPDATE_DIR`,
+  `JANUS_AGENT_UPDATE_VERSION`): `/api/agent/upgrade` manifests now include an
+  HMAC-signed sorted artifact catalog (`os`, `arch`, `sha256`, `size`, URL) and
+  `GET /api/agent/upgrade/artifact/{os}/{arch}` streams configured binaries
+  under host-bound agent auth with `X-Checksum-SHA256`; tests cover manifest
+  signing, artifact discovery/ordering, download headers, invalid/missing
+  platforms and agent-auth gating.
 - Tenant settings API (schema 54, `GET/PUT /api/tenant/settings`): per-tenant
   branding (`display_name`, `primary_color`), support contacts (`support_email`,
   `support_url` with SSRF-safe URL validation) and `max_api_tokens` /

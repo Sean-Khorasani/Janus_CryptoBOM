@@ -185,6 +185,7 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 			agentPath := r.URL.Path == "/api/agent/config" || r.URL.Path == "/api/agent/config-ack" ||
 				r.URL.Path == "/api/agent/scan-command" || r.URL.Path == "/api/agent/command-ack" ||
 				r.URL.Path == "/api/agent/heartbeat" ||
+				strings.HasPrefix(r.URL.Path, "/api/agent/upgrade/artifact/") ||
 				(r.URL.Path == "/api/agent/diagnostics" && r.Method == http.MethodPost)
 			if agentPath {
 				hostUUID := r.URL.Query().Get("host_uuid")

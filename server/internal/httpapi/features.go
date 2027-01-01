@@ -1,9 +1,6 @@
 package httpapi
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -336,15 +333,7 @@ func (a *API) slaMetrics(w http.ResponseWriter, r *http.Request) {
 // so a MITM cannot spoof or downgrade the recommended version even independent of transport
 // security. Returns (manifest JSON, hex signature).
 func signedUpdateManifest(key []byte, nowUnix int64) (string, string) {
-	manifest, _ := json.Marshal(map[string]interface{}{
-		"server_version":         version.Version,
-		"agent_protocol_version": version.AgentProtocolVersion,
-		"recommended_version":    version.Version,
-		"signed_at_unix":         nowUnix,
-	})
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write(manifest)
-	return string(manifest), hex.EncodeToString(mac.Sum(nil))
+	return signedUpdateManifestWithArtifacts(key, nowUnix, version.Version, nil)
 }
 
 func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
@@ -356,12 +345,24 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 	// (it needs safe in-place swap); the advisory itself is now a SIGNED update manifest
 	// (WP-018) — the agent authenticates the server/recommended version with the command key
 	// (verify_blob_hmac), so the advisory cannot be spoofed or downgraded by a MITM.
-	manifest, manifestSig := signedUpdateManifest(a.cfg.CommandSigningKey, time.Now().Unix())
+	recommendedVersion := version.Version
+	if a.cfg.AgentUpdateVersion != "" {
+		recommendedVersion = a.cfg.AgentUpdateVersion
+	}
+	artifacts := scanAgentUpdateArtifacts(a.cfg.AgentUpdateDir)
+	manifest, manifestSig := signedUpdateManifestWithArtifacts(a.cfg.CommandSigningKey, time.Now().Unix(), recommendedVersion, artifacts)
+	autoUpgrade := len(artifacts) > 0
+	note := "Self-updating binary distribution is not enabled; deploy agents via your package manager, container image, or portable bundle."
+	if autoUpgrade {
+		note = "Signed agent update artifacts are available for the listed platforms; agents must verify the manifest signature and artifact SHA-256 before swapping binaries."
+	}
 	resp := map[string]interface{}{
 		"server_version":         version.Version,
 		"agent_protocol_version": version.AgentProtocolVersion,
-		"auto_upgrade_available": false,
-		"note":                   "Self-updating binary distribution is not enabled; deploy agents via your package manager, container image, or portable bundle.",
+		"recommended_version":    recommendedVersion,
+		"auto_upgrade_available": autoUpgrade,
+		"artifacts":              artifacts,
+		"note":                   note,
 		"signed_manifest":        manifest,
 		"manifest_signature":     manifestSig,
 	}

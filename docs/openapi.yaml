@@ -1117,11 +1117,25 @@ paths:
   /api/agent/upgrade:
     get:
       tags: [Agent ingest]
-      summary: Server version + protocol; compatibility advisory
+      summary: Server version + protocol; compatibility advisory and signed update manifest (with artifacts when JANUS_AGENT_UPDATE_DIR is configured)
       parameters:
         - { name: agent_version, in: query, schema: { type: string } }
         - { name: agent_protocol, in: query, schema: { type: string } }
       responses: { '200': { description: Advisory } }
+  /api/agent/upgrade/artifact/{os}/{arch}:
+    get:
+      tags: [Agent ingest]
+      summary: Download a configured signed agent update binary (agent auth + host_uuid)
+      security: [ { agentAuth: [] } ]
+      parameters:
+        - { name: os, in: path, required: true, schema: { type: string, enum: [linux, windows] } }
+        - { name: arch, in: path, required: true, schema: { type: string, enum: [amd64, arm64] } }
+        - { name: host_uuid, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Binary stream with X-Checksum-SHA256 header }
+        '400': { description: Missing host_uuid or invalid artifact path }
+        '401': { description: Invalid agent authentication }
+        '404': { description: No artifact configured for that platform }
 
   /metrics:
     get:

@@ -151,6 +151,13 @@ type Config struct {
 	OTLPEndpoint string
 	// TraceSampleRatio clamps 0..1 for root spans (default 1.0 = sample all).
 	TraceSampleRatio float64
+	// AgentUpdateDir optionally holds signed-update artifacts named
+	// janus-agent-<linux|windows>-<amd64|arm64>[.exe]; its hashes/sizes are
+	// advertised in the signed update manifest and downloadable by agents.
+	AgentUpdateDir string
+	// AgentUpdateVersion overrides the recommended agent version in the update
+	// manifest (defaults to the server version).
+	AgentUpdateVersion string
 	// Per-agent authentication (WP-029 P1). AgentAuthMode is "shared" (legacy single
 	// command-key agent token) or "per-agent" (per-agent HMAC keys derived from
 	// AgentKeyMaster, with per-agent revocation). AgentKeyMaster is required in
@@ -333,6 +340,8 @@ func FromEnv() Config {
 		MetricsToken:            getStr("JANUS_METRICS_TOKEN"),
 		OTLPEndpoint:            getStr("JANUS_OTLP_ENDPOINT"),
 		TraceSampleRatio:        floatEnv("JANUS_TRACES_SAMPLE_RATIO", 1.0),
+		AgentUpdateDir:          getStr("JANUS_AGENT_UPDATE_DIR"),
+		AgentUpdateVersion:      getStr("JANUS_AGENT_UPDATE_VERSION"),
 		AgentAuthMode:           env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),
 		AgentKeyMaster:          agentKeyMaster,
 		AgentAuthWindowSeconds:  intEnv("JANUS_AGENT_AUTH_WINDOW_SECONDS", DefaultAgentAuthWindowSeconds),

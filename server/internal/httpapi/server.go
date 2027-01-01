@@ -221,6 +221,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/lab/simulate", api.pqcLabSimulate)
 	mux.HandleFunc("/api/sla/metrics", api.slaMetrics)
 	mux.HandleFunc("/api/agent/upgrade", api.agentUpgradeInfo)
+	mux.HandleFunc("/api/agent/upgrade/artifact/", api.agentUpgradeArtifact)
 	mux.Handle("/api/export/audit", RequireRole([]string{"admin"})(http.HandlerFunc(api.exportAuditLog)))
 	// F1 — PQC Migration Simulator
 	mux.HandleFunc("/api/sandbox/simulate", api.sandboxSimulate)
