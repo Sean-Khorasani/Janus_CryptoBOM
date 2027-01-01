@@ -16,6 +16,8 @@ type SOCCase = {
   approval_by?: string;
   approval_at?: string;
   approval_note?: string;
+  merged_into_case_id?: string;
+  merged_at?: string;
   finding_ids: string[];
   created_by?: string;
   updated_by?: string;
@@ -66,6 +68,8 @@ export function CasesPanel() {
   const [pendingDelete, setPendingDelete] = useState("");
   const [pendingApproval, setPendingApproval] = useState("");
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
+  const [mergeSelection, setMergeSelection] = useState<Record<string, string>>({});
+  const [pendingMerge, setPendingMerge] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const roleValue = role();
@@ -250,6 +254,45 @@ export function CasesPanel() {
     }
   };
 
+  const isTerminalCase = (status: string) => status === "resolved" || status === "closed";
+  const mergeCandidates = (entry: SOCCase) => cases.filter(option =>
+    option.case_id !== entry.case_id
+    && !option.merged_into_case_id
+    && !isTerminalCase(option.status)
+  );
+
+  const mergeCase = async (entry: SOCCase) => {
+    const targetID = mergeSelection[entry.case_id] || "";
+    if (!targetID) return;
+    setNotice("");
+    setError("");
+    setPendingMerge(entry.case_id);
+    const targetTitle = cases.find(option => option.case_id === targetID)?.title || targetID;
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(entry.case_id)}/merge`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ target_case_id: targetID }),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep status */ }
+        setError(`Merge failed: ${detail}`);
+        return;
+      }
+      setMergeSelection(prev => ({ ...prev, [entry.case_id]: "" }));
+      await load();
+      setNotice(`Case "${entry.title}" merged into "${targetTitle}".`);
+    } catch (err) {
+      setError(`Merge failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setPendingMerge("");
+    }
+  };
+
   const removeCase = async (entry: SOCCase) => {
     setNotice("");
     setError("");
@@ -387,6 +430,11 @@ export function CasesPanel() {
                       {entry.approval_note ? ` — ${entry.approval_note}` : ""}
                     </div>
                   )}
+                  {entry.merged_into_case_id && (
+                    <div className="mt-0.5 text-[11px] text-[#697469] dark:text-[#8fa991]">
+                      Merged into {cases.find(option => option.case_id === entry.merged_into_case_id)?.title || entry.merged_into_case_id}
+                    </div>
+                  )}
                 </td>
                 <td className="p-2">{entry.priority}</td>
                 <td className="p-2">
@@ -416,7 +464,7 @@ export function CasesPanel() {
                     </span>
                   )}
                 </td>
-                <td className="p-2">{entry.finding_ids?.length ?? 0}</td>
+                <td className="p-2" data-testid={`case-findings-${entry.case_id}`}>{entry.finding_ids?.length ?? 0}</td>
                 {canManage && (
                   <td className="p-2">
                     <div className="flex flex-col gap-1.5">
@@ -469,6 +517,31 @@ export function CasesPanel() {
                             </div>
                           </div>
                         )
+                      )}
+                      {!entry.merged_into_case_id && !isTerminalCase(entry.status) && mergeCandidates(entry).length > 0 && (
+                        <div className="flex gap-1">
+                          <select
+                            aria-label={`Merge target for ${entry.title}`}
+                            value={mergeSelection[entry.case_id] || ""}
+                            disabled={pendingMerge === entry.case_id}
+                            onChange={event => setMergeSelection(prev => ({ ...prev, [entry.case_id]: event.target.value }))}
+                            className="min-w-0 flex-1 rounded border border-[#dfe5dc] px-1.5 py-1 text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                          >
+                            <option value="">Merge into...</option>
+                            {mergeCandidates(entry).map(option => (
+                              <option key={option.case_id} value={option.case_id}>{option.title}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!mergeSelection[entry.case_id] || pendingMerge === entry.case_id}
+                            onClick={() => void mergeCase(entry)}
+                            aria-label={`Merge case ${entry.title}`}
+                            className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                          >
+                            {pendingMerge === entry.case_id ? "Merging..." : "Merge"}
+                          </button>
+                        </div>
                       )}
                     </div>
                   </td>

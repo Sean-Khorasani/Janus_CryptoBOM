@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -148,6 +149,53 @@ func (m *socCaseMockStore) DecideSOCCase(_ context.Context, tenantID, caseID, de
 		return &copied, nil
 	}
 	return nil, pgx.ErrNoRows
+}
+
+func (m *socCaseMockStore) MergeSOCCase(_ context.Context, tenantID, sourceCaseID, targetCaseID, actor string, mergedAt time.Time) (*store.SOCCase, *store.SOCCase, error) {
+	rows := m.cases[tenantID]
+	sourceIdx, targetIdx := -1, -1
+	for i := range rows {
+		if rows[i].CaseID == sourceCaseID {
+			sourceIdx = i
+		}
+		if rows[i].CaseID == targetCaseID {
+			targetIdx = i
+		}
+	}
+	if sourceIdx < 0 || targetIdx < 0 {
+		return nil, nil, pgx.ErrNoRows
+	}
+	source, target := &rows[sourceIdx], &rows[targetIdx]
+	if source.MergedIntoCaseID != "" || target.MergedIntoCaseID != "" ||
+		source.Status == "closed" || source.Status == "resolved" ||
+		target.Status == "closed" || target.Status == "resolved" {
+		return nil, nil, pgx.ErrNoRows
+	}
+	seen := map[string]bool{}
+	merged := []string{}
+	for _, list := range [][]string{target.FindingIDs, source.FindingIDs} {
+		for _, id := range list {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				merged = append(merged, id)
+			}
+		}
+	}
+	if len(merged) > 50 {
+		return nil, nil, store.ErrSOCCaseFindingLimit
+	}
+	target.FindingIDs = merged
+	target.UpdatedBy = actor
+	target.UpdatedAt = mergedAt
+	target.Overdue = m.caseOverdue(*target)
+	source.Status = "closed"
+	source.MergedIntoCaseID = target.CaseID
+	source.MergedAt = &mergedAt
+	source.UpdatedBy = actor
+	source.UpdatedAt = mergedAt
+	source.Overdue = false
+	targetCopy, sourceCopy := *target, *source
+	return &targetCopy, &sourceCopy, nil
 }
 
 func (m *socCaseMockStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {
@@ -410,5 +458,91 @@ func TestSOCCaseApprovalRolesSeparationAndAudit(t *testing.T) {
 	}
 	if len(st.audits) != 2 || st.audits[1].Action != "CASE_REJECT" || !strings.Contains(st.audits[1].Details, "decision=rejected status=in_progress") {
 		t.Fatalf("reject audit = %+v", st.audits)
+	}
+}
+
+func TestSOCCaseMergeValidationAndSuccess(t *testing.T) {
+	st := newSOCCaseMockStore()
+	st.cases["tenant-a"] = []store.SOCCase{
+		{CaseID: "case-target", TenantID: "tenant-a", Title: "Target case", Status: "in_progress", Priority: "high", Queue: "incident", FindingIDs: []string{"f2", "f3"}, CreatedBy: "bob"},
+		{CaseID: "case-source", TenantID: "tenant-a", Title: "Source case", Status: "new", Priority: "medium", Queue: "triage", FindingIDs: []string{"f1", "f2"}, CreatedBy: "alice"},
+		{CaseID: "case-closed", TenantID: "tenant-a", Title: "Closed case", Status: "closed", Priority: "low", Queue: "triage", FindingIDs: []string{}, CreatedBy: "alice"},
+		{CaseID: "case-merged", TenantID: "tenant-a", Title: "Merged case", Status: "closed", Priority: "low", Queue: "triage", MergedIntoCaseID: "case-target", FindingIDs: []string{}, CreatedBy: "alice"},
+	}
+	limitTargetIDs := make([]string, 30)
+	limitSourceIDs := make([]string, 30)
+	for i := 0; i < 30; i++ {
+		limitTargetIDs[i] = fmt.Sprintf("target-%d", i)
+		limitSourceIDs[i] = fmt.Sprintf("source-%d", i)
+	}
+	st.cases["tenant-a"] = append(st.cases["tenant-a"],
+		store.SOCCase{CaseID: "case-limit-target", TenantID: "tenant-a", Title: "Limit target", Status: "new", Priority: "low", Queue: "triage", FindingIDs: limitTargetIDs},
+		store.SOCCase{CaseID: "case-limit-source", TenantID: "tenant-a", Title: "Limit source", Status: "new", Priority: "low", Queue: "triage", FindingIDs: limitSourceIDs},
+	)
+	api := &API{store: st}
+
+	w := httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodGet, "/api/cases/case-source/merge", "", "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET merge = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-source/merge", `{"target_case_id":"case-target"}`, "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("viewer merge = %d", w.Code)
+	}
+	for _, bad := range []string{`not-json`, `{}`, `{"target_case_id":"case-source"}`} {
+		w = httptest.NewRecorder()
+		api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-source/merge", bad, "op-a", "operator", "tenant-a"))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("bad merge body %q = %d %s", bad, w.Code, w.Body.String())
+		}
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/missing/merge", `{"target_case_id":"case-target"}`, "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing source merge = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-source/merge", `{"target_case_id":"missing"}`, "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing target merge = %d", w.Code)
+	}
+	for _, tc := range []struct {
+		source, target, want, contains string
+	}{
+		{"case-closed", "case-target", "409", "source case is closed"},
+		{"case-source", "case-closed", "409", "target case is closed"},
+		{"case-merged", "case-target", "409", "source case already merged"},
+		{"case-source", "case-merged", "409", "target case has been merged"},
+		{"case-limit-source", "case-limit-target", "409", "would exceed 50 linked findings"},
+	} {
+		w = httptest.NewRecorder()
+		api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/"+tc.source+"/merge", fmt.Sprintf(`{"target_case_id":%q}`, tc.target), "op-a", "operator", "tenant-a"))
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), tc.contains) {
+			t.Fatalf("merge %s->%s = %d %s", tc.source, tc.target, w.Code, w.Body.String())
+		}
+	}
+
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-source/merge", `{"target_case_id":"case-target"}`, "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("merge = %d %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Target store.SOCCase `json:"target"`
+		Source store.SOCCase `json:"source"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(resp.Target.FindingIDs, ",") != "f2,f3,f1" || resp.Target.UpdatedBy != "op-a" {
+		t.Fatalf("merged target = %+v", resp.Target)
+	}
+	if resp.Source.Status != "closed" || resp.Source.MergedIntoCaseID != "case-target" || resp.Source.MergedAt == nil {
+		t.Fatalf("merged source = %+v", resp.Source)
+	}
+	if len(st.audits) != 1 || st.audits[0].Action != "CASE_MERGE" || !strings.Contains(st.audits[0].Details, "source_case_id=case-source target_case_id=case-target findings=3") {
+		t.Fatalf("merge audit = %+v", st.audits)
 	}
 }

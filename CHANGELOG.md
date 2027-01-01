@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case duplicate merge (migration 89): adds `merged_into_case_id`/
+  `merged_at` to `soc_cases`; `POST /api/cases/{case_id}/merge` merges a
+  source case into `{target_case_id}` in one `FOR UPDATE` transaction,
+  unioning deduplicated linked findings (max 50), closing the source with
+  merge linkage, returning `{target, source}` and auditing `CASE_MERGE`.
+  Rejects same/closed/already-merged cases (`400`/`409`) and enforces tenant
+  isolation. Cases tab adds merge-target selector + Merge action and displays
+  merged linkage. Handler/store live Postgres tests and Playwright cases spec
+  updated.
 - Tenant memberships admin UI: Settings & Admin adds a **Tenant
   Memberships** panel for admins to list grants, grant an active local user a
   role in the caller tenant, update a membership role inline and revoke

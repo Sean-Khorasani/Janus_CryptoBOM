@@ -152,6 +152,92 @@ test("Cases tab triages, edits and deletes SOC cases", async ({ page }) => {
   expect(captured.delete).toBe("case-3");
 });
 
+test("Cases tab merges duplicate cases into a target case", async ({ page }) => {
+  const cases = [
+    {
+      case_id: "case-target",
+      tenant_id: "default",
+      title: "Primary incident",
+      summary: "Main investigation",
+      status: "new",
+      priority: "high",
+      queue: "incident",
+      assignee: "alice",
+      overdue: false,
+      finding_ids: ["f-1"],
+      created_by: "alice",
+      updated_by: "alice",
+      created_at: "2027-01-10T00:00:00Z",
+      updated_at: "2027-01-10T00:00:00Z",
+    },
+    {
+      case_id: "case-source",
+      tenant_id: "default",
+      title: "Duplicate incident",
+      summary: "Same host reported twice",
+      status: "triaged",
+      priority: "medium",
+      queue: "triage",
+      assignee: "bob",
+      overdue: false,
+      finding_ids: ["f-2"],
+      created_by: "bob",
+      updated_by: "bob",
+      created_at: "2027-01-10T00:00:00Z",
+      updated_at: "2027-01-10T00:00:00Z",
+    },
+  ] as Array<Record<string, unknown>>;
+  let mergeCapture: Record<string, unknown> | null = null;
+
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 0, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "0" }, json: [] });
+    if (path === "/api/cases" && method === "GET") {
+      return route.fulfill({ status: 200, headers: { "X-Total-Count": String(cases.length) }, json: cases });
+    }
+    if (path.startsWith("/api/cases/") && path.endsWith("/merge") && method === "POST") {
+      const sourceID = path.slice("/api/cases/".length, -"/merge".length);
+      const body = request.postDataJSON() as { target_case_id: string };
+      mergeCapture = { source: sourceID, ...body };
+      const source = cases.find(item => item.case_id === sourceID);
+      const target = cases.find(item => item.case_id === body.target_case_id);
+      if (!source || !target) return route.fulfill({ status: 404, json: { error: "case not found" } });
+      const merged = Array.from(new Set([...(target.finding_ids as string[]), ...(source.finding_ids as string[])]));
+      target.finding_ids = merged;
+      source.status = "closed";
+      source.merged_into_case_id = String(target.case_id);
+      source.merged_at = "2027-01-22T00:00:00Z";
+      return route.fulfill({ status: 200, json: { target, source } });
+    }
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  await page.waitForFunction(() => document.getElementById("tab-cases") !== null);
+  await page.evaluate(() => document.getElementById("tab-cases")?.click());
+
+  await expect(page.getByTestId("case-case-target")).toBeVisible();
+  await expect(page.getByTestId("case-case-source")).toBeVisible();
+
+  await page.getByLabel("Merge target for Duplicate incident").selectOption("case-target");
+  await page.getByRole("button", { name: "Merge case Duplicate incident" }).click();
+  await expect(page.getByText('Case "Duplicate incident" merged into "Primary incident".')).toBeVisible();
+  expect(mergeCapture).toEqual({ source: "case-source", target_case_id: "case-target" });
+
+  await expect(page.getByTestId("case-case-source")).toContainText("Merged into Primary incident");
+  await expect(page.getByLabel("Case status for Duplicate incident")).toHaveValue("closed");
+  await expect(page.getByLabel("Merge target for Duplicate incident")).toHaveCount(0);
+  await expect(page.getByTestId("case-findings-case-target")).toHaveText("2");
+});
+
 test("Admin approves and rejects pending SOC cases with separation of duties", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("janus_user", "admin-approver");

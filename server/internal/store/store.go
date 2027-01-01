@@ -160,6 +160,7 @@ type Store interface {
 	UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	DeleteSOCCase(ctx context.Context, tenantID, caseID string) (bool, error)
 	DecideSOCCase(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*SOCCase, error)
+	MergeSOCCase(ctx context.Context, tenantID, sourceCaseID, targetCaseID, actor string, mergedAt time.Time) (*SOCCase, *SOCCase, error)
 	ClaimOverdueSOCCases(ctx context.Context, now, olderThan time.Time, limit int) ([]SOCCase, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	ListDepartments(ctx context.Context, tenantID string) ([]Department, error)
@@ -2367,6 +2368,13 @@ CREATE TABLE IF NOT EXISTS tenant_memberships (
 );
 CREATE INDEX IF NOT EXISTS idx_tenant_memberships_tenant
   ON tenant_memberships(tenant_id, username);
+`},
+	{89, "SOC case duplicate merge tracking", `
+ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS merged_into_case_id UUID REFERENCES soc_cases(case_id) ON DELETE SET NULL;
+ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS merged_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_soc_cases_merged_into
+  ON soc_cases(merged_into_case_id)
+  WHERE merged_into_case_id IS NOT NULL;
 `},
 }
 

@@ -2558,6 +2558,31 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Case not found in caller tenant }
         '409': { description: Case is not pending_approval, approver is the case creator, or concurrent decision conflict }
+  /api/cases/{case_id}/merge:
+    post:
+      tags: [Fleet & inventory]
+      summary: Merge this source case into a target case (operator/admin; unions linked findings, closes source; audit-logged)
+      parameters:
+        - { name: case_id, in: path, required: true, schema: { type: string, format: uuid }, description: Source case to merge/close }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_case_id]
+              properties:
+                target_case_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated target and closed source cases
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SOCCaseMergeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Source or target case not found in caller tenant }
+        '409': { description: Source/target closed or already merged, merge conflict, or merged findings exceed 50 }
   /api/departments:
     get:
       tags: [Fleet & inventory]
@@ -3416,6 +3441,8 @@ components:
         approval_by: { type: string }
         approval_at: { type: string, format: date-time }
         approval_note: { type: string }
+        merged_into_case_id: { type: string, format: uuid }
+        merged_at: { type: string, format: date-time }
         finding_ids:
           type: array
           items: { type: string }
@@ -3436,6 +3463,11 @@ components:
             open_findings: { type: integer }
             critical_findings: { type: integer }
             high_findings: { type: integer }
+    SOCCaseMergeResponse:
+      type: object
+      properties:
+        target: { $ref: '#/components/schemas/SOCCase' }
+        source: { $ref: '#/components/schemas/SOCCase' }
     DepartmentRollup:
       type: object
       properties:

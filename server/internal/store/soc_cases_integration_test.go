@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,6 +169,79 @@ VALUES ($1,$2,$3,4,'Test case finding','desc',$4,'RSA','JANUS-1','pqc','open')`,
 	if deleted, err := pg.DeleteSOCCase(ctx, other, otherCase.CaseID); err != nil || !deleted {
 		t.Fatalf("delete other = %v err=%v", deleted, err)
 	}
+}
+
+// Live-DB check for schema 89 duplicate-case merge (union findings, source closure).
+func TestSOCCaseMergeLive(t *testing.T) {
+	ctx := context.Background()
+	pg := liveTestPostgres(t, ctx)
+	tenant := fmt.Sprintf("case-merge-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM soc_cases WHERE tenant_id=$1`, tenant)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id=$1`, tenant)
+	})
+	if err := pg.CreateTenant(ctx, &Tenant{TenantID: tenant, Name: tenant}); err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	target, err := pg.CreateSOCCase(ctx, &SOCCase{
+		TenantID: tenant, Title: "Target", Status: "in_progress", Priority: "high",
+		Queue: "incident", FindingIDs: []string{"f2", "f3"}, CreatedBy: "alice", UpdatedBy: "alice",
+	})
+	if err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	source, err := pg.CreateSOCCase(ctx, &SOCCase{
+		TenantID: tenant, Title: "Source", Status: "triaged", Priority: "medium",
+		Queue: "triage", FindingIDs: []string{"f1", "f2"}, CreatedBy: "bob", UpdatedBy: "bob",
+	})
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	updatedTarget, updatedSource, err := pg.MergeSOCCase(ctx, tenant, source.CaseID, target.CaseID, "carol", now)
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	if strings.Join(updatedTarget.FindingIDs, ",") != "f2,f3,f1" || updatedTarget.Status != "in_progress" || updatedTarget.UpdatedBy != "carol" {
+		t.Fatalf("merged target = %+v", updatedTarget)
+	}
+	if updatedSource.Status != "closed" || updatedSource.MergedIntoCaseID != target.CaseID ||
+		updatedSource.MergedAt == nil || !updatedSource.MergedAt.Equal(now) || updatedSource.UpdatedBy != "carol" {
+		t.Fatalf("merged source = %+v", updatedSource)
+	}
+	reloadedSource, err := pg.GetSOCCase(ctx, tenant, source.CaseID)
+	if err != nil || reloadedSource.Status != "closed" || reloadedSource.MergedIntoCaseID != target.CaseID {
+		t.Fatalf("reloaded source = %+v err=%v", reloadedSource, err)
+	}
+	if _, _, err := pg.MergeSOCCase(ctx, tenant, source.CaseID, target.CaseID, "carol", now); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("second merge err = %v, want ErrNoRows", err)
+	}
+	// Limit enforcement: 30 + 30 distinct findings exceeds 50.
+	manyTarget, err := pg.CreateSOCCase(ctx, &SOCCase{
+		TenantID: tenant, Title: "Many target", Status: "new", Priority: "low", Queue: "triage",
+		FindingIDs: makeIDs("mt", 30), CreatedBy: "alice", UpdatedBy: "alice",
+	})
+	if err != nil {
+		t.Fatalf("create many target: %v", err)
+	}
+	manySource, err := pg.CreateSOCCase(ctx, &SOCCase{
+		TenantID: tenant, Title: "Many source", Status: "new", Priority: "low", Queue: "triage",
+		FindingIDs: makeIDs("ms", 30), CreatedBy: "alice", UpdatedBy: "alice",
+	})
+	if err != nil {
+		t.Fatalf("create many source: %v", err)
+	}
+	if _, _, err := pg.MergeSOCCase(ctx, tenant, manySource.CaseID, manyTarget.CaseID, "carol", now); !errors.Is(err, ErrSOCCaseFindingLimit) {
+		t.Fatalf("limit merge err = %v, want ErrSOCCaseFindingLimit", err)
+	}
+}
+
+func makeIDs(prefix string, count int) []string {
+	out := make([]string, count)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s-%d", prefix, i)
+	}
+	return out
 }
 
 // Live-DB check for migration 84 atomic overdue-case escalation claiming.

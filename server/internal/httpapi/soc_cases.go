@@ -237,6 +237,16 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 		a.socCaseApproval(w, r, caseID)
 		return
 	}
+	if strings.HasSuffix(rawPath, "/merge") {
+		rawCaseID := strings.TrimSuffix(rawPath, "/merge")
+		caseID, err := url.PathUnescape(rawCaseID)
+		if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		a.socCaseMerge(w, r, caseID)
+		return
+	}
 	rawID := rawPath
 	caseID, err := url.PathUnescape(rawID)
 	if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
@@ -393,4 +403,94 @@ func (a *API) socCaseApproval(w http.ResponseWriter, r *http.Request, caseID str
 		Details: fmt.Sprintf("case_id=%s decision=%s status=%s", saved.CaseID, saved.ApprovalDecision, saved.Status),
 	})
 	writeJSON(w, http.StatusOK, saved)
+}
+
+type socCaseMergeRequest struct {
+	TargetCaseID string `json:"target_case_id"`
+}
+
+func socCaseTerminal(status string) bool {
+	return status == "resolved" || status == "closed"
+}
+
+// socCaseMerge handles POST /api/cases/{case_id}/merge: closes the source case
+// into a target case, unioning linked findings (max 50) and recording an audit.
+func (a *API) socCaseMerge(w http.ResponseWriter, r *http.Request, sourceCaseID string) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireWriteRole(w, r) {
+		return
+	}
+	var req socCaseMergeRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	targetID := strings.TrimSpace(req.TargetCaseID)
+	if !validRiskText(targetID, 128, false, false) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "target_case_id is required"})
+		return
+	}
+	if targetID == sourceCaseID {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "target_case_id must differ from source case"})
+		return
+	}
+	tenant := TenantFromContext(r.Context())
+	if tenant == "" {
+		tenant = "default"
+	}
+	source, err := a.store.GetSOCCase(r.Context(), tenant, sourceCaseID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	if source.MergedIntoCaseID != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "source case already merged"})
+		return
+	}
+	if socCaseTerminal(source.Status) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "source case is closed"})
+		return
+	}
+	target, err := a.store.GetSOCCase(r.Context(), tenant, targetID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "target case not found"})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	if target.MergedIntoCaseID != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "target case has been merged"})
+		return
+	}
+	if socCaseTerminal(target.Status) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "target case is closed"})
+		return
+	}
+	updatedTarget, updatedSource, err := a.store.MergeSOCCase(r.Context(), tenant, sourceCaseID, targetID, auditActor(r), time.Now().UTC())
+	if err != nil {
+		if errors.Is(err, store.ErrSOCCaseFindingLimit) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "merged case would exceed 50 linked findings"})
+			return
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "case merge conflict"})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	a.insertAudit(r, &store.AuditLog{
+		Action:  "CASE_MERGE",
+		Details: fmt.Sprintf("source_case_id=%s target_case_id=%s findings=%d", updatedSource.CaseID, updatedTarget.CaseID, len(updatedTarget.FindingIDs)),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"target": updatedTarget, "source": updatedSource})
 }

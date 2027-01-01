@@ -32,6 +32,8 @@ type SOCCase struct {
 	ApprovalBy       string     `json:"approval_by,omitempty"`
 	ApprovalAt       *time.Time `json:"approval_at,omitempty"`
 	ApprovalNote     string     `json:"approval_note,omitempty"`
+	MergedIntoCaseID string     `json:"merged_into_case_id,omitempty"`
+	MergedAt         *time.Time `json:"merged_at,omitempty"`
 	CreatedBy        string     `json:"created_by,omitempty"`
 	UpdatedBy        string     `json:"updated_by,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -48,10 +50,14 @@ type SOCCaseFilter struct {
 	Query    string
 }
 
+// ErrSOCCaseFindingLimit is returned when merging would exceed 50 linked findings.
+var ErrSOCCaseFindingLimit = errors.New("merged case exceeds linked finding limit")
+
 const socCaseColumns = `case_id::text, tenant_id, title, summary, status, priority,
 	queue, assignee, due_at, finding_ids::text, created_by, updated_by,
 	created_at, updated_at, escalated_at, escalation_count,
-	approval_decision, approval_by, approval_at, approval_note`
+	approval_decision, approval_by, approval_at, approval_note,
+	COALESCE(merged_into_case_id::text,''), merged_at`
 
 func socCaseOverdue(status string, dueAt *time.Time, now time.Time) bool {
 	return dueAt != nil && status != "resolved" && status != "closed" && dueAt.Before(now)
@@ -64,7 +70,8 @@ func scanSOCCase(row pgx.Row) (*SOCCase, error) {
 		&c.Status, &c.Priority, &c.Queue, &c.Assignee, &c.DueAt, &raw,
 		&c.CreatedBy, &c.UpdatedBy, &c.CreatedAt, &c.UpdatedAt,
 		&c.EscalatedAt, &c.EscalationCount,
-		&c.ApprovalDecision, &c.ApprovalBy, &c.ApprovalAt, &c.ApprovalNote); err != nil {
+		&c.ApprovalDecision, &c.ApprovalBy, &c.ApprovalAt, &c.ApprovalNote,
+		&c.MergedIntoCaseID, &c.MergedAt); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(raw) == "" {
@@ -243,6 +250,99 @@ RETURNING `+socCaseColumns,
 	return scanSOCCase(row)
 }
 
+// MergeSOCCase atomically closes the source case into the target case,
+// unioning deduplicated linked finding IDs (max 50) and returning
+// (target, source, error). Missing/terminal/merged cases return pgx.ErrNoRows
+// or ErrSOCCaseFindingLimit.
+func (p *Postgres) MergeSOCCase(ctx context.Context, tenantID, sourceCaseID, targetCaseID, actor string, mergedAt time.Time) (*SOCCase, *SOCCase, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if sourceCaseID == targetCaseID {
+		return nil, nil, errors.New("source and target case must differ")
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `SELECT `+socCaseColumns+`
+FROM soc_cases WHERE tenant_id=$1 AND case_id::text IN ($2,$3)
+ORDER BY case_id::text FOR UPDATE`, tenantID, sourceCaseID, targetCaseID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var source, target *SOCCase
+	for rows.Next() {
+		c, err := scanSOCCase(rows)
+		if err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		switch c.CaseID {
+		case sourceCaseID:
+			source = c
+		case targetCaseID:
+			target = c
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, err
+	}
+	rows.Close()
+	if source == nil || target == nil {
+		return nil, nil, pgx.ErrNoRows
+	}
+	if source.MergedIntoCaseID != "" || target.MergedIntoCaseID != "" {
+		return nil, nil, pgx.ErrNoRows
+	}
+	if source.Status == "closed" || source.Status == "resolved" || target.Status == "closed" || target.Status == "resolved" {
+		return nil, nil, pgx.ErrNoRows
+	}
+	seen := make(map[string]bool, len(target.FindingIDs)+len(source.FindingIDs))
+	merged := make([]string, 0, len(target.FindingIDs)+len(source.FindingIDs))
+	for _, list := range [][]string{target.FindingIDs, source.FindingIDs} {
+		for _, id := range list {
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			merged = append(merged, id)
+		}
+	}
+	if len(merged) > maxCaseFindingIDsForMerge {
+		return nil, nil, ErrSOCCaseFindingLimit
+	}
+	raw, err := marshalCaseFindingIDs(merged)
+	if err != nil {
+		return nil, nil, err
+	}
+	targetRow := tx.QueryRow(ctx, `UPDATE soc_cases SET
+ finding_ids=$3::jsonb, updated_by=$4, updated_at=now()
+WHERE tenant_id=$1 AND case_id::text=$2
+RETURNING `+socCaseColumns, tenantID, targetCaseID, raw, actor)
+	updatedTarget, err := scanSOCCase(targetRow)
+	if err != nil {
+		return nil, nil, err
+	}
+	sourceRow := tx.QueryRow(ctx, `UPDATE soc_cases SET
+ status='closed', merged_into_case_id=$3::uuid, merged_at=$4,
+ updated_by=$5, updated_at=now()
+WHERE tenant_id=$1 AND case_id::text=$2
+RETURNING `+socCaseColumns, tenantID, sourceCaseID, target.CaseID, mergedAt, actor)
+	updatedSource, err := scanSOCCase(sourceRow)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+	return updatedTarget, updatedSource, nil
+}
+
+const maxCaseFindingIDsForMerge = 50
+
 // ClaimOverdueSOCCases atomically marks up to limit overdue open cases for SLA
 // escalation, skipping cases escalated after olderThan. Rows are locked with
 // FOR UPDATE SKIP LOCKED so concurrent replicas claim disjoint batches.
@@ -266,7 +366,8 @@ FROM due WHERE c.case_id = due.case_id
 RETURNING c.case_id::text, c.tenant_id, c.title, c.summary, c.status, c.priority,
   c.queue, c.assignee, c.due_at, c.finding_ids::text, c.created_by, c.updated_by,
   c.created_at, c.updated_at, c.escalated_at, c.escalation_count,
-  c.approval_decision, c.approval_by, c.approval_at, c.approval_note`,
+  c.approval_decision, c.approval_by, c.approval_at, c.approval_note,
+  COALESCE(c.merged_into_case_id::text,''), c.merged_at`,
 		now, olderThan, limit)
 	if err != nil {
 		return nil, err

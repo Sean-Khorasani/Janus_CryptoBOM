@@ -751,7 +751,13 @@ rejection sets `in_progress` and `approval_decision=rejected`, records
 `409`). Re-entering `pending_approval` clears the previous decision fields.
 The Cases tab shows approval decision/by/note summaries and, for admins other
 than the creator, inline approval-note input plus Approve/Reject controls on
-pending cases.
+pending cases. Duplicate cases can be merged via
+`POST /api/cases/{case_id}/merge` with `{target_case_id}` (operator/admin,
+same tenant, both non-terminal/unmerged): the store transaction locks both
+cases with `FOR UPDATE`, unions deduplicated `finding_ids` into the target
+(capped at 50), closes the source with `merged_into_case_id`/`merged_at`, and
+audits `CASE_MERGE`; the Cases tab offers a merge-target selector/Merge action
+on open cases and displays `Merged into …` on closed sources.
 
 **Organization hierarchy.** `GET/POST /api/departments` and
 `GET/PUT/DELETE /api/departments/{department_id}` manage tenant-scoped
