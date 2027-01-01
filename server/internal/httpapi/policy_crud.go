@@ -62,6 +62,23 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Revision history, diff, rollback, and dry-run live under this subtree.
+	if len(parts) >= 2 {
+		switch {
+		case len(parts) == 2 && parts[1] == "revisions":
+			a.policyRevisions(w, r, version)
+		case len(parts) == 3 && parts[1] == "revisions":
+			a.policyRevisionByID(w, r, version, parts[2])
+		case len(parts) == 2 && parts[1] == "diff":
+			a.policyRevisionDiff(w, r, version)
+		case len(parts) == 2 && parts[1] == "rollback":
+			a.policyRollback(w, r, version)
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		}
+		return
+	}
+
 	switch r.Method {
 	case http.MethodPut: // create/update a tenant-local profile override
 		var p policy.Profile
@@ -70,7 +87,7 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Version = version // path is authoritative
-		if err := saveTenantPolicyProfile(r.Context(), a.store, tenant, p, actor); err != nil {
+		if err := saveTenantPolicyProfileAction(r.Context(), a.store, tenant, p, actor, "update"); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -136,7 +153,7 @@ func (a *API) importPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	tenant := TenantFromContext(r.Context())
 	actor := auditActor(r)
-	if err := saveTenantPolicyProfile(r.Context(), a.store, tenant, p, actor); err != nil {
+	if err := saveTenantPolicyProfileAction(r.Context(), a.store, tenant, p, actor, "import"); err != nil {
 		writeError(w, err)
 		return
 	}

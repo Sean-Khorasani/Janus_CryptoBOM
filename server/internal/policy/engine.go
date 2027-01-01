@@ -173,6 +173,13 @@ func (e *Engine) AssessWithProfile(payload *pb.CbomTelemetryPayload, profile Pro
 	e.assessWithProfile(payload, profile)
 }
 
+// AssessForDryRun evaluates payload under an explicit profile without making
+// live OSV network calls, so policy impact previews are deterministic and bounded.
+func (e *Engine) AssessForDryRun(payload *pb.CbomTelemetryPayload, profile Profile) {
+	offline := &Engine{osv: nil}
+	offline.assessWithProfile(payload, profile)
+}
+
 func (e *Engine) assessWithProfile(payload *pb.CbomTelemetryPayload, profile Profile) {
 	for _, component := range payload.Components {
 		for _, alg := range component.Algorithms {

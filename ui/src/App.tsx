@@ -58,6 +58,7 @@ function App() {
     lastUpdated,
     enqueueMigration,
     switchPolicy,
+    refresh,
     fetchFleetConfig,
     saveFleetConfig,
     fetchAuditLogs,
@@ -234,7 +235,7 @@ function App() {
             )}
             {tab === "policy" && (
               <div role="tabpanel" id="tabpanel-policy" aria-labelledby="tab-policy">
-                <PolicyStudio activePolicy={activePolicy} policies={policies} switchPolicy={switchPolicy} />
+                <PolicyStudio activePolicy={activePolicy} policies={policies} switchPolicy={switchPolicy} onPolicyChanged={refresh} />
               </div>
             )}
             {tab === "migrations" && (

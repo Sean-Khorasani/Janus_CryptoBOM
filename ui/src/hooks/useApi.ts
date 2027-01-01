@@ -412,6 +412,7 @@ export function useApi(enabled = true) {
     lastUpdated,
     enqueueMigration,
     switchPolicy,
+    refresh: load,
     fetchFleetConfig,
     saveFleetConfig,
     fetchAuditLogs,

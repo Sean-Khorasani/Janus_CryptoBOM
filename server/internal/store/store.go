@@ -125,6 +125,10 @@ type Store interface {
 	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
 	GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error)
 	UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error
+	SaveTenantPolicyProfileRevision(ctx context.Context, tenantID, version, profileJSON, updatedBy, action string) error
+	ListTenantPolicyRevisions(ctx context.Context, tenantID, version string) ([]TenantPolicyRevision, error)
+	GetTenantPolicyRevision(ctx context.Context, tenantID, version string, revisionID int64) (*TenantPolicyRevision, error)
+	LatestTelemetryForTenant(ctx context.Context, tenantID string, limit int) ([]*pb.CbomTelemetryPayload, error)
 	DeleteTenantPolicyProfile(ctx context.Context, tenantID, version string) error
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
@@ -1934,6 +1938,26 @@ CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due ON webhook_deliveries(stat
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_tenant ON webhook_deliveries(tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_webhook ON webhook_deliveries(webhook_id, created_at DESC);
 `},
+	{65, "Tenant policy revision history snapshots", `
+CREATE TABLE IF NOT EXISTS tenant_policy_revisions (
+  revision_id  BIGSERIAL PRIMARY KEY,
+  tenant_id    TEXT NOT NULL,
+  version      TEXT NOT NULL,
+  action       TEXT NOT NULL DEFAULT 'update',
+  profile_json TEXT NOT NULL,
+  changed_by   TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_policy_revisions_tenant_version
+  ON tenant_policy_revisions(tenant_id, version, revision_id DESC);
+INSERT INTO tenant_policy_revisions (tenant_id, version, action, profile_json, changed_by, created_at)
+SELECT tp.tenant_id, tp.version, 'baseline', tp.profile_json, tp.updated_by, tp.updated_at
+FROM tenant_policy_profiles tp
+WHERE NOT EXISTS (
+  SELECT 1 FROM tenant_policy_revisions r
+  WHERE r.tenant_id = tp.tenant_id AND r.version = tp.version
+);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3641,6 +3665,19 @@ type TenantPolicyProfile struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// TenantPolicyRevision is an immutable snapshot of a tenant policy profile
+// written by create/update/import/rollback. Revisions are tenant-scoped and
+// append-only; the current profile lives in tenant_policy_profiles.
+type TenantPolicyRevision struct {
+	RevisionID  int64     `json:"revision_id"`
+	TenantID    string    `json:"tenant_id"`
+	Version     string    `json:"version"`
+	Action      string    `json:"action"`
+	ProfileJSON string    `json:"-"`
+	ChangedBy   string    `json:"changed_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 // TenantSettings holds tenant-scoped branding, support contacts and quotas.
 var (
 	// ErrTenantLegalHold is returned when a retention purge or DSAR erasure is
@@ -4396,6 +4433,115 @@ VALUES ($1, $2, $3, $4, now())
 ON CONFLICT (tenant_id, version) DO UPDATE SET profile_json=EXCLUDED.profile_json, updated_by=EXCLUDED.updated_by, updated_at=now()`,
 		tenantID, version, profileJSON, updatedBy)
 	return err
+}
+
+// SaveTenantPolicyProfileRevision atomically updates the tenant profile and
+// appends an immutable revision snapshot. action is create/update/import/rollback.
+func (p *Postgres) SaveTenantPolicyProfileRevision(ctx context.Context, tenantID, version, profileJSON, updatedBy, action string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if action == "" {
+		action = "update"
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `INSERT INTO tenant_policy_profiles (tenant_id, version, profile_json, updated_by, updated_at)
+VALUES ($1, $2, $3, $4, now())
+ON CONFLICT (tenant_id, version) DO UPDATE SET profile_json=EXCLUDED.profile_json, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+		tenantID, version, profileJSON, updatedBy); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO tenant_policy_revisions (tenant_id, version, action, profile_json, changed_by)
+VALUES ($1, $2, $3, $4, $5)`, tenantID, version, action, profileJSON, updatedBy); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ListTenantPolicyRevisions returns newest-first revision metadata and snapshots
+// for one tenant profile version (bounded to the newest 200 snapshots).
+func (p *Postgres) ListTenantPolicyRevisions(ctx context.Context, tenantID, version string) ([]TenantPolicyRevision, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT revision_id, tenant_id, version, action, profile_json, changed_by, created_at
+FROM tenant_policy_revisions WHERE tenant_id=$1 AND version=$2
+ORDER BY revision_id DESC LIMIT 200`, tenantID, version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TenantPolicyRevision{}
+	for rows.Next() {
+		var r TenantPolicyRevision
+		if err := rows.Scan(&r.RevisionID, &r.TenantID, &r.Version, &r.Action, &r.ProfileJSON, &r.ChangedBy, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GetTenantPolicyRevision returns one tenant-scoped policy snapshot.
+func (p *Postgres) GetTenantPolicyRevision(ctx context.Context, tenantID, version string, revisionID int64) (*TenantPolicyRevision, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var r TenantPolicyRevision
+	err := p.pool.QueryRow(ctx, `SELECT revision_id, tenant_id, version, action, profile_json, changed_by, created_at
+FROM tenant_policy_revisions WHERE tenant_id=$1 AND version=$2 AND revision_id=$3`, tenantID, version, revisionID).
+		Scan(&r.RevisionID, &r.TenantID, &r.Version, &r.Action, &r.ProfileJSON, &r.ChangedBy, &r.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// LatestTelemetryForTenant returns the newest telemetry payload per active
+// (non-decommissioned) tenant asset, capped at limit (+1 allowed by callers to
+// detect truncation). It backs policy dry-run impact previews.
+func (p *Postgres) LatestTelemetryForTenant(ctx context.Context, tenantID string, limit int) ([]*pb.CbomTelemetryPayload, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	if limit > 5000 {
+		limit = 5000
+	}
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `
+SELECT payload FROM (
+  SELECT DISTINCT ON (tp.host_uuid) tp.payload, tp.received_at
+  FROM telemetry_payloads tp
+  JOIN assets a ON a.host_uuid = tp.host_uuid
+  WHERE a.tenant_id = $1
+    AND a.host_uuid NOT IN (SELECT host_uuid FROM asset_metadata WHERE lifecycle_status='decommissioned')
+  ORDER BY tp.host_uuid, tp.received_at DESC
+) latest
+ORDER BY received_at DESC
+LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]*pb.CbomTelemetryPayload, 0)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var payload pb.CbomTelemetryPayload
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			continue
+		}
+		out = append(out, &payload)
+	}
+	return out, rows.Err()
 }
 
 func (p *Postgres) DeleteTenantPolicyProfile(ctx context.Context, tenantID, version string) error {
@@ -5982,6 +6128,7 @@ type TenantDataExport struct {
 	Tenant                 *Tenant         `json:"tenant,omitempty"`
 	TenantSettings         json.RawMessage `json:"tenant_settings"`
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
+	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
 	AgentUpdatePolicies    json.RawMessage `json:"agent_update_policies"`
@@ -6063,6 +6210,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 	}{
 		{&out.TenantSettings, `SELECT * FROM tenant_settings WHERE tenant_id=$1`, nil},
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
+		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
 		{&out.ReadinessConfigs, `SELECT * FROM tenant_readiness_configs WHERE tenant_id=$1`, nil},
 		{&out.AgentUpdatePolicies, `SELECT * FROM agent_update_policies WHERE tenant_id=$1`, nil},
@@ -6188,6 +6336,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"fleet_retention_policies", `DELETE FROM fleet_retention_policies WHERE tenant_id=$1`},
 		{"agent_enrollment_tokens", `DELETE FROM agent_enrollment_tokens WHERE tenant_id=$1`},
 		{"tenant_policy_profiles", `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1`},
+		{"tenant_policy_revisions", `DELETE FROM tenant_policy_revisions WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
 		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},

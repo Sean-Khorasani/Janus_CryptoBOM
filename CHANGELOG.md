@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Policy governance slice (schema migration 65 `tenant_policy_revisions`):
+  tenant-scoped immutable snapshots appended on create/update/import/rollback,
+  backfilled for existing profiles at migration. New operator/admin APIs:
+  `GET /api/policies/{version}/revisions`, `GET .../revisions/{id}`,
+  `GET .../diff?from=&to=` (defaults to previous vs latest), audited
+  `POST .../rollback` (`ROLLBACK_POLICY_PROFILE`, restores as a new revision)
+  and `POST /api/policies/dry-run` (`{version}` or inline `{profile}`,
+  `max_hosts` 1-2000) which re-evaluates each active tenant asset's latest
+  stored telemetry offline under active and candidate profiles (OSV network
+  skipped) and reports added/removed/severity-changed findings with sample
+  limits and truncation flags. Policy Studio adds Preview impact, revision
+  History, Compare revisions and Restore controls; snapshots are included in
+  tenant DSAR export/purge; OpenAPI/API reference/architecture/guide updated;
+  unit tests, live Postgres migration/history/dry-run verification and
+  Playwright policy governance coverage added.
 - Durable signed webhook integration hub slice (schema migration 64
   `webhook_deliveries`): critical findings enqueue per-webhook deliveries
   instead of fire-and-forget sends; background worker

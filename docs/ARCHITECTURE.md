@@ -195,8 +195,9 @@ An agent's tenant is fixed at enrollment (`janus-server agent enroll --tenant <i
 stamped onto the asset on first registration only. The `default` tenant is transparent, so
 existing single-tenant deployments are unaffected. Multi-replica deployments share single-use WebSocket tickets, migration-command delivery state,
 password-change revocation checks and cross-replica WebSocket fan-out (PostgreSQL NOTIFY).
-**Not yet:** tenant-scoped policy/retention/LLM configuration,
-tenant-scoped audit-log queries, and verified multi-region failover.
+**Not yet:** per-tenant LLM provider/key configuration, Git-backed policy sync
+and maker-checker policy approval, LDAP/AD directory sync, and verified
+multi-region failover.
 
 ---
 
@@ -229,6 +230,7 @@ per-agent HMAC token.
 | POST | `/api/lab/simulate` | — | PQC lab algorithm-migration preview |
 | GET/POST | `/api/policies`, `/api/policies/create` | — | List / create policy profiles (version sanitized to `[A-Za-z0-9._-]`) |
 | POST | `/api/policies/active` | op/admin | Switch active profile (WS broadcast) |
+| GET/POST | `/api/policies/{version}/revisions[/{id}]`, `/diff`, `/rollback`, `/api/policies/dry-run` | op/admin | Tenant policy revision history/diff/rollback and offline impact preview against latest stored telemetry |
 | GET | `/api/policy/rules`, `/api/policy/rules/{id}` | — | Policy rule catalog |
 | GET/POST/DELETE | `/api/fleet/config`, `/api/fleet/profiles`, `/api/fleet/profiles/mapping` | — | Fleet config + profile CRUD + agent mapping |
 | GET | `/api/scan-config/schema` | — | Canonical scan-parameter schema |

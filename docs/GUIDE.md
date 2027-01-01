@@ -607,7 +607,7 @@ pruned by the worker, and job rows are included in tenant DSAR export and purge.
 **Dashboard tabs (ten):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +
-exception workflow), **Policy Studio** (profile authoring + activation),
+exception workflow), **Policy Studio** (profile authoring + activation, offline impact preview, revision history/diff and rollback),
 **Migrations** (enqueue, simulate, history), **Fleet Command** (agent inventory,
 per-agent scan config, diagnostics, tenant settings, rollout policy,
 notification routes), **Agility** (crypto-agility scorecard - hardcode index,
@@ -637,6 +637,8 @@ claims; audited `LLM_BATCH_CANCEL`) or `POST /api/llm/batches/{id}/retry`
 (requeues failed items; audited `LLM_BATCH_RETRY`). Batch rows expire after
 `JANUS_LLM_BATCH_TTL` (default 7 days) and are pruned by the worker; both
 tables are included in tenant DSAR export/purge.
+
+**Policy revision history and dry-run impact preview.** Every tenant-local policy profile write (create/update/import/rollback) appends an immutable snapshot to `tenant_policy_revisions` (schema migration 65); built-in profiles stay read-only with no snapshots. `GET /api/policies/{version}/revisions` lists newest-first revision metadata and SHA-256 digests, `GET /api/policies/{version}/revisions/{id}` returns a snapshot, `GET /api/policies/{version}/diff?from=&to=` (or no parameters for previous vs latest) reports field-level changes, and `POST /api/policies/{version}/rollback` restores a snapshot as a new audited revision (`ROLLBACK_POLICY_PROFILE`). `POST /api/policies/dry-run` accepts an existing `version` or inline `profile` (optional `max_hosts` 1-2000, default 500), re-evaluates each active tenant asset's latest stored telemetry offline under the active and candidate profiles (OSV network lookups skipped; non-policy findings cancel out), and returns current/candidate finding totals, affected hosts, and added/removed/severity-changed findings (samples capped at 50, truncation flagged). Policy Studio exposes **Preview impact**, **History**, **Compare revisions** and **Restore** controls; policy revisions are included in tenant DSAR export/purge.
 
 **Typical workflows:** an *operator* triages critical/high findings, runs a dry-run
 simulation, creates a wave plan, records approval, enqueues signed migrations and

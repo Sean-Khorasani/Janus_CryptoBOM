@@ -163,6 +163,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// UX-006 policy update/delete/export/import. Exact paths above win over this
 	// subtree; DELETE additionally requires admin (checked in the handler).
 	mux.Handle("/api/policies/import", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importPolicy)))
+	mux.Handle("/api/policies/dry-run", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.policyDryRun)))
 	mux.Handle("/api/policies/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.policyByVersion)))
 	// Versioned compliance control pack (WP-017)
 	mux.HandleFunc("/api/policy/rules", api.complianceRules)
@@ -1648,7 +1649,7 @@ func (a *API) createPolicy(w http.ResponseWriter, r *http.Request) {
 		MinimumConfidence:      req.MinimumConfidence,
 	}
 	username := auditActor(r)
-	if err := saveTenantPolicyProfile(r.Context(), a.store, tenant, p, username); err != nil {
+	if err := saveTenantPolicyProfileAction(r.Context(), a.store, tenant, p, username, "create"); err != nil {
 		writeError(w, err)
 		return
 	}

@@ -479,6 +479,71 @@ paths:
       tags: [Policies & compliance]
       summary: Import a tenant-local policy profile from YAML (operator/admin)
       responses: { '201': { description: Imported }, '400': { $ref: '#/components/responses/BadRequest' }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/policies/dry-run:
+    post:
+      tags: [Policies & compliance]
+      summary: Preview candidate policy impact against latest tenant telemetry without writing (operator/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                version: { type: string, description: Existing profile version to evaluate }
+                profile: { $ref: '#/components/schemas/PolicyProfile' }
+                max_hosts: { type: integer, minimum: 1, maximum: 2000, default: 500 }
+      responses:
+        '200': { description: Current vs candidate finding counts plus added/removed/severity-changed samples }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Profile not found }
+  /api/policies/{version}/revisions:
+    get:
+      tags: [Policies & compliance]
+      summary: List newest-first immutable revision snapshots for a tenant profile (operator/admin; built-ins report built_in with no snapshots)
+      parameters: [ { name: version, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Revisions }
+        '404': { description: Policy not found }
+  /api/policies/{version}/revisions/{id}:
+    get:
+      tags: [Policies & compliance]
+      summary: Fetch one tenant policy revision snapshot and profile (operator/admin)
+      parameters:
+        - { name: version, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Revision snapshot }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { description: Revision not found }
+  /api/policies/{version}/diff:
+    get:
+      tags: [Policies & compliance]
+      summary: Field-level diff between two revisions, defaulting to previous vs latest (operator/admin)
+      parameters:
+        - { name: version, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, schema: { type: integer } }
+        - { name: to, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: Revision metadata and changed fields }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { description: Revision not found }
+  /api/policies/{version}/rollback:
+    post:
+      tags: [Policies & compliance]
+      summary: Restore a revision snapshot as a new audited revision (operator/admin; audit ROLLBACK_POLICY_PROFILE)
+      parameters: [ { name: version, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [revision_id], properties: { revision_id: { type: integer } } }
+      responses:
+        '200': { description: Restored profile and new revision }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Revision not found }
   /api/policy/rules:
     get:
       tags: [Policies & compliance]

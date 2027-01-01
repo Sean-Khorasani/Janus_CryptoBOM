@@ -92,11 +92,15 @@ func (a *API) availableProfilesForTenant(ctx context.Context, tenant string) []p
 }
 
 func saveTenantPolicyProfile(ctx context.Context, st store.Store, tenant string, p policy.Profile, actor string) error {
+	return saveTenantPolicyProfileAction(ctx, st, tenant, p, actor, "update")
+}
+
+func saveTenantPolicyProfileAction(ctx context.Context, st store.Store, tenant string, p policy.Profile, actor, action string) error {
 	data, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	return st.UpsertTenantPolicyProfile(ctx, tenant, p.Version, string(data), actor)
+	return st.SaveTenantPolicyProfileRevision(ctx, tenant, p.Version, string(data), actor, action)
 }
 
 func auditActor(r *http.Request) string {

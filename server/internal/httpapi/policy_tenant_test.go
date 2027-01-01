@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
 	"github.com/janus-cbom/janus/server/internal/ws"
@@ -54,16 +56,20 @@ func (m *bulkMockStore) DeleteTenantPolicyProfile(context.Context, string, strin
 
 type memoryTenantPolicyStore struct {
 	handlerMockStore
-	mu       sync.Mutex
-	profiles map[string]map[string]string
-	active   map[string]string
-	audits   []store.AuditLog
+	mu             sync.Mutex
+	profiles       map[string]map[string]string
+	active         map[string]string
+	revisions      map[string][]store.TenantPolicyRevision
+	nextRevisionID int64
+	telemetry      []*pb.CbomTelemetryPayload
+	audits         []store.AuditLog
 }
 
 func newMemoryTenantPolicyStore() *memoryTenantPolicyStore {
 	return &memoryTenantPolicyStore{
-		profiles: map[string]map[string]string{},
-		active:   map[string]string{},
+		profiles:  map[string]map[string]string{},
+		active:    map[string]string{},
+		revisions: map[string][]store.TenantPolicyRevision{},
 	}
 }
 
@@ -126,6 +132,59 @@ func (m *memoryTenantPolicyStore) DeleteTenantPolicyProfile(_ context.Context, t
 	defer m.mu.Unlock()
 	delete(m.profiles[tenantID], version)
 	return nil
+}
+
+func (m *memoryTenantPolicyStore) SaveTenantPolicyProfileRevision(_ context.Context, tenantID, version, profileJSON, updatedBy, action string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.profiles[tenantID] == nil {
+		m.profiles[tenantID] = map[string]string{}
+	}
+	m.profiles[tenantID][version] = profileJSON
+	m.nextRevisionID++
+	key := tenantID + "\x00" + version
+	m.revisions[key] = append(m.revisions[key], store.TenantPolicyRevision{
+		RevisionID:  m.nextRevisionID,
+		TenantID:    tenantID,
+		Version:     version,
+		Action:      action,
+		ProfileJSON: profileJSON,
+		ChangedBy:   updatedBy,
+		CreatedAt:   time.Now().UTC(),
+	})
+	return nil
+}
+
+func (m *memoryTenantPolicyStore) ListTenantPolicyRevisions(_ context.Context, tenantID, version string) ([]store.TenantPolicyRevision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	src := m.revisions[tenantID+"\x00"+version]
+	out := make([]store.TenantPolicyRevision, 0, len(src))
+	for i := len(src) - 1; i >= 0; i-- {
+		out = append(out, src[i])
+	}
+	return out, nil
+}
+
+func (m *memoryTenantPolicyStore) GetTenantPolicyRevision(_ context.Context, tenantID, version string, revisionID int64) (*store.TenantPolicyRevision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rev := range m.revisions[tenantID+"\x00"+version] {
+		if rev.RevisionID == revisionID {
+			copyRev := rev
+			return &copyRev, nil
+		}
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *memoryTenantPolicyStore) LatestTelemetryForTenant(_ context.Context, _ string, limit int) ([]*pb.CbomTelemetryPayload, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit > 0 && len(m.telemetry) > limit {
+		return m.telemetry[:limit], nil
+	}
+	return m.telemetry, nil
 }
 
 func TestTenantPolicyProfilesAndActivationAreIsolated(t *testing.T) {
