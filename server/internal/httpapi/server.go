@@ -144,6 +144,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Exact paths win over the /api/findings/ subtree below.
 	mux.HandleFunc("/api/findings/views", api.findingViews)
 	mux.HandleFunc("/api/findings/views/", api.findingViewItem)
+	mux.HandleFunc("/api/finding-baselines", api.findingBaselines)
+	mux.HandleFunc("/api/finding-baselines/", api.findingBaselineItem)
 	mux.Handle("/api/findings/bulk-update", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.bulkUpdateFindings)))
 	mux.HandleFunc("/api/findings/", api.findingsDispatch) // PUT /api/findings/{id}/status | GET /api/findings/{id}/timeline
 	mux.HandleFunc("/api/hosts/", api.hostFindings)        // GET /api/hosts/{uuid}/findings
@@ -575,18 +577,28 @@ func (a *API) findings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "sla_breached must be true or false"})
 		return
 	}
+	includeBaselined := false
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_baselined"))) {
+	case "", "false", "0":
+	case "true", "1":
+		includeBaselined = true
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "include_baselined must be true or false"})
+		return
+	}
 	params := store.QueryParams{
-		Limit:         limit,
-		Offset:        intParam(r, "offset", 0),
-		Sort:          r.URL.Query().Get("sort"),
-		Order:         r.URL.Query().Get("order"),
-		Search:        r.URL.Query().Get("search"),
-		Status:        strings.TrimSpace(r.URL.Query().Get("status")),
-		SeverityGte:   intParam(r, "severity_gte", 0),
-		SeverityLte:   intParam(r, "severity_lte", 0),
-		MinConfidence: minConfidence,
-		SlaBreached:   slaBreached,
-		TenantID:      TenantFromContext(r.Context()),
+		Limit:            limit,
+		Offset:           intParam(r, "offset", 0),
+		Sort:             r.URL.Query().Get("sort"),
+		Order:            r.URL.Query().Get("order"),
+		Search:           r.URL.Query().Get("search"),
+		Status:           strings.TrimSpace(r.URL.Query().Get("status")),
+		SeverityGte:      intParam(r, "severity_gte", 0),
+		SeverityLte:      intParam(r, "severity_lte", 0),
+		MinConfidence:    minConfidence,
+		IncludeBaselined: includeBaselined,
+		SlaBreached:      slaBreached,
+		TenantID:         TenantFromContext(r.Context()),
 	}
 	findings, total, err := a.store.FindingsPaginated(r.Context(), params)
 	if err != nil {

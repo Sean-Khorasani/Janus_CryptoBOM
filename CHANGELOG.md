@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Server-side finding baselines with expiry/revocation audit (migration 76):
+  `GET/POST /api/finding-baselines` and `DELETE /api/finding-baselines/{id}`
+  manage tenant-scoped baselines keyed by normalized asset_ref/rule/algorithm,
+  with reason, optional future `expires_at` or `ttl_hours`, computed
+  active/expired/revoked status, 500-entry cap, operator/admin writes,
+  `FINDING_BASELINE_SAVE`/`FINDING_BASELINE_REVOKE` audits and DSAR
+  export/purge integration. Active baselines exclude matching findings from
+  `GET /api/findings` (override with `include_baselined=true`) and from
+  Overview counts and scoring. Handler tests, live PostgreSQL
+  expiry/revocation/suppression/DSAR test and API_REFERENCE/OpenAPI/GUIDE/
+  ARCHITECTURE updates included.
 - SBOM import policy assessment: CycloneDX imports now map algorithm
   primitives to policy roles (signature, KEM, key exchange, symmetric, hash,
   MAC, KDF) and numeric parameter sets to key bits, and both CycloneDX and

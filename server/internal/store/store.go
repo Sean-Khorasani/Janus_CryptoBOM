@@ -167,6 +167,9 @@ type Store interface {
 	ListFindingSavedViews(ctx context.Context, tenantID string) ([]FindingSavedView, error)
 	UpsertFindingSavedView(ctx context.Context, v *FindingSavedView, updatedBy string) (*FindingSavedView, error)
 	DeleteFindingSavedView(ctx context.Context, tenantID, viewID string) (bool, error)
+	ListFindingBaselines(ctx context.Context, tenantID string) ([]FindingBaseline, error)
+	UpsertFindingBaseline(ctx context.Context, b *FindingBaseline, createdBy string) (*FindingBaseline, error)
+	RevokeFindingBaseline(ctx context.Context, tenantID, baselineID, revokedBy string) (*FindingBaseline, error)
 	ScanDiff(ctx context.Context, tenantID, hostUUID, fromScanID, toScanID string) (*ScanDiff, error)
 	CreateExportJob(ctx context.Context, tenantID, format, requestedBy string) (*ExportJob, error)
 	GetExportJob(ctx context.Context, tenantID, jobID string) (*ExportJob, error)
@@ -639,9 +642,10 @@ type QueryParams struct {
 	AssetRef  string
 	Status    string
 	// SeverityGte/SeverityLte/MinConfidence filter findings (0 = no filter).
-	SeverityGte   int
-	SeverityLte   int
-	MinConfidence float64
+	SeverityGte      int
+	SeverityLte      int
+	MinConfidence    float64
+	IncludeBaselined bool
 	// SlaBreached restricts findings to open assignments past their due date.
 	SlaBreached bool
 	DateFrom    *time.Time
@@ -2122,6 +2126,28 @@ CREATE TABLE IF NOT EXISTS finding_saved_views (
 CREATE INDEX IF NOT EXISTS idx_finding_saved_views_tenant
   ON finding_saved_views(tenant_id, name);
 `},
+	{76, "Tenant-scoped finding baselines with expiry and revocation", `
+CREATE TABLE IF NOT EXISTS finding_baselines (
+  baseline_id    TEXT PRIMARY KEY,
+  tenant_id      TEXT NOT NULL DEFAULT 'default',
+  fingerprint    TEXT NOT NULL,
+  asset_ref      TEXT NOT NULL,
+  policy_rule_id TEXT NOT NULL,
+  algorithm      TEXT NOT NULL,
+  reason         TEXT NOT NULL,
+  expires_at     TIMESTAMPTZ,
+  created_by     TEXT NOT NULL DEFAULT '',
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  revoked_at     TIMESTAMPTZ,
+  revoked_by     TEXT NOT NULL DEFAULT '',
+  UNIQUE (tenant_id, asset_ref, policy_rule_id, algorithm)
+);
+CREATE INDEX IF NOT EXISTS idx_finding_baselines_tenant
+  ON finding_baselines(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_finding_baselines_lookup
+  ON finding_baselines(tenant_id, asset_ref, policy_rule_id, algorithm)
+  WHERE revoked_at IS NULL;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -2612,15 +2638,17 @@ func (p *Postgres) Overview(ctx context.Context, tenantID string) (*Overview, er
 	// asset_ref/algorithm/rule and tracks status), consistent with the critical/high counts
 	// below — so the tiles always satisfy critical+high ≤ findings. Summing per-scan
 	// finding_count would both inflate and contradict those counts.
-	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE 1=1`+hostIn, args...).Scan(&out.Findings); err != nil {
+	baselineTenant := `COALESCE((SELECT a.tenant_id FROM assets a WHERE a.host_uuid=cf.host_uuid),'default')`
+	baselineExclusion := activeBaselineExclusionSQL(baselineTenant)
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings cf WHERE 1=1`+hostIn+baselineExclusion, args...).Scan(&out.Findings); err != nil {
 		return nil, err
 	}
 	critArgs := append(append([]any(nil), args...), pb.RiskSeverityCritical)
-	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE severity = $`+fmt.Sprint(len(critArgs))+` AND COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn, critArgs...).Scan(&out.CriticalFindings); err != nil {
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings cf WHERE severity = $`+fmt.Sprint(len(critArgs))+` AND COALESCE(cf.status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+baselineExclusion, critArgs...).Scan(&out.CriticalFindings); err != nil {
 		return nil, err
 	}
 	highArgs := append(append([]any(nil), args...), pb.RiskSeverityHigh)
-	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE severity = $`+fmt.Sprint(len(highArgs))+` AND COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn, highArgs...).Scan(&out.HighFindings); err != nil {
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings cf WHERE severity = $`+fmt.Sprint(len(highArgs))+` AND COALESCE(cf.status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+baselineExclusion, highArgs...).Scan(&out.HighFindings); err != nil {
 		return nil, err
 	}
 	migArgs := append(append([]any(nil), args...), pb.MigrationStateSucceeded, pb.MigrationStateFailed)
@@ -2647,14 +2675,14 @@ func (p *Postgres) Overview(ctx context.Context, tenantID string) (*Overview, er
 		TotalFindings: out.Findings,
 	}
 	// Resolved findings drive the capped remediation bonus.
-	_ = p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings WHERE status IN ('remediated','accepted_risk')`+hostIn, args...).Scan(&counts.ResolvedFindings)
+	_ = p.pool.QueryRow(ctx, `SELECT count(*) FROM crypto_findings cf WHERE status IN ('remediated','accepted_risk')`+hostIn+baselineExclusion, args...).Scan(&counts.ResolvedFindings)
 
 	severityArgs := append(append([]any(nil), args...), readinessCfg.GracePeriodDays)
 	graceParam := len(severityArgs)
 	sevRows, sevErr := p.pool.Query(ctx, `SELECT severity, count(*),
   count(*) FILTER (WHERE created_at >= now() - make_interval(days => $`+fmt.Sprint(graceParam)+`))
-FROM crypto_findings
-WHERE COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+`
+FROM crypto_findings cf
+WHERE COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+baselineExclusion+`
 GROUP BY severity`, severityArgs...)
 	if sevErr == nil {
 		for sevRows.Next() {
@@ -2692,7 +2720,7 @@ GROUP BY severity`, severityArgs...)
 	out.ReadinessFormula = readinessCfg.FormulaVersion
 	out.ReadinessConfig = readinessCfg
 
-	rows, err := p.pool.Query(ctx, `SELECT algorithm, count(*) FROM crypto_findings WHERE COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+` GROUP BY algorithm ORDER BY count(*) DESC LIMIT 12`, args...)
+	rows, err := p.pool.Query(ctx, `SELECT algorithm, count(*) FROM crypto_findings cf WHERE COALESCE(status,'open') NOT IN ('remediated','accepted_risk','false_positive')`+hostIn+baselineExclusion+` GROUP BY algorithm ORDER BY count(*) DESC LIMIT 12`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -3432,6 +3460,9 @@ func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([
 	}
 	if params.DateTo != nil {
 		add(" AND tp.scan_finished<=", *params.DateTo)
+	}
+	if !params.IncludeBaselined {
+		where += activeBaselineExclusionSQL("a.tenant_id")
 	}
 	countArgs := append([]any(nil), args...)
 	args = append(args, params.Limit, params.Offset)
@@ -6479,6 +6510,7 @@ type TenantDataExport struct {
 	FindingLifecycleEvents json.RawMessage `json:"finding_lifecycle_events"`
 	FindingOutcomes        json.RawMessage `json:"finding_outcomes"`
 	FindingSavedViews      json.RawMessage `json:"finding_saved_views"`
+	FindingBaselines       json.RawMessage `json:"finding_baselines"`
 	AuditLogs              json.RawMessage `json:"audit_logs"`
 	FleetConfigs           json.RawMessage `json:"fleet_configs"`
 	ConfigProfiles         json.RawMessage `json:"config_profiles"`
@@ -6567,6 +6599,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.FindingLifecycleEvents, `SELECT * FROM finding_lifecycle_events WHERE finding_id IN (` + findingTenant + `) ORDER BY occurred_at`, nil},
 		{&out.FindingOutcomes, `SELECT * FROM finding_outcomes WHERE finding_id IN (` + findingTenant + `) ORDER BY recorded_at`, nil},
 		{&out.FindingSavedViews, `SELECT * FROM finding_saved_views WHERE tenant_id=$1 ORDER BY name, view_id`, nil},
+		{&out.FindingBaselines, `SELECT * FROM finding_baselines WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.AuditLogs, `SELECT * FROM audit_logs WHERE tenant_id=$1 ORDER BY seq`, nil},
 		{&out.FleetConfigs, `SELECT * FROM fleet_configs WHERE tenant_id=$1`, []string{"llm_api_key"}},
 		{&out.ConfigProfiles, `SELECT * FROM config_profiles WHERE tenant_id=$1 ORDER BY name`, []string{"llm_api_key"}},
@@ -6638,6 +6671,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"finding_outcomes", `DELETE FROM finding_outcomes WHERE finding_id IN (` + findingTenant + `)`},
 		{"finding_lifecycle_events", `DELETE FROM finding_lifecycle_events WHERE finding_id IN (` + findingTenant + `)`},
 		{"finding_saved_views", `DELETE FROM finding_saved_views WHERE tenant_id=$1`},
+		{"finding_baselines", `DELETE FROM finding_baselines WHERE tenant_id=$1`},
 		{"scan_components", `DELETE FROM scan_components WHERE scan_id IN (` + scanTenant + `)`},
 		{"finding_occurrences", `DELETE FROM finding_occurrences WHERE scan_id IN (` + scanTenant + `)`},
 		{"telemetry_payloads", `DELETE FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `)`},

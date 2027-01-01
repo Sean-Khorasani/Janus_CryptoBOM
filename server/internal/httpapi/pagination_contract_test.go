@@ -80,7 +80,7 @@ func TestComponentsAndFindingsAlwaysReturnTotalAndClampLimits(t *testing.T) {
 
 	w = httptest.NewRecorder()
 	req = iamCtxRequest(http.MethodGet,
-		"/api/findings?limit=25&offset=25&sort=algorithm&order=desc&status=open&severity_gte=4&severity_lte=5&min_confidence=0.7&sla_breached=true",
+		"/api/findings?limit=25&offset=25&sort=algorithm&order=desc&status=open&severity_gte=4&severity_lte=5&min_confidence=0.7&sla_breached=true&include_baselined=true",
 		"", "viewer", "viewer", "tenant-a")
 	api.findings(w, req)
 	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "77" {
@@ -89,11 +89,11 @@ func TestComponentsAndFindingsAlwaysReturnTotalAndClampLimits(t *testing.T) {
 	fp := st.findingParams
 	if fp.Limit != 25 || fp.Offset != 25 || fp.Sort != "algorithm" || fp.Order != "desc" ||
 		fp.Status != "open" || fp.SeverityGte != 4 || fp.SeverityLte != 5 ||
-		fp.MinConfidence != 0.7 || !fp.SlaBreached || fp.TenantID != "tenant-a" {
+		fp.MinConfidence != 0.7 || !fp.IncludeBaselined || !fp.SlaBreached || fp.TenantID != "tenant-a" {
 		t.Fatalf("findings filter params: %+v", fp)
 	}
 
-	for _, bad := range []string{"min_confidence=abc", "min_confidence=1.5", "sla_breached=maybe"} {
+	for _, bad := range []string{"min_confidence=abc", "min_confidence=1.5", "sla_breached=maybe", "include_baselined=maybe"} {
 		w = httptest.NewRecorder()
 		req = iamCtxRequest(http.MethodGet, "/api/findings?"+bad, "", "viewer", "viewer", "tenant-a")
 		api.findings(w, req)

@@ -341,6 +341,7 @@ paths:
         - { name: severity_lte, in: query, schema: { type: integer, minimum: 1, maximum: 5 }, description: Maximum severity }
         - { name: min_confidence, in: query, schema: { type: number, minimum: 0, maximum: 1 }, description: Minimum detection confidence }
         - { name: sla_breached, in: query, schema: { type: boolean }, description: Restrict to open assigned findings past their due date }
+        - { name: include_baselined, in: query, schema: { type: boolean, default: false }, description: Include findings covered by active tenant baselines (excluded by default) }
       responses:
         '200':
           description: Findings ordered with deterministic finding_id tie-break
@@ -406,6 +407,49 @@ paths:
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
       responses:
         '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/finding-baselines:
+    get:
+      tags: [Findings]
+      summary: Tenant finding baselines with active/expired/revoked status (any authenticated caller)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [active, expired, revoked, all] } }
+      responses:
+        '200':
+          description: Finding baselines
+          headers:
+            X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Findings]
+      summary: Create or update a finding baseline with optional expiry (operator/admin; audit FINDING_BASELINE_SAVE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asset_ref, policy_rule_id, algorithm, reason]
+              properties:
+                asset_ref: { type: string, description: 'Normalized by stripping #L<n> and converting backslashes to /' }
+                policy_rule_id: { type: string }
+                algorithm: { type: string }
+                reason: { type: string, maxLength: 256 }
+                expires_at: { type: string, format: date-time, description: Must be in the future; mutually exclusive with ttl_hours }
+                ttl_hours: { type: integer, minimum: 1, maximum: 8760 }
+      responses:
+        '200': { description: Saved baseline with computed status }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Baseline limit reached }
+  /api/finding-baselines/{id}:
+    delete:
+      tags: [Findings]
+      summary: Revoke a tenant finding baseline (operator/admin; idempotent; audit FINDING_BASELINE_REVOKE)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Revoked baseline }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /api/hosts/{id}/findings:

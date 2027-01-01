@@ -723,6 +723,18 @@ search (`name`, `file_path`, `bom_ref`) and name/type/path sort order to the
 API and showing the server `X-Total-Count` total. Responses without
 `X-Total-Count` fall back to the locally loaded component list.
 
+**Server-side finding baselines.** Operators/admins can register
+tenant-scoped baselines via `POST /api/finding-baselines` keyed by normalized
+`asset_ref` (line suffix stripped), `policy_rule_id` and `algorithm`, with a
+reason and optional `expires_at` or `ttl_hours`; `GET /api/finding-baselines`
+reports computed `active`/`expired`/`revoked` status and
+`DELETE /api/finding-baselines/{id}` revokes idempotently. Active unrevoked,
+unexpired baselines suppress matching findings from `GET /api/findings` and
+Overview counts and scoring; pass `include_baselined=true` to inspect them.
+Writes are validated, capped, audited (`FINDING_BASELINE_SAVE`/
+`FINDING_BASELINE_REVOKE`), included in DSAR export and removed by tenant
+purge.
+
 **Finding triage ergonomics.** The findings table is server-paginated in
 25-row pages against `GET /api/findings`, sending `limit`/`offset`, search,
 severity sort, `min_confidence` and `sla_breached` filters to the API and

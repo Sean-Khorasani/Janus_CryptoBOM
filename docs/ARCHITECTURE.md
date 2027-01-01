@@ -81,6 +81,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 - **i18n** — localization scaffolding exists but the UI is currently locked to English while translation/RTL work is completed.
 - **a11y** - FocusTrap, SkipLink, A11yAnnouncer, keyboard navigation, labeled controls and Playwright axe-core scans of critical flows in light/dark themes (WCAG 2.1/2.2 AA targets).
 - **Real-time** — `useWebSocket` hook on `/api/ws`, 10s polling fallback.
+- Tenant finding-baseline registry (`GET/POST /api/finding-baselines`, `DELETE /api/finding-baselines/{id}`) with expiry/revocation audit; active baselines are excluded from findings and Overview scoring (`include_baselined=true` exposes them).
 - Tenant Record of Processing Activities JSON download (`GET /api/tenant/ropa`).
 - CycloneDX SBOM/CBOM import (`POST /api/imports/cyclonedx`) maps imported components and crypto properties into the tenant telemetry/component pipeline as a synthetic asset; SPDX 2.x JSON SBOM import (`POST /api/imports/spdx`) maps packages, PURLs and dependency relationships through the same path. Both assess the synthetic payload with the caller tenant's active policy profile (primitive/role/key-bits mapping and local advisories) so imports generate findings.
 - Header global search (`Ctrl/Cmd+K`) queries `/api/search` (debounced, tenant-scoped) and groups asset/finding/component/certificate hits with navigation to Fleet Command (with `?agent=` deep link), CBOM or Overview.
