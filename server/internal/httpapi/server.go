@@ -141,7 +141,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/assets/registry/import", api.assetRegistryImport)
 	mux.HandleFunc("/api/components", api.components)
 	mux.HandleFunc("/api/findings", api.findings)
-	// Exact path wins over the /api/findings/ subtree below (UX-002 bulk status update).
+	// Exact paths win over the /api/findings/ subtree below.
+	mux.HandleFunc("/api/findings/views", api.findingViews)
+	mux.HandleFunc("/api/findings/views/", api.findingViewItem)
 	mux.Handle("/api/findings/bulk-update", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.bulkUpdateFindings)))
 	mux.HandleFunc("/api/findings/", api.findingsDispatch) // PUT /api/findings/{id}/status | GET /api/findings/{id}/timeline
 	mux.HandleFunc("/api/hosts/", api.hostFindings)        // GET /api/hosts/{uuid}/findings

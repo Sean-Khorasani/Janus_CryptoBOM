@@ -164,6 +164,9 @@ type Store interface {
 	DeleteReportSchedule(ctx context.Context, tenantID, scheduleID string) (bool, error)
 	ClaimDueReportSchedules(ctx context.Context, limit int) ([]ReportSchedule, error)
 	RecordReportScheduleResult(ctx context.Context, tenantID, scheduleID, status, lastError string, ranAt time.Time) error
+	ListFindingSavedViews(ctx context.Context, tenantID string) ([]FindingSavedView, error)
+	UpsertFindingSavedView(ctx context.Context, v *FindingSavedView, updatedBy string) (*FindingSavedView, error)
+	DeleteFindingSavedView(ctx context.Context, tenantID, viewID string) (bool, error)
 	ScanDiff(ctx context.Context, tenantID, hostUUID, fromScanID, toScanID string) (*ScanDiff, error)
 	CreateExportJob(ctx context.Context, tenantID, format, requestedBy string) (*ExportJob, error)
 	GetExportJob(ctx context.Context, tenantID, jobID string) (*ExportJob, error)
@@ -425,6 +428,21 @@ type ReportSchedule struct {
 	CreatedBy     string     `json:"created_by,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+// FindingSavedView is a tenant-shared saved findings filter/sort view.
+type FindingSavedView struct {
+	ViewID        string    `json:"view_id"`
+	TenantID      string    `json:"tenant_id,omitempty"`
+	Name          string    `json:"name"`
+	Search        string    `json:"search"`
+	SlaOnly       bool      `json:"sla_only"`
+	MinConfidence float64   `json:"min_confidence"`
+	SortCol       string    `json:"sort_col"`
+	SortDir       string    `json:"sort_dir"`
+	UpdatedBy     string    `json:"updated_by,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type ExportJob struct {
@@ -2081,6 +2099,24 @@ ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS consent_memory_scraping BOO
 `},
 	{74, "Tenant LLM provider region for data residency enforcement", `
 ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS provider_region TEXT NOT NULL DEFAULT '';
+`},
+	{75, "Tenant-shared saved findings views", `
+CREATE TABLE IF NOT EXISTS finding_saved_views (
+  view_id        TEXT PRIMARY KEY,
+  tenant_id      TEXT NOT NULL DEFAULT 'default',
+  name           TEXT NOT NULL,
+  search         TEXT NOT NULL DEFAULT '',
+  sla_only       BOOLEAN NOT NULL DEFAULT false,
+  min_confidence DOUBLE PRECISION NOT NULL DEFAULT 0,
+  sort_col       TEXT NOT NULL DEFAULT '',
+  sort_dir       TEXT NOT NULL DEFAULT '',
+  updated_by     TEXT NOT NULL DEFAULT '',
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_finding_saved_views_tenant
+  ON finding_saved_views(tenant_id, name);
 `},
 }
 
@@ -6419,6 +6455,7 @@ type TenantDataExport struct {
 	FindingAssignments     json.RawMessage `json:"finding_assignments"`
 	FindingLifecycleEvents json.RawMessage `json:"finding_lifecycle_events"`
 	FindingOutcomes        json.RawMessage `json:"finding_outcomes"`
+	FindingSavedViews      json.RawMessage `json:"finding_saved_views"`
 	AuditLogs              json.RawMessage `json:"audit_logs"`
 	FleetConfigs           json.RawMessage `json:"fleet_configs"`
 	ConfigProfiles         json.RawMessage `json:"config_profiles"`
@@ -6506,6 +6543,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
 		{&out.FindingLifecycleEvents, `SELECT * FROM finding_lifecycle_events WHERE finding_id IN (` + findingTenant + `) ORDER BY occurred_at`, nil},
 		{&out.FindingOutcomes, `SELECT * FROM finding_outcomes WHERE finding_id IN (` + findingTenant + `) ORDER BY recorded_at`, nil},
+		{&out.FindingSavedViews, `SELECT * FROM finding_saved_views WHERE tenant_id=$1 ORDER BY name, view_id`, nil},
 		{&out.AuditLogs, `SELECT * FROM audit_logs WHERE tenant_id=$1 ORDER BY seq`, nil},
 		{&out.FleetConfigs, `SELECT * FROM fleet_configs WHERE tenant_id=$1`, []string{"llm_api_key"}},
 		{&out.ConfigProfiles, `SELECT * FROM config_profiles WHERE tenant_id=$1 ORDER BY name`, []string{"llm_api_key"}},
@@ -6576,6 +6614,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"finding_assignments", `DELETE FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`},
 		{"finding_outcomes", `DELETE FROM finding_outcomes WHERE finding_id IN (` + findingTenant + `)`},
 		{"finding_lifecycle_events", `DELETE FROM finding_lifecycle_events WHERE finding_id IN (` + findingTenant + `)`},
+		{"finding_saved_views", `DELETE FROM finding_saved_views WHERE tenant_id=$1`},
 		{"scan_components", `DELETE FROM scan_components WHERE scan_id IN (` + scanTenant + `)`},
 		{"finding_occurrences", `DELETE FROM finding_occurrences WHERE scan_id IN (` + scanTenant + `)`},
 		{"telemetry_payloads", `DELETE FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `)`},

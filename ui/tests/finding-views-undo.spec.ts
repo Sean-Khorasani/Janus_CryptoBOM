@@ -18,14 +18,25 @@ test.describe("Findings saved views and triage undo", () => {
     { finding_id: "finding-101", host_uuid: "h1", severity: 4, title: "Weak Key Length", description: "RSA 1024-bit key", asset_ref: "host-prod-01", algorithm: "RSA", policy_rule_id: "JANUS-PQC-002", created_at: "2026-06-03T12:00:00Z", confidence: 0.95, status: "open" },
     { finding_id: "finding-102", host_uuid: "h1", severity: 5, title: "Deprecated Hash", description: "SHA-1 used", asset_ref: "host-prod-01", algorithm: "SHA-1", policy_rule_id: "JANUS-CLASSICAL-003", created_at: "2026-06-03T12:00:00Z", confidence: 0.55, status: "open" }
   ];
+  type ServerView = {
+    view_id: string;
+    name: string;
+    search: string;
+    sla_only: boolean;
+    min_confidence: number;
+    sort_col: string;
+    sort_dir: string;
+  };
   let findings: MockFinding[];
   let statusCalls: { id: string; status: string }[];
   let bulkCalls: { finding_id: string; status: string }[][];
+  let serverViews: ServerView[];
 
   test.beforeEach(async ({ page }) => {
     findings = baseFindings.map(f => ({ ...f }));
     statusCalls = [];
     bulkCalls = [];
+    serverViews = [];
     await page.route("**/api/**", route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -39,6 +50,34 @@ test.describe("Findings saved views and triage undo", () => {
       if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "1" }, json: [{ host_uuid: "h1", hostname: "host-1", os_name: "Linux", os_version: "6", arch: "amd64", last_seen: "2027-01-01T00:00:00Z", status: "active" }] });
       if (path === "/api/components") return route.fulfill({ status: 200, json: [] });
       if (path === "/api/findings" && method === "GET") return route.fulfill({ status: 200, json: findings });
+      if (path === "/api/findings/views" && method === "GET") {
+        return route.fulfill({ status: 200, headers: { "X-Total-Count": String(serverViews.length) }, json: serverViews });
+      }
+      if (path === "/api/findings/views" && method === "POST") {
+        const body = request.postDataJSON() as {
+          name: string; search: string; sla_only: boolean; min_confidence: number; sort_col: string; sort_dir: string;
+        };
+        const existing = serverViews.find(view => view.name === body.name);
+        const saved: ServerView = {
+          view_id: existing?.view_id || `view-${serverViews.length + 1}`,
+          name: body.name,
+          search: body.search || "",
+          sla_only: Boolean(body.sla_only),
+          min_confidence: Number(body.min_confidence || 0),
+          sort_col: body.sort_col || "",
+          sort_dir: body.sort_dir || "",
+        };
+        serverViews = existing
+          ? serverViews.map(view => view.view_id === existing.view_id ? saved : view)
+          : [...serverViews, saved];
+        return route.fulfill({ status: 200, json: saved });
+      }
+      const viewMatch = path.match(/^\/api\/findings\/views\/([^/]+)$/);
+      if (viewMatch && method === "DELETE") {
+        const id = decodeURIComponent(viewMatch[1]);
+        serverViews = serverViews.filter(view => view.view_id !== id);
+        return route.fulfill({ status: 200, json: { deleted: true, view_id: id } });
+      }
       const statusMatch = path.match(/^\/api\/findings\/([^/]+)\/status$/);
       if (statusMatch && method === "PUT") {
         const id = decodeURIComponent(statusMatch[1]);
@@ -73,6 +112,8 @@ test.describe("Findings saved views and triage undo", () => {
     await page.getByLabel("Saved view name").fill("hash triage");
     await page.getByRole("button", { name: "Save current view" }).click();
     await expect(page.getByText('Saved view "hash triage"')).toBeVisible();
+    expect(serverViews).toHaveLength(1);
+    expect(serverViews[0]).toMatchObject({ name: "hash triage", search: "SHA-1", sla_only: false, min_confidence: 0 });
     await expect(page.getByRole("button", { name: /Open finding Weak Key Length/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Open finding Deprecated Hash/ })).toBeVisible();
 
@@ -88,6 +129,7 @@ test.describe("Findings saved views and triage undo", () => {
     await expect(page.getByLabel("Search findings")).toHaveValue("SHA-1");
     await page.getByRole("button", { name: "Delete view" }).click();
     await expect(page.getByText('Deleted saved view "hash triage"')).toBeVisible();
+    expect(serverViews).toHaveLength(0);
     await expect(page.getByLabel("Saved views", { exact: true }).locator("option", { hasText: "hash triage" })).toHaveCount(0);
   });
 

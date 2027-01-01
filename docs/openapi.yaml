@@ -344,6 +344,62 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Finding' }
         '400': { $ref: '#/components/responses/BadRequest' }
+  /api/findings/views:
+    get:
+      tags: [Findings]
+      summary: Tenant-shared saved findings views (any authenticated caller)
+      responses:
+        '200':
+          description: Saved views ordered by name
+          headers:
+            X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    view_id: { type: string }
+                    tenant_id: { type: string }
+                    name: { type: string }
+                    search: { type: string }
+                    sla_only: { type: boolean }
+                    min_confidence: { type: number }
+                    sort_col: { type: string }
+                    sort_dir: { type: string }
+                    updated_by: { type: string }
+    post:
+      tags: [Findings]
+      summary: Create or update a tenant-shared saved view by name (operator/admin; audit FINDING_VIEW_SAVE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                search: { type: string, maxLength: 200 }
+                sla_only: { type: boolean }
+                min_confidence: { type: number, minimum: 0, maximum: 1 }
+                sort_col: { type: string, enum: ['', severity, algorithm] }
+                sort_dir: { type: string, enum: ['', asc, desc] }
+      responses:
+        '200': { description: Saved view }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Saved view limit reached }
+  /api/findings/views/{id}:
+    delete:
+      tags: [Findings]
+      summary: Delete a tenant-shared saved view (operator/admin; audit FINDING_VIEW_DELETE)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/hosts/{id}/findings:
     get:
       tags: [Findings]

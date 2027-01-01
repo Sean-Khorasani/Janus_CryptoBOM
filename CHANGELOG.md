@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant-shared saved findings views (migration 75): `GET/POST
+  /api/findings/views` and `DELETE /api/findings/views/{id}` store
+  tenant-scoped saved search/SLA/min-confidence/sort views with validation,
+  a 100-view cap, operator/admin writes, `FINDING_VIEW_SAVE`/
+  `FINDING_VIEW_DELETE` audits, and DSAR export/purge integration. The
+  findings saved-views bar now loads/syncs server views (local storage remains
+  a fallback for older servers) and disables writes for viewers. Go handler
+  tests, live Postgres isolation/DSAR test, Playwright saved-view coverage and
+  API_REFERENCE/OpenAPI/GUIDE updates included.
 - CBOM component catalog server-side pagination (JT-019): the component table
   now requests 12-row pages from `GET /api/components` with server search and
   name/type/path sort, displays the `X-Total-Count` total with previous/next

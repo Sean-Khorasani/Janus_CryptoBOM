@@ -231,6 +231,30 @@ function loadSavedViews(): SavedFindingView[] {
   }
 }
 
+function parseServerSavedViews(data: unknown): SavedFindingView[] | null {
+  if (!Array.isArray(data)) return null;
+  const views: SavedFindingView[] = [];
+  for (const raw of data) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.view_id !== "string" || typeof item.name !== "string" || !item.view_id || !item.name.trim()) continue;
+    const sortCol = item.sort_col === "severity" || item.sort_col === "algorithm" ? item.sort_col : null;
+    const sortDir = item.sort_dir === "asc" || item.sort_dir === "desc" ? item.sort_dir : null;
+    const minConfidence = typeof item.min_confidence === "number" && item.min_confidence >= 0 && item.min_confidence <= 1
+      ? item.min_confidence : 0;
+    views.push({
+      id: item.view_id,
+      name: item.name.slice(0, 64),
+      search: typeof item.search === "string" ? item.search.slice(0, 200) : "",
+      slaOnly: Boolean(item.sla_only),
+      minConfidence,
+      sortCol,
+      sortDir: sortCol ? sortDir : null,
+    });
+  }
+  return views;
+}
+
 type UndoEntry = { findingId: string; title: string; previous: string; next: string };
 type UndoState = { label: string; bulk: boolean; entries: UndoEntry[] };
 
@@ -272,6 +296,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
   const [viewName, setViewName] = useState("");
   const [selectedViewId, setSelectedViewId] = useState("");
   const [viewMsg, setViewMsg] = useState("");
+  const [serverViewsAvailable, setServerViewsAvailable] = useState<boolean | null>(null);
   const [undoState, setUndoState] = useState<UndoState | null>(null);
   const [serverPage, setServerPage] = useState<{ items: Finding[]; total: number } | null>(null);
   const [serverLoading, setServerLoading] = useState(false);
@@ -390,22 +415,96 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     }
   };
 
-  const saveCurrentView = () => {
+  // Load tenant-shared views from the server; older servers fall back to the
+  // browser-local saved views below.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/findings/views", { headers: llmHeaders() })
+      .then(async (res) => {
+        if (res.status === 404 || res.status === 405) {
+          if (!cancelled) setServerViewsAvailable(false);
+          return;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const parsed = parseServerSavedViews(await res.json());
+        if (cancelled) return;
+        if (parsed === null) {
+          setServerViewsAvailable(false);
+          return;
+        }
+        setServerViewsAvailable(true);
+        persistSavedViews(parsed);
+      })
+      .catch(() => {
+        if (!cancelled) setServerViewsAvailable(false);
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const saveLocalView = (view: SavedFindingView, existing?: SavedFindingView) => {
+    const next = existing
+      ? savedViews.map(v => (v.id === existing.id ? view : v))
+      : [...savedViews, view];
+    persistSavedViews(next);
+    setSelectedViewId(view.id);
+    setViewName("");
+    setViewMsg(existing ? `Updated saved view "${view.name}"` : `Saved view "${view.name}"`);
+  };
+
+  const saveCurrentView = async () => {
     const name = viewName.trim();
     if (!name) {
       setViewMsg("Enter a view name before saving");
       return;
     }
     const existing = savedViews.find(v => v.name.toLowerCase() === name.toLowerCase());
-    const id = existing?.id || (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `view-${Date.now()}`);
-    const view: SavedFindingView = { id, name: name.slice(0, 64), search, slaOnly, minConfidence, sortCol, sortDir };
-    const next = existing
-      ? savedViews.map(v => (v.id === existing.id ? view : v))
-      : [...savedViews, view];
-    persistSavedViews(next);
-    setSelectedViewId(id);
-    setViewName("");
-    setViewMsg(existing ? `Updated saved view "${view.name}"` : `Saved view "${view.name}"`);
+    const localId = existing?.id || (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `view-${Date.now()}`);
+    const localView: SavedFindingView = { id: localId, name: name.slice(0, 64), search, slaOnly, minConfidence, sortCol, sortDir };
+    if (serverViewsAvailable === false) {
+      saveLocalView(localView, existing);
+      return;
+    }
+    try {
+      const res = await fetch("/api/findings/views", {
+        method: "POST",
+        headers: { ...llmHeaders(), "content-type": "application/json" },
+        body: JSON.stringify({
+          name: localView.name,
+          search: localView.search,
+          sla_only: localView.slaOnly,
+          min_confidence: localView.minConfidence,
+          sort_col: localView.sortCol || "",
+          sort_dir: localView.sortDir || "",
+        }),
+      });
+      if (res.status === 404 || res.status === 405) {
+        setServerViewsAvailable(false);
+        saveLocalView(localView, existing);
+        return;
+      }
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep status */ }
+        setViewMsg(`Save failed: ${detail}`);
+        return;
+      }
+      const saved = parseServerSavedViews([await res.json()])?.[0];
+      if (!saved) {
+        setViewMsg("Save failed: invalid server response");
+        return;
+      }
+      const next = [...savedViews.filter(v => v.id !== saved.id && v.name.toLowerCase() !== saved.name.toLowerCase()), saved];
+      persistSavedViews(next);
+      setSelectedViewId(saved.id);
+      setViewName("");
+      setViewMsg(existing ? `Updated saved view "${saved.name}"` : `Saved view "${saved.name}"`);
+    } catch (err) {
+      setViewMsg(`Save failed: ${err instanceof Error ? err.message : "request failed"}`);
+    }
   };
 
   const applySavedView = (id: string) => {
@@ -421,9 +520,31 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     setViewMsg(`Applied saved view "${view.name}"`);
   };
 
-  const deleteSavedView = () => {
+  const deleteSavedView = async () => {
     const view = savedViews.find(v => v.id === selectedViewId);
     if (!view) return;
+    if (serverViewsAvailable !== false) {
+      try {
+        const res = await fetch(`/api/findings/views/${encodeURIComponent(view.id)}`, {
+          method: "DELETE",
+          headers: llmHeaders(),
+        });
+        if (res.status === 405 || res.status === 501) {
+          setServerViewsAvailable(false);
+        } else if (!res.ok && res.status !== 404) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const body = await res.json() as { error?: string };
+            if (body?.error) detail = body.error;
+          } catch { /* keep status */ }
+          setViewMsg(`Delete failed: ${detail}`);
+          return;
+        }
+      } catch (err) {
+        setViewMsg(`Delete failed: ${err instanceof Error ? err.message : "request failed"}`);
+        return;
+      }
+    }
     persistSavedViews(savedViews.filter(v => v.id !== view.id));
     setSelectedViewId("");
     setViewMsg(`Deleted saved view "${view.name}"`);
@@ -797,8 +918,9 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
         </select>
         <button
           type="button"
-          onClick={deleteSavedView}
-          disabled={!selectedViewId}
+          onClick={() => void deleteSavedView()}
+          disabled={!selectedViewId || !canManage}
+          title={!canManage ? "Operator or admin role required to delete shared views" : undefined}
           className="h-8 rounded border border-[#dfe5dc] bg-white px-2 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]"
         >
           Delete view
@@ -814,8 +936,10 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
         />
         <button
           type="button"
-          onClick={saveCurrentView}
-          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 font-medium hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]"
+          onClick={() => void saveCurrentView()}
+          disabled={!canManage}
+          title={!canManage ? "Operator or admin role required to save shared views" : undefined}
+          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]"
         >
           Save current view
         </button>

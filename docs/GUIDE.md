@@ -707,9 +707,11 @@ showing the server `X-Total-Count` total; responses without `X-Total-Count`
 fall back to the locally loaded list. It supports a minimum-confidence filter
 (Any/50/70/85%) alongside the confidence rating in the finding drawer, named
 saved views of the current search, SLA-breach filter, minimum confidence and
-sort order (stored per tenant in browser local storage, with apply/update/
-delete controls) and an undo toast after single-row or bulk status changes
-that restores the previous status within 10 seconds
+sort order (tenant-shared via `GET/POST /api/findings/views` and
+`DELETE /api/findings/views/{id}`, with operator/admin writes, audit events and
+a 100-view per-tenant cap; the browser local-storage copy is used as a
+fallback when the endpoint is absent) and an undo toast after single-row or
+bulk status changes that restores the previous status within 10 seconds
 (`data-action="undo-last-triage"`). CSV export uses the active filters (up to
 500 findings).
 
