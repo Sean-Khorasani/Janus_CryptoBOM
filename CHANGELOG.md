@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Arremon observability assets: new `deploy/observability/arremon-dashboard.json`
+  Grafana dashboard (requests/status/latency, TLS handshakes/failures, gateway
+  auth failures by reason, rate limiting by scope, proxy cache hit ratio,
+  upstream failures/retries/5xx, offload queue depth, site/route state) and an
+  `arremon-edge` Prometheus alert group in
+  `deploy/observability/prometheus-rules.yml` (down, 5xx ratio, TLS handshake
+  failures, auth failure spike, rate limiting, upstream failures/retries,
+  offload backlog) with matching `docs/RUNBOOKS.md` procedures; the fleet
+  dashboard's Arremon panel now uses the real `arremon_requests_total` /
+  `arremon_requests_5xx_total` series. GUIDE/SLO/ENTERPRISE docs updated.
 - LLM prompt governance slice: `GET /api/llm/prompts` exposes versioned prompt
   metadata + SHA-256/char counts, `GET /api/llm/evals` reports deterministic
   offline injection-defense results over the embedded corpus (with prompt

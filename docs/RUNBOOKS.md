@@ -20,6 +20,13 @@ lives in [`INCIDENT_RESPONSE.md`](INCIDENT_RESPONSE.md).
 | `JanusDbPoolSaturation` | [Database pool saturation](#database-pool-saturation) |
 | `JanusLlmBudget` | [LLM runaway cost](#llm-runaway-cost) |
 | `JanusAuditWriteFailures` | [Audit write failures](#audit-write-failures) |
+| `ArremonDown` | [Arremon edge down](#arremon-edge-down) |
+| `ArremonHigh5xxRate` | [Arremon high error rate](#arremon-high-error-rate) |
+| `ArremonTlsHandshakeFailures` | [Arremon TLS handshake failures](#arremon-tls-handshake-failures) |
+| `ArremonAuthFailureSpike` | [Arremon auth failure spike](#arremon-auth-failure-spike) |
+| `ArremonRateLimitedSpike` | [Arremon rate limiting](#arremon-rate-limiting) |
+| `ArremonUpstreamFailures` | [Arremon upstream health](#arremon-upstream-health) |
+| `ArremonOffloadBacklog` | [Arremon offload backlog](#arremon-offload-backlog) |
 
 ## Janus API down
 
@@ -167,3 +174,91 @@ lives in [`INCIDENT_RESPONSE.md`](INCIDENT_RESPONSE.md).
    the last verified backup, and rotate credentials for accounts active during the
    gap. Do not delete or rewrite audit rows manually.
 4. Record the outage window and remediation in the incident postmortem.
+
+## Arremon edge down
+
+1. Check `up{job="arremon"}` and scrape the edge `metrics_path`/health endpoint
+   directly on each node; verify the process is running and the listener/worker
+   ports are bound.
+2. Inspect Arremon error logs and the admin socket (`arremon stats`,
+   `arremon status <site>`); check whether sites are paused/draining or whether
+   `reload` failed validation and left an outdated config.
+3. If using a multi-node edge reference, fail traffic to the healthy node and
+   confirm Janus `/api/health` remains reachable through the edge. Restart the
+   failed node, re-run `arremon -t` on its config, and restore it to the pool.
+4. For TLS termination failures, verify `tls_cert`/`tls_key`/client CA/CRL files
+   are readable and not expired; see [Certificate expiry](#certificate-expiry).
+
+## Arremon high error rate
+
+1. Break down `arremon_requests_5xx_total` by `server_name` and correlate with
+   `arremon_proxy_upstream_failures_total`, `arremon_proxy_upstream_retries_total`,
+   and upstream 5xx counters on the Arremon dashboard.
+2. Confirm upstream backend health and capacity with Janus `/api/readyz` and
+   PostgreSQL health; fail over or scale if a Janus replica is unhealthy.
+3. Check `arremon_site_state` for paused/draining sites and whether a recent
+   config reload changed routes. Capture the failing request IDs from logs.
+4. Roll back the config/upstream change if the error rate started after a deploy,
+   and keep the affected upstream ejected only while investigating root cause.
+
+## Arremon TLS handshake failures
+
+1. Check `arremon_tls_handshake_failures_total` by site and the
+   `tls_handshake_failure`/`tls_cert_reload` core audit events (when
+   `core_audit 1` is enabled).
+2. Verify the certificate chain, expiry, SNI names, TLS policy/version, client CA
+   and CRL are valid; a certificate change triggers auto-reload within the
+   certificate mtime poll window and is audited as `tls_cert_reload`.
+3. Distinguish misconfigured clients/old TLS versions from scanning by checking
+   client IPs and user agents in logs; block persistent scanners at the firewall
+   or gateway rate limits rather than weakening TLS policy.
+4. After certificate renewal, confirm handshakes succeed and the failure rate
+   returns to baseline.
+
+## Arremon auth failure spike
+
+1. Check `arremon_auth_failures_total{reason}` for API-key vs signature failure
+   codes (`missing_api_key`, `invalid_api_key`, `missing_signature`,
+   `invalid_signature`, `unknown_signing_key`, `stale_timestamp`,
+   `replay_detected`) and review throttled `auth_failure` core audit records.
+2. Verify API keys/signing keys and `signing_max_skew` configuration; `stale_timestamp`
+   spikes often indicate clock skew between the client and edge, while
+   `unknown_signing_key` indicates a rotated/removed key id.
+3. For credential-stuffing patterns, rotate exposed keys and add per-IP/API-key
+   `rate_limit` rules or upstream firewalling. Never log or paste raw key material.
+4. Confirm legitimate clients recover and audit records no longer show failures.
+
+## Arremon rate limiting
+
+1. Check which `rate_limit` scope (`ip`, `api_key`, `client`) is rejecting traffic
+   and whether the limit/window matches the client contract; compare with
+   `arremon_route_rate_limited_total` for route-specific limits.
+2. Correlate with traffic spikes, retry storms, or scanner activity in access logs.
+   Fix client backoff (honor `Retry-After`/`X-RateLimit-*` headers) before lifting
+   limits.
+3. If the limit is too low for legitimate traffic, tune the site config and reload
+   zero-downtime; otherwise block abusive clients at the firewall or gateway.
+4. Watch for offload/backend saturation causing queueing that clients misread as
+   throttling; see [Arremon offload backlog](#arremon-offload-backlog).
+
+## Arremon upstream health
+
+1. Check `arremon_proxy_upstream_failures_total`, `arremon_proxy_upstream_retries_total`,
+   and `arremon_proxy_upstream_5xx_total` by site; confirm which upstream targets
+   are failing active/passive health checks or being ejected by `proxy_passive_failures`.
+2. Verify upstream processes (Janus replicas, app servers) are listening and healthy;
+   inspect `health_check_path`, `proxy_passive_cooldown`, and `lb_policy` settings.
+3. If one target is bad, drain/remove it or restore it; verify failover retries only
+   idempotent requests and that non-idempotent POSTs are not replayed.
+4. Audit recent config changes (`admin_command` core audit) and confirm recovered
+   targets rejoin after cooldown.
+
+## Arremon offload backlog
+
+1. Inspect `arremon_offload_queue_depth` and `arremon_offload_jobs_total`; sustained
+   depth indicates blocking module async hooks or TLS handshake offload saturated.
+2. Review module logs/errors for slow hooks and raise `offload_threads` only after
+   checking CPU headroom; `module_timeout`/per-module timeouts bound hook duration.
+3. Confirm TLS external-key/HSM operations and module async features are healthy;
+   disable a misbehaving module or route changes and reload safely.
+4. Verify queue depth returns near zero and request latency recovers.

@@ -3,8 +3,11 @@
 This document defines operational SLOs for a Janus CryptoBOM + Arremon deployment.
 Thresholds are starting points for a medium fleet; tune them from measured production
 baselines before committing to them contractually. Metrics are scraped from
-`/metrics` (or the dedicated `JANUS_METRICS_ADDR` listener) and the shipped Grafana
-dashboard is `deploy/observability/grafana-dashboard.json`.
+`/metrics` (or the dedicated `JANUS_METRICS_ADDR` listener); the shipped Grafana
+dashboards are `deploy/observability/grafana-dashboard.json` (Janus and fleet
+overview) and `deploy/observability/arremon-dashboard.json` (Arremon edge proxy).
+Edge alert rules cover Arremon availability, 5xx ratio, TLS handshake failures,
+gateway auth failures, rate limiting, upstream failover and offload backlog.
 
 ## Service level indicators and objectives
 

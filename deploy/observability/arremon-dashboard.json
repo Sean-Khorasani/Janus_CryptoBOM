@@ -1,0 +1,164 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Arremon targets up",
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum(up{job=\"arremon\"})", "legendFormat": "up"}]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Request rate",
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum(rate(arremon_requests_total[5m]))", "legendFormat": "req/s"}]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "5xx ratio",
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []},
+      "targets": [{"expr": "sum(rate(arremon_requests_5xx_total[5m])) / clamp_min(sum(rate(arremon_requests_total[5m])), 1)", "legendFormat": "5xx ratio"}]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Offload queue depth",
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "arremon_offload_queue_depth", "legendFormat": "queued"}]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Requests by site",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum by (server_name) (rate(arremon_requests_total[5m]))", "legendFormat": "{{server_name}}"}]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Response status (4xx/5xx) by site",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [
+        {"expr": "sum by (server_name) (rate(arremon_requests_4xx_total[5m]))", "legendFormat": "4xx {{server_name}}"},
+        {"expr": "sum by (server_name) (rate(arremon_requests_5xx_total[5m]))", "legendFormat": "5xx {{server_name}}"}
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Request p95 latency",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "histogram_quantile(0.95, sum by (le, server_name) (rate(arremon_request_duration_seconds_bucket[5m])))", "legendFormat": "{{server_name}}"}]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Active connections by site",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "arremon_active_connections", "legendFormat": "{{server_name}}"}]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "TLS handshakes and failures by site",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 20},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [
+        {"expr": "sum by (server_name) (rate(arremon_tls_handshakes_total[5m]))", "legendFormat": "handshakes {{server_name}}"},
+        {"expr": "sum by (server_name) (rate(arremon_tls_handshake_failures_total[5m]))", "legendFormat": "failures {{server_name}}"}
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Gateway auth failures by reason",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 20},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum by (reason) (rate(arremon_auth_failures_total[5m]))", "legendFormat": "{{reason}}"}]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Gateway rate-limited by scope",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 28},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum by (scope) (rate(arremon_rate_limited_total[5m]))", "legendFormat": "{{scope}}"}]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Proxy cache hit ratio",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 28},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum(rate(arremon_proxy_cache_requests_total{result=\"hit\"}[5m])) / clamp_min(sum(rate(arremon_proxy_cache_requests_total[5m])), 1)", "legendFormat": "hit ratio"}]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Proxy upstream failures / retries / 5xx",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 36},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [
+        {"expr": "sum by (server_name) (rate(arremon_proxy_upstream_failures_total[5m]))", "legendFormat": "failures {{server_name}}"},
+        {"expr": "sum by (server_name) (rate(arremon_proxy_upstream_retries_total[5m]))", "legendFormat": "retries {{server_name}}"},
+        {"expr": "sum by (server_name) (rate(arremon_proxy_upstream_5xx_total[5m]))", "legendFormat": "5xx {{server_name}}"}
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Offload jobs and queue depth",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 36},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [
+        {"expr": "sum(rate(arremon_offload_jobs_total[5m]))", "legendFormat": "jobs/s"},
+        {"expr": "arremon_offload_queue_depth", "legendFormat": "queue depth"}
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Site state",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 44},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "arremon_site_state", "legendFormat": "{{server_name}}"}]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Route rate-limited requests",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 44},
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "targets": [{"expr": "sum by (server_name, route) (rate(arremon_route_rate_limited_total[5m]))", "legendFormat": "{{server_name}} {{route}}"}]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["arremon", "edge", "janus"],
+  "templating": {
+    "list": [
+      {"name": "DS_PROMETHEUS", "type": "datasource", "query": "prometheus", "current": {}, "hide": 0}
+    ]
+  },
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "browser",
+  "title": "Arremon Edge Proxy",
+  "uid": "arremon-edge",
+  "version": 1
+}

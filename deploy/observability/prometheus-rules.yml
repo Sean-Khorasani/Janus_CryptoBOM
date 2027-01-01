@@ -96,3 +96,61 @@ groups:
         annotations:
           summary: "Audit-log appends failed; compliance evidence may be incomplete"
           runbook: "docs/RUNBOOKS.md#audit-chain-integrity"
+  - name: arremon-edge
+    rules:
+      - alert: ArremonDown
+        expr: up{job="arremon"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Arremon edge proxy target is down"
+          runbook: "docs/RUNBOOKS.md#arremon-edge-down"
+      - alert: ArremonHigh5xxRate
+        expr: sum(rate(arremon_requests_5xx_total[5m])) / clamp_min(sum(rate(arremon_requests_total[5m])), 1) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Arremon 5xx ratio above 5%"
+          runbook: "docs/RUNBOOKS.md#arremon-high-error-rate"
+      - alert: ArremonTlsHandshakeFailures
+        expr: sum(rate(arremon_tls_handshake_failures_total[5m])) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated Arremon TLS handshake failures (misconfigured clients, expired cert or scanning)"
+          runbook: "docs/RUNBOOKS.md#arremon-tls-handshake-failures"
+      - alert: ArremonAuthFailureSpike
+        expr: sum(rate(arremon_auth_failures_total[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated Arremon gateway API-key or signature failures"
+          runbook: "docs/RUNBOOKS.md#arremon-auth-failure-spike"
+      - alert: ArremonRateLimitedSpike
+        expr: sum(rate(arremon_rate_limited_total[5m])) > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Arremon gateway rate_limit is rejecting sustained traffic"
+          runbook: "docs/RUNBOOKS.md#arremon-rate-limiting"
+      - alert: ArremonUpstreamFailures
+        expr: sum(rate(arremon_proxy_upstream_failures_total[5m])) > 1 or sum(rate(arremon_proxy_upstream_retries_total[5m])) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Arremon proxy upstream failures or failover retries are sustained"
+          runbook: "docs/RUNBOOKS.md#arremon-upstream-health"
+      - alert: ArremonOffloadBacklog
+        expr: arremon_offload_queue_depth > 50
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Arremon offload pool queue is growing (blocking module hooks or handshakes)"
+          runbook: "docs/RUNBOOKS.md#arremon-offload-backlog"

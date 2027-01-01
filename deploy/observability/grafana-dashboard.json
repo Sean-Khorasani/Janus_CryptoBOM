@@ -125,7 +125,11 @@
       "title": "Arremon edge targets (when scraped)",
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 36},
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "targets": [{"expr": "up{job=\"arremon\"}", "legendFormat": "arremon up"}, {"expr": "arremon_http_requests_total", "legendFormat": "arremon requests"}]
+      "targets": [
+        {"expr": "up{job=\"arremon\"}", "legendFormat": "arremon up"},
+        {"expr": "sum by (server_name) (rate(arremon_requests_total[5m]))", "legendFormat": "requests {{server_name}}"},
+        {"expr": "sum by (server_name) (rate(arremon_requests_5xx_total[5m]))", "legendFormat": "5xx {{server_name}}"}
+      ]
     }
   ],
   "refresh": "30s",

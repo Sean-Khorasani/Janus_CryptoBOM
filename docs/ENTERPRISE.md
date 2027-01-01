@@ -98,7 +98,9 @@ notification routing, and OCSF/CEF event schemas.
   passwords, LLM keys, and HSM PINs according to policy. Prefer `*_FILE` variants
   or external secret managers over process environment variables.
 - Monitor `/metrics` and the alert rules in
-  `deploy/observability/prometheus-rules.yml`; follow [`RUNBOOKS.md`](RUNBOOKS.md).
+  `deploy/observability/prometheus-rules.yml` (Janus and Arremon alert groups);
+  dashboards are `deploy/observability/grafana-dashboard.json` and
+  `deploy/observability/arremon-dashboard.json`; follow [`RUNBOOKS.md`](RUNBOOKS.md).
 
 ## 6. Sizing and performance
 
