@@ -33,9 +33,26 @@ jobs:
       - name: Vet
         working-directory: server
         run: go vet -mod=readonly ./...
+      - name: Unit tests with coverage
+        if: runner.os == 'Linux'
+        working-directory: server
+        run: |
+          set -o pipefail
+          go test -mod=readonly -count=1 -coverprofile=coverage.out ./... | tee coverage.txt
+          python3 ../scripts/check-coverage.py coverage.txt coverage.out
       - name: Unit tests
+        if: runner.os == 'Windows'
         working-directory: server
         run: go test -mod=readonly -count=1 ./...
+      - name: Upload coverage profile
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-coverage
+          path: |
+            server/coverage.out
+            server/coverage.txt
+          if-no-files-found: error
       - name: Race detector
         if: runner.os == 'Linux'
         working-directory: server

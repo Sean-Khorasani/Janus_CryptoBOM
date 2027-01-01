@@ -83,6 +83,9 @@ version lives in `VERSION.env`.
   notes, accessibility statement, cryptography export-control notice and a
   legal-review-required DPA template under `docs/` (trademark and NOTICE were
   already present).
+- CI now enforces critical-package Go coverage floors and uploads coverage
+  profiles/artifacts; a scheduled nightly workflow runs the full Linux gate, Go
+  policy fuzz smoke and agent regression tests.
 - Server toolchain is pinned to Go 1.26.12 with updated dependencies
   (`pgx` v5.14.1, `grpc` v1.86.0, `x/crypto` v0.62.0, `x/net` v0.65.0,
   `x/text` v0.45.0, `x/sys` v0.51.0, `circl` v1.6.5, `pkcs11` v1.1.2),

@@ -468,6 +468,10 @@ via the `Linux Live systemd Lifecycle` workflow on a self-hosted runner; hosted
 
 The required Linux CI gate is `Linux Gate L0`. Pinned toolchains: Go 1.26.12,
 Rust 1.96.0 (+ rustfmt, clippy), Node.js 22.x, protobuf 3.21.x, PostgreSQL 16.x.
+Fast PR/main checks also publish a Go coverage profile and enforce
+critical-package coverage floors (`scripts/check-coverage.py`); the scheduled
+`nightly` workflow runs the full Linux gate plus a Go policy fuzz smoke and the
+agent regression corpus.
 
 **Linux privilege profiles.** The packaged base service is the supported passive
 profile. To opt into a privileged mode under systemd, copy only the needed drop-in
