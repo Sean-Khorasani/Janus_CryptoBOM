@@ -113,6 +113,10 @@ type Store interface {
 	DeletePermissionGroup(ctx context.Context, tenantID, groupID string) (bool, error)
 	CountLocalUsersWithPermissionGroup(ctx context.Context, tenantID, groupID string) (int, error)
 	ListLocalUsersByPermissionGroup(ctx context.Context, tenantID, groupID string) ([]LocalUser, error)
+	CreateBreakGlassAccount(ctx context.Context, b *BreakGlassAccount) error
+	GetBreakGlassAccount(ctx context.Context, username string) (*BreakGlassAccount, error)
+	ListBreakGlassAccounts(ctx context.Context, tenantID string) ([]BreakGlassAccount, error)
+	RevokeBreakGlassAccount(ctx context.Context, tenantID, username string, revokedAt time.Time) (bool, error)
 	ListTenantMembershipsForTenant(ctx context.Context, tenantID string) ([]TenantMembership, error)
 	ListTenantMembershipsForUser(ctx context.Context, username string) ([]TenantMembership, error)
 	GetTenantMembership(ctx context.Context, username, tenantID string) (*TenantMembership, error)
@@ -2418,6 +2422,19 @@ ALTER TABLE local_users
 CREATE INDEX IF NOT EXISTS idx_local_users_permission_group
   ON local_users(permission_group_id)
   WHERE permission_group_id IS NOT NULL;
+`},
+	{92, "Break-glass emergency accounts", `
+CREATE TABLE IF NOT EXISTS break_glass_accounts (
+  username    TEXT PRIMARY KEY REFERENCES local_users(username) ON DELETE CASCADE,
+  tenant_id   TEXT NOT NULL DEFAULT 'default',
+  reason      TEXT NOT NULL,
+  created_by  TEXT NOT NULL DEFAULT '',
+  expires_at  TIMESTAMPTZ NOT NULL,
+  revoked_at  TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_break_glass_accounts_tenant
+  ON break_glass_accounts(tenant_id, created_at DESC);
 `},
 }
 
@@ -6956,6 +6973,7 @@ type TenantDataExport struct {
 	Departments            json.RawMessage `json:"departments"`
 	TenantMemberships      json.RawMessage `json:"tenant_memberships"`
 	PermissionGroups       json.RawMessage `json:"permission_groups"`
+	BreakGlassAccounts     json.RawMessage `json:"break_glass_accounts"`
 	CaseEvidence           json.RawMessage `json:"case_evidence"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
@@ -7052,6 +7070,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.OIDCIdentities, `SELECT * FROM oidc_identities WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.PermissionGroups, `SELECT * FROM permission_groups WHERE tenant_id=$1 ORDER BY name`, nil},
 		{&out.LocalUsers, `SELECT * FROM local_users WHERE tenant_id=$1 ORDER BY username`, []string{"password_hash", "mfa_secret"}},
+		{&out.BreakGlassAccounts, `SELECT * FROM break_glass_accounts WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.SCIMProfiles, `SELECT p.* FROM scim_user_profiles p JOIN local_users u ON u.username=p.username WHERE u.tenant_id=$1 ORDER BY p.username`, nil},
 		{&out.APITokens, `SELECT * FROM api_tokens WHERE tenant_id=$1 ORDER BY created_at`, []string{"token_hash"}},
 		{&out.EnrollmentTokens, `SELECT * FROM agent_enrollment_tokens WHERE tenant_id=$1 ORDER BY created_at`, []string{"token_hash"}},
@@ -7207,6 +7226,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"api_tokens", `DELETE FROM api_tokens WHERE tenant_id=$1`},
 		{"tenant_memberships", `DELETE FROM tenant_memberships WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
+		{"break_glass_accounts", `DELETE FROM break_glass_accounts WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"local_users", `DELETE FROM local_users WHERE tenant_id=$1`},
 		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},
 	}

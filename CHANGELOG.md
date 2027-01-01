@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Break-glass emergency accounts (migration 92): admins mint short-lived
+  emergency admin accounts via `POST /api/admin/break-glass` (`reason` required,
+  `ttl_minutes` 5-240 default 60) returning a generated username and one-time
+  password (bcrypt-hashed, never logged); list accounts with computed
+  `active`/`expired`/`revoked` status and revoke via `DELETE
+  /api/admin/break-glass/{username}` (disables user, advances shared session
+  revocation cutoff, audits `IAM_BREAK_GLASS_CREATE`/`REVOKE`). Expired/revoked
+  accounts cannot log in, break-glass login audits `reason=break_glass`, and
+  minted JWTs expire at the account `expires_at`. Included in DSAR export/purge;
+  Settings & Admin adds create/list/revoke with one-time password display.
+  Handler/store/live Postgres tests and admin-console Playwright coverage added.
 - Custom permission groups for scoped RBAC (migration 91): admins manage
   tenant-scoped permission groups (`GET/POST /api/admin/permission-groups`,
   `GET/PUT/DELETE /api/admin/permission-groups/{group_id}`) from a validated

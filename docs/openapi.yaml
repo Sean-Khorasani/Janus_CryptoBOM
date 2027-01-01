@@ -1450,6 +1450,47 @@ paths:
         '200': { description: Deleted }
         '404': { description: Permission group not found in caller tenant }
         '409': { description: Permission group is assigned to users }
+  /api/admin/break-glass:
+    get:
+      tags: [Admin & governance]
+      summary: List caller-tenant break-glass emergency accounts with computed status (admin)
+      responses:
+        '200':
+          description: Break-glass accounts newest-first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BreakGlassAccount' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin & governance]
+      summary: Mint a short-lived break-glass admin account with one-time password (admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 256 }
+                ttl_minutes: { type: integer, minimum: 5, maximum: 240, default: 60 }
+      responses:
+        '201': { description: Created; returns username, password (shown once), role, reason and expires_at }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Tenant local-user quota reached }
+  /api/admin/break-glass/{username}:
+    delete:
+      tags: [Admin & governance]
+      summary: Revoke a break-glass account, disable its user and end its sessions (admin; audit-logged)
+      parameters:
+        - { name: username, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Revoked }
+        '404': { description: Break-glass account not found in caller tenant }
+        '409': { description: Break-glass account already revoked }
   /api/admin/tenant-memberships:
     get:
       tags: [Admin & governance]
@@ -3301,6 +3342,18 @@ components:
         last_login_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    BreakGlassAccount:
+      type: object
+      properties:
+        username: { type: string }
+        tenant_id: { type: string }
+        reason: { type: string }
+        created_by: { type: string }
+        expires_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        status: { type: string, enum: [active, expired, revoked] }
+        active: { type: boolean }
     PermissionDefinition:
       type: object
       properties:

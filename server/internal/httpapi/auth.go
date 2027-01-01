@@ -85,6 +85,12 @@ func GenerateToken(username, role, tenant string, secret []byte) (string, error)
 // GenerateTokenScoped mints a JWT carrying a custom permission-group binding.
 // An empty groupID produces a regular role-scoped token.
 func GenerateTokenScoped(username, role, tenant, groupID string, permissions []string, secret []byte) (string, error) {
+	return generateTokenScopedUntil(username, role, tenant, groupID, permissions, time.Time{}, secret)
+}
+
+// generateTokenScopedUntil mints a scoped/role token, capping exp at expiresAt
+// when non-zero (used for short-lived break-glass admin sessions).
+func generateTokenScopedUntil(username, role, tenant, groupID string, permissions []string, expiresAt time.Time, secret []byte) (string, error) {
 	header := JWTHeader{Alg: "HS256", Typ: "JWT"}
 	headerBytes, err := json.Marshal(header)
 	if err != nil {
@@ -103,6 +109,9 @@ func GenerateTokenScoped(username, role, tenant, groupID string, permissions []s
 		PermissionGroup: groupID,
 		Iat:             now.Unix(),
 		Exp:             now.Add(jwtTTL()).Unix(),
+	}
+	if !expiresAt.IsZero() && expiresAt.Unix() < payload.Exp {
+		payload.Exp = expiresAt.Unix()
 	}
 	if groupID != "" {
 		payload.Permissions = append([]string{}, permissions...)
@@ -475,6 +484,8 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 		var role, tenant string
 		var permissionGroupID string
 		var permissions []string
+		var breakGlassReason string
+		var breakGlassExpires time.Time
 		tenant = config.DefaultTenant
 		if disableAuth {
 			// Auth disabled: any credentials (or none) get admin access.
@@ -513,6 +524,24 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 					http.Error(w, "invalid username or password", http.StatusUnauthorized)
 					return
 				}
+				if bgLookup, ok := st.(interface {
+					GetBreakGlassAccount(context.Context, string) (*store.BreakGlassAccount, error)
+				}); ok {
+					bg, bgErr := bgLookup.GetBreakGlassAccount(r.Context(), local.Username)
+					if bgErr == nil && bg != nil {
+						if bg.RevokedAt != nil || !bg.ExpiresAt.After(now) {
+							loginAudit(st, r, req.Username, localTenant, false, "break_glass_expired")
+							metrics.ObserveAuthFailure("login_failed")
+							http.Error(w, "break-glass account expired or revoked", http.StatusUnauthorized)
+							return
+						}
+						breakGlassReason = "break_glass"
+						breakGlassExpires = bg.ExpiresAt
+					} else if bgErr != nil && !errors.Is(bgErr, pgx.ErrNoRows) {
+						writeError(w, bgErr)
+						return
+					}
+				}
 				if local.LockedUntil != nil && local.LockedUntil.After(now) {
 					wait := int(time.Until(*local.LockedUntil).Seconds())
 					if wait < 1 {
@@ -548,7 +577,11 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 					}
 				}
 				_ = st.RecordLoginSuccess(r.Context(), local.Username)
-				loginAudit(st, r, req.Username, localTenant, true, "local_user")
+				auditReason := "local_user"
+				if breakGlassReason != "" {
+					auditReason = breakGlassReason
+				}
+				loginAudit(st, r, req.Username, localTenant, true, auditReason)
 				role = local.Role
 				tenant = local.TenantID
 				if tenant == "" {
@@ -608,7 +641,7 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 			}
 		}
 
-		token, err := GenerateTokenScoped(req.Username, role, tenant, permissionGroupID, permissions, secret)
+		token, err := generateTokenScopedUntil(req.Username, role, tenant, permissionGroupID, permissions, breakGlassExpires, secret)
 		if err != nil {
 			writeError(w, err)
 			return

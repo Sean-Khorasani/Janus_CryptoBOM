@@ -177,6 +177,9 @@ func (m *handlerMockStore) DeleteTenantPolicyProfile(_ context.Context, _, _ str
 func (m *handlerMockStore) CountAPITokensForTenant(_ context.Context, _ string) (int, error) {
 	return 0, nil
 }
+func (m *handlerMockStore) GetBreakGlassAccount(_ context.Context, _ string) (*store.BreakGlassAccount, error) {
+	return nil, pgx.ErrNoRows
+}
 func (m *handlerMockStore) CountLocalUsersForTenant(_ context.Context, _ string) (int, error) {
 	return 0, nil
 }

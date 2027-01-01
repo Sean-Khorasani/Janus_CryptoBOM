@@ -29,6 +29,23 @@ type PermissionGroup = {
   updated_at?: string;
 };
 type PermissionDefinition = { name: string; description: string };
+type BreakGlassAccount = {
+  username: string;
+  reason: string;
+  created_by?: string;
+  expires_at: string;
+  revoked_at?: string;
+  created_at?: string;
+  status: string;
+  active: boolean;
+};
+type IssuedBreakGlass = {
+  username: string;
+  password: string;
+  role: string;
+  reason: string;
+  expires_at: string;
+};
 type APIToken = {
   token_id: string;
   name: string;
@@ -136,6 +153,13 @@ export function AdminConsole() {
   const [editingGroupID, setEditingGroupID] = useState("");
   const [groupForm, setGroupForm] = useState({ name: "", description: "", permissions: [] as string[] });
 
+  const [breakGlass, setBreakGlass] = useState<BreakGlassAccount[]>([]);
+  const [breakGlassError, setBreakGlassError] = useState("");
+  const [breakGlassStatus, setBreakGlassStatus] = useState("");
+  const [breakGlassBusy, setBreakGlassBusy] = useState(false);
+  const [issuedBreakGlass, setIssuedBreakGlass] = useState<IssuedBreakGlass | null>(null);
+  const [breakGlassForm, setBreakGlassForm] = useState({ reason: "", ttl_minutes: "60" });
+
   const [tokens, setTokens] = useState<APIToken[]>([]);
   const [tokensError, setTokensError] = useState("");
   const [tokenStatus, setTokenStatus] = useState("");
@@ -211,6 +235,16 @@ export function AdminConsole() {
     }
   }, []);
 
+  const loadBreakGlass = useCallback(async () => {
+    setBreakGlassError("");
+    try {
+      const data = await requestJSON<BreakGlassAccount[]>("/api/admin/break-glass");
+      setBreakGlass(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setBreakGlassError(error instanceof Error ? error.message : "Could not load break-glass accounts");
+    }
+  }, []);
+
   const loadTokens = useCallback(async () => {
     setTokensError("");
     try {
@@ -258,11 +292,12 @@ export function AdminConsole() {
     void loadUsers();
     void loadPermissionGroups();
     void loadPermissionCatalog();
+    void loadBreakGlass();
     void loadTokens();
     void loadTenants();
     void loadAudit();
     void loadEnrollments();
-  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadPermissionGroups, loadPermissionCatalog, loadTokens, loadTenants, loadAudit, loadEnrollments]);
+  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadPermissionGroups, loadPermissionCatalog, loadBreakGlass, loadTokens, loadTenants, loadAudit, loadEnrollments]);
 
   const filteredAudit = useMemo(() => {
     const q = auditFilter.trim().toLowerCase();
@@ -369,6 +404,43 @@ export function AdminConsole() {
       await loadPermissionGroups();
     } catch (error) {
       setGroupsError(error instanceof Error ? error.message : "Permission group delete failed");
+    }
+  };
+
+  const createBreakGlass = async (event: FormEvent) => {
+    event.preventDefault();
+    setBreakGlassError("");
+    setBreakGlassStatus("");
+    setIssuedBreakGlass(null);
+    setBreakGlassBusy(true);
+    try {
+      const created = await requestJSON<IssuedBreakGlass>("/api/admin/break-glass", {
+        method: "POST",
+        body: JSON.stringify({
+          reason: breakGlassForm.reason.trim(),
+          ttl_minutes: Number(breakGlassForm.ttl_minutes) || 0
+        })
+      });
+      setIssuedBreakGlass(created);
+      setBreakGlassStatus(`Created break-glass account ${created.username}; password shown once below.`);
+      setBreakGlassForm({ reason: "", ttl_minutes: "60" });
+      await loadBreakGlass();
+    } catch (error) {
+      setBreakGlassError(error instanceof Error ? error.message : "Break-glass creation failed");
+    } finally {
+      setBreakGlassBusy(false);
+    }
+  };
+
+  const revokeBreakGlass = async (username: string) => {
+    setBreakGlassError("");
+    setBreakGlassStatus("");
+    try {
+      await requestJSON(`/api/admin/break-glass/${encodeURIComponent(username)}`, { method: "DELETE" });
+      setBreakGlassStatus(`Revoked break-glass account ${username}`);
+      await loadBreakGlass();
+    } catch (error) {
+      setBreakGlassError(error instanceof Error ? error.message : "Break-glass revoke failed");
     }
   };
 
@@ -766,6 +838,69 @@ export function AdminConsole() {
               </fieldset>
             </form>
             {groupStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{groupStatus}</div>}
+          </div>
+
+          <div className={cardClass} aria-labelledby="admin-break-glass-heading">
+            <h3 id="admin-break-glass-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
+              <ShieldAlert size={16} aria-hidden="true" /> Break-glass accounts
+            </h3>
+            <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
+              Short-lived emergency admin accounts (5-240 minutes) with a required reason. Passwords are shown once, login attempts are audit-logged, tokens expire with the account, and revoking an account also disables it and ends its sessions.
+            </p>
+            {breakGlassError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{breakGlassError}</div>}
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">Break-glass emergency accounts in the caller tenant</caption>
+                <thead className="text-[#697469] dark:text-[#8fa991]">
+                  <tr><th className="py-1">Username</th><th>Reason</th><th>Status</th><th>Expires</th><th>Created by</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  {breakGlass.map(account => (
+                    <tr key={account.username} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1.5 font-mono font-medium">{account.username}</td>
+                      <td>{account.reason}</td>
+                      <td><StatusBadge value={account.status} /></td>
+                      <td>{formatTime(account.expires_at)}</td>
+                      <td>{account.created_by || "-"}</td>
+                      <td>
+                        {account.active ? (
+                          <button type="button" className={buttonClass} aria-label={`Revoke break-glass account ${account.username}`} onClick={() => void revokeBreakGlass(account.username)}>
+                            Revoke
+                          </button>
+                        ) : (
+                          <span className="text-[#697469] dark:text-[#8fa991]">-</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {breakGlass.length === 0 && (
+                    <tr><td colSpan={6} className="py-2 text-[#697469] dark:text-[#8fa991]">No break-glass accounts issued.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void createBreakGlass(event)} aria-label="Create break-glass account">
+              <label className="flex flex-col gap-1">
+                <span>Reason</span>
+                <input aria-label="Break-glass reason" className={inputClass} required maxLength={256} value={breakGlassForm.reason} onChange={event => setBreakGlassForm(prev => ({ ...prev, reason: event.target.value }))} placeholder="SEV-1 admin lockout" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>TTL minutes (5-240)</span>
+                <input aria-label="Break-glass TTL minutes" type="number" min={5} max={240} className={inputClass} value={breakGlassForm.ttl_minutes} onChange={event => setBreakGlassForm(prev => ({ ...prev, ttl_minutes: event.target.value }))} />
+              </label>
+              <div className="flex items-end">
+                <button type="submit" className={primaryClass} disabled={breakGlassBusy}>{breakGlassBusy ? "Creating..." : "Create break-glass account"}</button>
+              </div>
+            </form>
+            {issuedBreakGlass && (
+              <div role="status" className="mt-2 rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-xs dark:border-[#5a4720] dark:bg-[#2b2413]">
+                <p className="font-semibold">Copy this emergency password now; it will not be shown again.</p>
+                <p className="mt-1 font-mono">{issuedBreakGlass.username}</p>
+                <code className="mt-1 block break-all font-mono">{issuedBreakGlass.password}</code>
+                <p className="mt-1 text-[#697469] dark:text-[#8fa991]">Expires {formatTime(issuedBreakGlass.expires_at)}</p>
+              </div>
+            )}
+            {breakGlassStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{breakGlassStatus}</div>}
           </div>
 
           <div className={cardClass} aria-labelledby="admin-tokens-heading">

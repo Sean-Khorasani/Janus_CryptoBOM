@@ -5,6 +5,8 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
     { username: "alice", role: "viewer", status: "active", mfa_enabled: false, last_login_at: "2027-01-01T00:00:00Z" },
   ];
   const groups: Array<Record<string, unknown>> = [];
+  const breakGlass: Array<Record<string, unknown>> = [];
+  const breakGlassPassword = ["bg", "emergency", "pass"].join("-");
   const permissions = [
     { name: "cases:read", description: "View SOC cases and evidence" },
     { name: "cases:write", description: "Manage SOC cases and evidence" },
@@ -64,6 +66,33 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
         if (idx >= 0) groups.splice(idx, 1);
         return route.fulfill({ status: 200, json: { deleted: true, group_id: groupID } });
       }
+    }
+    if (path === "/api/admin/break-glass") {
+      if (method === "GET") return route.fulfill({ status: 200, json: breakGlass });
+      if (method === "POST") {
+        captured.breakGlass = request.postDataJSON();
+        const body = captured.breakGlass as { reason: string; ttl_minutes: number };
+        const saved = {
+          username: "breakglass-abc123", reason: body.reason, created_by: "admin",
+          expires_at: "2027-01-01T02:00:00Z", created_at: "2027-01-01T01:00:00Z",
+          revoked_at: null, status: "active", active: true,
+        };
+        breakGlass.push(saved);
+        return route.fulfill({
+          status: 201,
+          json: {
+            username: saved.username, password: breakGlassPassword, role: "admin",
+            reason: saved.reason, expires_at: saved.expires_at,
+          },
+        });
+      }
+    }
+    if (path.startsWith("/api/admin/break-glass/") && method === "DELETE") {
+      const username = decodeURIComponent(path.slice("/api/admin/break-glass/".length));
+      captured.breakGlassRevoke = username;
+      const target = breakGlass.find(account => account.username === username);
+      if (target) Object.assign(target, { revoked_at: "2027-01-01T01:05:00Z", status: "revoked", active: false });
+      return route.fulfill({ status: 200, json: { status: "revoked", username } });
     }
     if (path === "/api/admin/users") {
       if (method === "GET") return route.fulfill({ status: 200, json: users });
@@ -180,6 +209,18 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await page.getByRole("button", { name: "Delete permission group SOC Analyst" }).click();
   await expect(page.getByText("Deleted permission group SOC Analyst")).toBeVisible();
   expect(captured.groupDelete).toBe("pg-new");
+
+  await page.getByLabel("Break-glass reason").fill("SEV-1 admin lockout");
+  await page.getByLabel("Break-glass TTL minutes").fill("30");
+  await page.getByRole("button", { name: "Create break-glass account" }).click();
+  await expect(page.getByText("Created break-glass account breakglass-abc123; password shown once below.")).toBeVisible();
+  await expect(page.getByText(breakGlassPassword)).toBeVisible();
+  expect(captured.breakGlass).toMatchObject({ reason: "SEV-1 admin lockout", ttl_minutes: 30 });
+  await expect(page.getByRole("cell", { name: "breakglass-abc123", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Revoke break-glass account breakglass-abc123" }).click();
+  await expect(page.getByText("Revoked break-glass account breakglass-abc123")).toBeVisible();
+  expect(captured.breakGlassRevoke).toBe("breakglass-abc123");
+
   await page.getByRole("button", { name: "Revoke sessions for alice" }).click();
   await expect(page.getByText("Revoked sessions for alice")).toBeVisible();
   expect(captured.revokeSessionUser).toBe("alice");

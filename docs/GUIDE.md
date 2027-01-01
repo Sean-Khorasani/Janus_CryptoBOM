@@ -503,6 +503,23 @@ included in DSAR export/purge. Settings & Admin includes a Permission groups
 panel for CRUD and user assignment. API tokens remain role-scoped; SAML, LDAP
 and per-resource department/resource-instance scoping remain future work.
 
+**Break-glass emergency accounts.** Admins can mint short-lived emergency admin
+accounts through `POST /api/admin/break-glass` with a required non-empty
+`reason` (≤256 chars) and `ttl_minutes` (default 60, range 5-240), returning a
+generated `breakglass-…` username and one-time password; only the bcrypt hash is
+stored and the plaintext is never logged or returned by list calls. `GET
+/api/admin/break-glass` lists caller-tenant records with computed `status`
+(`active`/`expired`/`revoked`), expiry and creator; `DELETE
+/api/admin/break-glass/{username}` revokes an account, disables its local user,
+advances the shared session-revocation cutoff and audits
+`IAM_BREAK_GLASS_REVOKE` (cross-tenant or unknown accounts return `404`, already
+revoked `409`). Creation audits `IAM_BREAK_GLASS_CREATE`; expired or revoked
+accounts cannot log in (`401`) and login audit records `reason=break_glass` for
+active accounts. Tokens minted by break-glass logins are capped at the account
+`expires_at` instead of the normal JWT TTL. Break-glass metadata is included in
+DSAR export/purge, and Settings & Admin exposes create/list/revoke with one-time
+password display.
+
 **Multi-tenant memberships and tenant switcher.** Migration 88 adds
 `tenant_memberships` (`username`, `tenant_id`, `role`, `created_by`, timestamps)
 for additional tenant access beyond a local user's primary tenant. Tenant
