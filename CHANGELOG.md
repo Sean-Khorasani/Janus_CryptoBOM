@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- `janus-server config validate [--json]` CLI subcommand: runs the same
+  environment/config-file validation as startup with panic recovery, exits
+  non-zero with sanitized errors (or JSON `{ok:false,error}`), and prints a
+  non-secret summary of agent auth mode, TLS/HTTPS requirements, LLM
+  configuration and config-file presence on success. Unit tests cover valid
+  summaries, panic recovery and secret non-disclosure; GUIDE updated.
 - Policy Studio maker-checker proposal UI: adds a Policy Change Proposals
   panel with policy-version selector, JSON profile draft editor prefilled from
   the selected profile, note and propose action, pending/decided list, and

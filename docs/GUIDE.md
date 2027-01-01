@@ -984,6 +984,7 @@ a token. On Linux, `scripts/hsm-softhsm-init.sh` does the equivalent.
 The `janus-server` binary doubles as an admin CLI — no openssl or vendor tools needed:
 
 ```bash
+janus-server config validate [--json]                  # validate env/config file without starting or printing secrets
 janus-server gen-hmac-key                              # 32-byte hex HMAC command key (baseline)
 janus-server hsm info   --module /usr/lib/softhsm/libsofthsm2.so   # list slots: INDEX, slot-id, token
 janus-server hsm keygen --module ... --slot-index 0 --pin 1234 --algorithm ML-DSA-65
@@ -992,6 +993,10 @@ janus-server hsm list   --module ... --slot-index 0 --pin 1234
 janus-server hsm rm     --module ... --slot-index 0 --pin 1234 --label NAME
 ```
 
+`config validate` exits non-zero with a sanitized configuration error (or JSON
+`{ok:false,error}` with `--json`) when required settings are missing/invalid,
+and otherwise reports non-secret summary flags such as agent auth mode, TLS
+requirements, HTTPS and LLM configuration.
 Slots are selected by **index** (`--slot-index`, the 0-based position from `hsm info`),
 not the raw slot id, which can be a huge number. `keygen`/`pubkey` print the public key and
 its **SHA-256 fingerprint** (hex).

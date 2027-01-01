@@ -14,6 +14,7 @@ import (
 // managing HSM signing keys — without a separate binary or external tools (openssl etc.).
 // Returns true if it handled a subcommand (caller then exits instead of starting the server).
 //
+//	janus-server config validate [--json]    validate environment/config-file settings and exit
 //	janus-server gen-hmac-key                generate a 32-byte hex HMAC command-signing key
 //	janus-server hsm info    --module ...    list HSM slots (index, id, token info)
 //	janus-server hsm keygen  --module ... --slot-index N --pin ... [--algorithm ML-DSA-65] [--label ...]
@@ -31,6 +32,7 @@ func runCLIIfRequested() bool {
 	case "--help", "-h", "help":
 		fmt.Fprintln(os.Stdout, `Usage:
   janus-server [--version|--help]
+  janus-server config validate [--json]
   janus-server gen-hmac-key
   janus-server hsm <info|keygen|list|pubkey|rm> ...
   janus-server agent <enroll|revoke|disable|activate|list> ...
@@ -38,6 +40,9 @@ func runCLIIfRequested() bool {
 
 Start the server with no subcommand. Configuration is read from the environment
 and optional JANUS_CONFIG_FILE (see server/janus-server.env.example).`)
+		return true
+	case "config":
+		runConfigCLI(os.Args[2:])
 		return true
 	case "gen-hmac-key":
 		genHMACKey()
