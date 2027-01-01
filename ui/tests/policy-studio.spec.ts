@@ -57,6 +57,38 @@ test.describe("Feature 6: Policy Studio", () => {
     expect(switched).toBe(true);
   });
 
+  test("Should export a signed policy bundle", async ({ page }) => {
+    let requested = false;
+    await page.route("**/api/policies", async (route) => {
+      await route.fulfill({ status: 200, json: mockPolicies });
+    });
+    await page.route("**/api/policies/*/bundle", async (route) => {
+      requested = true;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          bundle_version: 1,
+          algorithm: "ed25519",
+          key_id: "abc123",
+          tenant_id: "default",
+          version: "nist-pqc-2026.1",
+          profile: mockPolicies.available[0],
+          profile_sha256: "digest",
+          signature: "signature"
+        })
+      });
+    });
+
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Policy Studio" }).click();
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export signed policy bundle for nist-pqc-2026.1" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe("nist-pqc-2026.1.bundle.json");
+    expect(requested).toBe(true);
+  });
+
   test("Should schedule a future policy activation and show the pending banner", async ({ page }) => {
     let body: Record<string, unknown> | null = null;
     await page.route("**/api/policies", async (route) => {

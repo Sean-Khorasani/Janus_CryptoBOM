@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Signed policy bundles: `GET /api/policies/{version}/bundle` exports an
+  Ed25519-signed JSON bundle (canonical payload with profile SHA-256 and
+  deterministic `key_id` derived from the command-signing secret), and
+  `GET /api/policy-signing-key` publishes the verification key. `POST
+  /api/policies/import-bundle` verifies key id, digest, signature and caller
+  tenant, then stages the profile as a pending maker-checker policy proposal
+  (`import`/`update`, 50-pending cap) rather than applying it directly.
+  Exports audit `POLICY_BUNDLE_EXPORT`, imports audit `POLICY_BUNDLE_IMPORT`;
+  Policy Studio adds a **Signed bundle** export action. Handler tests, UI build
+  and Playwright policy-studio coverage added.
 - Git-backed policy sync (migration 94): tenant-scoped GitHub/GitLab policy
   source configuration (`GET/PUT/DELETE /api/admin/policy-git`) with safe
   repository/branch/path validation, configurable GitHub Enterprise/self-managed

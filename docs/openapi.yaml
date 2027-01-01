@@ -733,6 +733,46 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Revision not found }
+  /api/policies/{version}/bundle:
+    get:
+      tags: [Policies & compliance]
+      summary: Export an Ed25519-signed policy bundle for a tenant policy profile (audit POLICY_BUNDLE_EXPORT)
+      parameters:
+        - { name: version, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Signed policy bundle JSON (Content-Disposition attachment)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyBundle' }
+        '404': { description: Policy not found }
+        '503': { description: Policy signing secret unavailable }
+  /api/policies/import-bundle:
+    post:
+      tags: [Policies & compliance]
+      summary: Verify a signed policy bundle and stage it as a pending maker-checker proposal (operator/admin; audit POLICY_BUNDLE_IMPORT)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PolicyBundle' }
+      responses:
+        '201': { description: Pending proposal staged with status, key_id and proposal }
+        '400': { description: Malformed, tampered, wrong-key or wrong-tenant bundle }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Pending policy proposal limit reached (50) }
+        '503': { description: Policy signing secret unavailable }
+  /api/policy-signing-key:
+    get:
+      tags: [Policies & compliance]
+      summary: Publish the Ed25519 policy bundle verification key and key_id
+      responses:
+        '200':
+          description: Signing key metadata and base64 public key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicySigningKey' }
+        '503': { description: Policy signing secret unavailable }
   /api/policies/{version}/proposals:
     get:
       tags: [Policies & compliance]
@@ -3442,6 +3482,25 @@ components:
         last_login_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PolicyBundle:
+      type: object
+      required: [bundle_version, algorithm, key_id, tenant_id, version, profile, profile_sha256, signature]
+      properties:
+        bundle_version: { type: integer, enum: [1] }
+        algorithm: { type: string, enum: [ed25519] }
+        key_id: { type: string }
+        created_at: { type: string, format: date-time }
+        tenant_id: { type: string }
+        version: { type: string }
+        profile: { $ref: '#/components/schemas/PolicyProfile' }
+        profile_sha256: { type: string }
+        signature: { type: string, description: Base64 Ed25519 signature over the canonical bundle payload }
+    PolicySigningKey:
+      type: object
+      properties:
+        algorithm: { type: string, enum: [ed25519] }
+        key_id: { type: string }
+        public_key: { type: string, description: Base64 Ed25519 public key }
     PolicyGitConfig:
       type: object
       properties:

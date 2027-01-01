@@ -512,6 +512,24 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
     }
   };
 
+  // Export a signed, verifiable policy bundle for a profile.
+  const handleExportBundle = async (version: string) => {
+    setError(null);
+    try {
+      const res = await fetch(`/api/policies/${encodeURIComponent(version)}/bundle`, { headers: getAuthHeaders() });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const bundle = await res.text();
+      const url = URL.createObjectURL(new Blob([bundle], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${version}.bundle.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export signed policy bundle");
+    }
+  };
+
   // UX-006: delete a profile (admin; server refuses the active one).
   const handleDelete = async (version: string) => {
     if (!window.confirm(`Delete policy profile "${version}"? This cannot be undone.`)) return;
@@ -700,7 +718,7 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
                     </button>
                   </div>
                 )}
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => handleExport(p.version)}
@@ -708,6 +726,14 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
                     aria-label={`Export profile ${p.version} as YAML`}
                   >
                     Export YAML
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportBundle(p.version)}
+                    className="flex-1 h-8 rounded border border-[#dfe5dc] text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
+                    aria-label={`Export signed policy bundle for ${p.version}`}
+                  >
+                    Signed bundle
                   </button>
                   {!isActive && role === "admin" && (
                     <button

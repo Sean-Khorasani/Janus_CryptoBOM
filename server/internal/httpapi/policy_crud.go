@@ -71,6 +71,8 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 			a.policyRevisionByID(w, r, version, parts[2])
 		case len(parts) == 2 && parts[1] == "diff":
 			a.policyRevisionDiff(w, r, version)
+		case len(parts) == 2 && parts[1] == "bundle":
+			a.policyBundle(w, r, version)
 		case len(parts) == 2 && parts[1] == "rollback":
 			a.policyRollback(w, r, version)
 		case len(parts) == 2 && parts[1] == "proposals":

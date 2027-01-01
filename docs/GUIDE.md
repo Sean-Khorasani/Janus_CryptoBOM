@@ -1105,8 +1105,23 @@ and proposal id (`GET /api/admin/policy-git`), audits `POLICY_GIT_SYNC`, handles
 upstream/parse errors, and enforces the 50-pending-proposal limit. Policy Git
 configs are included in DSAR export with ciphertext stripped and purged with the
 tenant; Settings & Admin adds a Policy Git sync panel for config, sync,
-last-sync visibility and deletion. Writing back PRs/commit status and signed
-policy bundles remain future work.
+last-sync visibility and deletion.
+
+**Signed policy bundles.** Policy profiles can be exported as Ed25519-signed
+JSON bundles via `GET /api/policies/{version}/bundle` (also available from
+Policy Studio's **Signed bundle** action): the bundle carries `bundle_version`,
+`algorithm`, `key_id`, `created_at`, `tenant_id`, `version`, the profile,
+`profile_sha256` and `signature`. The deterministic keypair is derived from the
+server's command-signing secret with a policy-bundle domain separation label;
+`GET /api/policy-signing-key` publishes `algorithm`, `key_id` and base64
+`public_key` for out-of-band verification. `POST /api/policies/import-bundle`
+(operator/admin) verifies the key id, profile SHA-256 and Ed25519 signature,
+requires the bundle `tenant_id` to match the caller tenant, and stages the
+verified profile as a pending maker-checker policy proposal (`import`/`update`,
+subject to the 50-pending limit) instead of applying it directly; exports audit
+`POLICY_BUNDLE_EXPORT` and imports audit `POLICY_BUNDLE_IMPORT`. Bundle exports
+fail with `503` when no signing secret is configured. Writing back Git PRs or
+commit status remains future work.
 
 **Typical workflows:** an *operator* triages critical/high findings, runs a dry-run
 simulation, creates a wave plan, records approval, enqueues signed migrations and
