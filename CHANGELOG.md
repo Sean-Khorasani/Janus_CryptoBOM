@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant mitigation windows for analytics annotations (migration 80):
+  `GET/POST /api/analytics/mitigation-windows` and
+  `DELETE /api/analytics/mitigation-windows/{window_id}` store operator/admin
+  planned migration or change-freeze ranges with optional RFC3339 overlap
+  filtering, validation, tenant isolation, `MITIGATION_WINDOW_CREATE`/`DELETE`
+  audit records and DSAR export/purge integration. Analytics adds a Mitigation
+  Windows panel (list/add/delete for manager roles). Handler/store/live
+  Postgres tests, Playwright `mitigation-windows.spec.ts` and
+  API_REFERENCE/OpenAPI/GUIDE updates included.
 - Policy Studio scheduled activation UI: pending schedule banner loaded from
   `GET /api/policies`, per-profile local datetime picker and Schedule
   activation action posting `{version, effective_at}` to

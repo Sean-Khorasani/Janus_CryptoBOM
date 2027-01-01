@@ -136,6 +136,9 @@ type Store interface {
 	DecideTenantPolicyProposal(ctx context.Context, tenantID, version, proposalID, decision, actor, note string) (*TenantPolicyProposal, error)
 	LatestTelemetryForTenant(ctx context.Context, tenantID string, limit int) ([]*pb.CbomTelemetryPayload, error)
 	DeleteTenantPolicyProfile(ctx context.Context, tenantID, version string) error
+	ListMitigationWindows(ctx context.Context, tenantID string, from, to *time.Time) ([]MitigationWindow, error)
+	CreateMitigationWindow(ctx context.Context, w *MitigationWindow) (*MitigationWindow, error)
+	DeleteMitigationWindow(ctx context.Context, tenantID, windowID string) (bool, error)
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
 	ListAgentEnrollmentTokensForTenant(ctx context.Context, tenantID string) ([]AgentEnrollmentToken, error)
@@ -2204,6 +2207,21 @@ ALTER TABLE tenant_policy_state ADD COLUMN IF NOT EXISTS scheduled_updated_by TE
 CREATE INDEX IF NOT EXISTS idx_policy_state_scheduled_due
   ON tenant_policy_state(scheduled_effective_at)
   WHERE scheduled_effective_at IS NOT NULL;
+`},
+	{80, "Tenant mitigation windows for analytics annotations", `
+CREATE TABLE IF NOT EXISTS mitigation_windows (
+  window_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id   TEXT NOT NULL DEFAULT 'default',
+  label       TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  starts_at   TIMESTAMPTZ NOT NULL,
+  ends_at     TIMESTAMPTZ NOT NULL,
+  created_by  TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (ends_at > starts_at)
+);
+CREATE INDEX IF NOT EXISTS idx_mitigation_windows_tenant
+  ON mitigation_windows(tenant_id, starts_at DESC);
 `},
 }
 
@@ -6633,6 +6651,7 @@ type TenantDataExport struct {
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
+	MitigationWindows      json.RawMessage `json:"mitigation_windows"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -6743,6 +6762,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.ScanRuns, `SELECT * FROM scan_runs WHERE host_uuid IN (` + assetTenant + `) ORDER BY scan_finished DESC`, nil},
 		{&out.TelemetrySummary, `SELECT telemetry_id, host_uuid, scan_started, scan_finished, component_count, finding_count, network_observation_count, received_at FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `) ORDER BY received_at DESC`, nil},
 		{&out.TenantPolicyProposals, `SELECT * FROM tenant_policy_proposals WHERE tenant_id=$1 ORDER BY requested_at DESC`, nil},
+		{&out.MitigationWindows, `SELECT * FROM mitigation_windows WHERE tenant_id=$1 ORDER BY starts_at DESC`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
 		{&out.FindingComments, `SELECT * FROM finding_comments WHERE finding_id IN (` + findingTenant + `) ORDER BY created_at`, nil},
 		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
@@ -6856,6 +6876,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_policy_profiles", `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1`},
 		{"tenant_policy_revisions", `DELETE FROM tenant_policy_revisions WHERE tenant_id=$1`},
 		{"tenant_policy_proposals", `DELETE FROM tenant_policy_proposals WHERE tenant_id=$1`},
+		{"mitigation_windows", `DELETE FROM mitigation_windows WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
 		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},

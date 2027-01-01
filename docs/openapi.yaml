@@ -2080,6 +2080,55 @@ paths:
               schema: { $ref: '#/components/schemas/ScanDiff' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Host or scan not found in caller tenant }
+  /api/analytics/mitigation-windows:
+    get:
+      tags: [Fleet & inventory]
+      summary: List tenant mitigation windows (optionally overlapping from..to)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Mitigation windows newest-first (X-Total-Count header)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MitigationWindow' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Fleet & inventory]
+      summary: Create a mitigation window annotation (operator/admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, starts_at, ends_at]
+              properties:
+                label: { type: string, maxLength: 120 }
+                description: { type: string, maxLength: 512 }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Created mitigation window
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MitigationWindow' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/analytics/mitigation-windows/{window_id}:
+    delete:
+      tags: [Fleet & inventory]
+      summary: Delete a caller-tenant mitigation window (operator/admin; audit-logged)
+      parameters:
+        - { name: window_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted mitigation window }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Mitigation window not found in caller tenant }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -2731,6 +2780,17 @@ components:
         high_count: { type: integer }
         max_severity: { type: integer }
         network_observation_count: { type: integer }
+    MitigationWindow:
+      type: object
+      properties:
+        window_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        label: { type: string }
+        description: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
     ScanDiff:
       type: object
       properties:

@@ -662,6 +662,18 @@ unchanged count, and finding occurrences as new/resolved/regressed (severity
 increase) plus persisting count. All analytics endpoints are tenant-scoped and
 viewer-readable except snapshot capture.
 
+**Mitigation windows.** `GET /api/analytics/mitigation-windows` lists
+tenant-scoped planned migration/change-freeze annotations newest-first (optional
+RFC3339 `from`/`to` overlap filter, `X-Total-Count`). Operator/admin roles
+create windows via `POST /api/analytics/mitigation-windows` (`label` 1-120
+chars, optional `description` <=512 chars, `starts_at`/`ends_at` with
+`ends_at > starts_at`; audit `MITIGATION_WINDOW_CREATE`) and delete them via
+`DELETE /api/analytics/mitigation-windows/{window_id}` (audit
+`MITIGATION_WINDOW_DELETE`; tenant-scoped `404`). Migration 80 adds the
+`mitigation_windows` table; DSAR tenant export/purge includes it. The Analytics
+tab renders a Mitigation Windows panel for listing, adding and deleting windows
+for manager roles.
+
 **Async export jobs.** Beside the synchronous `/api/export/*` endpoints,
 `POST /api/exports` with `{"format":"cyclonedx|csv|sarif|siem"}` queues a
 tenant-scoped export job (schema 61 `export_jobs`, `202`, audit
@@ -783,8 +795,9 @@ chart, recent snapshot table, manual snapshot capture, remediation burn-down /
 velocity / mean-time-to-remediate and SLA on-time/overdue history
 (`GET /api/analytics/remediation`, SVG burn-down chart and daily activity
 table), scan-to-scan component/finding diff for a selected host with
-new/removed/changed and resolved/regressed items, and an operator/admin
-Scheduled reports panel to
+new/removed/changed and resolved/regressed items, an operator/admin Mitigation
+Windows panel to annotate planned migration/change-freeze windows, and an
+operator/admin Scheduled reports panel to
 create, enable/disable, run now and delete signed-webhook report schedules),
 **Wave Plans** (phased migration planning
 with readiness checklist + dependency ordering), **LLM Analysis** (provider

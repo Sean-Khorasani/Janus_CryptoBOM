@@ -133,6 +133,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/analytics/trends", api.postureTrends)
 	mux.HandleFunc("/api/analytics/remediation", api.remediationAnalytics)
 	mux.HandleFunc("/api/analytics/scan-diff", api.scanDiff)
+	mux.HandleFunc("/api/analytics/mitigation-windows", api.mitigationWindows)
+	mux.HandleFunc("/api/analytics/mitigation-windows/", api.mitigationWindowItem)
 	mux.HandleFunc("/api/readiness/config", api.readinessConfig)
 	mux.HandleFunc("/api/assets", api.assets)
 	mux.HandleFunc("/api/assets/metadata", api.assetMetadataList)
