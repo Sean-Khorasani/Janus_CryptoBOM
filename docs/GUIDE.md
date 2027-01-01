@@ -766,8 +766,27 @@ on failure), records `last_inventory_status`/`error`/`count`/`synced_at` on the
 config and audits `PKI_INVENTORY_SYNC`. The cached inventory is readable by
 authenticated tenant users via `GET /api/pki/certificates` (`X-Total-Count`,
 ordered by expiry), is included in DSAR export/purge, and is displayed in the
-Settings & Admin PKI panel with a **Sync PKI inventory** action. Keyfactor/
-Venafi/KMS connectors and Vault/KMS key inventory remain future work.
+Settings & Admin PKI panel with a **Sync PKI inventory** action.
+
+**External KMS key inventory (AWS KMS).** Admins configure tenant-scoped AWS
+KMS read-only credentials via `GET/PUT/DELETE /api/admin/kms` (`provider:
+aws_kms`, `region`, optional `base_url` for custom endpoints, `access_key_id`,
+encrypted `secret_access_key` and optional STS `session_token` masked as
+`secret_configured`/`session_token_configured`, preserved when blank and
+removable with `clear_secret`/`clear_session_token`). `POST
+/api/admin/kms/sync` (admin, optional `{limit}` 1-500 default 200) paginates
+`ListKeys`, calls `DescribeKey` per key through the SSRF-safe client with each
+request signed using AWS Signature Version 4 (service `kms`), maps key
+ID/ARN/account/description/manager/state/spec/usage/origin/enabled/multi-region
+and creation/deletion timestamps into `tenant_kms_keys`, atomically replaces
+the tenant's cached keys (failures preserve the last good inventory), records
+`last_sync_status`/`error`/`count`/`at` on the config and audits
+`KMS_INVENTORY_SYNC`. Authenticated tenant users can read the cached inventory
+via `GET /api/kms/keys` (`X-Total-Count`); secrets are stripped from DSAR
+exports and configs/keys are purged with the tenant. Settings & Admin adds an
+**External KMS key inventory (AWS KMS)** panel for configuration, sync, last-sync
+visibility, deletion and the synced key table. Keyfactor/Venafi connectors and
+Vault Transit key inventory remain future work.
 
 In the dashboard, opening an agent from **Fleet Command → Agent Inventory**
 shows an **Asset Metadata** panel (owner, business service, criticality, comma-

@@ -52,6 +52,7 @@ type API struct {
 	policyGitClient *http.Client
 	cmdbClient      *http.Client
 	pkiClient       *http.Client
+	kmsClient       *http.Client
 	itsmClient      *http.Client
 	creds           []config.Credential
 	revoked         *revocationCache // session invalidation on password change (AUTH-002)
@@ -280,6 +281,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/pki", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPKI)))
 	mux.Handle("/api/admin/pki/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPKISync)))
 	mux.HandleFunc("/api/pki/certificates", api.listPKICertificates)
+	mux.Handle("/api/admin/kms", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminKMS)))
+	mux.Handle("/api/admin/kms/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminKMSSync)))
+	mux.HandleFunc("/api/kms/keys", api.listKMSKeys)
 	mux.Handle("/api/admin/break-glass", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodPost)(http.HandlerFunc(api.adminBreakGlass))))
 	mux.Handle("/api/admin/break-glass/", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodDelete)(http.HandlerFunc(api.adminBreakGlassItem))))
 	mux.HandleFunc("/api/auth/memberships", api.authMemberships)

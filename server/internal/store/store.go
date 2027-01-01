@@ -158,6 +158,12 @@ type Store interface {
 	RecordTenantPKIInventorySync(ctx context.Context, tenantID, status, errMsg string, count int, syncedAt time.Time) error
 	ReplaceTenantPKICertificates(ctx context.Context, tenantID, provider string, certs []TenantPKICertificate, syncedAt time.Time) error
 	ListTenantPKICertificates(ctx context.Context, tenantID, provider string) ([]TenantPKICertificate, error)
+	GetTenantKMSConfig(ctx context.Context, tenantID string) (*TenantKMSConfig, error)
+	UpsertTenantKMSConfig(ctx context.Context, c *TenantKMSConfig) (*TenantKMSConfig, error)
+	DeleteTenantKMSConfig(ctx context.Context, tenantID string) (bool, error)
+	RecordTenantKMSSync(ctx context.Context, tenantID, status, errMsg string, count int, syncedAt time.Time) error
+	ReplaceTenantKMSKeys(ctx context.Context, tenantID, provider string, keys []TenantKMSKey, syncedAt time.Time) error
+	ListTenantKMSKeys(ctx context.Context, tenantID, provider string) ([]TenantKMSKey, error)
 	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
 	GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error)
 	UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error
@@ -2576,6 +2582,44 @@ ALTER TABLE tenant_policy_git_configs
   ADD COLUMN IF NOT EXISTS last_writeback_context TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS last_writeback_sha TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS last_writeback_error TEXT NOT NULL DEFAULT '';
+`},
+	{100, "External KMS key inventory configuration and cache", `
+CREATE TABLE IF NOT EXISTS tenant_kms_configs (
+  tenant_id                   TEXT PRIMARY KEY,
+  provider                    TEXT NOT NULL CHECK (provider IN ('aws_kms')),
+  base_url                    TEXT NOT NULL DEFAULT '',
+  region                      TEXT NOT NULL,
+  access_key_id               TEXT NOT NULL,
+  secret_ciphertext           TEXT NOT NULL DEFAULT '',
+  session_token_ciphertext    TEXT NOT NULL DEFAULT '',
+  updated_by                  TEXT NOT NULL DEFAULT '',
+  updated_at                  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_sync_at                TIMESTAMPTZ,
+  last_sync_status            TEXT NOT NULL DEFAULT '',
+  last_sync_error             TEXT NOT NULL DEFAULT '',
+  last_sync_count             INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS tenant_kms_keys (
+  tenant_id        TEXT NOT NULL,
+  provider         TEXT NOT NULL DEFAULT 'aws_kms',
+  key_id           TEXT NOT NULL,
+  arn              TEXT NOT NULL DEFAULT '',
+  account_id       TEXT NOT NULL DEFAULT '',
+  description      TEXT NOT NULL DEFAULT '',
+  key_manager      TEXT NOT NULL DEFAULT '',
+  key_state        TEXT NOT NULL DEFAULT '',
+  key_spec         TEXT NOT NULL DEFAULT '',
+  key_usage        TEXT NOT NULL DEFAULT '',
+  origin           TEXT NOT NULL DEFAULT '',
+  enabled          BOOLEAN NOT NULL DEFAULT false,
+  multi_region     BOOLEAN NOT NULL DEFAULT false,
+  creation_date    TIMESTAMPTZ,
+  deletion_date    TIMESTAMPTZ,
+  synced_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, provider, key_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_kms_keys_state
+  ON tenant_kms_keys(tenant_id, key_state);
 `},
 }
 
@@ -7138,6 +7182,8 @@ type TenantDataExport struct {
 	TenantCMDBConfigs      json.RawMessage `json:"tenant_cmdb_configs"`
 	TenantPKIConfigs       json.RawMessage `json:"tenant_pki_configs"`
 	TenantPKICertificates  json.RawMessage `json:"tenant_pki_certificates"`
+	TenantKMSConfigs       json.RawMessage `json:"tenant_kms_configs"`
+	TenantKMSKeys          json.RawMessage `json:"tenant_kms_keys"`
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
@@ -7240,6 +7286,8 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.TenantCMDBConfigs, `SELECT * FROM tenant_cmdb_configs WHERE tenant_id=$1`, []string{"password_ciphertext"}},
 		{&out.TenantPKIConfigs, `SELECT * FROM tenant_pki_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
 		{&out.TenantPKICertificates, `SELECT * FROM tenant_pki_certificates WHERE tenant_id=$1 ORDER BY not_after`, nil},
+		{&out.TenantKMSConfigs, `SELECT * FROM tenant_kms_configs WHERE tenant_id=$1`, []string{"secret_ciphertext", "session_token_ciphertext"}},
+		{&out.TenantKMSKeys, `SELECT * FROM tenant_kms_keys WHERE tenant_id=$1 ORDER BY key_id`, nil},
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
 		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
@@ -7407,6 +7455,8 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_cmdb_configs", `DELETE FROM tenant_cmdb_configs WHERE tenant_id=$1`},
 		{"tenant_pki_certificates", `DELETE FROM tenant_pki_certificates WHERE tenant_id=$1`},
 		{"tenant_pki_configs", `DELETE FROM tenant_pki_configs WHERE tenant_id=$1`},
+		{"tenant_kms_keys", `DELETE FROM tenant_kms_keys WHERE tenant_id=$1`},
+		{"tenant_kms_configs", `DELETE FROM tenant_kms_configs WHERE tenant_id=$1`},
 		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
 		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},

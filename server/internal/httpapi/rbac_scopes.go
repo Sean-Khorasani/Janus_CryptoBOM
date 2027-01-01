@@ -118,7 +118,8 @@ func resourceForPath(path string) string {
 		return "reports"
 	case strings.HasPrefix(path, "/api/llm"):
 		return "ai"
-	case strings.HasPrefix(path, "/api/hsm"), strings.HasPrefix(path, "/api/certificates"):
+	case strings.HasPrefix(path, "/api/hsm"), strings.HasPrefix(path, "/api/certificates"),
+		strings.HasPrefix(path, "/api/pki"), strings.HasPrefix(path, "/api/kms"):
 		return "crypto"
 	case strings.HasPrefix(path, "/api/departments"), strings.HasPrefix(path, "/api/org"):
 		return "organization"

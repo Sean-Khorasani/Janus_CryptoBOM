@@ -1539,6 +1539,82 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/PKICertificate' }
+  /api/admin/kms:
+    get:
+      tags: [Admin & governance]
+      summary: Get caller-tenant external KMS inventory configuration (admin; secrets masked)
+      responses:
+        '200':
+          description: Configuration view with configured flag, masked secret flags and last sync metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KMSConfig' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Admin & governance]
+      summary: Save caller-tenant external KMS inventory configuration (admin; secrets encrypted/masked; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, region, access_key_id]
+              properties:
+                provider: { type: string, enum: [aws_kms] }
+                region: { type: string, description: AWS region such as us-east-1 }
+                base_url: { type: string, description: Optional HTTPS or localhost HTTP endpoint override }
+                access_key_id: { type: string }
+                secret_access_key: { type: string, description: Encrypted at rest; required when creating; blank preserves existing }
+                session_token: { type: string, description: Optional STS session token; encrypted at rest; blank preserves existing }
+                clear_secret: { type: boolean, default: false }
+                clear_session_token: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Saved configuration view (secrets masked)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KMSConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete caller-tenant external KMS configuration (admin; audit-logged)
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Configuration not found }
+  /api/admin/kms/sync:
+    post:
+      tags: [Admin & governance]
+      summary: Sync AWS KMS key metadata into the tenant cache (admin; SigV4-signed read-only calls; audit-logged)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                limit: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        '200': { description: Synced inventory with status, provider, count, total_keys, truncated and synced_at }
+        '400': { description: KMS not configured or invalid limit }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { description: AWS KMS list/describe/parse error (last good inventory preserved) }
+  /api/kms/keys:
+    get:
+      tags: [Certificates]
+      summary: List cached external KMS keys for the caller tenant (ordered by key ID)
+      responses:
+        '200':
+          description: Cached external KMS keys (X-Total-Count header)
+          headers:
+            X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/KMSKey' }
   /api/admin/cmdb:
     get:
       tags: [Admin & governance]
@@ -3781,6 +3857,42 @@ components:
         not_after: { type: string, format: date-time, nullable: true }
         revoked_at: { type: string, format: date-time, nullable: true }
         certificate_pem: { type: string }
+        synced_at: { type: string, format: date-time }
+    KMSConfig:
+      type: object
+      properties:
+        configured: { type: boolean }
+        tenant_id: { type: string }
+        provider: { type: string, enum: [aws_kms] }
+        base_url: { type: string }
+        region: { type: string }
+        access_key_id: { type: string }
+        secret_configured: { type: boolean }
+        session_token_configured: { type: boolean }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        last_sync_at: { type: string, format: date-time, nullable: true }
+        last_sync_status: { type: string }
+        last_sync_error: { type: string }
+        last_sync_count: { type: integer }
+    KMSKey:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        provider: { type: string }
+        key_id: { type: string }
+        arn: { type: string }
+        account_id: { type: string }
+        description: { type: string }
+        key_manager: { type: string }
+        key_state: { type: string }
+        key_spec: { type: string }
+        key_usage: { type: string }
+        origin: { type: string }
+        enabled: { type: boolean }
+        multi_region: { type: boolean }
+        creation_date: { type: string, format: date-time, nullable: true }
+        deletion_date: { type: string, format: date-time, nullable: true }
         synced_at: { type: string, format: date-time }
     CMDBConfig:
       type: object

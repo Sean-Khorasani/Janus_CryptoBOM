@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- AWS KMS key inventory connector (migration 100): `GET/PUT/DELETE
+  /api/admin/kms` stores tenant-scoped AWS KMS read-only credentials (region,
+  optional endpoint override, access key ID, encrypted secret access key and
+  optional STS session token masked/preserved/clearable) and audits
+  `KMS_CONFIG_UPDATE`/`DELETE`. `POST /api/admin/kms/sync` paginates `ListKeys`
+  and calls `DescribeKey` per key through the SSRF-safe client with AWS
+  Signature Version 4 signing, atomically replaces cached `tenant_kms_keys`
+  metadata (failures preserve the last good inventory), records last-sync
+  status/error/count/time and audits `KMS_INVENTORY_SYNC`. `GET /api/kms/keys`
+  lists cached keys (`X-Total-Count`); secrets are stripped from DSAR exports
+  and configs/keys are purged with the tenant. Settings & Admin adds an
+  **External KMS key inventory (AWS KMS)** panel with config, sync, delete and
+  key table. Handler/store/live Postgres tests and Playwright `kms-inventory`
+  coverage added.
 - ITSM ticket push-back and background sync: `POST
   /api/cases/{case_id}/tickets/{link_id}/push` pushes the current case status
   to linked Jira issues (transition lookup/POST by target status) or ServiceNow

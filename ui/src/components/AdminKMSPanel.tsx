@@ -1,0 +1,319 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { KeyRound, RefreshCw, Save, Trash2 } from "lucide-react";
+import { errorMessage } from "../apiError";
+
+type KMSConfig = {
+  configured: boolean;
+  tenant_id?: string;
+  provider?: string;
+  base_url?: string;
+  region?: string;
+  access_key_id?: string;
+  secret_configured?: boolean;
+  session_token_configured?: boolean;
+  updated_by?: string;
+  updated_at?: string;
+  last_sync_at?: string;
+  last_sync_status?: string;
+  last_sync_error?: string;
+  last_sync_count?: number;
+};
+
+type KMSKey = {
+  key_id: string;
+  provider?: string;
+  arn?: string;
+  account_id?: string;
+  description?: string;
+  key_manager?: string;
+  key_state?: string;
+  key_spec?: string;
+  key_usage?: string;
+  origin?: string;
+  enabled?: boolean;
+  multi_region?: boolean;
+  creation_date?: string;
+  deletion_date?: string;
+  synced_at?: string;
+};
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = localStorage.getItem("janus_token");
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+}
+
+function formatTime(value?: string): string {
+  if (!value) return "-";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+const cardClass = "rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]";
+const inputClass = "h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]";
+const buttonClass = "inline-flex h-8 items-center gap-1.5 rounded border border-[#dfe5dc] bg-white px-3 text-xs font-medium hover:bg-[#edf1ea] disabled:opacity-50 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]";
+const primaryClass = "inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]";
+
+const emptyForm = {
+  provider: "aws_kms",
+  base_url: "",
+  region: "",
+  access_key_id: "",
+  secret_access_key: "",
+  session_token: "",
+  clear_secret: false,
+  clear_session_token: false
+};
+
+export function AdminKMSPanel() {
+  const [config, setConfig] = useState<KMSConfig>({ configured: false });
+  const [keys, setKeys] = useState<KMSKey[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [inventoryError, setInventoryError] = useState("");
+  const [status, setStatus] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+
+  const applyConfig = useCallback((view: KMSConfig) => {
+    setConfig(view);
+    if (!view.configured) {
+      setForm(emptyForm);
+      return;
+    }
+    setForm({
+      provider: view.provider || "aws_kms",
+      base_url: view.base_url || "",
+      region: view.region || "",
+      access_key_id: view.access_key_id || "",
+      secret_access_key: "",
+      session_token: "",
+      clear_secret: false,
+      clear_session_token: false
+    });
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    setInventoryError("");
+    try {
+      const [response, keysResponse] = await Promise.all([
+        fetch("/api/admin/kms", { headers: authHeaders() }),
+        fetch("/api/kms/keys", { headers: authHeaders() }),
+      ]);
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const data = await response.json() as KMSConfig;
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        applyConfig({ ...data, configured: Boolean(data.configured) });
+      } else {
+        applyConfig({ configured: false });
+      }
+      if (keysResponse.ok) {
+        const loaded = await keysResponse.json() as KMSKey[];
+        setKeys(Array.isArray(loaded) ? loaded : []);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load KMS inventory configuration");
+    } finally {
+      setLoading(false);
+    }
+  }, [applyConfig]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setStatus("");
+    try {
+      const response = await fetch("/api/admin/kms", {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          provider: form.provider,
+          base_url: form.base_url.trim(),
+          region: form.region.trim(),
+          access_key_id: form.access_key_id.trim(),
+          secret_access_key: form.secret_access_key,
+          session_token: form.session_token,
+          clear_secret: form.clear_secret,
+          clear_session_token: form.clear_session_token
+        })
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const saved = await response.json() as KMSConfig;
+      applyConfig(saved);
+      setStatus("KMS inventory configuration saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "KMS inventory configuration save failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeConfig = async () => {
+    setSaving(true);
+    setError("");
+    setStatus("");
+    try {
+      const response = await fetch("/api/admin/kms", { method: "DELETE", headers: authHeaders() });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      applyConfig({ configured: false });
+      setStatus("KMS inventory configuration deleted.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "KMS inventory configuration delete failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const syncInventory = async () => {
+    setSyncing(true);
+    setError("");
+    setInventoryError("");
+    setStatus("");
+    try {
+      const response = await fetch("/api/admin/kms/sync", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({})
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const result = await response.json() as { count?: number; total_keys?: number; truncated?: boolean };
+      setStatus(`Synced ${result.count ?? 0} AWS KMS key(s)${result.truncated ? ` (truncated from ${result.total_keys ?? 0})` : ""}.`);
+      await load();
+    } catch (err) {
+      setInventoryError(err instanceof Error ? err.message : "KMS inventory sync failed");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  return (
+    <div className={cardClass} aria-labelledby="admin-kms-heading">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 id="admin-kms-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
+            <KeyRound size={16} aria-hidden="true" /> External KMS key inventory (AWS KMS)
+          </h3>
+          <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
+            Sync customer and AWS-managed KMS key metadata through read-only ListKeys/DescribeKey calls signed with AWS Signature V4. Credentials are encrypted at rest and masked after saving.
+          </p>
+        </div>
+        <button type="button" className={buttonClass} onClick={() => void load()} disabled={loading}>
+          <RefreshCw size={13} aria-hidden="true" /> Refresh KMS
+        </button>
+      </div>
+      {error && <div role="alert" className="mt-2 rounded border border-[#efd2c8] bg-[#fff4ee] px-3 py-2 text-xs text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{error}</div>}
+      {status && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{status}</div>}
+      {loading ? (
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading KMS configuration...</p>
+      ) : (
+        <>
+          {!config.configured && (
+            <p className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">No external KMS configuration yet.</p>
+          )}
+          {config.configured && (
+            <div className="mt-2 grid gap-1 rounded border border-[#edf1ea] p-2 text-[11px] dark:border-[#2a3a30] sm:grid-cols-2">
+              <div>Provider: {config.provider || "-"} ({config.region || "-"})</div>
+              <div>Endpoint: {config.base_url || `default (${config.region || "-"})`}</div>
+              <div>Access key ID: <span className="font-mono">{config.access_key_id || "-"}</span></div>
+              <div>Secret: {config.secret_configured ? "configured (masked)" : "not set"} · Session token: {config.session_token_configured ? "configured (masked)" : "not set"}</div>
+              <div>Last sync: {config.last_sync_status || "-"} {config.last_sync_at ? `(${formatTime(config.last_sync_at)})` : ""} · {config.last_sync_count ?? 0} key(s)</div>
+              {config.last_sync_error && <div className="text-[#8b2d16] dark:text-[#f87171] sm:col-span-2">Sync error: {config.last_sync_error}</div>}
+            </div>
+          )}
+          <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void save(event)} aria-label="External KMS configuration">
+            <label className="flex flex-col gap-1">
+              <span>Provider</span>
+              <select aria-label="KMS provider" className={inputClass} value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value })}>
+                <option value="aws_kms">aws_kms</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span>Region</span>
+              <input aria-label="KMS region" className={inputClass} required value={form.region} onChange={event => setForm({ ...form, region: event.target.value })} placeholder="us-east-1" />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span>Endpoint URL (optional)</span>
+              <input aria-label="KMS endpoint URL" className={inputClass} value={form.base_url} onChange={event => setForm({ ...form, base_url: event.target.value })} placeholder="https://kms.us-east-1.amazonaws.com" />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span>Access key ID</span>
+              <input aria-label="KMS access key ID" className={`${inputClass} font-mono`} required value={form.access_key_id} onChange={event => setForm({ ...form, access_key_id: event.target.value })} placeholder="AKIA..." />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span>Secret access key (masked)</span>
+              <input aria-label="KMS secret access key" type="password" autoComplete="new-password" className={`${inputClass} font-mono`} value={form.secret_access_key} onChange={event => setForm({ ...form, secret_access_key: event.target.value })} placeholder={config.secret_configured ? "configured — leave blank to keep" : "secret access key"} />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span>Session token (optional, masked)</span>
+              <input aria-label="KMS session token" type="password" autoComplete="new-password" className={`${inputClass} font-mono`} value={form.session_token} onChange={event => setForm({ ...form, session_token: event.target.value })} placeholder={config.session_token_configured ? "configured — leave blank to keep" : "STS session token"} />
+            </label>
+            {config.secret_configured && (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" aria-label="Clear stored KMS secret" checked={form.clear_secret} onChange={event => setForm({ ...form, clear_secret: event.target.checked })} />
+                <span>Clear stored secret access key</span>
+              </label>
+            )}
+            {config.session_token_configured && (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" aria-label="Clear stored KMS session token" checked={form.clear_session_token} onChange={event => setForm({ ...form, clear_session_token: event.target.checked })} />
+                <span>Clear stored session token</span>
+              </label>
+            )}
+            <div className="flex flex-wrap items-end gap-2 sm:col-span-3">
+              <button type="submit" className={primaryClass} disabled={saving}>
+                <Save size={13} aria-hidden="true" /> {saving ? "Saving..." : "Save KMS config"}
+              </button>
+              <button type="button" className={buttonClass} disabled={!config.configured || syncing} onClick={() => void syncInventory()}>
+                <RefreshCw size={13} aria-hidden="true" /> {syncing ? "Syncing..." : "Sync KMS inventory"}
+              </button>
+              {config.configured && (
+                <button type="button" className={buttonClass} disabled={saving} onClick={() => void removeConfig()}>
+                  <Trash2 size={13} aria-hidden="true" /> Delete KMS config
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="mt-4 border-t border-[#edf1ea] pt-3 text-xs dark:border-[#22302a]">
+            <p className="font-semibold dark:text-[#e8ede9]">Synced AWS KMS key inventory ({keys.length})</p>
+            {inventoryError && <p role="alert" className="mt-2 rounded border border-[#efb7a5] bg-[#fff4ee] px-2 py-1 text-[11px] text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{inventoryError}</p>}
+            {keys.length === 0 ? (
+              <p className="mt-2 text-[#697469] dark:text-[#8fa991]">No synced KMS keys yet.</p>
+            ) : (
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full text-left text-[11px]" aria-label="AWS KMS key inventory">
+                  <thead className="text-[#697469] dark:text-[#8fa991]">
+                    <tr><th className="py-1">Key ID</th><th>Spec</th><th>Usage</th><th>State</th><th>Manager</th><th>Enabled</th><th>Created</th></tr>
+                  </thead>
+                  <tbody>
+                    {keys.map(key => (
+                      <tr key={key.key_id} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                        <td className="py-1">
+                          <div className="font-mono">{key.key_id}</div>
+                          {key.arn && <div className="max-w-72 truncate text-[10px] text-[#697469] dark:text-[#8fa991]" title={key.arn}>{key.arn}</div>}
+                        </td>
+                        <td>{key.key_spec || "-"}</td>
+                        <td>{key.key_usage || "-"}</td>
+                        <td>{key.key_state || "-"}{key.multi_region ? " · multi-region" : ""}</td>
+                        <td>{key.key_manager || "-"}</td>
+                        <td>{key.enabled ? "yes" : "no"}</td>
+                        <td>{formatTime(key.creation_date)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
