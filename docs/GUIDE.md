@@ -1040,7 +1040,15 @@ due time and recency. Reads are authenticated; writes require operator/admin,
 audit `CASE_CREATE`/`UPDATE`/`DELETE`, and cases participate in DSAR
 export/purge. The **Cases** tab provides create/edit/delete, inline status
 updates, server-side status/priority filters, viewer read-only mode and
-overdue indicators. The background SLA escalation worker
+overdue indicators. Case JSON includes `etag` and responses carry `ETag`:
+`GET /api/cases/{case_id}` honors `If-None-Match` (`304`) and `PUT`/`DELETE`
+accept `If-Match` (`412` on mismatch); mutating requests may also send
+`Idempotency-Key` (see the API conventions section in
+[API_REFERENCE.md](API_REFERENCE.md)) and all `/api/...` routes also respond
+on the `/api/v1/...` alias prefix with `X-Janus-API-Version`. The Cases tab
+sends `Idempotency-Key` on create (reusing the key on retry until success)
+and `If-Match` on update/status/delete when an ETag is known, reloading the
+list on `412`. The background SLA escalation worker
 (`JANUS_CASE_SLA_INTERVAL`, default 5m; `0` disables) atomically claims overdue
 open cases using each priority's configured escalation cooldown (default 4h)
 with `FOR UPDATE SKIP LOCKED`, increments `escalation_count`, records
@@ -1579,14 +1587,23 @@ a token. On Linux, `scripts/hsm-softhsm-init.sh` does the equivalent.
 The `janus-server` binary doubles as an admin CLI — no openssl or vendor tools needed:
 
 ```bash
+janus-server --help                                    # usage (exit 0)
+janus-server --version                                 # plain version line (exit 0)
+janus-server version --json                            # JSON {name,version,api_version,agent_protocol_version}
 janus-server config validate [--json]                  # validate env/config file without starting or printing secrets
 janus-server gen-hmac-key                              # 32-byte hex HMAC command key (baseline)
+janus-server gen-hmac-key --json                       # JSON {"command_signing_key":"..."}
 janus-server hsm info   --module /usr/lib/softhsm/libsofthsm2.so   # list slots: INDEX, slot-id, token
 janus-server hsm keygen --module ... --slot-index 0 --pin 1234 --algorithm ML-DSA-65
 janus-server hsm pubkey --module ... --slot-index 0 --pin 1234 --label janus-command-mldsa
 janus-server hsm list   --module ... --slot-index 0 --pin 1234
 janus-server hsm rm     --module ... --slot-index 0 --pin 1234 --label NAME
 ```
+
+Starting the server with no arguments runs the daemon; unknown flags or
+subcommands (or invalid arguments after `--version`/`--help`/`version`/
+`gen-hmac-key`) print usage to stderr and exit with code `2` rather than
+silently starting the server.
 
 `config validate` exits non-zero with a sanitized configuration error (or JSON
 `{ok:false,error}` with `--json`) when required settings are missing/invalid,

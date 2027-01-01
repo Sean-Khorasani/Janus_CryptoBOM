@@ -3193,7 +3193,9 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
     post:
       tags: [Fleet & inventory]
-      summary: Create a tenant SOC case (operator/admin; audit-logged)
+      summary: Create a tenant SOC case (operator/admin; supports Idempotency-Key; audit-logged)
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 128 }, description: '1-128 visible ASCII chars without spaces; identical retries replay the stored response with Idempotent-Replay: true' }
       requestBody:
         required: true
         content:
@@ -3215,12 +3217,16 @@ paths:
                   items: { type: string }
       responses:
         '201':
-          description: Created SOC case
+          description: 'Created SOC case (replayed responses include Idempotent-Replay: true)'
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SOCCase' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: An identical Idempotency-Key request is currently in progress (code idempotency_request_in_progress) }
+        '422': { description: Idempotency-Key was already used for a different request (code idempotency_key_reused) }
   /api/cases/assignment-rules:
     get:
       tags: [Fleet & inventory]
@@ -3381,21 +3387,26 @@ paths:
   /api/cases/{case_id}:
     get:
       tags: [Fleet & inventory]
-      summary: Get a caller-tenant SOC case
+      summary: Get a caller-tenant SOC case (supports ETag and If-None-Match)
       parameters:
         - { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: If-None-Match, in: header, required: false, schema: { type: string }, description: Return 304 when matching current ETag }
       responses:
         '200':
           description: SOC case
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SOCCase' }
+        '304': { description: Not modified (If-None-Match matched) }
         '404': { description: Case not found in caller tenant }
     put:
       tags: [Fleet & inventory]
-      summary: Replace a caller-tenant SOC case (operator/admin; audit-logged)
+      summary: Replace a caller-tenant SOC case (operator/admin; optional If-Match; audit-logged)
       parameters:
         - { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: If-Match, in: header, required: false, schema: { type: string }, description: Optional ETag precondition (* or tag); 412 on mismatch }
       requestBody:
         required: true
         content:
@@ -3418,21 +3429,26 @@ paths:
       responses:
         '200':
           description: Updated SOC case
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SOCCase' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Case not found in caller tenant }
+        '412': { description: If-Match precondition failed (code precondition_failed); case unchanged }
     delete:
       tags: [Fleet & inventory]
-      summary: Delete a caller-tenant SOC case (operator/admin; audit-logged)
+      summary: Delete a caller-tenant SOC case (operator/admin; optional If-Match; audit-logged)
       parameters:
         - { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: If-Match, in: header, required: false, schema: { type: string }, description: Optional ETag precondition (* or tag); 412 on mismatch }
       responses:
         '200': { description: Deleted SOC case }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Case not found in caller tenant }
+        '412': { description: If-Match precondition failed (code precondition_failed); case unchanged }
   /api/cases/{case_id}/auto-assign:
     post:
       tags: [Fleet & inventory]
@@ -4211,6 +4227,9 @@ components:
     XTotalCount:
       description: Total rows matching the query (for pagination)
       schema: { type: integer }
+    ETag:
+      description: Quoted strong entity tag of the SOC case for If-Match and If-None-Match
+      schema: { type: string }
   responses:
     BadRequest:
       description: Bad request
@@ -4866,6 +4885,7 @@ components:
         updated_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        etag: { type: string, description: Quoted strong ETag for If-Match/If-None-Match concurrency control }
     OrgRollupResponse:
       type: object
       properties:

@@ -362,7 +362,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// inner is the application stack; the auth-credential endpoints keep their own stricter
 	// 20/min limiter (wired on the mux above). tenantStatusGuard runs after auth so it
 	// can block archived/purged tenant identities before reaching the API mux.
-	var inner http.Handler = drainGuard(api, authWrapper(bodyLimit(api.tenantStatusGuard(ScopeEnforce(mux)))))
+	var inner http.Handler = apiVersionMiddleware(drainGuard(api, authWrapper(bodyLimit(api.tenantStatusGuard(ScopeEnforce(api.idempotencyMiddleware(mux)))))))
 	// Global per-IP rate limit across the whole REST API (OPS-002). Generous default so
 	// dashboard polling / WS-fallback is unaffected; JANUS_API_RATE_LIMIT_PER_MIN=0 disables.
 	if cfg.APIRateLimitPerMin > 0 {
@@ -382,6 +382,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 		root = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p := r.URL.Path
 			if p == "/api" || strings.HasPrefix(p, "/api/") ||
+				p == "/api/v1" || strings.HasPrefix(p, "/api/v1/") ||
 				p == "/scim" || strings.HasPrefix(p, "/scim/") ||
 				p == "/metrics" || strings.HasPrefix(p, "/metrics/") {
 				inner.ServeHTTP(w, r)

@@ -3,71 +3,113 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/janus-cbom/janus/server/internal/version"
 )
 
-// runCLIIfRequested turns `janus-server <subcommand> ...` into an admin CLI for the bits
-// an operator needs after install — generating the baseline HMAC command-signing key and
-// managing HSM signing keys — without a separate binary or external tools (openssl etc.).
-// Returns true if it handled a subcommand (caller then exits instead of starting the server).
-//
-//	janus-server config validate [--json]    validate environment/config-file settings and exit
-//	janus-server gen-hmac-key                generate a 32-byte hex HMAC command-signing key
-//	janus-server hsm info    --module ...    list HSM slots (index, id, token info)
-//	janus-server hsm keygen  --module ... --slot-index N --pin ... [--algorithm ML-DSA-65] [--label ...]
-//	janus-server hsm list    --module ... --slot-index N --pin ...
-//	janus-server hsm pubkey  --module ... --slot-index N --pin ... --label ...   (prints key hex + SHA-256 fingerprint)
-//	janus-server hsm rm      --module ... --slot-index N --pin ... --label ...
-func runCLIIfRequested() bool {
-	if len(os.Args) < 2 {
-		return false
-	}
-	switch os.Args[1] {
-	case "--version", "-version", "version":
-		fmt.Printf("janus-server %s\n", version.Full())
-		return true
-	case "--help", "-h", "help":
-		fmt.Fprintln(os.Stdout, `Usage:
+const cliUsage = `Usage:
   janus-server [--version|--help]
+  janus-server version [--json]
   janus-server config validate [--json]
-  janus-server gen-hmac-key
+  janus-server gen-hmac-key [--json]
   janus-server hsm <info|keygen|list|pubkey|rm> ...
-  janus-server agent <enroll|revoke|disable|activate|list> ...
+  janus-server agent <enroll|revoke|disable|activate|list|token|bulk-enroll|rotate> ...
   janus-server pki <init|command-ca|...> ...
 
-Start the server with no subcommand. Configuration is read from the environment
-and optional JANUS_CONFIG_FILE (see server/janus-server.env.example).`)
+Start the server with no arguments. Configuration is read from the environment
+and optional JANUS_CONFIG_FILE (see server/janus-server.env.example).`
+
+// runCLIIfRequested handles admin CLI subcommands before server startup.
+// Returns true when it handled a subcommand and the server must not start.
+// Unrecognized flags or subcommands exit with status 2 instead of silently
+// booting a server.
+func runCLIIfRequested() bool {
+	return runCLIArgs(os.Args[1:], os.Stdout, os.Stderr)
+}
+
+func runCLIArgs(args []string, stdout, stderr io.Writer) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "--version", "-version":
+		if len(args) > 1 {
+			fmt.Fprintf(stderr, "janus-server: unexpected arguments after %s\n%s\n", args[0], cliUsage)
+			os.Exit(2)
+		}
+		fmt.Fprintf(stdout, "janus-server %s\n", version.Full())
+		return true
+	case "version":
+		jsonOut, ok := parseOptionalJSONFlag(args[1:])
+		if !ok {
+			fmt.Fprintf(stderr, "janus-server: invalid arguments for version\n%s\n", cliUsage)
+			os.Exit(2)
+		}
+		if jsonOut {
+			_ = json.NewEncoder(stdout).Encode(map[string]string{
+				"name":                   "janus-server",
+				"version":                version.Full(),
+				"api_version":            version.APIVersion,
+				"agent_protocol_version": version.AgentProtocolVersion,
+			})
+		} else {
+			fmt.Fprintf(stdout, "janus-server %s\n", version.Full())
+		}
+		return true
+	case "--help", "-h", "help":
+		if len(args) > 1 {
+			fmt.Fprintf(stderr, "janus-server: unexpected arguments after %s\n%s\n", args[0], cliUsage)
+			os.Exit(2)
+		}
+		fmt.Fprintln(stdout, cliUsage)
 		return true
 	case "config":
-		runConfigCLI(os.Args[2:])
+		runConfigCLI(args[1:])
 		return true
 	case "gen-hmac-key":
-		genHMACKey()
+		jsonOut, ok := parseOptionalJSONFlag(args[1:])
+		if !ok {
+			fmt.Fprintf(stderr, "janus-server: invalid arguments for gen-hmac-key\n%s\n", cliUsage)
+			os.Exit(2)
+		}
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			fmt.Fprintln(stderr, "gen-hmac-key:", err)
+			os.Exit(1)
+		}
+		hexKey := hex.EncodeToString(b)
+		if jsonOut {
+			_ = json.NewEncoder(stdout).Encode(map[string]string{"command_signing_key": hexKey})
+		} else {
+			fmt.Fprintln(stdout, hexKey)
+		}
 		return true
 	case "hsm":
-		runHSMCLI(os.Args[2:]) // platform-specific (cgo vs stub)
+		runHSMCLI(args[1:]) // platform-specific (cgo vs stub)
 		return true
 	case "agent":
-		runAgentCLI(os.Args[2:]) // per-agent identity management (WP-029 P1)
+		runAgentCLI(args[1:]) // per-agent identity management (WP-029 P1)
 		return true
 	case "pki":
-		runPKICLI(os.Args[2:]) // Root CA + server cert for one-way TLS (WP-029 P2)
+		runPKICLI(args[1:]) // Root CA + server cert for one-way TLS (WP-029 P2)
 		return true
 	default:
-		return false
+		fmt.Fprintf(stderr, "janus-server: unknown subcommand or flag %q\n\n%s\n", args[0], cliUsage)
+		os.Exit(2)
+		return true
 	}
 }
 
-// genHMACKey prints a fresh 32-byte hex key for JANUS_COMMAND_SIGNING_KEY (and the agents'
-// command_signing_key). Replaces "openssl rand -hex 32" so operators need no external tools.
-func genHMACKey() {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		fmt.Fprintln(os.Stderr, "gen-hmac-key:", err)
-		os.Exit(1)
+func parseOptionalJSONFlag(args []string) (jsonOut, ok bool) {
+	if len(args) == 0 {
+		return false, true
 	}
-	fmt.Println(hex.EncodeToString(b))
+	if len(args) == 1 && (args[0] == "--json" || args[0] == "-json") {
+		return true, true
+	}
+	return false, false
 }

@@ -192,6 +192,9 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 		if cases == nil {
 			cases = []store.SOCCase{}
 		}
+		for i := range cases {
+			cases[i].ETag = computeSOCCaseETag(&cases[i])
+		}
 		w.Header().Set("X-Total-Count", fmt.Sprintf("%d", len(cases)))
 		writeJSON(w, http.StatusOK, cases)
 	case http.MethodPost:
@@ -261,6 +264,8 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 			Action:  "CASE_CREATE",
 			Details: details,
 		})
+		saved.ETag = computeSOCCaseETag(saved)
+		w.Header().Set("ETag", saved.ETag)
 		writeJSON(w, http.StatusCreated, saved)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -386,17 +391,33 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		entry.ETag = computeSOCCaseETag(entry)
+		w.Header().Set("ETag", entry.ETag)
+		if etagListMatches(r.Header.Get("If-None-Match"), entry.ETag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		writeJSON(w, http.StatusOK, entry)
 	case http.MethodPut:
 		if !requireWriteRole(w, r) {
 			return
 		}
+		existing, ok := a.getSOCCaseScoped(w, r, tenant, caseID)
+		if !ok {
+			return
+		}
+		currentETag := computeSOCCaseETag(existing)
+		if present, allowed := ifMatchAllowsMutation(r.Header.Get("If-Match"), currentETag); present && !allowed {
+			w.Header().Set("ETag", currentETag)
+			writeJSON(w, http.StatusPreconditionFailed, map[string]string{
+				"error": "case precondition failed: If-Match does not match current ETag",
+				"code":  "precondition_failed",
+			})
+			return
+		}
 		entry, problem := parseSOCCaseRequest(r, "", "", "")
 		if problem != "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
-			return
-		}
-		if _, ok := a.getSOCCaseScoped(w, r, tenant, caseID); !ok {
 			return
 		}
 		if len(entry.FindingIDs) > 0 {
@@ -429,12 +450,24 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 			Action:  "CASE_UPDATE",
 			Details: fmt.Sprintf("case_id=%s priority=%s status=%s queue=%s", saved.CaseID, saved.Priority, saved.Status, saved.Queue),
 		})
+		saved.ETag = computeSOCCaseETag(saved)
+		w.Header().Set("ETag", saved.ETag)
 		writeJSON(w, http.StatusOK, saved)
 	case http.MethodDelete:
 		if !requireWriteRole(w, r) {
 			return
 		}
-		if _, ok := a.getSOCCaseScoped(w, r, tenant, caseID); !ok {
+		existing, ok := a.getSOCCaseScoped(w, r, tenant, caseID)
+		if !ok {
+			return
+		}
+		currentETag := computeSOCCaseETag(existing)
+		if present, allowed := ifMatchAllowsMutation(r.Header.Get("If-Match"), currentETag); present && !allowed {
+			w.Header().Set("ETag", currentETag)
+			writeJSON(w, http.StatusPreconditionFailed, map[string]string{
+				"error": "case precondition failed: If-Match does not match current ETag",
+				"code":  "precondition_failed",
+			})
 			return
 		}
 		deleted, err := a.store.DeleteSOCCase(r.Context(), tenant, caseID)

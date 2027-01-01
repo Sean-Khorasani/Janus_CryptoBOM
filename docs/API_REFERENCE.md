@@ -10,6 +10,48 @@ The complete HTTP/REST + WebSocket contract for the control plane
 - A machine-readable **OpenAPI 3.0** spec is maintained alongside this doc at
   [`openapi.yaml`](openapi.yaml) (OPS-005) — import it into Swagger UI / Postman / codegen.
 
+### API versioning, idempotency and optimistic concurrency conventions
+
+- **Version prefix alias.** Canonical routes stay under `/api/...` (documented
+  paths in `openapi.yaml`). Requests prefixed with `/api/v1/...` are rewritten
+  to `/api/...` before authentication, tenant-status, RBAC (`ScopeEnforce`) and
+  idempotency middleware run, so authorization, public-route rules and
+  idempotency fingerprints behave identically. `/api/v1` requests include a
+  `Link: </api/...>; rel="canonical"` response header. All `/api` and `/api/v1`
+  responses carry `X-Janus-API-Version` (currently `1`, from `version.APIVersion`).
+  `/api` is not deprecated and there is no scheduled sunset.
+- **`Idempotency-Key` (mutation deduplication).** Send an optional
+  `Idempotency-Key: <1-128 visible ASCII characters, no spaces>` header on
+  non-GET `/api/...` requests (excluding `/api/auth/...` credential endpoints
+  and `/api/ws`). Reservations are persisted per tenant in `idempotency_keys`
+  (migration 111, 24h TTL) keyed by SHA-256 of the key and bound to the HTTP
+  method, canonical path and request-body SHA-256:
+  - First request reserves the key and runs the handler. Non-`5xx` responses
+    are cached (`status`, body, content type).
+  - Identical retry after completion returns the original status/body with
+    `Idempotent-Replay: true` (and without re-executing the mutation or its audit).
+  - Identical request while still executing returns `409`
+    `{code:"idempotency_request_in_progress"}` with `Retry-After: 1`.
+  - Same key with a different body, method or path returns `422`
+    `{code:"idempotency_key_reused"}` without executing.
+  - `5xx` responses, panics and `text/event-stream` responses release the
+    reservation so retries can execute again. Invalid key format returns `400`
+    `{code:"invalid_idempotency_key"}`.
+  - Current authentication, tenant status and RBAC checks always run **before**
+    any replay (middleware sits inside `ScopeEnforce`), so revoking a user's
+    permissions prevents replaying previously cached privileged responses.
+  - Keys are purged on tenant purge (not part of DSAR export).
+- **ETag / `If-None-Match` / `If-Match` on SOC cases.** Case JSON responses
+  (`GET /api/cases` items, `GET`/`POST`/`PUT /api/cases/{case_id}`) include an
+  opaque `etag` string and `ETag` header (RFC 7232 quoted strong tag derived
+  from the case's mutable state and `updated_at`). `GET
+  /api/cases/{case_id}` honors `If-None-Match` (`304` empty body with `ETag`
+  when matching, including `W/` weak tags). `PUT` and `DELETE` on
+  `/api/cases/{case_id}` optionally accept `If-Match` (`*`, one tag or a
+  comma-separated list): a non-matching value returns `412`
+  `{code:"precondition_failed"}` with the current `ETag` header and leaves the
+  case unchanged. Omitting `If-Match` keeps last-write-wins behavior.
+
 ## Authentication
 
 Janus issues an **HS256 JWT** (signed with `JANUS_JWT_SECRET`, which defaults to
@@ -432,10 +474,10 @@ default floor), and all SCIM operations emit `SCIM_*` audit entries.
 | GET/PUT/DELETE | `/api/cases/approval-policy` | - / admin | get effective tenant approval-chain policy (`required_approvals` 1-5, default 1, `configured`, `updated_by`/`updated_at`) / set `{required_approvals: 1-5}` (admin; audit `CASE_APPROVAL_POLICY_UPDATE`) / reset to default (admin, `404` when unset, audit `CASE_APPROVAL_POLICY_DELETE`); `400` invalid body, `403` non-admin, `405` unsupported method |
 | GET | `/api/cases/assignment-rules` | - | list caller-tenant queue assignment rules ordered by queue (`queue`, `assignees`, `updated_by`/`updated_at`; `X-Total-Count`) |
 | GET/PUT/DELETE | `/api/cases/assignment-rules/{queue}` | - / admin | get one rule (`404` when unset) / admin upsert `{assignees: [1-50 usernames]}` deduplicated in order, rejecting whitespace/commas/control characters (audit `CASE_ASSIGNMENT_RULE_UPDATE`) / admin delete (`404` when unset, audit `CASE_ASSIGNMENT_RULE_DELETE`); `400` invalid queue/body, `403` non-admin; rules drive round-robin auto-assignment on `POST /api/cases` without `assignee` and via auto-assign endpoint |
-| POST | `/api/cases` | op/admin | create a SOC case (`title` 1-200 chars, optional `summary` <=2000, `status` default `new`, `priority` default `medium`, `queue` default `triage`, `assignee` <=120, optional RFC3339 `due_at`, optional deduped `finding_ids` <=50 validated against caller-tenant findings); department-scoped sessions must link at least one finding and only findings in the scope subtree (`400` otherwise); when `due_at` is omitted a configured priority SLA policy sets `due_at = now + resolution_hours`; when `assignee` is omitted a configured queue assignment rule selects the next round-robin assignee (audit details include `assignment_rule=true assignee=<name>`); `201`, audit `CASE_CREATE`, `400` on validation/unknown findings; overdue open cases are claimed by the SLA worker (`JANUS_CASE_SLA_INTERVAL`) using the priority policy cooldown (default 4h), dispatch priority-mapped tenant notification alerts and audit `CASE_SLA_ESCALATE` |
-| GET | `/api/cases/{case_id}` | - | get a caller-tenant SOC case; `404` for unknown/cross-tenant cases or department-scoped sessions when the case links no findings or any out-of-scope finding |
-| PUT | `/api/cases/{case_id}` | op/admin | replace a caller-tenant SOC case (requires valid status/priority/queue, validates linked findings, recomputes overdue; department-scoped sessions must keep at least one in-scope linked finding); `200`, audit `CASE_UPDATE`, `400`/`404` validation or missing case |
-| DELETE | `/api/cases/{case_id}` | op/admin | delete a caller-tenant SOC case; `200`, audit `CASE_DELETE`, `404` for unknown/cross-tenant cases |
+| POST | `/api/cases` | op/admin | create a SOC case (`title` 1-200 chars, optional `summary` <=2000, `status` default `new`, `priority` default `medium`, `queue` default `triage`, `assignee` <=120, optional RFC3339 `due_at`, optional deduped `finding_ids` <=50 validated against caller-tenant findings); supports `Idempotency-Key` dedup/replay and returns `ETag` header + `etag` field; department-scoped sessions must link at least one finding and only findings in the scope subtree (`400` otherwise); when `due_at` is omitted a configured priority SLA policy sets `due_at = now + resolution_hours`; when `assignee` is omitted a configured queue assignment rule selects the next round-robin assignee (audit details include `assignment_rule=true assignee=<name>`); `201`, audit `CASE_CREATE`, `400` on validation/unknown findings; overdue open cases are claimed by the SLA worker (`JANUS_CASE_SLA_INTERVAL`) using the priority policy cooldown (default 4h), dispatch priority-mapped tenant notification alerts and audit `CASE_SLA_ESCALATE` |
+| GET | `/api/cases/{case_id}` | - | get a caller-tenant SOC case (`etag` field + `ETag` header; `If-None-Match` returns `304` empty body when matching); `404` for unknown/cross-tenant cases or department-scoped sessions when the case links no findings or any out-of-scope finding |
+| PUT | `/api/cases/{case_id}` | op/admin | replace a caller-tenant SOC case (requires valid status/priority/queue, validates linked findings, recomputes overdue; department-scoped sessions must keep at least one in-scope linked finding); optional `If-Match` precondition returns `412` `precondition_failed` on stale/mismatched ETag; `200` with new `ETag`/`etag`, audit `CASE_UPDATE`, `400`/`404` validation or missing case |
+| DELETE | `/api/cases/{case_id}` | op/admin | delete a caller-tenant SOC case; optional `If-Match` precondition returns `412` on mismatch; `200`, audit `CASE_DELETE`, `404` for unknown/cross-tenant cases |
 | POST | `/api/cases/{case_id}/approval` | admin | record one approval vote on a `pending_approval` caller-tenant SOC case (`decision` approve/reject, optional `note` <=500); requires admin distinct from case `created_by` and from prior voters; approve stays `pending_approval` with `approval_count`/`approval_required` progress until the tenant policy's `required_approvals` (default 1) distinct approvals complete, then sets status `resolved`/`approval_decision=approved`; reject immediately sets `in_progress`/`rejected`; records `approval_by`/`approval_at`/`approval_note` on final decisions, audits `CASE_APPROVE`/`CASE_REJECT` with approval counts; `400` validation, `403` non-admin, `404` unknown/cross-tenant, `409` wrong status/self-approval/already voted/conflict; re-entering `pending_approval` clears prior decision fields and votes |
 | POST | `/api/cases/{case_id}/auto-assign` | op/admin | assign the next round-robin username from the caller-tenant rule for the case queue, update case `assignee`/`updated_by`, audit `CASE_AUTO_ASSIGN`; enforces department case scope (`404` out of scope), `409` for closed/merged cases or no rule for queue; `403` viewer, `405` non-POST; DSAR includes assignment rules |
 | POST | `/api/cases/{case_id}/merge` | op/admin | merge this source case into `{target_case_id}` (must differ, same tenant, both non-terminal/unmerged); atomically unions deduplicated linked findings into target (max 50, else `409`), sets source status `closed` with `merged_into_case_id`/`merged_at`, moves source evidence to target, returns `{target, source}`, audits `CASE_MERGE`; `400` bad/same target, `403`, `404`, `409` closed/merged/conflict/limit |

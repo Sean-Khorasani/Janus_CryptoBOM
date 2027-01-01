@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,10 @@ type CaseTicketLink struct {
 const caseTicketLinkColumns = `link_id::text, tenant_id, case_id::text, provider, route_id, external_key,
   external_url, external_status, external_status_category, last_sync_error, last_synced_at,
   created_by, created_at, updated_at`
+
+const caseTicketLinkColumnsPrefixed = `c.link_id::text, c.tenant_id, c.case_id::text, c.provider, c.route_id, c.external_key,
+  c.external_url, c.external_status, c.external_status_category, c.last_sync_error, c.last_synced_at,
+  c.created_by, c.created_at, c.updated_at`
 
 func scanCaseTicketLink(row pgx.Row) (*CaseTicketLink, error) {
 	var l CaseTicketLink
@@ -116,16 +121,22 @@ func (p *Postgres) ClaimDueCaseTicketLinks(ctx context.Context, olderThan time.T
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := p.pool.Query(ctx, `UPDATE case_ticket_links c
-SET last_synced_at = now(), updated_at = now()
-WHERE c.link_id IN (
+	// Use a materialized CTE joined with FROM rather than an IN subquery with
+	// FOR UPDATE SKIP LOCKED: a semi-join subquery can be re-scanned per outer
+	// row by the planner, letting SKIP LOCKED skip rows this same command has
+	// just locked and returning more than limit rows.
+	rows, err := p.pool.Query(ctx, `WITH due AS MATERIALIZED (
   SELECT link_id FROM case_ticket_links
   WHERE last_synced_at IS NULL OR last_synced_at < $1
   ORDER BY last_synced_at NULLS FIRST, created_at ASC
   LIMIT $2
   FOR UPDATE SKIP LOCKED
 )
-RETURNING `+caseTicketLinkColumns, olderThan, limit)
+UPDATE case_ticket_links c
+SET last_synced_at = now(), updated_at = now()
+FROM due
+WHERE c.link_id = due.link_id
+RETURNING `+caseTicketLinkColumnsPrefixed, olderThan, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +149,7 @@ RETURNING `+caseTicketLinkColumns, olderThan, limit)
 		}
 		out = append(out, *link)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, rows.Err()
 }
 

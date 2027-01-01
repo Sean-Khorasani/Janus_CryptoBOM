@@ -229,6 +229,9 @@ type Store interface {
 	DeleteCaseAssignmentRule(ctx context.Context, tenantID, queue string) (bool, error)
 	NextCaseAssignment(ctx context.Context, tenantID, queue string) (string, bool, error)
 	AssignSOCCase(ctx context.Context, tenantID, caseID, assignee, actor string) (*SOCCase, error)
+	BeginIdempotencyKey(ctx context.Context, tenantID, keyHash, method, path, requestHash string, now time.Time, ttl time.Duration) (*IdempotencyRecord, string, error)
+	CompleteIdempotencyKey(ctx context.Context, tenantID, keyHash string, statusCode int, responseBody []byte, contentType string) error
+	ReleaseIdempotencyKey(ctx context.Context, tenantID, keyHash string) error
 	ListCaseTicketLinks(ctx context.Context, tenantID, caseID string) ([]CaseTicketLink, error)
 	GetCaseTicketLink(ctx context.Context, tenantID, caseID, linkID string) (*CaseTicketLink, error)
 	CreateCaseTicketLink(ctx context.Context, l *CaseTicketLink) (*CaseTicketLink, error)
@@ -2839,6 +2842,27 @@ CREATE TABLE IF NOT EXISTS case_assignment_rules (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, queue)
 );
+`},
+	{111, "API idempotency key cache", `
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  tenant_id     TEXT NOT NULL,
+  key_hash      TEXT NOT NULL,
+  method        TEXT NOT NULL,
+  path          TEXT NOT NULL,
+  request_hash  TEXT NOT NULL,
+  status_code   INTEGER NOT NULL DEFAULT 0,
+  response_body BYTEA,
+  content_type  TEXT NOT NULL DEFAULT 'application/json',
+  completed     BOOLEAN NOT NULL DEFAULT false,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at    TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (tenant_id, key_hash)
+);
+ALTER TABLE idempotency_keys
+  ALTER COLUMN key_hash TYPE TEXT,
+  ALTER COLUMN request_hash TYPE TEXT;
+CREATE INDEX IF NOT EXISTS idx_idempotency_keys_expires
+  ON idempotency_keys(expires_at);
 `},
 }
 
@@ -7714,6 +7738,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"case_comments", `DELETE FROM case_comments WHERE tenant_id=$1`},
 		{"case_watchers", `DELETE FROM case_watchers WHERE tenant_id=$1`},
 		{"case_assignment_rules", `DELETE FROM case_assignment_rules WHERE tenant_id=$1`},
+		{"idempotency_keys", `DELETE FROM idempotency_keys WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
 		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},

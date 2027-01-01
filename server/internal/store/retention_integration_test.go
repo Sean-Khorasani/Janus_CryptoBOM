@@ -28,6 +28,7 @@ func TestRetentionPurgeExpandedLive(t *testing.T) {
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_analysis_jobs WHERE job_id IN ($1,$2)`, oldJob, newJob)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM assets WHERE host_uuid IN ($1,$2)`, oldHost, newHost)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM audit_logs WHERE log_id=$1`, auditID)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenant_settings WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id IN ($1,$2)`, tenant, other)
 	}
 	cleanup()

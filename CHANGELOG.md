@@ -7,6 +7,34 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- API platform conventions (migration 111): optional `/api/v1/...` alias
+  routes to canonical `/api/...` before auth/tenant/RBAC/idempotency
+  middleware (returning `Link` canonical headers and
+  `X-Janus-API-Version` on all API responses). Generic `Idempotency-Key`
+  support for non-GET `/api/...` requests (excluding `/api/auth/` and
+  `/api/ws`) stores hashed per-tenant keys/request fingerprints in
+  `idempotency_keys` (24h TTL) and replays completed non-5xx responses with
+  `Idempotent-Replay: true`; in-flight duplicates get `409` with
+  `Retry-After`, mismatched fingerprints get `422`, invalid keys get `400`,
+  and `5xx`/panic/stream responses release the reservation for retry. RBAC
+  runs before replays, and keys are removed on tenant purge. SOC case JSON
+  now includes `etag` plus `ETag` response headers, `If-None-Match` returns
+  `304` on `GET /api/cases/{case_id}`, and `PUT`/`DELETE` support `If-Match`
+  (`412` `precondition_failed` on mismatch). Cases tab sends
+  `Idempotency-Key` on create and `If-Match` on edit/status/delete with
+  list reload on `412`. `janus-server` CLI adds `version --json` and
+  `gen-hmac-key --json` and now exits with status `2` and usage on unknown
+  flags/subcommands instead of starting the server. Full-stack handler,
+  live Postgres and Playwright tests cover the new conventions.
+- Fixed a claim-limit bug in `ClaimDueCaseTicketLinks` where `WHERE link_id
+  IN (SELECT ... LIMIT $n FOR UPDATE SKIP LOCKED)` could be planned as a
+  re-scanned nested-loop semi-join, letting `SKIP LOCKED` skip rows locked by
+  the same statement and claim more than `limit` links once table statistics
+  changed. Replaced with a materialized `FOR UPDATE SKIP LOCKED` CTE joined
+  via `UPDATE ... FROM due`. Also cleaned `tenant_settings` rows in
+  `TestRetentionPurgeExpandedLive` cleanup so the live store suite is
+  rerunnable on persistent databases (verified by two consecutive full
+  live store runs).
 - SOC case queue assignment rules (migration 110): adds
   `case_assignment_rules` (tenant+queue key with ordered assignees and an
   atomic round-robin cursor). Adds `GET /api/cases/assignment-rules` and

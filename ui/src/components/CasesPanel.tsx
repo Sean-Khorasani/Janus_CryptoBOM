@@ -104,6 +104,7 @@ type SOCCase = {
   updated_by?: string;
   created_at: string;
   updated_at: string;
+  etag?: string;
 };
 
 const STATUS_OPTIONS = ["new", "triaged", "in_progress", "pending_approval", "resolved", "closed"];
@@ -116,6 +117,13 @@ function authHeaders(extra: Record<string, string> = {}) {
 
 function role() {
   return localStorage.getItem("janus_role") || "";
+}
+
+function newIdempotencyKey() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 function toLocalInput(value?: string) {
@@ -141,6 +149,8 @@ export function CasesPanel() {
   const [dueAt, setDueAt] = useState("");
   const [findingIds, setFindingIds] = useState("");
   const [editingID, setEditingID] = useState("");
+  const [editingETag, setEditingETag] = useState("");
+  const [createIdempotencyKey, setCreateIdempotencyKey] = useState(() => newIdempotencyKey());
   const [statusFilter, setStatusFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [loading, setLoading] = useState(false);
@@ -475,6 +485,8 @@ export function CasesPanel() {
     setDueAt("");
     setFindingIds("");
     setEditingID("");
+    setEditingETag("");
+    setCreateIdempotencyKey(newIdempotencyKey());
   };
 
   const parseFindingIDs = () => findingIds
@@ -515,9 +527,15 @@ export function CasesPanel() {
     setSubmitting(true);
     try {
       const url = editingID ? `/api/cases/${encodeURIComponent(editingID)}` : "/api/cases";
+      const extraHeaders: Record<string, string> = { "content-type": "application/json" };
+      if (!editingID) {
+        extraHeaders["Idempotency-Key"] = createIdempotencyKey;
+      } else if (editingETag) {
+        extraHeaders["If-Match"] = editingETag;
+      }
       const res = await fetch(url, {
         method: editingID ? "PUT" : "POST",
-        headers: authHeaders({ "content-type": "application/json" }),
+        headers: authHeaders(extraHeaders),
         body: JSON.stringify(buildPayload(status)),
       });
       if (!res.ok) {
@@ -526,6 +544,10 @@ export function CasesPanel() {
           const body = await res.json() as { error?: string };
           if (body?.error) detail = body.error;
         } catch { /* keep status */ }
+        if (res.status === 412) {
+          detail = `${detail} (case changed elsewhere; latest cases reloaded)`;
+          await load();
+        }
         setError(`Save failed: ${detail}`);
         return;
       }
@@ -544,6 +566,7 @@ export function CasesPanel() {
     setNotice("");
     setError("");
     setEditingID(entry.case_id);
+    setEditingETag(entry.etag || "");
     setTitle(entry.title);
     setSummary(entry.summary || "");
     setStatus(entry.status);
@@ -561,7 +584,10 @@ export function CasesPanel() {
     try {
       const res = await fetch(`/api/cases/${encodeURIComponent(entry.case_id)}`, {
         method: "PUT",
-        headers: authHeaders({ "content-type": "application/json" }),
+        headers: authHeaders({
+          "content-type": "application/json",
+          ...(entry.etag ? { "If-Match": entry.etag } : {}),
+        }),
         body: JSON.stringify({
           title: entry.title,
           summary: entry.summary || "",
@@ -579,6 +605,10 @@ export function CasesPanel() {
           const body = await res.json() as { error?: string };
           if (body?.error) detail = body.error;
         } catch { /* keep status */ }
+        if (res.status === 412) {
+          detail = `${detail} (case changed elsewhere; latest cases reloaded)`;
+          await load();
+        }
         setError(`Status update failed: ${detail}`);
         return;
       }
@@ -1050,7 +1080,7 @@ export function CasesPanel() {
     try {
       const res = await fetch(`/api/cases/${encodeURIComponent(entry.case_id)}`, {
         method: "DELETE",
-        headers: authHeaders(),
+        headers: authHeaders(entry.etag ? { "If-Match": entry.etag } : {}),
       });
       if (!res.ok) {
         let detail = `HTTP ${res.status}`;
@@ -1058,6 +1088,10 @@ export function CasesPanel() {
           const body = await res.json() as { error?: string };
           if (body?.error) detail = body.error;
         } catch { /* keep status */ }
+        if (res.status === 412) {
+          detail = `${detail} (case changed elsewhere; latest cases reloaded)`;
+          await load();
+        }
         setError(`Delete failed: ${detail}`);
         return;
       }
