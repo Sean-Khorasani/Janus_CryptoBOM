@@ -56,4 +56,32 @@ test.describe("Feature 6: Policy Studio", () => {
 
     expect(switched).toBe(true);
   });
+
+  test("Should schedule a future policy activation and show the pending banner", async ({ page }) => {
+    let body: Record<string, unknown> | null = null;
+    await page.route("**/api/policies", async (route) => {
+      await route.fulfill({ status: 200, json: mockPolicies });
+    });
+    await page.route("**/api/policies/active", async (route) => {
+      if (route.request().method() === "POST") {
+        body = route.request().postDataJSON() as Record<string, unknown>;
+        return route.fulfill({
+          status: 200,
+          json: { status: "scheduled", version: "cnsa-2.0", effective_at: body.effective_at },
+        });
+      }
+      return route.continue();
+    });
+
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Policy Studio" }).click();
+    await page.getByLabel("Schedule cnsa-2.0 effective time").fill("2030-01-01T12:00");
+    await page.getByRole("button", { name: "Schedule activation of cnsa-2.0" }).click();
+
+    await expect(page.getByText(/Scheduled cnsa-2.0 activation for/)).toBeVisible();
+    await expect(page.getByTestId("scheduled-policy-banner")).toContainText("cnsa-2.0");
+    expect(body?.version).toBe("cnsa-2.0");
+    expect(typeof body?.effective_at).toBe("string");
+    expect(Date.parse(String(body?.effective_at))).toBeGreaterThan(Date.now());
+  });
 });

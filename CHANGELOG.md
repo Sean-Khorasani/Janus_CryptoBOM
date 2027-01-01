@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Policy Studio scheduled activation UI: pending schedule banner loaded from
+  `GET /api/policies`, per-profile local datetime picker and Schedule
+  activation action posting `{version, effective_at}` to
+  `/api/policies/active` with inline status/error feedback; immediate
+  activation clears the banner. Playwright `policy-studio.spec.ts` covers
+  scheduling payload/banner behavior.
 - Scheduled tenant policy activation (migration 79):
   `POST /api/policies/active` accepts a future RFC3339 `effective_at` to store
   a pending schedule (`GET /api/policies` reports it); immediate activation

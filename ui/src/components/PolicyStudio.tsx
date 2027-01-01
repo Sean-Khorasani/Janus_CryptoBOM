@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PolicyProfile } from "../hooks/useApi";
 import { PolicyProposalsPanel } from "./PolicyProposalsPanel";
 import { errorMessage } from "../apiError";
-import { Shield, CheckCircle, AlertCircle, ChevronDown, ChevronUp } from "lucide-react";
+import { Shield, CheckCircle, AlertCircle, ChevronDown, ChevronUp, Clock } from "lucide-react";
 import { SeverityBadge, Empty } from "./FindingsGrid";
 
 // ---------------------------------------------------------------------------
@@ -291,6 +291,31 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
   const [diffResult, setDiffResult] = useState<PolicyDiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [rollbackBusy, setRollbackBusy] = useState<number | null>(null);
+  const [scheduledPolicy, setScheduledPolicy] = useState<{ version: string; effective_at: string; scheduled_by?: string } | null>(null);
+  const [scheduleTimes, setScheduleTimes] = useState<Record<string, string>>({});
+  const [scheduling, setScheduling] = useState<string | null>(null);
+  const [scheduleMessage, setScheduleMessage] = useState<string | null>(null);
+
+  const loadScheduledPolicy = async () => {
+    try {
+      const res = await fetch("/api/policies", { headers: getAuthHeaders() });
+      if (!res.ok) return;
+      const data = await res.json() as { scheduled?: { version?: string; effective_at?: string; scheduled_by?: string } | null };
+      if (data.scheduled?.version && data.scheduled.effective_at) {
+        setScheduledPolicy({
+          version: data.scheduled.version,
+          effective_at: data.scheduled.effective_at,
+          scheduled_by: data.scheduled.scheduled_by,
+        });
+      } else {
+        setScheduledPolicy(null);
+      }
+    } catch {
+      // Schedule info is optional; other Policy Studio actions still work.
+    }
+  };
+
+  useEffect(() => { void loadScheduledPolicy(); }, []);
 
   const handlePreviewImpact = async (version: string) => {
     setPreviewVersion(version);
@@ -428,10 +453,44 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
     setError(null);
     try {
       await switchPolicy(version);
+      setScheduledPolicy(null);
+      setScheduleMessage(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to switch policy");
     } finally {
       setSwitching(null);
+    }
+  };
+
+  const handleSchedule = async (version: string) => {
+    const raw = scheduleTimes[version] || "";
+    if (!raw) {
+      setError("Choose an effective date/time before scheduling.");
+      return;
+    }
+    const when = new Date(raw);
+    if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) {
+      setError("Scheduled effective time must be in the future.");
+      return;
+    }
+    setScheduling(version);
+    setError(null);
+    setScheduleMessage(null);
+    try {
+      const res = await fetch("/api/policies/active", {
+        method: "POST",
+        headers: { ...getAuthHeaders(), "content-type": "application/json" },
+        body: JSON.stringify({ version, effective_at: when.toISOString() }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = await res.json() as { effective_at?: string };
+      setScheduledPolicy({ version, effective_at: data.effective_at || when.toISOString() });
+      setScheduleTimes(prev => ({ ...prev, [version]: "" }));
+      setScheduleMessage(`Scheduled ${version} activation for ${when.toLocaleString()}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to schedule policy activation");
+    } finally {
+      setScheduling(null);
     }
   };
 
@@ -514,12 +573,23 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
         </div>
       </div>
 
+      {scheduledPolicy && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#cfe3d4] bg-[#eef7f0] px-3 py-2 text-xs text-[#287243] dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]" data-testid="scheduled-policy-banner" role="status">
+          <Clock size={14} aria-hidden="true" />
+          <span>
+            Scheduled activation: <strong>{scheduledPolicy.version}</strong> effective {new Date(scheduledPolicy.effective_at).toLocaleString()}
+            {scheduledPolicy.scheduled_by ? ` (by ${scheduledPolicy.scheduled_by})` : ""}
+          </span>
+        </div>
+      )}
+
       {error && (
         <div className="flex items-center gap-2 rounded-md border border-[#efb7a5] bg-[#fff4ee] px-3 py-2 text-sm text-[#8b2d16] dark:border-[#f87171] dark:bg-[#2d1518] dark:text-[#f87171]" role="alert">
           <AlertCircle size={17} aria-hidden="true" />
           <span>{error}</span>
         </div>
       )}
+      {scheduleMessage && <p role="status" className="text-xs text-[#287243] dark:text-[#4ade80]">{scheduleMessage}</p>}
 
       <div className="grid gap-6 md:grid-cols-3">
         {policies.map((p) => {
@@ -606,6 +676,29 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
                   >
                     {switching === p.version ? "Activating..." : "Activate Profile"}
                   </button>
+                )}
+                {!isActive && canManage && (
+                  <div className="space-y-1 rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30]">
+                    <label className="block text-[11px] font-medium text-[#4d594f] dark:text-[#8fa991]">
+                      Schedule activation (local time)
+                      <input
+                        type="datetime-local"
+                        aria-label={`Schedule ${p.version} effective time`}
+                        value={scheduleTimes[p.version] || ""}
+                        onChange={event => setScheduleTimes(prev => ({ ...prev, [p.version]: event.target.value }))}
+                        className="mt-1 w-full rounded border border-[#dfe5dc] bg-white px-2 py-1 text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleSchedule(p.version)}
+                      disabled={scheduling !== null || !scheduleTimes[p.version]}
+                      className="w-full h-8 rounded border border-[#dfe5dc] text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#a8bbab] dark:hover:bg-[#22302a]"
+                      aria-label={`Schedule activation of ${p.version}`}
+                    >
+                      {scheduling === p.version ? "Scheduling..." : "Schedule activation"}
+                    </button>
+                  </div>
                 )}
                 <div className="flex gap-2">
                   <button
