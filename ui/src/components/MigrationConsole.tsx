@@ -245,12 +245,12 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
                                     </div>
                                   </div>
                                 ) : (
-                                  <p className="text-gray-500 italic dark:text-[#6b7e6f]">No verification handshake details returned (dry-run or local trust update).</p>
+                                  <p className="text-[#4d594f] italic dark:text-[#8fa991]">No verification handshake details returned (dry-run or local trust update).</p>
                                 )
                               ) : m.state === 7 ? (
                                 <p className="text-red-600 font-medium dark:text-red-400">Verification failed due to migration failure.</p>
                               ) : (
-                                <p className="text-gray-500 italic animate-pulse dark:text-[#6b7e6f]">Verification pending transaction completion...</p>
+                                <p className="text-[#4d594f] italic dark:text-[#8fa991]">Verification pending transaction completion...</p>
                               )}
                             </div>
                           </div>
