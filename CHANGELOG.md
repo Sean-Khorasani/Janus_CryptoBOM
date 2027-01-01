@@ -7,6 +7,22 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SAML 2.0 Service Provider SSO (migration 107): adds `tenant_saml_configs`,
+  `saml_auth_states` and `saml_identities`, using
+  `russellhaering/goxmldsig` for XML signature validation. Admins configure
+  `GET/PUT/DELETE /api/admin/saml-config` (IdP entity/SSO URL/certificate, SP
+  entity/ACS URL, allowed domains, group/email/display attributes,
+  admin/operator groups, default role)
+  with `SAML_CONFIG_UPDATE`/`SAML_CONFIG_DELETE` audits. `GET
+  /api/auth/saml/login?tenant=…` stores a single-use 10-minute state/request ID
+  and redirects with deflated/base64 `SAMLRequest` + `RelayState`; `POST
+  /api/auth/saml/acs` consumes the state, validates signed Response/Assertion
+  XML signatures (issuer, destination, InResponseTo, status, timing, audience,
+  recipient, NameID/attributes), enforces domain allowlists, JIT-provisions
+  `!sso` users via `saml_identities`, maps group roles and issues a Janus JWT
+  with login audit reasons. SAML config/identities participate in DSAR
+  export/purge. Settings & Admin adds a SAML 2.0 single sign-on panel.
+  Handler/samlsp/live Postgres tests and Playwright `saml-sso` coverage added.
 - LDAP / Active Directory authentication and directory sync (migration 106):
   adds `tenant_ldap_configs` and `ldap_user_profiles`. Admins configure
   `GET/PUT/DELETE /api/admin/ldap-config` (`enabled`, `url` with `ldaps://` or

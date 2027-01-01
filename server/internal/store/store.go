@@ -20,6 +20,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/oidc"
 	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/readiness"
+	"github.com/janus-cbom/janus/server/internal/samlsp"
 	"github.com/janus-cbom/janus/server/internal/scanconfig"
 )
 
@@ -86,6 +87,12 @@ type Store interface {
 	CreateOIDCAuthState(ctx context.Context, state *OIDCAuthState) error
 	ConsumeOIDCAuthState(ctx context.Context, stateHash string, now time.Time) (*OIDCAuthState, error)
 	ProvisionOIDCUser(ctx context.Context, tenantID, issuer, subject, email, displayName, role string) (*LocalUser, error)
+	GetSAMLConfig(ctx context.Context, tenantID string) (*samlsp.Config, error)
+	UpdateSAMLConfig(ctx context.Context, tenantID string, cfg *samlsp.Config, updatedBy string) error
+	DeleteSAMLConfig(ctx context.Context, tenantID string) error
+	CreateSAMLAuthState(ctx context.Context, state *SAMLAuthState) error
+	ConsumeSAMLAuthState(ctx context.Context, stateHash string, now time.Time) (*SAMLAuthState, error)
+	ProvisionSAMLUser(ctx context.Context, tenantID, issuer, subject, email, displayName, role string) (*LocalUser, error)
 	PurgeOldTelemetryForTenant(ctx context.Context, tenantID string, days int) (int64, error)
 	GetConfigProfilesForTenant(ctx context.Context, tenantID string) ([]ConfigProfile, error)
 	CreateConfigProfileForTenant(ctx context.Context, tenantID string, cp *ConfigProfile) error
@@ -2721,6 +2728,45 @@ CREATE TABLE IF NOT EXISTS ldap_user_profiles (
 );
 CREATE INDEX IF NOT EXISTS idx_ldap_user_profiles_tenant
   ON ldap_user_profiles(tenant_id);
+`},
+	{107, "Tenant SAML 2.0 SSO configuration and identities", `
+CREATE TABLE IF NOT EXISTS tenant_saml_configs (
+  tenant_id                   TEXT PRIMARY KEY,
+  enabled                     BOOLEAN NOT NULL DEFAULT false,
+  idp_entity_id               TEXT NOT NULL DEFAULT '',
+  idp_sso_url                 TEXT NOT NULL DEFAULT '',
+  idp_certificate_pem         TEXT NOT NULL DEFAULT '',
+  sp_entity_id                TEXT NOT NULL DEFAULT '',
+  acs_url                     TEXT NOT NULL DEFAULT '',
+  allowed_domains             JSONB NOT NULL DEFAULT '[]'::jsonb,
+  group_attribute             TEXT NOT NULL DEFAULT 'groups',
+  admin_group                 TEXT NOT NULL DEFAULT '',
+  operator_group              TEXT NOT NULL DEFAULT '',
+  email_attribute             TEXT NOT NULL DEFAULT 'email',
+  display_name_attribute      TEXT NOT NULL DEFAULT 'displayName',
+  default_role                TEXT NOT NULL DEFAULT 'viewer',
+  updated_by                  TEXT NOT NULL DEFAULT '',
+  updated_at                  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS saml_auth_states (
+  state_hash    TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL,
+  request_id    TEXT NOT NULL,
+  expires_at    TIMESTAMPTZ NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS saml_identities (
+  tenant_id     TEXT NOT NULL,
+  issuer        TEXT NOT NULL,
+  subject       TEXT NOT NULL,
+  user_id       TEXT NOT NULL REFERENCES local_users(user_id) ON DELETE CASCADE,
+  email         TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_login_at TIMESTAMPTZ,
+  PRIMARY KEY (tenant_id, issuer, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_saml_identities_user ON saml_identities(user_id);
 `},
 }
 
@@ -7316,6 +7362,8 @@ type TenantDataExport struct {
 	AgentUpdatePolicies    json.RawMessage `json:"agent_update_policies"`
 	OIDCConfigs            json.RawMessage `json:"tenant_oidc_configs"`
 	OIDCIdentities         json.RawMessage `json:"oidc_identities"`
+	TenantSAMLConfigs      json.RawMessage `json:"tenant_saml_configs"`
+	SAMLIdentities         json.RawMessage `json:"saml_identities"`
 	LocalUsers             json.RawMessage `json:"local_users"`
 	SCIMProfiles           json.RawMessage `json:"scim_user_profiles"`
 	APITokens              json.RawMessage `json:"api_tokens"`
@@ -7411,6 +7459,8 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.AgentUpdatePolicies, `SELECT * FROM agent_update_policies WHERE tenant_id=$1`, nil},
 		{&out.OIDCConfigs, `SELECT * FROM tenant_oidc_configs WHERE tenant_id=$1`, []string{"client_secret"}},
 		{&out.OIDCIdentities, `SELECT * FROM oidc_identities WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.TenantSAMLConfigs, `SELECT * FROM tenant_saml_configs WHERE tenant_id=$1`, nil},
+		{&out.SAMLIdentities, `SELECT * FROM saml_identities WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.PermissionGroups, `SELECT * FROM permission_groups WHERE tenant_id=$1 ORDER BY name`, nil},
 		{&out.LocalUsers, `SELECT * FROM local_users WHERE tenant_id=$1 ORDER BY username`, []string{"password_hash", "mfa_secret"}},
 		{&out.BreakGlassAccounts, `SELECT * FROM break_glass_accounts WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
@@ -7577,6 +7627,9 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_pki_configs", `DELETE FROM tenant_pki_configs WHERE tenant_id=$1`},
 		{"tenant_kms_keys", `DELETE FROM tenant_kms_keys WHERE tenant_id=$1`},
 		{"tenant_kms_configs", `DELETE FROM tenant_kms_configs WHERE tenant_id=$1`},
+		{"tenant_saml_configs", `DELETE FROM tenant_saml_configs WHERE tenant_id=$1`},
+		{"saml_auth_states", `DELETE FROM saml_auth_states WHERE tenant_id=$1`},
+		{"saml_identities", `DELETE FROM saml_identities WHERE tenant_id=$1`},
 		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
 		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},

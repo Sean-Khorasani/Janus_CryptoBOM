@@ -248,6 +248,37 @@ paths:
         '403': { description: Local-account conflict, disabled/archived account }
         '404': { description: Tenant has no enabled LDAP configuration }
         '502': { description: LDAP directory unavailable }
+  /api/auth/saml/login:
+    get:
+      tags: [Auth]
+      summary: Start tenant SP-initiated SAML 2.0 login (302 redirect to IdP SSO URL)
+      security: []
+      parameters:
+        - { name: tenant, in: query, required: false, schema: { type: string, default: default } }
+      responses:
+        '302': { description: Redirect to IdP SSO URL with SAMLRequest and RelayState }
+        '400': { description: Invalid stored SAML configuration }
+        '404': { description: Tenant has no enabled SAML configuration }
+  /api/auth/saml/acs:
+    post:
+      tags: [Auth]
+      summary: SAML assertion consumer service (validate signed assertion, JIT-provision, issue JWT)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [SAMLResponse, RelayState]
+              properties:
+                SAMLResponse: { type: string, description: Base64-encoded SAML Response XML }
+                RelayState: { type: string, description: Single-use login state from /api/auth/saml/login }
+      responses:
+        '200': { description: Authenticated (token, role, username, tenant_id) }
+        '400': { description: Invalid form, missing fields or invalid/expired/replayed state }
+        '401': { description: Assertion/signature validation failed or account disabled }
+        '403': { description: Email domain not allowed or tenant archived }
 
   /api/health:
     get:
@@ -2060,6 +2091,40 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Active non-expired token not found in caller tenant }
         '405': { description: Method not allowed }
+  /api/admin/saml-config:
+    get:
+      tags: [Admin & governance]
+      summary: Get caller-tenant SAML 2.0 SP configuration (admin)
+      responses:
+        '200':
+          description: SAML configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SAMLConfig' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Tenant has no SAML configuration }
+    put:
+      tags: [Admin & governance]
+      summary: Save caller-tenant SAML 2.0 SP configuration (admin; validates cert/URLs/roles; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SAMLConfig' }
+      responses:
+        '200':
+          description: Saved SAML configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SAMLConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete caller-tenant SAML configuration (admin; audit-logged)
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/admin/ldap-config:
     get:
       tags: [Admin & governance]
@@ -4237,6 +4302,25 @@ components:
         last_sync_disabled: { type: integer }
         last_sync_skipped: { type: integer }
         last_sync_seen: { type: integer }
+    SAMLConfig:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        enabled: { type: boolean, default: true }
+        idp_entity_id: { type: string }
+        idp_sso_url: { type: string, format: uri }
+        idp_certificate_pem: { type: string, description: PEM-encoded X.509 certificate used to validate SAML signatures }
+        sp_entity_id: { type: string }
+        acs_url: { type: string, format: uri }
+        allowed_domains: { type: array, items: { type: string } }
+        group_attribute: { type: string, default: groups }
+        admin_group: { type: string }
+        operator_group: { type: string }
+        email_attribute: { type: string, default: email }
+        display_name_attribute: { type: string, default: displayName }
+        default_role: { type: string, enum: [viewer, operator, admin], default: viewer }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
     OIDCConfig:
       type: object
       properties:

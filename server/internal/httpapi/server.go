@@ -130,6 +130,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/auth/login", RateLimit(authRateLimitPerMinute, LoginHandler(jwtSecret, cfg.DisableAuth, cfg.Credentials, store)))
 	mux.Handle("/api/auth/oidc/login", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.oidcLogin)))
 	mux.Handle("/api/auth/oidc/callback", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.oidcCallback)))
+	mux.Handle("/api/auth/saml/login", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.samlLogin)))
+	mux.Handle("/api/auth/saml/acs", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.samlACS)))
 	// Authenticated user changes their own password (AUTH-002).
 	mux.Handle("/api/auth/change-password", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.changePassword)))
 	mux.Handle("/api/auth/step-up", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.authStepUp)))
@@ -298,6 +300,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/api-tokens/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokenByID)))
 	mux.Handle("/api/admin/oidc-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOIDCConfig)))
 	mux.Handle("/api/admin/ldap-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminLDAPConfig)))
+	mux.Handle("/api/admin/saml-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminSAMLConfig)))
 	mux.Handle("/api/admin/ldap/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminLDAPSync)))
 	mux.Handle("/api/auth/ldap/login", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.ldapLogin)))
 	mux.Handle("/api/admin/enrollment-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminEnrollmentTokens)))

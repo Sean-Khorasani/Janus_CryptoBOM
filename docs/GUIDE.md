@@ -674,6 +674,32 @@ password ciphertext stripped) and purge. Settings & Admin adds an LDAP / Active
 Directory panel for config, mapping, save/delete, sync and last-sync
 visibility.
 
+**SAML 2.0 SSO.** Migration 107 adds `tenant_saml_configs`,
+`saml_auth_states` and `saml_identities`. Admins configure the tenant SAML SP
+via `GET/PUT/DELETE /api/admin/saml-config` (`enabled`, `idp_entity_id`,
+`idp_sso_url`, `idp_certificate_pem`, `sp_entity_id`, `acs_url`,
+`allowed_domains`, `group_attribute`, `admin_group`, `operator_group`,
+`email_attribute`, `display_name_attribute`, `default_role`; `GET` returns
+`404` when unconfigured; audits `SAML_CONFIG_UPDATE`/`SAML_CONFIG_DELETE`).
+`GET /api/auth/saml/login?tenant=…` creates a single-use 10-minute state and
+request ID, stores the state hash and redirects (HTTP-Redirect binding) to the
+IdP SSO URL with a deflated/base64 `SAMLRequest` and `RelayState`.
+`POST /api/auth/saml/acs` (`application/x-www-form-urlencoded` with
+`SAMLResponse` and `RelayState`) consumes the state, validates the enveloped
+XML signature on the signed Response and/or Assertion against the configured
+IdP certificate (goxmldsig), checks status Success, Issuer, Destination,
+InResponseTo, SubjectConfirmation recipient/expiry, Conditions NotBefore/
+NotOnOrAfter, AudienceRestriction audience, NameID and attributes, applies the
+email-domain allowlist, JIT-provisions or refreshes the `!sso` local user via
+`saml_identities`, maps roles from admin/operator groups (default-role
+fallback) and issues a Janus JWT. Login attempts audit `LOGIN_SUCCESS`/
+`LOGIN_FAILED` with reasons (`saml`, `saml_invalid_response`,
+`saml_domain_not_allowed`, `saml_account_*`). SAML configs and identities are
+included in DSAR export and purged with the tenant. Settings & Admin adds a
+**SAML 2.0 single sign-on** panel for configuration and removal. Metadata
+publication, SP-signed AuthnRequests, encrypted assertions and single logout
+remain future work.
+
 Admins can mint tenant-scoped service-account tokens via
 `POST /api/admin/api-tokens` (`name`, `role`, optional `expires_in_hours`) and
 rotate active tokens with `POST /api/admin/api-tokens/{token_id}/rotate` (new
