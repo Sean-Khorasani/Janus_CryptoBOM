@@ -28,6 +28,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/sandbox"
 	"github.com/janus-cbom/janus/server/internal/store"
+	"github.com/janus-cbom/janus/server/internal/telemetry"
 	"github.com/janus-cbom/janus/server/internal/version"
 	"github.com/janus-cbom/janus/server/internal/ws"
 )
@@ -45,6 +46,7 @@ type API struct {
 	jwtSecret  []byte
 	creds      []config.Credential
 	revoked    *revocationCache // session invalidation on password change (AUTH-002)
+	tracer     *telemetry.Tracer
 	// shutdownCtx is cancelled when draining begins so detached background work
 	// (e.g. LLM batch jobs) stops promptly on SIGTERM instead of running on an
 	// uncancellable context.Background() (OPS-001 / REM-2).
@@ -82,6 +84,14 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 		revoked:    newRevocationCache(),
 	}
 	api.shutdownCtx, api.shutdownCancel = context.WithCancel(context.Background())
+	if cfg.OTLPEndpoint != "" {
+		tracer, terr := telemetry.New(cfg.OTLPEndpoint, "janus-server", cfg.TraceSampleRatio)
+		if terr != nil {
+			slog.Warn("HTTP tracing disabled: invalid OTLP configuration", "error", terr)
+		} else {
+			api.tracer = tracer
+		}
+	}
 	// Seed the session-revocation cache from persisted password changes so a restart
 	// still rejects tokens minted before the last change (AUTH-002). Best-effort.
 	if seed, err := store.ListCredentialOverrides(context.Background()); err == nil {
@@ -263,7 +273,14 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// correlationMiddleware is outermost so every layer (logger, handlers, writeError)
 	// shares one request ID (OPS-004). The limiter sits inside the logger so 429s are still
 	// logged with a correlation ID.
-	return correlationMiddleware(requestLogger(cors(cfg.CORSOrigin, panicRecovery(securityHeaders(root))))), api
+	return correlationMiddleware(requestLogger(traceMiddleware(api.tracer, cors(cfg.CORSOrigin, panicRecovery(securityHeaders(root)))))), api
+}
+
+// CloseTelemetry flushes and stops the OTLP trace exporter, if enabled.
+func (a *API) CloseTelemetry(ctx context.Context) {
+	if a.tracer != nil {
+		a.tracer.Shutdown(ctx)
+	}
 }
 
 // drainGuard rejects new requests with 503 while the server is draining during

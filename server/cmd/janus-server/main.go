@@ -31,6 +31,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
+	"github.com/janus-cbom/janus/server/internal/telemetry"
 	"github.com/janus-cbom/janus/server/internal/version"
 	"github.com/janus-cbom/janus/server/internal/ws"
 	"google.golang.org/grpc"
@@ -186,7 +187,19 @@ func main() {
 		slog.Info("operator notifications enabled", "channels", notifier.Channels())
 	}
 
+	if cfg.OTLPEndpoint != "" {
+		tracer, terr := telemetry.New(cfg.OTLPEndpoint, "janus-server", cfg.TraceSampleRatio)
+		if terr != nil {
+			slog.Warn("tracing disabled: invalid OTLP configuration", "error", terr)
+		} else {
+			grpcSvc.SetTracer(tracer)
+			slog.Info("OTLP trace export enabled", "endpoint", cfg.OTLPEndpoint, "sample_ratio", cfg.TraceSampleRatio)
+		}
+	}
+
 	grpcOptions := []grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(grpcserver.TraceUnaryInterceptor()),
+		grpc.ChainStreamInterceptor(grpcserver.TraceStreamInterceptor()),
 		grpc.MaxRecvMsgSize(cfg.GRPCMaxRecvBytes),
 		// REM-7: bound dead/idle streams so a wedged or vanished agent cannot hold a
 		// server goroutine indefinitely. The server pings idle peers and drops them
@@ -499,6 +512,8 @@ func main() {
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		slog.Warn("http shutdown", "error", err)
 	}
+	api.CloseTelemetry(shutdownCtx)
+	grpcSvc.CloseTelemetry(shutdownCtx)
 	slog.Info("shutdown complete")
 }
 

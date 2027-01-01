@@ -23,6 +23,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
+	"github.com/janus-cbom/janus/server/internal/telemetry"
 	"github.com/janus-cbom/janus/server/internal/version"
 	"github.com/janus-cbom/janus/server/internal/ws"
 	"google.golang.org/grpc/codes"
@@ -73,6 +74,7 @@ type Server struct {
 	// notifier delivers human-facing critical-finding alerts to operator channels
 	// (Slack/email/PagerDuty, OPS-003). Nil/disabled when no channel is configured.
 	notifier *notify.Dispatcher
+	tracer   *telemetry.Tracer
 	// webhookWg tracks in-flight fire-and-forget webhook dispatches so a
 	// graceful shutdown can wait for them to finish instead of dropping
 	// critical-finding notifications mid-flight (OPS-001).

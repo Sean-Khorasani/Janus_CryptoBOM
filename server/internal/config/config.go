@@ -146,6 +146,11 @@ type Config struct {
 	// /metrics. Empty (default) keeps /metrics open for backward compatibility, so
 	// deployments that expose the port publicly should set it (SEC).
 	MetricsToken string
+	// OTLPEndpoint, when set (for example http://otel-collector:4318/v1/traces),
+	// enables OTLP/HTTP JSON trace export. Empty disables tracing (default).
+	OTLPEndpoint string
+	// TraceSampleRatio clamps 0..1 for root spans (default 1.0 = sample all).
+	TraceSampleRatio float64
 	// Per-agent authentication (WP-029 P1). AgentAuthMode is "shared" (legacy single
 	// command-key agent token) or "per-agent" (per-agent HMAC keys derived from
 	// AgentKeyMaster, with per-agent revocation). AgentKeyMaster is required in
@@ -326,6 +331,8 @@ func FromEnv() Config {
 		APIRateLimitPerMin:      intEnv("JANUS_API_RATE_LIMIT_PER_MIN", DefaultAPIRateLimitPerMin),
 		MetricsAddr:             getStr("JANUS_METRICS_ADDR"),
 		MetricsToken:            getStr("JANUS_METRICS_TOKEN"),
+		OTLPEndpoint:            getStr("JANUS_OTLP_ENDPOINT"),
+		TraceSampleRatio:        floatEnv("JANUS_TRACES_SAMPLE_RATIO", 1.0),
 		AgentAuthMode:           env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),
 		AgentKeyMaster:          agentKeyMaster,
 		AgentAuthWindowSeconds:  intEnv("JANUS_AGENT_AUTH_WINDOW_SECONDS", DefaultAgentAuthWindowSeconds),
@@ -536,6 +543,15 @@ func durationEnv(key string, fallback time.Duration) time.Duration {
 	if v := lookup(key); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
 			return d
+		}
+	}
+	return fallback
+}
+
+func floatEnv(key string, fallback float64) float64 {
+	if v := strings.TrimSpace(lookup(key)); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return f
 		}
 	}
 	return fallback
