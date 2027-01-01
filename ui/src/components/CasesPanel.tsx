@@ -10,6 +10,28 @@ type CaseEvidence = {
   created_at: string;
 };
 
+type CaseTicketLink = {
+  link_id: string;
+  case_id: string;
+  provider: string;
+  route_id: string;
+  external_key: string;
+  external_url?: string;
+  external_status?: string;
+  external_status_category?: string;
+  last_sync_error?: string;
+  last_synced_at?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type TicketRouteOption = {
+  route_id: string;
+  name: string;
+  channel: string;
+};
+
 type SOCCase = {
   case_id: string;
   title: string;
@@ -90,6 +112,16 @@ export function CasesPanel() {
   const [pendingEvidence, setPendingEvidence] = useState("");
   const [evidenceStatus, setEvidenceStatus] = useState("");
   const [evidenceError, setEvidenceError] = useState("");
+  const [ticketCase, setTicketCase] = useState<SOCCase | null>(null);
+  const [ticketLinks, setTicketLinks] = useState<CaseTicketLink[]>([]);
+  const [ticketRoutes, setTicketRoutes] = useState<TicketRouteOption[]>([]);
+  const [ticketLoading, setTicketLoading] = useState(false);
+  const [ticketRouteID, setTicketRouteID] = useState("");
+  const [ticketExternalKey, setTicketExternalKey] = useState("");
+  const [ticketBusy, setTicketBusy] = useState(false);
+  const [pendingTicket, setPendingTicket] = useState("");
+  const [ticketStatusMsg, setTicketStatusMsg] = useState("");
+  const [ticketError, setTicketError] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const roleValue = role();
@@ -367,6 +399,150 @@ export function CasesPanel() {
     }
   };
 
+  const loadTicketLinks = async (caseID: string) => {
+    const res = await fetch(`/api/cases/${encodeURIComponent(caseID)}/tickets`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const rows = await res.json();
+    setTicketLinks(Array.isArray(rows) ? rows : []);
+  };
+
+  const openTickets = async (entry: SOCCase) => {
+    setTicketStatusMsg("");
+    setTicketError("");
+    setTicketExternalKey("");
+    setTicketCase(entry);
+    setTicketLoading(true);
+    try {
+      await loadTicketLinks(entry.case_id);
+      const routesRes = await fetch("/api/notifications/routes", { headers: authHeaders() });
+      if (routesRes.ok) {
+        const rows = await routesRes.json();
+        const options = (Array.isArray(rows) ? rows : [])
+          .filter((route: { channel?: string; route_id?: string }) => route.channel === "jira" || route.channel === "servicenow")
+          .map((route: { route_id: string; name?: string; channel: string }) => ({
+            route_id: route.route_id,
+            name: route.name || route.route_id,
+            channel: route.channel,
+          })) as TicketRouteOption[];
+        setTicketRoutes(options);
+        setTicketRouteID(prev => options.some(option => option.route_id === prev) ? prev : (options[0]?.route_id || ""));
+      } else {
+        setTicketRoutes([]);
+        setTicketRouteID("");
+      }
+    } catch (err) {
+      setTicketLinks([]);
+      setTicketError(err instanceof Error ? err.message : "Could not load case tickets");
+    } finally {
+      setTicketLoading(false);
+    }
+  };
+
+  const createOrLinkTicket = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!ticketCase) return;
+    setTicketStatusMsg("");
+    setTicketError("");
+    const route = ticketRoutes.find(option => option.route_id === ticketRouteID);
+    if (!route) {
+      setTicketError("Select a Jira or ServiceNow notification route.");
+      return;
+    }
+    setTicketBusy(true);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(ticketCase.case_id)}/tickets`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({
+          provider: route.channel,
+          route_id: route.route_id,
+          external_key: ticketExternalKey.trim(),
+        }),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep status */ }
+        setTicketError(`Ticket action failed: ${detail}`);
+        return;
+      }
+      const saved = await res.json() as CaseTicketLink;
+      setTicketLinks(prev => [...prev, saved]);
+      setTicketStatusMsg(`${ticketExternalKey.trim() ? "Linked" : "Created"} ${saved.provider} ticket ${saved.external_key}.`);
+      setTicketExternalKey("");
+    } catch (err) {
+      setTicketError(`Ticket action failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setTicketBusy(false);
+    }
+  };
+
+  const syncTicket = async (entry: CaseTicketLink) => {
+    if (!ticketCase) return;
+    setTicketStatusMsg("");
+    setTicketError("");
+    setPendingTicket(entry.link_id);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(ticketCase.case_id)}/tickets/${encodeURIComponent(entry.link_id)}/sync`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string; link?: CaseTicketLink; case_status?: string; case_status_changed?: boolean };
+      if (!res.ok) {
+        setTicketError(`Ticket sync failed: ${body.error || `HTTP ${res.status}`}`);
+        await loadTicketLinks(ticketCase.case_id).catch(() => undefined);
+        return;
+      }
+      if (body.link) {
+        const updated = body.link;
+        setTicketLinks(prev => prev.map(item => item.link_id === updated.link_id ? updated : item));
+      }
+      setTicketStatusMsg(
+        body.case_status_changed
+          ? `Synced ${entry.provider} ${entry.external_key}: ${body.link?.external_status || "updated"} — case status is now ${body.case_status}.`
+          : `Synced ${entry.provider} ${entry.external_key}: ${body.link?.external_status || "updated"}.`
+      );
+      if (body.case_status_changed) {
+        await load();
+        setTicketCase(prev => prev ? { ...prev, status: body.case_status || prev.status } : prev);
+      }
+    } catch (err) {
+      setTicketError(`Ticket sync failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setPendingTicket("");
+    }
+  };
+
+  const deleteTicket = async (entry: CaseTicketLink) => {
+    if (!ticketCase) return;
+    setTicketStatusMsg("");
+    setTicketError("");
+    setPendingTicket(entry.link_id);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(ticketCase.case_id)}/tickets/${encodeURIComponent(entry.link_id)}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep status */ }
+        setTicketError(`Unlink failed: ${detail}`);
+        return;
+      }
+      setTicketLinks(prev => prev.filter(item => item.link_id !== entry.link_id));
+      setTicketStatusMsg(`Unlinked ${entry.provider} ticket ${entry.external_key}.`);
+    } catch (err) {
+      setTicketError(`Unlink failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setPendingTicket("");
+    }
+  };
+
   const isTerminalCase = (status: string) => status === "resolved" || status === "closed";
   const mergeCandidates = (entry: SOCCase) => cases.filter(option =>
     option.case_id !== entry.case_id
@@ -519,6 +695,89 @@ export function CasesPanel() {
         </label>
       </div>
 
+      {ticketCase && (
+        <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-tickets-panel" aria-label={`Tickets for ${ticketCase.title}`}>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 className="font-semibold dark:text-[#e8ede9]">Tickets for {ticketCase.title}</h3>
+            <button
+              type="button"
+              onClick={() => { setTicketCase(null); setTicketLinks([]); setTicketStatusMsg(""); setTicketError(""); }}
+              aria-label="Close case tickets"
+              className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] dark:border-[#2a3a30]"
+            >
+              Close
+            </button>
+          </div>
+          {ticketStatusMsg && <p role="status" className="mb-2 rounded border border-[#cfe3d4] bg-[#eef7f0] px-2 py-1 text-[11px] text-[#287243] dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]">{ticketStatusMsg}</p>}
+          {ticketError && <p role="alert" className="mb-2 rounded border border-[#efb7a5] bg-[#fff4ee] px-2 py-1 text-[11px] text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{ticketError}</p>}
+          {canManage && (
+            <form onSubmit={event => void createOrLinkTicket(event)} className="mb-3 grid gap-2 rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30] md:grid-cols-3" aria-label="Link or create case ticket">
+              <label>
+                Notification route
+                <select aria-label="Ticket route" value={ticketRouteID} onChange={event => setTicketRouteID(event.target.value)} className="mt-1 w-full rounded border border-[#dfe5dc] p-1.5 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+                  {ticketRoutes.length === 0 && <option value="">No Jira/ServiceNow route</option>}
+                  {ticketRoutes.map(route => <option key={route.route_id} value={route.route_id}>{route.name} ({route.channel})</option>)}
+                </select>
+              </label>
+              <label>
+                Existing ticket key (leave blank to create)
+                <input aria-label="External ticket key (optional)" maxLength={128} value={ticketExternalKey} onChange={event => setTicketExternalKey(event.target.value)} placeholder="SEC-123 / INC0012345" className="mt-1 w-full rounded border border-[#dfe5dc] p-1.5 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+              </label>
+              <div className="flex items-end">
+                <button type="submit" disabled={ticketBusy || ticketRoutes.length === 0} className="rounded bg-[#17211c] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50 dark:bg-[#2a3a32]">
+                  {ticketBusy ? "Working..." : "Create or link ticket"}
+                </button>
+              </div>
+            </form>
+          )}
+          <ul aria-label={`Ticket links for ${ticketCase.title}`} className="space-y-2">
+            {ticketLoading ? (
+              <li className="text-[#697469] dark:text-[#8fa991]">Loading tickets...</li>
+            ) : ticketLinks.length === 0 ? (
+              <li className="text-[#697469] dark:text-[#8fa991]">No linked tickets.</li>
+            ) : ticketLinks.map(entry => (
+              <li key={entry.link_id} data-testid={`ticket-${entry.link_id}`} className="rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <strong className="dark:text-[#e8ede9]">{entry.provider}: {entry.external_key}</strong>
+                    <span className="ml-2 text-[11px] text-[#697469] dark:text-[#8fa991]">
+                      status: {entry.external_status || "-"}{entry.external_status_category ? ` (${entry.external_status_category})` : ""}
+                    </span>
+                  </div>
+                  {canManage && (
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        disabled={pendingTicket === entry.link_id}
+                        onClick={() => void syncTicket(entry)}
+                        aria-label={`Sync ticket ${entry.external_key}`}
+                        className="rounded border border-[#dfe5dc] px-2 py-0.5 text-[11px] disabled:opacity-50 dark:border-[#2a3a30]"
+                      >
+                        {pendingTicket === entry.link_id ? "Syncing..." : "Sync"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pendingTicket === entry.link_id}
+                        onClick={() => void deleteTicket(entry)}
+                        aria-label={`Unlink ticket ${entry.external_key}`}
+                        className="rounded border border-[#dfe5dc] px-2 py-0.5 text-[11px] text-[#b42318] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#f87171]"
+                      >
+                        Unlink
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="mt-1 text-[11px] text-[#697469] dark:text-[#8fa991]">
+                  {entry.external_url && <a href={entry.external_url} target="_blank" rel="noreferrer" className="underline">{entry.external_url}</a>}
+                  {entry.last_synced_at ? ` · synced ${new Date(entry.last_synced_at).toLocaleString()}` : ""}
+                  {entry.last_sync_error ? ` · error: ${entry.last_sync_error}` : ""}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {evidenceCase && (
         <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-evidence-panel" aria-label={`Evidence for ${evidenceCase.title}`}>
           <div className="mb-2 flex items-center justify-between gap-2">
@@ -620,14 +879,24 @@ export function CasesPanel() {
                       Merged into {cases.find(option => option.case_id === entry.merged_into_case_id)?.title || entry.merged_into_case_id}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => void openEvidence(entry)}
-                    aria-label={`Evidence for ${entry.title}`}
-                    className="mt-1 text-[11px] font-medium text-[#17603a] underline dark:text-[#4ade80]"
-                  >
-                    Evidence
-                  </button>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void openEvidence(entry)}
+                      aria-label={`Evidence for ${entry.title}`}
+                      className="text-[11px] font-medium text-[#17603a] underline dark:text-[#4ade80]"
+                    >
+                      Evidence
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openTickets(entry)}
+                      aria-label={`Tickets for ${entry.title}`}
+                      className="text-[11px] font-medium text-[#17603a] underline dark:text-[#4ade80]"
+                    >
+                      Tickets
+                    </button>
+                  </div>
                 </td>
                 <td className="p-2">{entry.priority}</td>
                 <td className="p-2">

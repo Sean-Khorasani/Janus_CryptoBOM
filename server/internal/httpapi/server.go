@@ -52,6 +52,7 @@ type API struct {
 	policyGitClient *http.Client
 	cmdbClient      *http.Client
 	pkiClient       *http.Client
+	itsmClient      *http.Client
 	creds           []config.Credential
 	revoked         *revocationCache // session invalidation on password change (AUTH-002)
 	tracer          *telemetry.Tracer

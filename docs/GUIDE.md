@@ -908,6 +908,34 @@ on case merge and is included in DSAR export/purge). The Cases tab Evidence
 button opens a per-case panel listing evidence with add/delete controls for
 managers and read-only access for viewers, rendering plain text safely.
 
+**ITSM ticket links and status sync.** Migration 97 adds `case_ticket_links`
+linking SOC cases to Jira issues or ServiceNow incidents through existing
+tenant `jira`/`servicenow` notification routes (route credentials stay on the
+notification route; the link stores `provider`, `route_id`, `external_key`,
+`external_url`, synced status/category, last-sync error/time and creator).
+`GET/POST /api/cases/{case_id}/tickets` list links and (operator/admin) either
+create a new ticket from the case (blank `external_key`; Jira issues via
+`/rest/api/3/issue` with project/issue type, ServiceNow incidents via
+`/api/now/table/incident`) or link an existing ticket key (fetched immediately
+to validate and capture status); duplicate links return `409`, cross-tenant or
+unknown routes/cases return `404`, and `CASE_TICKET_CREATE`/`CASE_TICKET_LINK`
+are audited. `POST /api/cases/{case_id}/tickets/{link_id}/sync` fetches the
+current external status (Jira issue `fields.status`/`statusCategory`,
+ServiceNow incident `state` by number or sys_id) with the route credentials
+through the SSRF-safe client, updates the link status/category/URL/timestamp,
+records sync errors on failure (`CASE_TICKET_SYNC` audited with success/error
+and case status transition), and applies two-way case status mapping:
+resolved/closed external tickets move open `new`/`triaged`/`in_progress` cases
+to `resolved`, while a reopened external ticket returns a `resolved` case to
+`in_progress`. `DELETE /api/cases/{case_id}/tickets/{link_id}` unlinks
+(`CASE_TICKET_UNLINK`); ticket links transfer to the target on case merge
+(deduplicated by provider/key) and are included in DSAR export/purge. The
+**Cases** tab Tickets button opens a per-case panel to choose a Jira/ServiceNow
+route, create/link tickets, view status/links, and sync or unlink links for
+managers (viewers read-only). Pushing manual Janus case status transitions back
+to Jira workflow transitions/ServiceNow PATCH and scheduled background sync
+remain future work.
+
 **Organization hierarchy.** `GET/POST /api/departments` and
 `GET/PUT/DELETE /api/departments/{department_id}` manage tenant-scoped
 departments (migration 85 `departments`) with unique lowercase `code`,

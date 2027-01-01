@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case ITSM ticket links and status sync (migration 97): `case_ticket_links`
+  links cases to Jira issues or ServiceNow incidents through existing tenant
+  notification routes. `GET/POST /api/cases/{case_id}/tickets` list and
+  create/link tickets (Jira `/rest/api/3/issue` or ServiceNow
+  `/api/now/table/incident`; existing keys validated by fetching status),
+  `DELETE /api/cases/{case_id}/tickets/{link_id}` unlinks, and `POST
+  /api/cases/{case_id}/tickets/{link_id}/sync` fetches external status through
+  the SSRF-safe client, records sync errors, audits
+  `CASE_TICKET_CREATE`/`LINK`/`UNLINK`/`SYNC`, and maps resolved/closed tickets
+  to resolved cases and reopened tickets to in_progress. Links transfer and
+  deduplicate on case merge and participate in DSAR export/purge. The Cases tab
+  adds a Tickets panel for route selection, create/link, status sync and unlink.
+  Handler/store/live Postgres tests and Playwright `case-tickets` coverage added.
 - HashiCorp Vault PKI signing connector (migration 96): admins configure a
   tenant-scoped Vault PKI source via `GET/PUT/DELETE /api/admin/pki`
   (`provider`, HTTPS/localhost-HTTP `base_url`, `mount`, `role`, optional

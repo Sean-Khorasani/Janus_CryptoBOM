@@ -257,6 +257,37 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 		a.socCaseEvidence(w, r, caseID)
 		return
 	}
+	if idx := strings.LastIndex(rawPath, "/tickets"); idx > 0 && (idx+len("/tickets") == len(rawPath) || rawPath[idx+len("/tickets")] == '/') {
+		rawCaseID := rawPath[:idx]
+		caseID, err := url.PathUnescape(rawCaseID)
+		if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		rest := rawPath[idx+len("/tickets"):]
+		if rest == "" {
+			a.caseTickets(w, r, caseID)
+			return
+		}
+		seg := strings.TrimPrefix(rest, "/")
+		if strings.HasSuffix(seg, "/sync") {
+			linkRaw := strings.TrimSuffix(seg, "/sync")
+			linkID, err := url.PathUnescape(linkRaw)
+			if err != nil || strings.TrimSpace(linkID) == "" || strings.Contains(linkID, "/") || len(linkID) > 128 {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "ticket link not found"})
+				return
+			}
+			a.caseTicketSync(w, r, caseID, linkID)
+			return
+		}
+		linkID, err := url.PathUnescape(seg)
+		if err != nil || strings.TrimSpace(linkID) == "" || strings.Contains(linkID, "/") || len(linkID) > 128 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "ticket link not found"})
+			return
+		}
+		a.caseTicketItem(w, r, caseID, linkID)
+		return
+	}
 	rawID := rawPath
 	caseID, err := url.PathUnescape(rawID)
 	if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {

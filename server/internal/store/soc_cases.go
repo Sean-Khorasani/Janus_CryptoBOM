@@ -339,6 +339,24 @@ RETURNING `+socCaseColumns, tenantID, sourceCaseID, target.CaseID, mergedAt, act
 WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, sourceCaseID, target.CaseID); err != nil {
 		return nil, nil, err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE case_ticket_links src SET case_id=$3::uuid
+WHERE src.tenant_id=$1 AND src.case_id::text=$2
+  AND NOT EXISTS (
+    SELECT 1 FROM case_ticket_links dst
+    WHERE dst.tenant_id=$1 AND dst.case_id::text=$3
+      AND dst.provider=src.provider AND dst.external_key=src.external_key
+  )`, tenantID, sourceCaseID, target.CaseID); err != nil {
+		return nil, nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM case_ticket_links src
+WHERE src.tenant_id=$1 AND src.case_id::text=$2
+  AND EXISTS (
+    SELECT 1 FROM case_ticket_links dst
+    WHERE dst.tenant_id=$1 AND dst.case_id::text=$3
+      AND dst.provider=src.provider AND dst.external_key=src.external_key
+  )`, tenantID, sourceCaseID, target.CaseID); err != nil {
+		return nil, nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, err
 	}

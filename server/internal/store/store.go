@@ -190,6 +190,11 @@ type Store interface {
 	ListCaseEvidence(ctx context.Context, tenantID, caseID string) ([]CaseEvidence, error)
 	CreateCaseEvidence(ctx context.Context, e *CaseEvidence) (*CaseEvidence, error)
 	DeleteCaseEvidence(ctx context.Context, tenantID, evidenceID string) (bool, error)
+	ListCaseTicketLinks(ctx context.Context, tenantID, caseID string) ([]CaseTicketLink, error)
+	GetCaseTicketLink(ctx context.Context, tenantID, caseID, linkID string) (*CaseTicketLink, error)
+	CreateCaseTicketLink(ctx context.Context, l *CaseTicketLink) (*CaseTicketLink, error)
+	UpdateCaseTicketLinkSync(ctx context.Context, tenantID, caseID, linkID, status, category, externalURL, syncError string, syncedAt time.Time) (*CaseTicketLink, error)
+	DeleteCaseTicketLink(ctx context.Context, tenantID, caseID, linkID string) (bool, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	ListDepartments(ctx context.Context, tenantID string) ([]Department, error)
 	GetDepartment(ctx context.Context, tenantID, departmentID string) (*Department, error)
@@ -2512,6 +2517,27 @@ CREATE TABLE IF NOT EXISTS tenant_pki_configs (
   last_issue_status       TEXT NOT NULL DEFAULT '',
   last_issue_error        TEXT NOT NULL DEFAULT ''
 );
+`},
+	{97, "SOC case ITSM ticket links and sync state", `
+CREATE TABLE IF NOT EXISTS case_ticket_links (
+  link_id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id                TEXT NOT NULL DEFAULT 'default',
+  case_id                  UUID NOT NULL REFERENCES soc_cases(case_id) ON DELETE CASCADE,
+  provider                 TEXT NOT NULL CHECK (provider IN ('jira','servicenow')),
+  route_id                 TEXT NOT NULL,
+  external_key             TEXT NOT NULL,
+  external_url             TEXT NOT NULL DEFAULT '',
+  external_status          TEXT NOT NULL DEFAULT '',
+  external_status_category TEXT NOT NULL DEFAULT '',
+  last_sync_error          TEXT NOT NULL DEFAULT '',
+  last_synced_at           TIMESTAMPTZ,
+  created_by               TEXT NOT NULL DEFAULT '',
+  created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, case_id, provider, external_key)
+);
+CREATE INDEX IF NOT EXISTS idx_case_ticket_links_case
+  ON case_ticket_links(tenant_id, case_id, created_at);
 `},
 }
 
@@ -7085,6 +7111,7 @@ type TenantDataExport struct {
 	PermissionGroups       json.RawMessage `json:"permission_groups"`
 	BreakGlassAccounts     json.RawMessage `json:"break_glass_accounts"`
 	CaseEvidence           json.RawMessage `json:"case_evidence"`
+	CaseTicketLinks        json.RawMessage `json:"case_ticket_links"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -7205,6 +7232,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.CustomDashboards, `SELECT * FROM custom_dashboards WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.SocCases, `SELECT * FROM soc_cases WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseEvidence, `SELECT * FROM case_evidence WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.CaseTicketLinks, `SELECT * FROM case_ticket_links WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Departments, `SELECT * FROM departments WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.TenantMemberships, `SELECT * FROM tenant_memberships
 WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)
@@ -7326,6 +7354,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"risk_register_entries", `DELETE FROM risk_register_entries WHERE tenant_id=$1`},
 		{"custom_dashboards", `DELETE FROM custom_dashboards WHERE tenant_id=$1`},
 		{"case_evidence", `DELETE FROM case_evidence WHERE tenant_id=$1`},
+		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
 		{"departments", `DELETE FROM departments WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
