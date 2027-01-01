@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Certificate inventory and expiry alerts: tenant-scoped
+  `GET /api/certificates` listing with computed `state`
+  (`expired`/`expiring_30d`/`expiring_90d`/`valid`/`unknown`) and
+  `days_until_expiry`, ordered by soonest expiry, with `state`/`host_uuid`/`q`
+  filters and `limit`/`offset` paging (`X-Total-Count`); background expiry
+  worker (`JANUS_CERT_ALERT_INTERVAL`, default 12h, `0` disables) dispatches
+  severity 5/4/3 alerts for expired and 30/90-day certificates through each
+  owning tenant's notification routes using stable per-bucket finding ids for
+  dedup/quiet-hours/retry; handler, alert-bucket, tenant-isolation and dedup
+  tests added and live Postgres inventory verified.
 - Tenant-scoped global search: `GET /api/search?q=&limit=&type=` returns
   grouped assets (including lifecycle owner/service/tags), findings, latest
   scan components and TLS certificates with case-insensitive matching,

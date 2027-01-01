@@ -183,6 +183,12 @@ func main() {
 	// Retry failed tenant notification deliveries with exponential backoff/jitter
 	// until the server context is cancelled during graceful shutdown.
 	go notify.RunDeliveryWorker(ctx, pg, notify.DefaultRetryInterval, nil, nil)
+	// Evaluate TLS certificate expiry on an interval and alert owning tenants
+	// through their notification routes (dedup/quiet-hours apply per route).
+	if cfg.CertAlertInterval > 0 {
+		go notify.RunCertificateExpiryWorker(ctx, pg, cfg.CertAlertInterval)
+		slog.Info("certificate expiry alert worker enabled", "interval", cfg.CertAlertInterval.String(), "window_days", notify.CertificateExpiryWindowDays)
+	}
 	if notifier.Enabled() {
 		slog.Info("operator notifications enabled", "channels", notifier.Channels())
 	}

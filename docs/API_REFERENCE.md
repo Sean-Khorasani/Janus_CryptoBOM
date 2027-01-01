@@ -263,6 +263,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
+| GET | `/api/certificates` | - | tenant-scoped TLS certificate inventory ordered by soonest expiry (`X-Total-Count`; `?state=expired\|expiring_30d\|expiring_90d\|valid\|unknown`, `host_uuid`, `q`, `limit` 1–500 default 100, `offset`); each item includes `state` and `days_until_expiry` |
 | POST | `/api/certificates/csr` | op/admin | generate a PQC CSR (ML-DSA / SLH-DSA / ECDSA-P384) |
 
 ## Fleet config, webhooks, retention, audit

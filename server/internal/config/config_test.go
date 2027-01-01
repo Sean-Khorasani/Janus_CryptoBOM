@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestCommandSigningKeyFileOverridesEnvironment(t *testing.T) {
@@ -31,6 +32,28 @@ func TestMissingCommandSigningKeyFileFailsClosed(t *testing.T) {
 		}
 	}()
 	FromEnv()
+}
+
+func TestCertAlertIntervalConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+
+	t.Setenv("JANUS_CERT_ALERT_INTERVAL", "")
+	if got := FromEnv().CertAlertInterval; got != DefaultCertAlertInterval {
+		t.Fatalf("default CertAlertInterval = %v, want %v", got, DefaultCertAlertInterval)
+	}
+	t.Setenv("JANUS_CERT_ALERT_INTERVAL", "30m")
+	if got := FromEnv().CertAlertInterval; got != 30*time.Minute {
+		t.Fatalf("explicit CertAlertInterval = %v, want 30m", got)
+	}
+	t.Setenv("JANUS_CERT_ALERT_INTERVAL", "0s")
+	if got := FromEnv().CertAlertInterval; got != 0 {
+		t.Fatalf("disabled CertAlertInterval = %v, want 0", got)
+	}
+	t.Setenv("JANUS_CERT_ALERT_INTERVAL", "not-a-duration")
+	if got := FromEnv().CertAlertInterval; got != DefaultCertAlertInterval {
+		t.Fatalf("invalid CertAlertInterval = %v, want default %v", got, DefaultCertAlertInterval)
+	}
 }
 
 func TestGRPCMaxRecvBytesIsBoundedAndConfigurable(t *testing.T) {

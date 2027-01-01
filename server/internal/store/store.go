@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -206,6 +207,8 @@ type Store interface {
 	GetFindingAssignment(ctx context.Context, findingID string) (*FindingAssignment, error)
 	GetCertHealth(ctx context.Context) (*CertHealth, error)
 	GetCertHealthForTenant(ctx context.Context, tenantID string) (*CertHealth, error)
+	ListCertificatesForTenant(ctx context.Context, tenantID string) ([]TLSCertificate, error)
+	ListExpiringCertificates(ctx context.Context, withinDays int) ([]TenantCertificate, error)
 	FindingsByHost(ctx context.Context, hostUUID string) ([]Finding, error)
 }
 
@@ -214,6 +217,49 @@ type CertHealth struct {
 	Expiring30   int `json:"expiring_30_days"`
 	Expiring90   int `json:"expiring_90_days"`
 	TotalTracked int `json:"total_tracked"`
+}
+
+// TLSCertificate is one discovered TLS certificate for tenant inventory views.
+// State is computed at read time: expired | expiring_30d | expiring_90d | valid | unknown.
+type TLSCertificate struct {
+	CertID          string     `json:"cert_id"`
+	HostUUID        string     `json:"host_uuid"`
+	Hostname        string     `json:"hostname,omitempty"`
+	Target          string     `json:"target"`
+	ProtocolVersion string     `json:"protocol_version,omitempty"`
+	CipherSuite     string     `json:"cipher_suite,omitempty"`
+	Subject         string     `json:"subject"`
+	Issuer          string     `json:"issuer"`
+	NotAfter        *time.Time `json:"not_after,omitempty"`
+	LastSeenAt      time.Time  `json:"last_seen_at"`
+	ScanID          string     `json:"scan_id,omitempty"`
+	State           string     `json:"state"`
+	DaysUntilExpiry *int       `json:"days_until_expiry,omitempty"`
+}
+
+// TenantCertificate pairs a certificate with its owning tenant for alert scans.
+type TenantCertificate struct {
+	TenantID    string
+	Certificate TLSCertificate
+}
+
+// ComputeCertificateExpiry derives the certificate expiry state and an
+// approximate whole-days-until-expiry value (negative when already expired).
+func ComputeCertificateExpiry(notAfter *time.Time, now time.Time) (string, *int) {
+	if notAfter == nil {
+		return "unknown", nil
+	}
+	days := int(math.Ceil(notAfter.Sub(now).Hours() / 24))
+	switch {
+	case notAfter.Before(now):
+		return "expired", &days
+	case notAfter.Before(now.Add(30 * 24 * time.Hour)):
+		return "expiring_30d", &days
+	case notAfter.Before(now.Add(90 * 24 * time.Hour)):
+		return "expiring_90d", &days
+	default:
+		return "valid", &days
+	}
 }
 
 type Postgres struct {
@@ -6245,6 +6291,70 @@ WHERE a.tenant_id = $1`, tenantID).Scan(&h.Expired, &h.Expiring30, &h.Expiring90
 		return nil, err
 	}
 	return &h, nil
+}
+
+func scanCertificates(rows pgx.Rows) ([]TLSCertificate, error) {
+	out := []TLSCertificate{}
+	for rows.Next() {
+		var c TLSCertificate
+		if err := rows.Scan(&c.CertID, &c.HostUUID, &c.Hostname, &c.Target, &c.ProtocolVersion,
+			&c.CipherSuite, &c.Subject, &c.Issuer, &c.NotAfter, &c.LastSeenAt, &c.ScanID); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ListCertificatesForTenant returns the caller tenant's discovered TLS
+// certificates ordered by soonest expiry (unknown expiry last), then cert id.
+func (p *Postgres) ListCertificatesForTenant(ctx context.Context, tenantID string) ([]TLSCertificate, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `
+SELECT c.cert_id, c.host_uuid, a.hostname, c.target, c.protocol_version, c.cipher_suite,
+       c.subject, c.issuer, c.not_after, c.last_seen_at, c.scan_id
+FROM tls_certificates c
+JOIN assets a ON a.host_uuid = c.host_uuid
+WHERE a.tenant_id = $1
+ORDER BY c.not_after ASC NULLS LAST, c.cert_id`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanCertificates(rows)
+}
+
+// ListExpiringCertificates returns certificates across all tenants that are
+// already expired or expire within withinDays days, for expiry alerting.
+func (p *Postgres) ListExpiringCertificates(ctx context.Context, withinDays int) ([]TenantCertificate, error) {
+	if withinDays <= 0 {
+		withinDays = 90
+	}
+	rows, err := p.pool.Query(ctx, `
+SELECT a.tenant_id, c.cert_id, c.host_uuid, a.hostname, c.target, c.protocol_version, c.cipher_suite,
+       c.subject, c.issuer, c.not_after, c.last_seen_at, c.scan_id
+FROM tls_certificates c
+JOIN assets a ON a.host_uuid = c.host_uuid
+WHERE c.not_after IS NOT NULL
+  AND c.not_after < now() + ($1 * interval '1 day')
+ORDER BY a.tenant_id, c.not_after, c.cert_id`, withinDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TenantCertificate{}
+	for rows.Next() {
+		var tc TenantCertificate
+		c := &tc.Certificate
+		if err := rows.Scan(&tc.TenantID, &c.CertID, &c.HostUUID, &c.Hostname, &c.Target, &c.ProtocolVersion,
+			&c.CipherSuite, &c.Subject, &c.Issuer, &c.NotAfter, &c.LastSeenAt, &c.ScanID); err != nil {
+			return nil, err
+		}
+		out = append(out, tc)
+	}
+	return out, rows.Err()
 }
 
 func (p *Postgres) OperationalMetrics(ctx context.Context) (*OperationalMetrics, error) {

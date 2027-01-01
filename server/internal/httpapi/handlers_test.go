@@ -66,6 +66,12 @@ func (m *handlerMockStore) ListLifecycleEvents(_ context.Context, findingID stri
 func (m *handlerMockStore) GetCertHealthForTenant(_ context.Context, _ string) (*store.CertHealth, error) {
 	return m.GetCertHealth(context.Background())
 }
+func (m *handlerMockStore) ListCertificatesForTenant(_ context.Context, _ string) ([]store.TLSCertificate, error) {
+	return []store.TLSCertificate{}, nil
+}
+func (m *handlerMockStore) ListExpiringCertificates(_ context.Context, _ int) ([]store.TenantCertificate, error) {
+	return []store.TenantCertificate{}, nil
+}
 
 func (m *handlerMockStore) GetCertHealth(_ context.Context) (*store.CertHealth, error) {
 	if m.certHealth != nil {

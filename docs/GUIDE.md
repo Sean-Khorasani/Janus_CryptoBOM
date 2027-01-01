@@ -272,6 +272,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_METRICS_TOKEN` | - | When set, `/metrics` requires it as a bearer token; otherwise `/metrics` is open |
 | `JANUS_OTLP_ENDPOINT` | - | Enable OTLP/HTTP JSON trace export to this collector URL (e.g. `http://otel-collector:4318/v1/traces`); empty disables tracing |
 | `JANUS_TRACES_SAMPLE_RATIO` | `1.0` | Root-span sampling ratio `0..1` (incoming sampled `traceparent` continues its trace; `0` treats as `1.0`) |
+| `JANUS_CERT_ALERT_INTERVAL` | `12h` | How often the background worker scans TLS certificates expired or expiring within 90 days and alerts the owning tenant through its notification routes; `0` disables |
 | `JANUS_AGENT_UPDATE_DIR` | - | Directory of signed agent update binaries (`janus-agent-{linux,windows}-{amd64,arm64}[.exe]`); enables `artifacts` in `/api/agent/upgrade` and agent-auth artifact downloads |
 | `JANUS_AGENT_UPDATE_VERSION` | server version | Recommended agent version advertised in the signed update manifest |
 | `JANUS_AGENT_AUTH_MODE` | `shared` | Agent→server auth: `shared` (legacy) or `per-agent` (per-agent HMAC keys + revocation, WP-029 P1) |
@@ -512,6 +513,20 @@ issuer, target, cipher suite). Substring matching is case-insensitive. `limit`
 (1–50, default 20) caps results per category; `type` optionally narrows to
 `asset`, `finding`, `component` and/or `certificate`. The response groups hits
 by category with `total`; other tenants' records are never included.
+
+**Certificate inventory & expiry alerts.** `GET /api/certificates` lists the
+caller tenant's discovered TLS certificates ordered by soonest expiry (unknown
+expiry last) with `state` (`expired` < now, `expiring_30d`, `expiring_90d`,
+`valid`, `unknown` when `not_after` is absent) and `days_until_expiry`.
+Optional filters are `state`, `host_uuid`, free-text `q` (subject, issuer,
+target, cipher suite, hostname, certificate/host ids) and `limit`/`offset`
+paging (`X-Total-Count` reports the filtered total). A background worker
+(`JANUS_CERT_ALERT_INTERVAL`, default 12h; `0` disables) scans certificates
+expired or expiring within 90 days across tenants and dispatches alerts through
+each tenant's enabled notification routes (dedup/quiet-hours/retry apply):
+severity 5 for expired certificates, 4 within 30 days and 3 within 90 days,
+with stable finding ids `cert-expiry:<cert_id>:<state>` so repeated scans are
+deduplicated per route.
 
 **Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +

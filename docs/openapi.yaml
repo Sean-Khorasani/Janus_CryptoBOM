@@ -690,6 +690,27 @@ paths:
       summary: Verify with an HSM key (operator/admin)
       responses: { '200': { description: Verification result }, '501': { description: HSM disabled } }
 
+  /api/certificates:
+    get:
+      tags: [Certificates]
+      summary: Tenant-scoped TLS certificate inventory with expiry state (soonest expiry first)
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [expired, expiring_30d, expiring_90d, valid, unknown] } }
+        - { name: host_uuid, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: Certificates (filtered total in X-Total-Count)
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TLSCertificate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/certificates/csr:
     post:
       tags: [Certificates]
@@ -1832,6 +1853,22 @@ components:
         id: { type: string }
         name: { type: string }
         created_at: { type: string, format: date-time }
+    TLSCertificate:
+      type: object
+      properties:
+        cert_id: { type: string }
+        host_uuid: { type: string }
+        hostname: { type: string }
+        target: { type: string }
+        protocol_version: { type: string }
+        cipher_suite: { type: string }
+        subject: { type: string }
+        issuer: { type: string }
+        not_after: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        scan_id: { type: string }
+        state: { type: string, enum: [expired, expiring_30d, expiring_90d, valid, unknown] }
+        days_until_expiry: { type: integer, nullable: true }
     SearchHit:
       type: object
       properties:

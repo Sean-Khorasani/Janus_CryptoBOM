@@ -29,6 +29,7 @@ const (
 	DefaultDBMaxConnIdleTime       = 5 * time.Minute
 	DefaultDBStatementTimeoutMs    = 30000
 	DefaultAgentStallSeconds       = 300
+	DefaultCertAlertInterval       = 12 * time.Hour
 	DefaultGRPCMaxRecvBytes        = 32 * 1024 * 1024
 	DefaultGracefulShutdownSeconds = 30
 	// DefaultAPIRateLimitPerMin caps requests per client IP per minute across the whole
@@ -151,6 +152,9 @@ type Config struct {
 	OTLPEndpoint string
 	// TraceSampleRatio clamps 0..1 for root spans (default 1.0 = sample all).
 	TraceSampleRatio float64
+	// CertAlertInterval controls how often the background worker scans TLS
+	// certificates for expiry alerts (JANUS_CERT_ALERT_INTERVAL; <=0 disables).
+	CertAlertInterval time.Duration
 	// AgentUpdateDir optionally holds signed-update artifacts named
 	// janus-agent-<linux|windows>-<amd64|arm64>[.exe]; its hashes/sizes are
 	// advertised in the signed update manifest and downloadable by agents.
@@ -340,6 +344,7 @@ func FromEnv() Config {
 		MetricsToken:            getStr("JANUS_METRICS_TOKEN"),
 		OTLPEndpoint:            getStr("JANUS_OTLP_ENDPOINT"),
 		TraceSampleRatio:        floatEnv("JANUS_TRACES_SAMPLE_RATIO", 1.0),
+		CertAlertInterval:       durationEnv("JANUS_CERT_ALERT_INTERVAL", DefaultCertAlertInterval),
 		AgentUpdateDir:          getStr("JANUS_AGENT_UPDATE_DIR"),
 		AgentUpdateVersion:      getStr("JANUS_AGENT_UPDATE_VERSION"),
 		AgentAuthMode:           env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),
