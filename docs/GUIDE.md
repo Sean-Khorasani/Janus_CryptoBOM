@@ -694,6 +694,14 @@ summarizes the tenant's data region, retention policy, legal hold, LLM/binary/
 memory consent settings, configured LLM provider host/models (never secrets),
 processing activities and DSAR endpoints for privacy documentation.
 
+**Audit pack export.** Tenant admins can download a no-store
+`janus-audit-pack-v1` JSON bundle from `GET /api/audit-pack` (also exposed as
+“Download audit pack” in Settings & Admin's data lifecycle panel). It combines
+tenant settings, active policy profile and revisions, overview, up to 1000
+findings, framework control results, compliance exceptions, finding baselines,
+90-day posture snapshots, audit-chain verification and up to 500 recent audit
+logs; the export is audited as `AUDIT_PACK_EXPORT` without secret values.
+
 **SBOM/CBOM import.** Operators/admins can post a CycloneDX JSON
 SBOM/CBOM (≤8 MiB, up to 5000 components including nested ones) to
 `POST /api/imports/cyclonedx?host_uuid=<id>` or `?source=<label>`; imported

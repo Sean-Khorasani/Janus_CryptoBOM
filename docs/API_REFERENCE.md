@@ -212,6 +212,7 @@ curl -X PUT http://localhost:8080/api/findings/$ID/status \
 | DELETE | `/api/compliance/exceptions/{id}` | op/admin | revoke an exception immediately; audited |
 | GET | `/api/compliance/frameworks` | - | framework mapping packs (NIST PQC, CNSA 2.0, SP 800-57, ISO 27001, SOC 2) with rule mappings and evidence requirements |
 | GET | `/api/compliance/evidence` | - | tenant evidence bundle: framework control status/gaps, overview, exceptions, audit-chain verification |
+| GET | `/api/audit-pack` | admin | no-store JSON attachment (`janus-audit-pack-v1`, filename `janus-tenant-<id>-audit-pack.json`) bundling tenant settings, active policy profile/revisions, overview, up to 1000 findings, framework control results, compliance exceptions, finding baselines, 90-day posture snapshots, audit-chain verification and up to 500 recent audit logs; audits `AUDIT_PACK_EXPORT` without secret values |
 
 ## Migrations
 

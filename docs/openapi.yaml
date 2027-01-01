@@ -719,6 +719,13 @@ paths:
       tags: [Policies & compliance]
       summary: Tenant compliance evidence bundle (framework status/gaps, overview, exceptions, audit-chain verification)
       responses: { '200': { description: Evidence bundle } }
+  /api/audit-pack:
+    get:
+      tags: [Policies & compliance]
+      summary: Download a no-store tenant audit pack JSON bundle (admin; audit AUDIT_PACK_EXPORT)
+      responses:
+        '200': { description: 'janus-audit-pack-v1 attachment with settings, policies, overview, findings, frameworks, exceptions, baselines, snapshots and recent audit logs' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   /api/migrations:
     get:

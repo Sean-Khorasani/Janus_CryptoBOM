@@ -62,6 +62,10 @@ test("settings and admin manages retention, purge, legal hold, DSAR export and t
       captured.ropa = "requested";
       return route.fulfill({ status: 200, headers: { "Content-Type": "application/json" }, json: { schema_version: "janus-ropa-v1", tenant_id: "default", activities: [] } });
     }
+    if (path === "/api/audit-pack") {
+      captured.auditPack = "requested";
+      return route.fulfill({ status: 200, headers: { "Content-Type": "application/json" }, json: { schema_version: "janus-audit-pack-v1", tenant: "default", frameworks: [] } });
+    }
     return route.fulfill({ status: 200, json: [] });
   });
 
@@ -103,6 +107,13 @@ test("settings and admin manages retention, purge, legal hold, DSAR export and t
   await expect(page.getByText("ROPA record opened for default")).toBeVisible();
   expect(captured.ropa).toBe("requested");
   await ropaPopup.close();
+
+  const auditPackPopupPromise = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Download audit pack" }).click();
+  const auditPackPopup = await auditPackPopupPromise;
+  await expect(page.getByText("Audit pack opened for default")).toBeVisible();
+  expect(captured.auditPack).toBe("requested");
+  await auditPackPopup.close();
 
   await page.getByRole("button", { name: "Archive tenant" }).click();
   await page.getByLabel("Confirm tenant id").fill("default");

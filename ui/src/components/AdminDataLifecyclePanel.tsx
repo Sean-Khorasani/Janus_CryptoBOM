@@ -163,6 +163,17 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
     }
   };
 
+  const exportAuditPack = async () => {
+    setStatus("");
+    setError("");
+    try {
+      await openAuthenticatedResource("/api/audit-pack", "application/json");
+      setStatus(`Audit pack opened for ${tenantId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Audit pack export failed");
+    }
+  };
+
   const runTenantAction = async () => {
     if (!tenantAction || confirmTenantInput !== tenantId) return;
     setTenantActionBusy(true);
@@ -286,6 +297,10 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
               <button type="button" className={buttonClass} onClick={() => void exportROPA()}>
                 <Download size={13} aria-hidden="true" />
                 Download ROPA record
+              </button>
+              <button type="button" className={buttonClass} onClick={() => void exportAuditPack()}>
+                <Download size={13} aria-hidden="true" />
+                Download audit pack
               </button>
               {tenantStatus !== "purged" && (
                 tenantStatus === "archived" ? (

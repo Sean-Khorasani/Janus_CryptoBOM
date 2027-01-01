@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant audit pack export: admin-only `GET /api/audit-pack` returns a
+  no-store `janus-audit-pack-v1` JSON attachment combining tenant settings,
+  active policy profile/revisions, overview, up to 1000 findings, framework
+  control results, compliance exceptions, finding baselines, 90-day posture
+  snapshots, audit-chain verification and up to 500 recent audit logs, with
+  `AUDIT_PACK_EXPORT` audit. Settings & Admin data lifecycle panel adds
+  “Download audit pack”; handler/RBAC/sanitization tests and Playwright
+  admin-lifecycle coverage added; API_REFERENCE/OpenAPI/GUIDE/ARCHITECTURE
+  updated.
 - Server-side finding baselines with expiry/revocation audit (migration 76):
   `GET/POST /api/finding-baselines` and `DELETE /api/finding-baselines/{id}`
   manage tenant-scoped baselines keyed by normalized asset_ref/rule/algorithm,
