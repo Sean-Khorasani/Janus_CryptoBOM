@@ -79,6 +79,17 @@ test("Cases tab creates, links, syncs and unlinks ITSM tickets", async ({ page }
       links = [...links, created];
       return route.fulfill({ status: 201, json: created });
     }
+    if (path === "/api/cases/case-a/tickets/link-2/push" && method === "POST") {
+      captured.push = "link-2";
+      const updated = {
+        ...links.find(item => item.link_id === "link-2"),
+        external_status: "In Progress",
+        external_status_category: "open",
+        last_synced_at: "2027-01-11T00:30:00Z",
+      };
+      links = links.map(item => item.link_id === "link-2" ? updated : item);
+      return route.fulfill({ status: 200, json: { status: "pushed", case_status: caseRow.status, link: updated } });
+    }
     if (path === "/api/cases/case-a/tickets/link-2/sync" && method === "POST") {
       captured.sync = "link-2";
       caseRow.status = "resolved";
@@ -115,6 +126,10 @@ test("Cases tab creates, links, syncs and unlinks ITSM tickets", async ({ page }
   await expect(page.getByText("Linked jira ticket SEC-43.")).toBeVisible();
   expect(captured.ticket).toEqual({ provider: "jira", route_id: "route-jira", external_key: "SEC-43" });
   await expect(page.getByTestId("ticket-link-2")).toContainText("SEC-43");
+
+  await page.getByRole("button", { name: "Push case status to ticket SEC-43" }).click();
+  await expect(page.getByText("Pushed case status in_progress to jira SEC-43.")).toBeVisible();
+  expect(captured.push).toBe("link-2");
 
   await page.getByRole("button", { name: "Sync ticket SEC-43" }).click();
   await expect(page.getByText("Synced jira SEC-43: Done — case status is now resolved.")).toBeVisible();

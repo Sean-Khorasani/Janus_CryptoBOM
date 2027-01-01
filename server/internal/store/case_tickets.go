@@ -110,6 +110,37 @@ RETURNING `+caseTicketLinkColumns,
 	return scanCaseTicketLink(row)
 }
 
+// ClaimDueCaseTicketLinks leases due ticket links to a background sync worker
+// by advancing last_synced_at, without blocking on rows already being processed.
+func (p *Postgres) ClaimDueCaseTicketLinks(ctx context.Context, olderThan time.Time, limit int) ([]CaseTicketLink, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := p.pool.Query(ctx, `UPDATE case_ticket_links c
+SET last_synced_at = now(), updated_at = now()
+WHERE c.link_id IN (
+  SELECT link_id FROM case_ticket_links
+  WHERE last_synced_at IS NULL OR last_synced_at < $1
+  ORDER BY last_synced_at NULLS FIRST, created_at ASC
+  LIMIT $2
+  FOR UPDATE SKIP LOCKED
+)
+RETURNING `+caseTicketLinkColumns, olderThan, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CaseTicketLink{}
+	for rows.Next() {
+		link, err := scanCaseTicketLink(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *link)
+	}
+	return out, rows.Err()
+}
+
 // DeleteCaseTicketLink removes a ticket link within the tenant/case scope.
 func (p *Postgres) DeleteCaseTicketLink(ctx context.Context, tenantID, caseID, linkID string) (bool, error) {
 	if tenantID == "" {

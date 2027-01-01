@@ -519,6 +519,90 @@ func (a *API) caseTicketItem(w http.ResponseWriter, r *http.Request, caseID, lin
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "link_id": linkID})
 }
 
+type caseTicketSyncOutcome struct {
+	Link              *store.CaseTicketLink
+	CaseStatus        string
+	CaseStatusChanged bool
+	StatusCode        int
+	Error             string
+	InternalErr       error
+}
+
+func (a *API) syncCaseTicketCore(ctx context.Context, tenant, caseID, linkID, actor string) caseTicketSyncOutcome {
+	tenant = normalizeTenant(tenant)
+	sc, err := a.store.GetSOCCase(ctx, tenant, caseID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return caseTicketSyncOutcome{StatusCode: http.StatusNotFound, Error: "case not found"}
+		}
+		return caseTicketSyncOutcome{StatusCode: http.StatusInternalServerError, InternalErr: err}
+	}
+	link, err := a.store.GetCaseTicketLink(ctx, tenant, caseID, linkID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return caseTicketSyncOutcome{StatusCode: http.StatusNotFound, Error: "ticket link not found"}
+		}
+		return caseTicketSyncOutcome{StatusCode: http.StatusInternalServerError, InternalErr: err}
+	}
+	route, err := a.store.GetNotificationRoute(ctx, tenant, link.RouteID)
+	if err != nil || route == nil {
+		return caseTicketSyncOutcome{StatusCode: http.StatusBadRequest, Error: "linked notification route is missing or incompatible"}
+	}
+	provider := link.Provider
+	if _, _, cfgErr := ticketProviderConfig(route, provider); cfgErr != nil {
+		return caseTicketSyncOutcome{StatusCode: http.StatusBadRequest, Error: "linked notification route is missing or incompatible"}
+	}
+	fetched, fetchErr := fetchTicketStatusForLink(ctx, a.ticketHTTPClient(), route, provider, link.ExternalKey)
+	now := time.Now().UTC()
+	if fetchErr != nil {
+		updated, uErr := a.store.UpdateCaseTicketLinkSync(ctx, tenant, caseID, linkID,
+			link.ExternalStatus, link.ExternalStatusCategory, link.ExternalURL, truncateRunes(fetchErr.Error(), 256), now)
+		if uErr != nil {
+			return caseTicketSyncOutcome{StatusCode: http.StatusInternalServerError, InternalErr: uErr}
+		}
+		_ = a.store.InsertAuditLog(ctx, &store.AuditLog{
+			TenantID: tenant, Username: actor, Action: "CASE_TICKET_SYNC",
+			Details: fmt.Sprintf("success=false case_id=%s link_id=%s provider=%s external_key=%s error=%s tenant=%s",
+				caseID, linkID, provider, link.ExternalKey, truncateRunes(fetchErr.Error(), 160), tenant),
+		})
+		return caseTicketSyncOutcome{Link: updated, StatusCode: http.StatusBadGateway, Error: "ticket sync failed: " + fetchErr.Error()}
+	}
+	ticketURL := fetched.URL
+	if ticketURL == "" {
+		ticketURL = link.ExternalURL
+	}
+	updated, err := a.store.UpdateCaseTicketLinkSync(ctx, tenant, caseID, linkID, fetched.Status, fetched.Category, ticketURL, "", now)
+	if err != nil {
+		return caseTicketSyncOutcome{StatusCode: http.StatusInternalServerError, InternalErr: err}
+	}
+	// Two-way case status mapping: resolved/closed ITSM tickets resolve open
+	// cases; a reopened ticket returns a resolved case to in_progress.
+	oldStatus := sc.Status
+	newStatus := oldStatus
+	switch {
+	case (fetched.Category == "done" || fetched.Category == "closed") && (oldStatus == "new" || oldStatus == "triaged" || oldStatus == "in_progress"):
+		newStatus = "resolved"
+	case fetched.Category == "open" && oldStatus == "resolved":
+		newStatus = "in_progress"
+	}
+	caseStatusChanged := newStatus != oldStatus
+	if caseStatusChanged {
+		sc.Status = newStatus
+		sc.UpdatedBy = "itsm:" + provider
+		if _, err := a.store.UpdateSOCCase(ctx, sc); err != nil {
+			return caseTicketSyncOutcome{StatusCode: http.StatusInternalServerError, InternalErr: err}
+		}
+	}
+	_ = a.store.InsertAuditLog(ctx, &store.AuditLog{
+		TenantID: tenant, Username: actor, Action: "CASE_TICKET_SYNC",
+		Details: fmt.Sprintf("success=true case_id=%s link_id=%s provider=%s external_key=%s status=%s category=%s case_status=%s->%s tenant=%s",
+			caseID, linkID, provider, link.ExternalKey, fetched.Status, fetched.Category, oldStatus, newStatus, tenant),
+	})
+	return caseTicketSyncOutcome{
+		Link: updated, CaseStatus: newStatus, CaseStatusChanged: caseStatusChanged, StatusCode: http.StatusOK,
+	}
+}
+
 // caseTicketSync handles POST /api/cases/{case_id}/tickets/{link_id}/sync.
 func (a *API) caseTicketSync(w http.ResponseWriter, r *http.Request, caseID, linkID string) {
 	if r.Method != http.MethodPost {
@@ -529,89 +613,20 @@ func (a *API) caseTicketSync(w http.ResponseWriter, r *http.Request, caseID, lin
 		return
 	}
 	tenant := normalizeTenant(TenantFromContext(r.Context()))
-	sc, err := a.store.GetSOCCase(r.Context(), tenant, caseID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
-			return
+	out := a.syncCaseTicketCore(r.Context(), tenant, caseID, linkID, auditActor(r))
+	if out.InternalErr != nil {
+		writeError(w, out.InternalErr)
+		return
+	}
+	if out.StatusCode >= 400 {
+		body := map[string]any{"error": out.Error}
+		if out.Link != nil {
+			body["link"] = out.Link
 		}
-		writeError(w, err)
+		writeJSON(w, out.StatusCode, body)
 		return
 	}
-	link, err := a.store.GetCaseTicketLink(r.Context(), tenant, caseID, linkID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "ticket link not found"})
-			return
-		}
-		writeError(w, err)
-		return
-	}
-	route, err := a.store.GetNotificationRoute(r.Context(), tenant, link.RouteID)
-	if err != nil || route == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "linked notification route is missing or incompatible"})
-		return
-	}
-	status, category, ticketURL := "", "", ""
-	provider := link.Provider
-	if _, _, cfgErr := ticketProviderConfig(route, provider); cfgErr != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "linked notification route is missing or incompatible"})
-		return
-	}
-	fetched, fetchErr := fetchTicketStatusForLink(r.Context(), a.ticketHTTPClient(), route, provider, link.ExternalKey)
-	now := time.Now().UTC()
-	if fetchErr != nil {
-		updated, uErr := a.store.UpdateCaseTicketLinkSync(r.Context(), tenant, caseID, linkID,
-			link.ExternalStatus, link.ExternalStatusCategory, link.ExternalURL, truncateRunes(fetchErr.Error(), 256), now)
-		if uErr != nil {
-			writeError(w, uErr)
-			return
-		}
-		a.insertAudit(r, &store.AuditLog{
-			Username: auditActor(r), Action: "CASE_TICKET_SYNC",
-			Details: fmt.Sprintf("success=false case_id=%s link_id=%s provider=%s external_key=%s error=%s tenant=%s",
-				caseID, linkID, provider, link.ExternalKey, truncateRunes(fetchErr.Error(), 160), tenant),
-		})
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "ticket sync failed: " + fetchErr.Error(), "link": updated})
-		return
-	}
-	status, category = fetched.Status, fetched.Category
-	if fetched.URL != "" {
-		ticketURL = fetched.URL
-	}
-	if ticketURL == "" {
-		ticketURL = link.ExternalURL
-	}
-	updated, err := a.store.UpdateCaseTicketLinkSync(r.Context(), tenant, caseID, linkID, status, category, ticketURL, "", now)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	// Two-way case status mapping: resolved/closed ITSM tickets resolve open
-	// cases; a reopened ticket returns a resolved case to in_progress.
-	oldStatus := sc.Status
-	newStatus := oldStatus
-	switch {
-	case (category == "done" || category == "closed") && (oldStatus == "new" || oldStatus == "triaged" || oldStatus == "in_progress"):
-		newStatus = "resolved"
-	case category == "open" && oldStatus == "resolved":
-		newStatus = "in_progress"
-	}
-	caseStatusChanged := newStatus != oldStatus
-	if caseStatusChanged {
-		sc.Status = newStatus
-		sc.UpdatedBy = "itsm:" + provider
-		if _, err := a.store.UpdateSOCCase(r.Context(), sc); err != nil {
-			writeError(w, err)
-			return
-		}
-	}
-	a.insertAudit(r, &store.AuditLog{
-		Username: auditActor(r), Action: "CASE_TICKET_SYNC",
-		Details: fmt.Sprintf("success=true case_id=%s link_id=%s provider=%s external_key=%s status=%s category=%s case_status=%s->%s tenant=%s",
-			caseID, linkID, provider, link.ExternalKey, status, category, oldStatus, newStatus, tenant),
-	})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"link": updated, "case_status": newStatus, "case_status_changed": caseStatusChanged,
+		"link": out.Link, "case_status": out.CaseStatus, "case_status_changed": out.CaseStatusChanged,
 	})
 }

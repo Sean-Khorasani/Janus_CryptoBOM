@@ -515,6 +515,34 @@ export function CasesPanel() {
     }
   };
 
+  const pushTicket = async (entry: CaseTicketLink) => {
+    if (!ticketCase) return;
+    setTicketStatusMsg("");
+    setTicketError("");
+    setPendingTicket(entry.link_id);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(ticketCase.case_id)}/tickets/${encodeURIComponent(entry.link_id)}/push`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      const body = await res.json().catch(() => ({})) as { error?: string; link?: CaseTicketLink; case_status?: string };
+      if (!res.ok) {
+        setTicketError(`Ticket push failed: ${body.error || `HTTP ${res.status}`}`);
+        await loadTicketLinks(ticketCase.case_id).catch(() => undefined);
+        return;
+      }
+      if (body.link) {
+        const updated = body.link;
+        setTicketLinks(prev => prev.map(item => item.link_id === updated.link_id ? updated : item));
+      }
+      setTicketStatusMsg(`Pushed case status ${body.case_status || ticketCase.status} to ${entry.provider} ${entry.external_key}.`);
+    } catch (err) {
+      setTicketError(`Ticket push failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setPendingTicket("");
+    }
+  };
+
   const deleteTicket = async (entry: CaseTicketLink) => {
     if (!ticketCase) return;
     setTicketStatusMsg("");
@@ -746,6 +774,15 @@ export function CasesPanel() {
                   </div>
                   {canManage && (
                     <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        disabled={pendingTicket === entry.link_id}
+                        onClick={() => void pushTicket(entry)}
+                        aria-label={`Push case status to ticket ${entry.external_key}`}
+                        className="rounded border border-[#dfe5dc] px-2 py-0.5 text-[11px] disabled:opacity-50 dark:border-[#2a3a30]"
+                      >
+                        Push
+                      </button>
                       <button
                         type="button"
                         disabled={pendingTicket === entry.link_id}

@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- ITSM ticket push-back and background sync: `POST
+  /api/cases/{case_id}/tickets/{link_id}/push` pushes the current case status
+  to linked Jira issues (transition lookup/POST by target status) or ServiceNow
+  incidents (number→sys_id lookup and PATCH state), refreshing link status and
+  auditing `CASE_TICKET_PUSH`. A background worker
+  (`JANUS_CASE_TICKET_SYNC_INTERVAL`, default 5m, `0` disables) leases due links
+  with `FOR UPDATE SKIP LOCKED` and runs the same status sync/case mapping.
+  Cases tab ticket links add a Push action. Handler/live Postgres tests and
+  Playwright `case-tickets` coverage extended.
 - Policy Git commit-status write-back (migration 99): `POST
   /api/admin/policy-git` gains `write_back_status` and configurable
   `status_context` (default `janus/policy-sync`). After each sync, Janus

@@ -199,6 +199,7 @@ type Store interface {
 	CreateCaseTicketLink(ctx context.Context, l *CaseTicketLink) (*CaseTicketLink, error)
 	UpdateCaseTicketLinkSync(ctx context.Context, tenantID, caseID, linkID, status, category, externalURL, syncError string, syncedAt time.Time) (*CaseTicketLink, error)
 	DeleteCaseTicketLink(ctx context.Context, tenantID, caseID, linkID string) (bool, error)
+	ClaimDueCaseTicketLinks(ctx context.Context, olderThan time.Time, limit int) ([]CaseTicketLink, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	ListDepartments(ctx context.Context, tenantID string) ([]Department, error)
 	GetDepartment(ctx context.Context, tenantID, departmentID string) (*Department, error)

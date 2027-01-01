@@ -41,6 +41,7 @@ const (
 	DefaultReportWorkerInterval     = 60 * time.Second
 	DefaultPolicyScheduleInterval   = 15 * time.Second
 	DefaultCaseSLAInterval          = 5 * time.Minute
+	DefaultCaseTicketSyncInterval   = 5 * time.Minute
 	DefaultGRPCMaxRecvBytes         = 32 * 1024 * 1024
 	DefaultGRPCMaxConcurrentStreams = 256
 	DefaultGRPCMaxConnectionIdle    = 15 * time.Minute
@@ -213,6 +214,10 @@ type Config struct {
 	// and escalated through tenant notification routes
 	// (JANUS_CASE_SLA_INTERVAL; <=0 disables).
 	CaseSLAInterval time.Duration
+	// CaseTicketSyncInterval controls how often linked Jira/ServiceNow tickets
+	// are refreshed by the background sync worker
+	// (JANUS_CASE_TICKET_SYNC_INTERVAL; <=0 disables).
+	CaseTicketSyncInterval time.Duration
 	// AgentUpdateDir optionally holds signed-update artifacts named
 	// janus-agent-<linux|windows>-<amd64|arm64>[.exe]; its hashes/sizes are
 	// advertised in the signed update manifest and downloadable by agents.
@@ -464,6 +469,7 @@ func FromEnv() Config {
 		ReportWorkerInterval:         durationEnv("JANUS_REPORT_WORKER_INTERVAL", DefaultReportWorkerInterval),
 		PolicyScheduleWorkerInterval: durationEnv("JANUS_POLICY_SCHEDULE_WORKER_INTERVAL", DefaultPolicyScheduleInterval),
 		CaseSLAInterval:              durationEnv("JANUS_CASE_SLA_INTERVAL", DefaultCaseSLAInterval),
+		CaseTicketSyncInterval:       durationEnv("JANUS_CASE_TICKET_SYNC_INTERVAL", DefaultCaseTicketSyncInterval),
 		AgentUpdateDir:               getStr("JANUS_AGENT_UPDATE_DIR"),
 		AgentUpdateVersion:           getStr("JANUS_AGENT_UPDATE_VERSION"),
 		AgentAuthMode:                env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),

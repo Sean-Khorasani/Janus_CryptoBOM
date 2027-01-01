@@ -341,6 +341,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_REPORT_WORKER_INTERVAL` | `60s` | Poll interval for the tenant scheduled-report delivery worker (`<=0` disables automatic delivery; manual `/run` still works) |
 | `JANUS_POLICY_SCHEDULE_WORKER_INTERVAL` | `15s` | Poll interval for the scheduled tenant policy activation worker (`<=0` disables automatic activation) |
 | `JANUS_CASE_SLA_INTERVAL` | `5m` | Poll interval for the SOC case SLA escalation worker, which atomically claims overdue open cases (4h per-case cooldown), dispatches priority-mapped alerts through tenant notification routes and audits `CASE_SLA_ESCALATE` (`<=0` disables) |
+| `JANUS_CASE_TICKET_SYNC_INTERVAL` | `5m` | Poll interval for the background ITSM ticket sync worker, which leases due case ticket links (`FOR UPDATE SKIP LOCKED`) and refreshes external status/case mapping (`<=0` disables) |
 
 ### 4.2 Agent configuration (`janus-agent.toml`)
 
@@ -940,10 +941,22 @@ to `resolved`, while a reopened external ticket returns a `resolved` case to
 (`CASE_TICKET_UNLINK`); ticket links transfer to the target on case merge
 (deduplicated by provider/key) and are included in DSAR export/purge. The
 **Cases** tab Tickets button opens a per-case panel to choose a Jira/ServiceNow
-route, create/link tickets, view status/links, and sync or unlink links for
-managers (viewers read-only). Pushing manual Janus case status transitions back
-to Jira workflow transitions/ServiceNow PATCH and scheduled background sync
-remain future work.
+route, create/link tickets, view status/links, and push, sync or unlink links
+for managers (viewers read-only). `POST
+/api/cases/{case_id}/tickets/{link_id}/push` applies the current case status to
+the external ticket: Jira resolves the available workflow transitions
+(`GET /rest/api/3/issue/{key}/transitions`) and posts the matching target
+status transition (`new`→To Do/New/Open/Backlog, `triaged`→In Progress/To Do/Open,
+`in_progress`→In Progress, `pending_approval`→In Review/In Progress,
+`resolved`→Done/Resolved, `closed`→Closed/Done), while ServiceNow resolves the
+incident sys_id by number when needed and PATCHes `state` (new=1, triaged/
+in_progress/pending_approval=2, resolved=6, closed=7). Push refreshes link
+status/timestamps, records sync errors, audits `CASE_TICKET_PUSH` (success or
+failure) and returns `{status:"pushed", case_status, link}`. A background worker
+(`JANUS_CASE_TICKET_SYNC_INTERVAL`, default 5m; `0` disables) leases due links
+with `FOR UPDATE SKIP LOCKED`, runs the same status sync/case mapping and skips
+links synced within the interval. Automatic Jira PR/branch transitions beyond
+workflow transitions remain future work.
 
 **Organization hierarchy.** `GET/POST /api/departments` and
 `GET/PUT/DELETE /api/departments/{department_id}` manage tenant-scoped

@@ -270,14 +270,23 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seg := strings.TrimPrefix(rest, "/")
-		if strings.HasSuffix(seg, "/sync") {
-			linkRaw := strings.TrimSuffix(seg, "/sync")
+		if strings.HasSuffix(seg, "/sync") || strings.HasSuffix(seg, "/push") {
+			push := strings.HasSuffix(seg, "/push")
+			suffix := "/sync"
+			if push {
+				suffix = "/push"
+			}
+			linkRaw := strings.TrimSuffix(seg, suffix)
 			linkID, err := url.PathUnescape(linkRaw)
 			if err != nil || strings.TrimSpace(linkID) == "" || strings.Contains(linkID, "/") || len(linkID) > 128 {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "ticket link not found"})
 				return
 			}
-			a.caseTicketSync(w, r, caseID, linkID)
+			if push {
+				a.caseTicketPush(w, r, caseID, linkID)
+			} else {
+				a.caseTicketSync(w, r, caseID, linkID)
+			}
 			return
 		}
 		linkID, err := url.PathUnescape(seg)

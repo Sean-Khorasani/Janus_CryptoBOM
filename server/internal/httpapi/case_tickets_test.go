@@ -108,6 +108,30 @@ func (m *caseTicketMockStore) UpdateCaseTicketLinkSync(_ context.Context, tenant
 	return nil, pgx.ErrNoRows
 }
 
+func (m *caseTicketMockStore) ClaimDueCaseTicketLinks(_ context.Context, olderThan time.Time, limit int) ([]store.CaseTicketLink, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	out := []store.CaseTicketLink{}
+	for key := range m.links {
+		rows := m.links[key]
+		for i := range rows {
+			if rows[i].LastSyncedAt == nil || rows[i].LastSyncedAt.Before(olderThan) {
+				now := time.Now().UTC()
+				rows[i].LastSyncedAt = &now
+				rows[i].UpdatedAt = now
+				out = append(out, rows[i])
+				if len(out) >= limit {
+					m.links[key] = rows
+					return out, nil
+				}
+			}
+		}
+		m.links[key] = rows
+	}
+	return out, nil
+}
+
 func (m *caseTicketMockStore) DeleteCaseTicketLink(_ context.Context, tenantID, caseID, linkID string) (bool, error) {
 	key := ticketLinkKey(tenantID, caseID)
 	rows := m.links[key]

@@ -353,6 +353,10 @@ func main() {
 		go httpapi.RunPolicyScheduleWorker(ctx, api, cfg.PolicyScheduleWorkerInterval)
 		slog.Info("policy schedule worker enabled", "interval", cfg.PolicyScheduleWorkerInterval.String())
 	}
+	if cfg.CaseTicketSyncInterval > 0 {
+		go httpapi.RunCaseTicketSyncWorker(ctx, api, cfg.CaseTicketSyncInterval)
+		slog.Info("case ticket sync worker enabled", "interval", cfg.CaseTicketSyncInterval.String())
+	}
 	if cfg.UIDir != "" {
 		slog.Info("serving dashboard UI", "dir", cfg.UIDir)
 	}
