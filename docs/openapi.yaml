@@ -2429,6 +2429,32 @@ paths:
         '200': { description: Deleted SOC case }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Case not found in caller tenant }
+  /api/cases/{case_id}/approval:
+    post:
+      tags: [Fleet & inventory]
+      summary: Approve or reject a pending_approval SOC case (admin, different from creator; audit-logged)
+      parameters:
+        - { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, reject] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: Decided SOC case (approve -> resolved/approved, reject -> in_progress/rejected)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SOCCase' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Case not found in caller tenant }
+        '409': { description: Case is not pending_approval, approver is the case creator, or concurrent decision conflict }
   /api/departments:
     get:
       tags: [Fleet & inventory]
@@ -3260,6 +3286,10 @@ components:
         overdue: { type: boolean }
         escalated_at: { type: string, format: date-time }
         escalation_count: { type: integer, minimum: 0 }
+        approval_decision: { type: string, enum: [approved, rejected] }
+        approval_by: { type: string }
+        approval_at: { type: string, format: date-time }
+        approval_note: { type: string }
         finding_ids:
           type: array
           items: { type: string }

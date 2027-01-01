@@ -122,6 +122,34 @@ func (m *socCaseMockStore) FindMissingTenantFindingIDs(_ context.Context, tenant
 	return missing, nil
 }
 
+func (m *socCaseMockStore) DecideSOCCase(_ context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*store.SOCCase, error) {
+	for i := range m.cases[tenantID] {
+		c := &m.cases[tenantID][i]
+		if c.CaseID != caseID {
+			continue
+		}
+		if c.Status != "pending_approval" {
+			return nil, pgx.ErrNoRows
+		}
+		if decision == "approve" {
+			c.Status = "resolved"
+			c.ApprovalDecision = "approved"
+		} else {
+			c.Status = "in_progress"
+			c.ApprovalDecision = "rejected"
+		}
+		c.ApprovalBy = actor
+		c.ApprovalAt = &decidedAt
+		c.ApprovalNote = note
+		c.UpdatedBy = actor
+		c.UpdatedAt = decidedAt
+		c.Overdue = m.caseOverdue(*c)
+		copied := *c
+		return &copied, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
 func (m *socCaseMockStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {
 	m.audits = append(m.audits, *al)
 	return nil
@@ -291,5 +319,96 @@ func TestSOCCasesCRUDFiltersValidationAndAudit(t *testing.T) {
 	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-1", "", "op-a", "operator", "tenant-a"))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST item = %d", w.Code)
+	}
+}
+
+func TestSOCCaseApprovalRolesSeparationAndAudit(t *testing.T) {
+	st := newSOCCaseMockStore()
+	st.cases["tenant-a"] = []store.SOCCase{
+		{CaseID: "case-p", TenantID: "tenant-a", Title: "Pending case", Status: "pending_approval", Priority: "high", Queue: "incident", FindingIDs: []string{}, CreatedBy: "alice"},
+		{CaseID: "case-r", TenantID: "tenant-a", Title: "Reject case", Status: "pending_approval", Priority: "medium", Queue: "triage", FindingIDs: []string{}, CreatedBy: "bob"},
+		{CaseID: "case-own", TenantID: "tenant-a", Title: "Own case", Status: "pending_approval", Priority: "high", Queue: "triage", FindingIDs: []string{}, CreatedBy: "admin-a"},
+		{CaseID: "case-new", TenantID: "tenant-a", Title: "Open case", Status: "new", Priority: "low", Queue: "triage", FindingIDs: []string{}, CreatedBy: "alice"},
+	}
+	st.cases["tenant-b"] = []store.SOCCase{
+		{CaseID: "case-other", TenantID: "tenant-b", Title: "Other case", Status: "pending_approval", Priority: "high", Queue: "triage", FindingIDs: []string{}, CreatedBy: "bob"},
+	}
+	api := &API{store: st}
+
+	// Only POST; admin role required.
+	w := httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodGet, "/api/cases/case-p/approval", "", "admin-b", "admin", "tenant-a"))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET approval = %d", w.Code)
+	}
+	for _, role := range []string{"viewer", "operator"} {
+		w = httptest.NewRecorder()
+		api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-p/approval", `{"decision":"approve"}`, "u-"+role, role, "tenant-a"))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%s approval = %d", role, w.Code)
+		}
+	}
+
+	// Validation, missing, cross-tenant and status/creator conflicts.
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-p/approval", `not-json`, "admin-b", "admin", "tenant-a"))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid JSON approval = %d", w.Code)
+	}
+	for _, bad := range []string{
+		`{"decision":"maybe"}`,
+		fmt.Sprintf(`{"decision":"approve","note":"%s"}`, strings.Repeat("n", 501)),
+	} {
+		w = httptest.NewRecorder()
+		api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-p/approval", bad, "admin-b", "admin", "tenant-a"))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("bad approval %q = %d %s", bad, w.Code, w.Body.String())
+		}
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/missing/approval", `{"decision":"approve"}`, "admin-b", "admin", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing approval = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-other/approval", `{"decision":"approve"}`, "admin-b", "admin", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant approval = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-new/approval", `{"decision":"approve"}`, "admin-b", "admin", "tenant-a"))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "case must be pending_approval") {
+		t.Fatalf("non-pending approval = %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-own/approval", `{"decision":"approve"}`, "admin-a", "admin", "tenant-a"))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "approver must differ from case creator") {
+		t.Fatalf("self approval = %d %s", w.Code, w.Body.String())
+	}
+
+	// Approve by a different admin.
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-p/approval", `{"decision":"APPROVE","note":"Approved change window"}`, "admin-b", "admin", "tenant-a"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("approve = %d %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, want := range []string{`"status":"resolved"`, `"approval_decision":"approved"`, `"approval_by":"admin-b"`, `"approval_note":"Approved change window"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("approve response missing %s: %s", want, body)
+		}
+	}
+	if len(st.audits) != 1 || st.audits[0].Action != "CASE_APPROVE" || !strings.Contains(st.audits[0].Details, "case_id=case-p decision=approved status=resolved") {
+		t.Fatalf("approve audit = %+v", st.audits)
+	}
+
+	// Reject another pending case.
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-r/approval", `{"decision":"reject","note":"Need more evidence"}`, "admin-c", "admin", "tenant-a"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"in_progress"`) || !strings.Contains(w.Body.String(), `"approval_decision":"rejected"`) || !strings.Contains(w.Body.String(), `"approval_by":"admin-c"`) {
+		t.Fatalf("reject = %d %s", w.Code, w.Body.String())
+	}
+	if len(st.audits) != 2 || st.audits[1].Action != "CASE_REJECT" || !strings.Contains(st.audits[1].Details, "decision=rejected status=in_progress") {
+		t.Fatalf("reject audit = %+v", st.audits)
 	}
 }

@@ -152,6 +152,90 @@ test("Cases tab triages, edits and deletes SOC cases", async ({ page }) => {
   expect(captured.delete).toBe("case-3");
 });
 
+test("Admin approves and rejects pending SOC cases with separation of duties", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("janus_user", "admin-approver");
+    localStorage.setItem("janus_role", "admin");
+  });
+  const makeCase = (id: string, title: string, createdBy: string) => ({
+    case_id: id,
+    tenant_id: "default",
+    title,
+    summary: "Approval test case",
+    status: "pending_approval",
+    priority: "high",
+    queue: "incident",
+    assignee: "alice",
+    overdue: false,
+    finding_ids: [],
+    created_by: createdBy,
+    updated_by: createdBy,
+    created_at: "2027-01-10T00:00:00Z",
+    updated_at: "2027-01-10T00:00:00Z",
+  });
+  const cases = [
+    makeCase("case-a", "Alice pending case", "alice"),
+    makeCase("case-b", "Bob pending case", "bob"),
+    makeCase("case-self", "Self pending case", "admin-approver"),
+  ];
+  const approvals: Record<string, unknown>[] = [];
+
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 0, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "0" }, json: [] });
+    if (path === "/api/cases" && method === "GET") {
+      return route.fulfill({ status: 200, headers: { "X-Total-Count": String(cases.length) }, json: cases });
+    }
+    if (path.startsWith("/api/cases/") && path.endsWith("/approval") && method === "POST") {
+      const id = path.slice("/api/cases/".length, -"/approval".length);
+      const body = request.postDataJSON() as { decision: string; note?: string };
+      approvals.push({ id, ...body });
+      const entry = cases.find(item => item.case_id === id);
+      if (!entry) return route.fulfill({ status: 404, json: { error: "case not found" } });
+      Object.assign(entry, {
+        status: body.decision === "approve" ? "resolved" : "in_progress",
+        approval_decision: body.decision === "approve" ? "approved" : "rejected",
+        approval_by: "admin-approver",
+        approval_at: "2027-01-22T00:00:00Z",
+        approval_note: body.note || "",
+      });
+      return route.fulfill({ status: 200, json: entry });
+    }
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  await page.waitForFunction(() => document.getElementById("tab-cases") !== null);
+  await page.evaluate(() => document.getElementById("tab-cases")?.click());
+
+  await expect(page.getByTestId("case-case-self")).toContainText("Awaiting another admin");
+  await expect(page.getByRole("button", { name: "Approve case Self pending case" })).toHaveCount(0);
+
+  await page.getByLabel("Approval note for Alice pending case").fill("Approved change window");
+  await page.getByRole("button", { name: "Approve case Alice pending case" }).click();
+  await expect(page.getByText('Case "Alice pending case" approved.')).toBeVisible();
+  await expect(page.getByLabel("Case status for Alice pending case")).toHaveValue("resolved");
+  await expect(page.getByTestId("case-case-a")).toContainText("Approved by admin-approver");
+  await expect(page.getByTestId("case-case-a")).toContainText("Approved change window");
+  expect(approvals[0]).toEqual({ id: "case-a", decision: "approve", note: "Approved change window" });
+
+  await page.getByLabel("Approval note for Bob pending case").fill("Need more evidence");
+  await page.getByRole("button", { name: "Reject case Bob pending case" }).click();
+  await expect(page.getByText('Case "Bob pending case" rejected.')).toBeVisible();
+  await expect(page.getByLabel("Case status for Bob pending case")).toHaveValue("in_progress");
+  await expect(page.getByTestId("case-case-b")).toContainText("Rejected by admin-approver");
+  await expect(page.getByTestId("case-case-b")).toContainText("Need more evidence");
+  expect(approvals[1]).toEqual({ id: "case-b", decision: "reject", note: "Need more evidence" });
+});
+
 test("Viewer role sees SOC cases without management controls", async ({ page }) => {
   const cases = [
     {

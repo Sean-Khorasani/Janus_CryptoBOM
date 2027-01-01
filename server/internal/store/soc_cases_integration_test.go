@@ -171,6 +171,70 @@ VALUES ($1,$2,$3,4,'Test case finding','desc',$4,'RSA','JANUS-1','pqc','open')`,
 }
 
 // Live-DB check for migration 84 atomic overdue-case escalation claiming.
+// Live-DB check for schema 87 case approvals, conditional decision and
+// approval-field reset when re-entering pending_approval.
+func TestSOCCaseApprovalWorkflowLive(t *testing.T) {
+	ctx := context.Background()
+	pg := liveTestPostgres(t, ctx)
+	tenant := fmt.Sprintf("case-approve-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM soc_cases WHERE tenant_id=$1`, tenant)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id=$1`, tenant)
+	})
+	if err := pg.CreateTenant(ctx, &Tenant{TenantID: tenant, Name: tenant}); err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	created, err := pg.CreateSOCCase(ctx, &SOCCase{
+		TenantID: tenant, Title: "Approve me", Status: "pending_approval",
+		Priority: "high", Queue: "incident", FindingIDs: []string{},
+		CreatedBy: "alice", UpdatedBy: "alice",
+	})
+	if err != nil {
+		t.Fatalf("create case: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	approved, err := pg.DecideSOCCase(ctx, tenant, created.CaseID, "approve", "bob", "approved by SOC lead", now)
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if approved.Status != "resolved" || approved.ApprovalDecision != "approved" || approved.ApprovalBy != "bob" ||
+		approved.ApprovalNote != "approved by SOC lead" || approved.ApprovalAt == nil || !approved.ApprovalAt.Equal(now) ||
+		approved.UpdatedBy != "bob" {
+		t.Fatalf("approved case = %+v", approved)
+	}
+	if _, err := pg.DecideSOCCase(ctx, tenant, created.CaseID, "approve", "bob", "", now); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("second decision err = %v, want ErrNoRows", err)
+	}
+	rejectedCase, err := pg.CreateSOCCase(ctx, &SOCCase{
+		TenantID: tenant, Title: "Reject me", Status: "pending_approval",
+		Priority: "medium", Queue: "triage", FindingIDs: []string{},
+		CreatedBy: "alice", UpdatedBy: "alice",
+	})
+	if err != nil {
+		t.Fatalf("create reject case: %v", err)
+	}
+	rejected, err := pg.DecideSOCCase(ctx, tenant, rejectedCase.CaseID, "reject", "carol", "needs evidence", now)
+	if err != nil {
+		t.Fatalf("reject: %v", err)
+	}
+	if rejected.Status != "in_progress" || rejected.ApprovalDecision != "rejected" || rejected.ApprovalBy != "carol" || rejected.ApprovalNote != "needs evidence" {
+		t.Fatalf("rejected case = %+v", rejected)
+	}
+	// Re-entering pending_approval clears the previous decision fields.
+	reopened, err := pg.UpdateSOCCase(ctx, &SOCCase{
+		TenantID: tenant, CaseID: rejectedCase.CaseID, Title: "Reject me",
+		Status: "pending_approval", Priority: "medium", Queue: "triage",
+		FindingIDs: []string{}, UpdatedBy: "alice",
+	})
+	if err != nil {
+		t.Fatalf("reopen for approval: %v", err)
+	}
+	if reopened.Status != "pending_approval" || reopened.ApprovalDecision != "" || reopened.ApprovalBy != "" ||
+		reopened.ApprovalNote != "" || reopened.ApprovalAt != nil {
+		t.Fatalf("reopened case approval fields = %+v", reopened)
+	}
+}
+
 func TestClaimOverdueSOCCasesLive(t *testing.T) {
 	ctx := context.Background()
 	pg := liveTestPostgres(t, ctx)

@@ -12,6 +12,10 @@ type SOCCase = {
   overdue: boolean;
   escalated_at?: string;
   escalation_count?: number;
+  approval_decision?: string;
+  approval_by?: string;
+  approval_at?: string;
+  approval_note?: string;
   finding_ids: string[];
   created_by?: string;
   updated_by?: string;
@@ -60,9 +64,14 @@ export function CasesPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState("");
   const [pendingDelete, setPendingDelete] = useState("");
+  const [pendingApproval, setPendingApproval] = useState("");
+  const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const canManage = ["operator", "admin"].includes(role());
+  const roleValue = role();
+  const canManage = ["operator", "admin", "dev-admin"].includes(roleValue);
+  const isAdmin = ["admin", "dev-admin"].includes(roleValue);
+  const currentUser = localStorage.getItem("janus_user") || "";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -211,6 +220,36 @@ export function CasesPanel() {
     }
   };
 
+  const decideCase = async (entry: SOCCase, decision: "approve" | "reject") => {
+    setNotice("");
+    setError("");
+    setPendingApproval(entry.case_id);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(entry.case_id)}/approval`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ decision, note: (approvalNotes[entry.case_id] || "").trim() }),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep status */ }
+        setError(`Approval failed: ${detail}`);
+        return;
+      }
+      const saved = await res.json() as SOCCase;
+      setCases(prev => prev.map(item => item.case_id === saved.case_id ? saved : item));
+      setApprovalNotes(prev => ({ ...prev, [entry.case_id]: "" }));
+      setNotice(`Case "${saved.title}" ${decision === "approve" ? "approved" : "rejected"}.`);
+    } catch (err) {
+      setError(`Approval failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setPendingApproval("");
+    }
+  };
+
   const removeCase = async (entry: SOCCase) => {
     setNotice("");
     setError("");
@@ -341,6 +380,13 @@ export function CasesPanel() {
                 <td className="p-2 max-w-72">
                   <div className="font-medium dark:text-[#e8ede9]">{entry.title}</div>
                   {entry.summary && <div className="mt-0.5 text-[11px] text-[#697469] dark:text-[#8fa991]">{entry.summary}</div>}
+                  {entry.approval_decision && (
+                    <div className="mt-0.5 text-[11px] text-[#4d594f] dark:text-[#a8bbab]">
+                      {entry.approval_decision === "approved" ? "Approved" : "Rejected"}
+                      {entry.approval_by ? ` by ${entry.approval_by}` : ""}
+                      {entry.approval_note ? ` — ${entry.approval_note}` : ""}
+                    </div>
+                  )}
                 </td>
                 <td className="p-2">{entry.priority}</td>
                 <td className="p-2">
@@ -373,19 +419,57 @@ export function CasesPanel() {
                 <td className="p-2">{entry.finding_ids?.length ?? 0}</td>
                 {canManage && (
                   <td className="p-2">
-                    <div className="flex gap-1.5">
-                      <button type="button" onClick={() => startEdit(entry)} aria-label={`Edit case ${entry.title}`} className="rounded border border-[#dfe5dc] px-2 py-1 font-medium dark:border-[#2a3a30]">
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        disabled={pendingDelete === entry.case_id || pendingUpdate === entry.case_id}
-                        onClick={() => void removeCase(entry)}
-                        aria-label={`Delete case ${entry.title}`}
-                        className="rounded border border-[#dfe5dc] px-2 py-1 text-[#b42318] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#f87171]"
-                      >
-                        {pendingDelete === entry.case_id ? "Deleting..." : "Delete"}
-                      </button>
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex gap-1.5">
+                        <button type="button" onClick={() => startEdit(entry)} aria-label={`Edit case ${entry.title}`} className="rounded border border-[#dfe5dc] px-2 py-1 font-medium dark:border-[#2a3a30]">
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pendingDelete === entry.case_id || pendingUpdate === entry.case_id || pendingApproval === entry.case_id}
+                          onClick={() => void removeCase(entry)}
+                          aria-label={`Delete case ${entry.title}`}
+                          className="rounded border border-[#dfe5dc] px-2 py-1 text-[#b42318] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#f87171]"
+                        >
+                          {pendingDelete === entry.case_id ? "Deleting..." : "Delete"}
+                        </button>
+                      </div>
+                      {isAdmin && entry.status === "pending_approval" && (
+                        entry.created_by && entry.created_by === currentUser ? (
+                          <span className="text-[10px] text-[#697469] dark:text-[#8fa991]">Awaiting another admin</span>
+                        ) : (
+                          <div className="space-y-1 rounded border border-[#edf1ea] p-1.5 dark:border-[#2a3a30]">
+                            <input
+                              aria-label={`Approval note for ${entry.title}`}
+                              maxLength={500}
+                              value={approvalNotes[entry.case_id] || ""}
+                              onChange={event => setApprovalNotes(prev => ({ ...prev, [entry.case_id]: event.target.value }))}
+                              placeholder="Optional approval note"
+                              className="w-full rounded border border-[#dfe5dc] px-1.5 py-0.5 text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                            />
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                disabled={pendingApproval === entry.case_id || pendingDelete === entry.case_id || pendingUpdate === entry.case_id}
+                                onClick={() => void decideCase(entry, "approve")}
+                                aria-label={`Approve case ${entry.title}`}
+                                className="rounded bg-[#17211c] px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={pendingApproval === entry.case_id || pendingDelete === entry.case_id || pendingUpdate === entry.case_id}
+                                onClick={() => void decideCase(entry, "reject")}
+                                aria-label={`Reject case ${entry.title}`}
+                                className="rounded border border-[#efb7a5] px-2 py-1 text-[11px] font-medium text-[#8b2d16] disabled:opacity-50 dark:border-[#5a2a22] dark:text-[#f87171]"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      )}
                     </div>
                   </td>
                 )}

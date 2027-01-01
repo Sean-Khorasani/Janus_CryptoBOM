@@ -154,6 +154,7 @@ type Store interface {
 	CreateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	DeleteSOCCase(ctx context.Context, tenantID, caseID string) (bool, error)
+	DecideSOCCase(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*SOCCase, error)
 	ClaimOverdueSOCCases(ctx context.Context, now, olderThan time.Time, limit int) ([]SOCCase, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	ListDepartments(ctx context.Context, tenantID string) ([]Department, error)
@@ -2342,6 +2343,12 @@ CREATE INDEX IF NOT EXISTS idx_departments_tenant_parent
 ALTER TABLE asset_metadata ADD COLUMN IF NOT EXISTS department_id UUID REFERENCES departments(department_id);
 CREATE INDEX IF NOT EXISTS idx_asset_metadata_department
   ON asset_metadata(department_id);
+`},
+	{87, "SOC case approval workflow fields", `
+ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS approval_decision TEXT NOT NULL DEFAULT '';
+ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS approval_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS approval_at TIMESTAMPTZ;
+ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS approval_note TEXT NOT NULL DEFAULT '';
 `},
 }
 

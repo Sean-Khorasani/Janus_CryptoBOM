@@ -226,7 +226,18 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 	if tenant == "" {
 		tenant = "default"
 	}
-	rawID := strings.TrimPrefix(r.URL.Path, "/api/cases/")
+	rawPath := strings.TrimPrefix(r.URL.Path, "/api/cases/")
+	if strings.HasSuffix(rawPath, "/approval") {
+		rawCaseID := strings.TrimSuffix(rawPath, "/approval")
+		caseID, err := url.PathUnescape(rawCaseID)
+		if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		a.socCaseApproval(w, r, caseID)
+		return
+	}
+	rawID := rawPath
 	caseID, err := url.PathUnescape(rawID)
 	if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
@@ -310,4 +321,76 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+type socCaseApprovalRequest struct {
+	Decision string `json:"decision"`
+	Note     string `json:"note"`
+}
+
+// socCaseApproval handles POST /api/cases/{case_id}/approval: admin-only
+// separation-of-duties approval/rejection of a pending_approval case.
+func (a *API) socCaseApproval(w http.ResponseWriter, r *http.Request, caseID string) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireAdminRole(w, r) {
+		return
+	}
+	var req socCaseApprovalRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	decision := strings.ToLower(strings.TrimSpace(req.Decision))
+	if decision != "approve" && decision != "reject" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "decision must be approve or reject"})
+		return
+	}
+	note := strings.TrimSpace(req.Note)
+	if !validRiskText(note, 500, true, true) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "note must be at most 500 characters"})
+		return
+	}
+	tenant := TenantFromContext(r.Context())
+	if tenant == "" {
+		tenant = "default"
+	}
+	current, err := a.store.GetSOCCase(r.Context(), tenant, caseID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	if current.Status != "pending_approval" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "case must be pending_approval"})
+		return
+	}
+	actor := auditActor(r)
+	if current.CreatedBy != "" && actor == current.CreatedBy {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "approver must differ from case creator"})
+		return
+	}
+	saved, err := a.store.DecideSOCCase(r.Context(), tenant, caseID, decision, actor, note, time.Now().UTC())
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "case approval conflict"})
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	action := "CASE_REJECT"
+	if decision == "approve" {
+		action = "CASE_APPROVE"
+	}
+	a.insertAudit(r, &store.AuditLog{
+		Action:  action,
+		Details: fmt.Sprintf("case_id=%s decision=%s status=%s", saved.CaseID, saved.ApprovalDecision, saved.Status),
+	})
+	writeJSON(w, http.StatusOK, saved)
 }

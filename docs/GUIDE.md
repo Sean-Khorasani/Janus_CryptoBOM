@@ -720,7 +720,17 @@ increments `escalation_count`, records `escalated_at`, dispatches
 priority-mapped alerts (`critical`=5, `high`=4, `medium`=3, `low`=2) through
 each tenant's enabled notification routes using finding id
 `case-sla:<case_id>:<escalation_count>`, and appends `CASE_SLA_ESCALATE` audit
-entries. Cases display an `Escalated <n>x` badge when escalated.
+entries. Cases display an `Escalated <n>x` badge when escalated. Approval
+workflow: `POST /api/cases/{case_id}/approval` (admin-only, distinct from the
+case creator) approves or rejects a `pending_approval` case with an optional
+note; approval sets status `resolved` and `approval_decision=approved`,
+rejection sets `in_progress` and `approval_decision=rejected`, records
+`approval_by`/`approval_at`/`approval_note`, and audits `CASE_APPROVE` or
+`CASE_REJECT` (wrong status, self-approval and concurrent conflicts return
+`409`). Re-entering `pending_approval` clears the previous decision fields.
+The Cases tab shows approval decision/by/note summaries and, for admins other
+than the creator, inline approval-note input plus Approve/Reject controls on
+pending cases.
 
 **Organization hierarchy.** `GET/POST /api/departments` and
 `GET/PUT/DELETE /api/departments/{department_id}` manage tenant-scoped

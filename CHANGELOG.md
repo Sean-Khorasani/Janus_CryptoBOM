@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case approval workflow (migration 87): adds `approval_decision`,
+  `approval_by`, `approval_at` and `approval_note` to `soc_cases`;
+  `POST /api/cases/{case_id}/approval` lets an admin distinct from the case
+  creator approve (`pending_approval` -> `resolved`/`approved`) or reject
+  (`pending_approval` -> `in_progress`/`rejected`) with an optional note,
+  conditionally updates only pending cases, audits `CASE_APPROVE`/`CASE_REJECT`
+  and clears prior decision fields when a case re-enters `pending_approval`.
+  Cases tab renders approval summaries and inline note + Approve/Reject
+  controls for eligible admins. Handler/store/live Postgres tests and
+  Playwright cases spec cover separation-of-duties, conflicts and UI flow.
 - Fleet Host Infrastructure virtualization: the legacy agent inventory table
   uses a reusable fixed-row-height `useVirtualRows` windowing hook inside a
   520px scroll container (104px rows, 4-row overscan), rendering only the

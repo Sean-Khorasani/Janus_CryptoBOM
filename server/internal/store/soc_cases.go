@@ -15,23 +15,27 @@ import (
 // SOCCase is a tenant-scoped security operations case with queue, priority,
 // optional SLA due time and linked finding IDs.
 type SOCCase struct {
-	CaseID          string     `json:"case_id"`
-	TenantID        string     `json:"tenant_id,omitempty"`
-	Title           string     `json:"title"`
-	Summary         string     `json:"summary,omitempty"`
-	Status          string     `json:"status"`
-	Priority        string     `json:"priority"`
-	Queue           string     `json:"queue"`
-	Assignee        string     `json:"assignee,omitempty"`
-	DueAt           *time.Time `json:"due_at,omitempty"`
-	Overdue         bool       `json:"overdue"`
-	FindingIDs      []string   `json:"finding_ids"`
-	EscalatedAt     *time.Time `json:"escalated_at,omitempty"`
-	EscalationCount int        `json:"escalation_count"`
-	CreatedBy       string     `json:"created_by,omitempty"`
-	UpdatedBy       string     `json:"updated_by,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	CaseID           string     `json:"case_id"`
+	TenantID         string     `json:"tenant_id,omitempty"`
+	Title            string     `json:"title"`
+	Summary          string     `json:"summary,omitempty"`
+	Status           string     `json:"status"`
+	Priority         string     `json:"priority"`
+	Queue            string     `json:"queue"`
+	Assignee         string     `json:"assignee,omitempty"`
+	DueAt            *time.Time `json:"due_at,omitempty"`
+	Overdue          bool       `json:"overdue"`
+	FindingIDs       []string   `json:"finding_ids"`
+	EscalatedAt      *time.Time `json:"escalated_at,omitempty"`
+	EscalationCount  int        `json:"escalation_count"`
+	ApprovalDecision string     `json:"approval_decision,omitempty"`
+	ApprovalBy       string     `json:"approval_by,omitempty"`
+	ApprovalAt       *time.Time `json:"approval_at,omitempty"`
+	ApprovalNote     string     `json:"approval_note,omitempty"`
+	CreatedBy        string     `json:"created_by,omitempty"`
+	UpdatedBy        string     `json:"updated_by,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 // SOCCaseFilter narrows tenant case listings.
@@ -46,7 +50,8 @@ type SOCCaseFilter struct {
 
 const socCaseColumns = `case_id::text, tenant_id, title, summary, status, priority,
 	queue, assignee, due_at, finding_ids::text, created_by, updated_by,
-	created_at, updated_at, escalated_at, escalation_count`
+	created_at, updated_at, escalated_at, escalation_count,
+	approval_decision, approval_by, approval_at, approval_note`
 
 func socCaseOverdue(status string, dueAt *time.Time, now time.Time) bool {
 	return dueAt != nil && status != "resolved" && status != "closed" && dueAt.Before(now)
@@ -58,7 +63,8 @@ func scanSOCCase(row pgx.Row) (*SOCCase, error) {
 	if err := row.Scan(&c.CaseID, &c.TenantID, &c.Title, &c.Summary,
 		&c.Status, &c.Priority, &c.Queue, &c.Assignee, &c.DueAt, &raw,
 		&c.CreatedBy, &c.UpdatedBy, &c.CreatedAt, &c.UpdatedAt,
-		&c.EscalatedAt, &c.EscalationCount); err != nil {
+		&c.EscalatedAt, &c.EscalationCount,
+		&c.ApprovalDecision, &c.ApprovalBy, &c.ApprovalAt, &c.ApprovalNote); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(raw) == "" {
@@ -189,7 +195,12 @@ func (p *Postgres) UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, err
 	}
 	row := p.pool.QueryRow(ctx, `UPDATE soc_cases SET
  title=$3, summary=$4, status=$5, priority=$6, queue=$7, assignee=$8,
- due_at=$9, finding_ids=$10::jsonb, updated_by=$11, updated_at=now()
+ due_at=$9, finding_ids=$10::jsonb,
+ approval_decision = CASE WHEN $5='pending_approval' THEN '' ELSE approval_decision END,
+ approval_by = CASE WHEN $5='pending_approval' THEN '' ELSE approval_by END,
+ approval_at = CASE WHEN $5='pending_approval' THEN NULL ELSE approval_at END,
+ approval_note = CASE WHEN $5='pending_approval' THEN '' ELSE approval_note END,
+ updated_by=$11, updated_at=now()
 WHERE tenant_id=$1 AND case_id::text=$2
 RETURNING `+socCaseColumns,
 		c.TenantID, c.CaseID, c.Title, c.Summary, c.Status, c.Priority,
@@ -208,6 +219,28 @@ func (p *Postgres) DeleteSOCCase(ctx context.Context, tenantID, caseID string) (
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// DecideSOCCase approves or rejects a pending_approval tenant case. The
+// conditional WHERE ensures concurrent decisions/status edits cannot both win;
+// callers map pgx.ErrNoRows to a conflict.
+func (p *Postgres) DecideSOCCase(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*SOCCase, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	nextStatus := "in_progress"
+	decisionValue := "rejected"
+	if decision == "approve" {
+		nextStatus = "resolved"
+		decisionValue = "approved"
+	}
+	row := p.pool.QueryRow(ctx, `UPDATE soc_cases SET
+ status=$3, approval_decision=$4, approval_by=$5, approval_at=$6,
+ approval_note=$7, updated_by=$5, updated_at=now()
+WHERE tenant_id=$1 AND case_id::text=$2 AND status='pending_approval'
+RETURNING `+socCaseColumns,
+		tenantID, caseID, nextStatus, decisionValue, actor, decidedAt, note)
+	return scanSOCCase(row)
 }
 
 // ClaimOverdueSOCCases atomically marks up to limit overdue open cases for SLA
@@ -232,7 +265,8 @@ UPDATE soc_cases c SET
 FROM due WHERE c.case_id = due.case_id
 RETURNING c.case_id::text, c.tenant_id, c.title, c.summary, c.status, c.priority,
   c.queue, c.assignee, c.due_at, c.finding_ids::text, c.created_by, c.updated_by,
-  c.created_at, c.updated_at, c.escalated_at, c.escalation_count`,
+  c.created_at, c.updated_at, c.escalated_at, c.escalation_count,
+  c.approval_decision, c.approval_by, c.approval_at, c.approval_note`,
 		now, olderThan, limit)
 	if err != nil {
 		return nil, err
