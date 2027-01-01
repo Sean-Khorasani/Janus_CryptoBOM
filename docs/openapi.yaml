@@ -1508,6 +1508,37 @@ paths:
       responses:
         '200': { description: Deleted }
         '404': { description: Configuration not found }
+  /api/admin/pki/sync:
+    post:
+      tags: [Admin & governance]
+      summary: Sync the Vault PKI certificate inventory into the tenant cache (admin; audit-logged)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                limit: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        '200': { description: Synced inventory with status, provider, count, total_keys, truncated and synced_at }
+        '400': { description: PKI not configured or invalid limit }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { description: Vault list or certificate fetch/parse error }
+  /api/pki/certificates:
+    get:
+      tags: [Certificates]
+      summary: List cached external PKI certificates for the caller tenant (ordered by expiry)
+      responses:
+        '200':
+          description: Cached external PKI certificates (X-Total-Count header)
+          headers:
+            X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PKICertificate' }
   /api/admin/cmdb:
     get:
       tags: [Admin & governance]
@@ -3718,6 +3749,24 @@ components:
         last_issued_common_name: { type: string }
         last_issue_status: { type: string }
         last_issue_error: { type: string }
+        last_inventory_synced_at: { type: string, format: date-time, nullable: true }
+        last_inventory_status: { type: string }
+        last_inventory_error: { type: string }
+        last_inventory_count: { type: integer }
+    PKICertificate:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        provider: { type: string }
+        serial_number: { type: string }
+        common_name: { type: string }
+        subject: { type: string }
+        issuer: { type: string }
+        not_before: { type: string, format: date-time, nullable: true }
+        not_after: { type: string, format: date-time, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        certificate_pem: { type: string }
+        synced_at: { type: string, format: date-time }
     CMDBConfig:
       type: object
       properties:

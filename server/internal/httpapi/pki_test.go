@@ -26,10 +26,15 @@ import (
 type pkiMockStore struct {
 	*iamMockStore
 	configs map[string]*store.TenantPKIConfig
+	certs   map[string][]store.TenantPKICertificate
 }
 
 func newPKIMockStore() *pkiMockStore {
-	return &pkiMockStore{iamMockStore: newIAMMockStore(), configs: map[string]*store.TenantPKIConfig{}}
+	return &pkiMockStore{
+		iamMockStore: newIAMMockStore(),
+		configs:      map[string]*store.TenantPKIConfig{},
+		certs:        map[string][]store.TenantPKICertificate{},
+	}
 }
 
 func clonePKIConfig(c *store.TenantPKIConfig) *store.TenantPKIConfig {
@@ -65,6 +70,10 @@ func (m *pkiMockStore) UpsertTenantPKIConfig(_ context.Context, c *store.TenantP
 		updated.LastIssuedCommonName = existing.LastIssuedCommonName
 		updated.LastIssueStatus = existing.LastIssueStatus
 		updated.LastIssueError = existing.LastIssueError
+		updated.LastInventorySyncedAt = existing.LastInventorySyncedAt
+		updated.LastInventoryStatus = existing.LastInventoryStatus
+		updated.LastInventoryError = existing.LastInventoryError
+		updated.LastInventoryCount = existing.LastInventoryCount
 	}
 	m.configs[c.TenantID] = clonePKIConfig(&updated)
 	return clonePKIConfig(&updated), nil
@@ -93,6 +102,46 @@ func (m *pkiMockStore) RecordTenantPKIIssue(_ context.Context, tenantID, status,
 	cfg.LastIssuedSerial = serial
 	cfg.LastIssuedCommonName = commonName
 	return nil
+}
+
+func (m *pkiMockStore) RecordTenantPKIInventorySync(_ context.Context, tenantID, status, errMsg string, count int, syncedAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cfg, ok := m.configs[tenantID]
+	if !ok {
+		return nil
+	}
+	t := syncedAt
+	cfg.LastInventorySyncedAt = &t
+	cfg.LastInventoryStatus = status
+	cfg.LastInventoryError = errMsg
+	cfg.LastInventoryCount = count
+	return nil
+}
+
+func (m *pkiMockStore) ReplaceTenantPKICertificates(_ context.Context, tenantID, provider string, certs []store.TenantPKICertificate, syncedAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]store.TenantPKICertificate, 0, len(certs))
+	for _, cert := range certs {
+		copied := cert
+		copied.TenantID = tenantID
+		if copied.Provider == "" {
+			copied.Provider = provider
+		}
+		copied.SyncedAt = syncedAt
+		out = append(out, copied)
+	}
+	m.certs[tenantID] = out
+	return nil
+}
+
+func (m *pkiMockStore) ListTenantPKICertificates(_ context.Context, tenantID, _ string) ([]store.TenantPKICertificate, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []store.TenantPKICertificate{}
+	out = append(out, m.certs[tenantID]...)
+	return out, nil
 }
 
 func makeTestCSR(t *testing.T) (string, *x509.CertificateRequest) {

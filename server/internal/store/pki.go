@@ -11,31 +11,37 @@ import (
 // TenantPKIConfig stores a tenant's external PKI issuance connector
 // configuration. TokenCiphertext is encrypted at rest and never serialized.
 type TenantPKIConfig struct {
-	TenantID             string     `json:"tenant_id"`
-	Provider             string     `json:"provider"`
-	BaseURL              string     `json:"base_url"`
-	Mount                string     `json:"mount"`
-	Role                 string     `json:"role"`
-	TokenCiphertext      string     `json:"-"`
-	Namespace            string     `json:"namespace,omitempty"`
-	UpdatedBy            string     `json:"updated_by,omitempty"`
-	UpdatedAt            time.Time  `json:"updated_at"`
-	LastIssuedAt         *time.Time `json:"last_issued_at,omitempty"`
-	LastIssuedSerial     string     `json:"last_issued_serial,omitempty"`
-	LastIssuedCommonName string     `json:"last_issued_common_name,omitempty"`
-	LastIssueStatus      string     `json:"last_issue_status,omitempty"`
-	LastIssueError       string     `json:"last_issue_error,omitempty"`
+	TenantID              string     `json:"tenant_id"`
+	Provider              string     `json:"provider"`
+	BaseURL               string     `json:"base_url"`
+	Mount                 string     `json:"mount"`
+	Role                  string     `json:"role"`
+	TokenCiphertext       string     `json:"-"`
+	Namespace             string     `json:"namespace,omitempty"`
+	UpdatedBy             string     `json:"updated_by,omitempty"`
+	UpdatedAt             time.Time  `json:"updated_at"`
+	LastIssuedAt          *time.Time `json:"last_issued_at,omitempty"`
+	LastIssuedSerial      string     `json:"last_issued_serial,omitempty"`
+	LastIssuedCommonName  string     `json:"last_issued_common_name,omitempty"`
+	LastIssueStatus       string     `json:"last_issue_status,omitempty"`
+	LastIssueError        string     `json:"last_issue_error,omitempty"`
+	LastInventorySyncedAt *time.Time `json:"last_inventory_synced_at,omitempty"`
+	LastInventoryStatus   string     `json:"last_inventory_status,omitempty"`
+	LastInventoryError    string     `json:"last_inventory_error,omitempty"`
+	LastInventoryCount    int        `json:"last_inventory_count"`
 }
 
 const pkiColumns = `tenant_id, provider, base_url, mount, role, token_ciphertext, namespace,
   updated_by, updated_at, last_issued_at, last_issued_serial, last_issued_common_name,
-  last_issue_status, last_issue_error`
+  last_issue_status, last_issue_error, last_inventory_synced_at, last_inventory_status,
+  last_inventory_error, last_inventory_count`
 
 func scanPKIConfig(row pgx.Row) (*TenantPKIConfig, error) {
 	var c TenantPKIConfig
 	if err := row.Scan(&c.TenantID, &c.Provider, &c.BaseURL, &c.Mount, &c.Role, &c.TokenCiphertext,
 		&c.Namespace, &c.UpdatedBy, &c.UpdatedAt, &c.LastIssuedAt, &c.LastIssuedSerial,
-		&c.LastIssuedCommonName, &c.LastIssueStatus, &c.LastIssueError); err != nil {
+		&c.LastIssuedCommonName, &c.LastIssueStatus, &c.LastIssueError,
+		&c.LastInventorySyncedAt, &c.LastInventoryStatus, &c.LastInventoryError, &c.LastInventoryCount); err != nil {
 		return nil, err
 	}
 	return &c, nil

@@ -18,6 +18,22 @@ type PKIConfig = {
   last_issued_common_name?: string;
   last_issue_status?: string;
   last_issue_error?: string;
+  last_inventory_synced_at?: string;
+  last_inventory_status?: string;
+  last_inventory_error?: string;
+  last_inventory_count?: number;
+};
+
+type PKICertificate = {
+  serial_number: string;
+  provider?: string;
+  common_name?: string;
+  subject?: string;
+  issuer?: string;
+  not_before?: string;
+  not_after?: string;
+  revoked_at?: string;
+  synced_at?: string;
 };
 
 type IssueResult = {
@@ -53,6 +69,9 @@ export function AdminPKIPanel() {
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const [issuing, setIssuing] = useState(false);
+  const [syncingInventory, setSyncingInventory] = useState(false);
+  const [certificates, setCertificates] = useState<PKICertificate[]>([]);
+  const [inventoryError, setInventoryError] = useState("");
   const [issued, setIssued] = useState<IssueResult | null>(null);
   const [issueError, setIssueError] = useState("");
   const [csrPem, setCsrPem] = useState("");
@@ -86,14 +105,22 @@ export function AdminPKIPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    setInventoryError("");
     try {
-      const response = await fetch("/api/admin/pki", { headers: authHeaders() });
+      const [response, certsResponse] = await Promise.all([
+        fetch("/api/admin/pki", { headers: authHeaders() }),
+        fetch("/api/pki/certificates", { headers: authHeaders() }),
+      ]);
       if (!response.ok) throw new Error(await errorMessage(response));
       const data = await response.json() as PKIConfig;
       if (data && typeof data === "object" && !Array.isArray(data)) {
         applyConfig({ ...data, configured: Boolean(data.configured) });
       } else {
         applyConfig({ configured: false });
+      }
+      if (certsResponse.ok) {
+        const certs = await certsResponse.json() as PKICertificate[];
+        setCertificates(Array.isArray(certs) ? certs : []);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load PKI configuration");
@@ -150,6 +177,28 @@ export function AdminPKIPanel() {
       setError(err instanceof Error ? err.message : "PKI configuration delete failed");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const syncInventory = async () => {
+    setSyncingInventory(true);
+    setError("");
+    setInventoryError("");
+    setStatus("");
+    try {
+      const response = await fetch("/api/admin/pki/sync", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({})
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const result = await response.json() as { count?: number; total_keys?: number; truncated?: boolean };
+      setStatus(`Synced ${result.count ?? 0} Vault certificate(s)${result.truncated ? ` (truncated from ${result.total_keys ?? 0})` : ""}.`);
+      await load();
+    } catch (err) {
+      setInventoryError(err instanceof Error ? err.message : "PKI inventory sync failed");
+    } finally {
+      setSyncingInventory(false);
     }
   };
 
@@ -214,6 +263,8 @@ export function AdminPKIPanel() {
               <div>Last issue: {config.last_issue_status || "-"} {config.last_issued_at ? `(${formatTime(config.last_issued_at)})` : ""}</div>
               <div>Last serial: <span className="font-mono">{config.last_issued_serial || "-"}</span> {config.last_issued_common_name ? `(${config.last_issued_common_name})` : ""}</div>
               {config.last_issue_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">Last error: {config.last_issue_error}</div>}
+              <div>Last inventory: {config.last_inventory_status || "-"} {config.last_inventory_synced_at ? `(${formatTime(config.last_inventory_synced_at)})` : ""} · {config.last_inventory_count ?? 0} certificate(s)</div>
+              {config.last_inventory_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">Inventory error: {config.last_inventory_error}</div>}
             </div>
           )}
           <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void save(event)} aria-label="External PKI configuration">
@@ -253,6 +304,9 @@ export function AdminPKIPanel() {
               <button type="submit" className={primaryClass} disabled={saving}>
                 <Save size={13} aria-hidden="true" /> {saving ? "Saving..." : "Save PKI config"}
               </button>
+              <button type="button" className={buttonClass} disabled={!config.configured || syncingInventory} onClick={() => void syncInventory()}>
+                <RefreshCw size={13} aria-hidden="true" /> {syncingInventory ? "Syncing..." : "Sync PKI inventory"}
+              </button>
               {config.configured && (
                 <button type="button" className={buttonClass} disabled={saving} onClick={() => void removeConfig()}>
                   <Trash2 size={13} aria-hidden="true" /> Delete PKI config
@@ -291,6 +345,36 @@ export function AdminPKIPanel() {
               </div>
             )}
           </form>
+
+          <div className="mt-4 border-t border-[#edf1ea] pt-3 text-xs dark:border-[#22302a]">
+            <p className="font-semibold dark:text-[#e8ede9]">Synced Vault certificate inventory ({certificates.length})</p>
+            {inventoryError && <p role="alert" className="mt-2 rounded border border-[#efb7a5] bg-[#fff4ee] px-2 py-1 text-[11px] text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{inventoryError}</p>}
+            {certificates.length === 0 ? (
+              <p className="mt-2 text-[#697469] dark:text-[#8fa991]">No synced certificates yet.</p>
+            ) : (
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full text-left text-[11px]" aria-label="PKI certificate inventory">
+                  <thead className="text-[#697469] dark:text-[#8fa991]">
+                    <tr><th className="py-1">Serial</th><th>Common name</th><th>Issuer</th><th>Not after</th><th>Status</th></tr>
+                  </thead>
+                  <tbody>
+                    {certificates.map(cert => {
+                      const status = cert.revoked_at ? "revoked" : (cert.not_after && new Date(cert.not_after).getTime() < Date.now() ? "expired" : "valid");
+                      return (
+                        <tr key={cert.serial_number} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                          <td className="py-1 font-mono">{cert.serial_number}</td>
+                          <td>{cert.common_name || "-"}</td>
+                          <td className="max-w-64 truncate" title={cert.issuer}>{cert.issuer || "-"}</td>
+                          <td>{formatTime(cert.not_after)}</td>
+                          <td>{status}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </>
       )}
     </div>

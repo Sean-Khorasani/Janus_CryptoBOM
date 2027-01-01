@@ -278,6 +278,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/cmdb", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminCMDB)))
 	mux.Handle("/api/admin/cmdb/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminCMDBSync)))
 	mux.Handle("/api/admin/pki", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPKI)))
+	mux.Handle("/api/admin/pki/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPKISync)))
+	mux.HandleFunc("/api/pki/certificates", api.listPKICertificates)
 	mux.Handle("/api/admin/break-glass", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodPost)(http.HandlerFunc(api.adminBreakGlass))))
 	mux.Handle("/api/admin/break-glass/", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodDelete)(http.HandlerFunc(api.adminBreakGlassItem))))
 	mux.HandleFunc("/api/auth/memberships", api.authMemberships)

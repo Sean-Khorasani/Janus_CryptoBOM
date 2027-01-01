@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 test("settings and admin configures Vault PKI and issues a certificate from a CSR", async ({ page }) => {
   const vaultToken = ["hvs", "panel", "token", "value"].join("-");
   let config: Record<string, unknown> = { configured: false };
+  let inventory: Array<Record<string, unknown>> = [];
   const captured: Record<string, unknown> = {};
 
   await page.route("**/api/**", route => {
@@ -17,6 +18,31 @@ test("settings and admin configures Vault PKI and issues a certificate from a CS
     if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
     if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "0" }, json: [] });
     if (path === "/api/admin/release-check") return route.fulfill({ status: 200, json: { release_ready: true, checks: [] } });
+    if (path === "/api/pki/certificates" && method === "GET") {
+      return route.fulfill({ status: 200, headers: { "X-Total-Count": String(inventory.length) }, json: inventory });
+    }
+    if (path === "/api/admin/pki/sync" && method === "POST") {
+      captured.sync = request.postDataJSON();
+      inventory = [
+        {
+          serial_number: "aa11bb22",
+          provider: "vault",
+          common_name: "edge.example",
+          issuer: "CN=Janus Test CA",
+          not_before: "2027-01-01T00:00:00Z",
+          not_after: "2028-01-01T00:00:00Z",
+          synced_at: "2027-01-01T04:00:00Z"
+        }
+      ];
+      config = {
+        ...config,
+        last_inventory_status: "synced",
+        last_inventory_synced_at: "2027-01-01T04:00:00Z",
+        last_inventory_count: 1,
+        last_inventory_error: ""
+      };
+      return route.fulfill({ status: 200, json: { status: "synced", provider: "vault", count: 1, total_keys: 1, truncated: false, synced_at: "2027-01-01T04:00:00Z" } });
+    }
     if (path === "/api/admin/pki") {
       if (method === "GET") return route.fulfill({ status: 200, json: config });
       if (method === "PUT") {
@@ -103,6 +129,13 @@ test("settings and admin configures Vault PKI and issues a certificate from a CS
   expect(captured.issue).toEqual({ csr_pem: "TEST-CSR-PEM" });
   await expect(page.getByText("TEST-CERTIFICATE-PEM")).toBeVisible();
   await expect(page.getByText(/Last issue: issued/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Sync PKI inventory" }).click();
+  await expect(page.getByText("Synced 1 Vault certificate(s).")).toBeVisible();
+  await expect(page.getByText(/Last inventory: synced/)).toBeVisible();
+  await expect(page.getByRole("table", { name: "PKI certificate inventory" })).toContainText("aa11bb22");
+  await expect(page.getByRole("table", { name: "PKI certificate inventory" })).toContainText("edge.example");
+  expect(captured.sync).toEqual({});
 
   await page.getByRole("button", { name: "Delete PKI config" }).click();
   await expect(page.getByText("External PKI configuration deleted.")).toBeVisible();

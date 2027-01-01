@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Vault PKI certificate inventory sync (migration 98): `POST
+  /api/admin/pki/sync` lists certificates from the tenant's Vault PKI mount
+  (`/v1/{mount}/certs?list=true`, optional limit 1–500 default 200), fetches
+  each serial's certificate/revocation data through the SSRF-safe client,
+  parses subject/issuer/validity/revocation, and atomically replaces the cached
+  tenant inventory without wiping the last good data on failure. `GET
+  /api/pki/certificates` lists the cached inventory ordered by expiry; config
+  records last-inventory status/error/count/time and audits
+  `PKI_INVENTORY_SYNC`; inventory participates in DSAR export/purge. Settings &
+  Admin PKI panel adds **Sync PKI inventory** and a certificate inventory
+  table. Handler/store/live Postgres tests and `pki-vault` Playwright coverage
+  extended.
 - SOC case ITSM ticket links and status sync (migration 97): `case_ticket_links`
   links cases to Jira issues or ServiceNow incidents through existing tenant
   notification routes. `GET/POST /api/cases/{case_id}/tickets` list and

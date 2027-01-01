@@ -154,6 +154,9 @@ type Store interface {
 	UpsertTenantPKIConfig(ctx context.Context, c *TenantPKIConfig) (*TenantPKIConfig, error)
 	DeleteTenantPKIConfig(ctx context.Context, tenantID string) (bool, error)
 	RecordTenantPKIIssue(ctx context.Context, tenantID, status, errMsg, serial, commonName string, issuedAt time.Time) error
+	RecordTenantPKIInventorySync(ctx context.Context, tenantID, status, errMsg string, count int, syncedAt time.Time) error
+	ReplaceTenantPKICertificates(ctx context.Context, tenantID, provider string, certs []TenantPKICertificate, syncedAt time.Time) error
+	ListTenantPKICertificates(ctx context.Context, tenantID, provider string) ([]TenantPKICertificate, error)
 	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
 	GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error)
 	UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error
@@ -2538,6 +2541,29 @@ CREATE TABLE IF NOT EXISTS case_ticket_links (
 );
 CREATE INDEX IF NOT EXISTS idx_case_ticket_links_case
   ON case_ticket_links(tenant_id, case_id, created_at);
+`},
+	{98, "Vault PKI certificate inventory sync", `
+ALTER TABLE tenant_pki_configs
+  ADD COLUMN IF NOT EXISTS last_inventory_synced_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS last_inventory_status TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS last_inventory_error TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS last_inventory_count INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS tenant_pki_certificates (
+  tenant_id        TEXT NOT NULL,
+  provider         TEXT NOT NULL DEFAULT 'vault',
+  serial_number    TEXT NOT NULL,
+  common_name      TEXT NOT NULL DEFAULT '',
+  subject          TEXT NOT NULL DEFAULT '',
+  issuer           TEXT NOT NULL DEFAULT '',
+  not_before       TIMESTAMPTZ,
+  not_after        TIMESTAMPTZ,
+  revoked_at       TIMESTAMPTZ,
+  certificate_pem  TEXT NOT NULL DEFAULT '',
+  synced_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, provider, serial_number)
+);
+CREATE INDEX IF NOT EXISTS idx_tenant_pki_certificates_expiry
+  ON tenant_pki_certificates(tenant_id, not_after);
 `},
 }
 
@@ -7099,6 +7125,7 @@ type TenantDataExport struct {
 	TenantPolicyGitConfigs json.RawMessage `json:"tenant_policy_git_configs"`
 	TenantCMDBConfigs      json.RawMessage `json:"tenant_cmdb_configs"`
 	TenantPKIConfigs       json.RawMessage `json:"tenant_pki_configs"`
+	TenantPKICertificates  json.RawMessage `json:"tenant_pki_certificates"`
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
@@ -7200,6 +7227,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.TenantPolicyGitConfigs, `SELECT * FROM tenant_policy_git_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
 		{&out.TenantCMDBConfigs, `SELECT * FROM tenant_cmdb_configs WHERE tenant_id=$1`, []string{"password_ciphertext"}},
 		{&out.TenantPKIConfigs, `SELECT * FROM tenant_pki_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
+		{&out.TenantPKICertificates, `SELECT * FROM tenant_pki_certificates WHERE tenant_id=$1 ORDER BY not_after`, nil},
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
 		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
@@ -7365,6 +7393,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_settings", `DELETE FROM tenant_settings WHERE tenant_id=$1`},
 		{"tenant_policy_git_configs", `DELETE FROM tenant_policy_git_configs WHERE tenant_id=$1`},
 		{"tenant_cmdb_configs", `DELETE FROM tenant_cmdb_configs WHERE tenant_id=$1`},
+		{"tenant_pki_certificates", `DELETE FROM tenant_pki_certificates WHERE tenant_id=$1`},
 		{"tenant_pki_configs", `DELETE FROM tenant_pki_configs WHERE tenant_id=$1`},
 		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},

@@ -31,21 +31,25 @@ type pkiConfigRequest struct {
 }
 
 type pkiConfigView struct {
-	Configured           bool       `json:"configured"`
-	TenantID             string     `json:"tenant_id,omitempty"`
-	Provider             string     `json:"provider,omitempty"`
-	BaseURL              string     `json:"base_url,omitempty"`
-	Mount                string     `json:"mount,omitempty"`
-	Role                 string     `json:"role,omitempty"`
-	Namespace            string     `json:"namespace,omitempty"`
-	TokenConfigured      bool       `json:"token_configured"`
-	UpdatedBy            string     `json:"updated_by,omitempty"`
-	UpdatedAt            *time.Time `json:"updated_at,omitempty"`
-	LastIssuedAt         *time.Time `json:"last_issued_at,omitempty"`
-	LastIssuedSerial     string     `json:"last_issued_serial,omitempty"`
-	LastIssuedCommonName string     `json:"last_issued_common_name,omitempty"`
-	LastIssueStatus      string     `json:"last_issue_status,omitempty"`
-	LastIssueError       string     `json:"last_issue_error,omitempty"`
+	Configured            bool       `json:"configured"`
+	TenantID              string     `json:"tenant_id,omitempty"`
+	Provider              string     `json:"provider,omitempty"`
+	BaseURL               string     `json:"base_url,omitempty"`
+	Mount                 string     `json:"mount,omitempty"`
+	Role                  string     `json:"role,omitempty"`
+	Namespace             string     `json:"namespace,omitempty"`
+	TokenConfigured       bool       `json:"token_configured"`
+	UpdatedBy             string     `json:"updated_by,omitempty"`
+	UpdatedAt             *time.Time `json:"updated_at,omitempty"`
+	LastIssuedAt          *time.Time `json:"last_issued_at,omitempty"`
+	LastIssuedSerial      string     `json:"last_issued_serial,omitempty"`
+	LastIssuedCommonName  string     `json:"last_issued_common_name,omitempty"`
+	LastIssueStatus       string     `json:"last_issue_status,omitempty"`
+	LastIssueError        string     `json:"last_issue_error,omitempty"`
+	LastInventorySyncedAt *time.Time `json:"last_inventory_synced_at,omitempty"`
+	LastInventoryStatus   string     `json:"last_inventory_status,omitempty"`
+	LastInventoryError    string     `json:"last_inventory_error,omitempty"`
+	LastInventoryCount    int        `json:"last_inventory_count"`
 }
 
 func pkiConfigViewFor(c *store.TenantPKIConfig) pkiConfigView {
@@ -59,6 +63,8 @@ func pkiConfigViewFor(c *store.TenantPKIConfig) pkiConfigView {
 		UpdatedBy: c.UpdatedBy, UpdatedAt: &updated, LastIssuedAt: c.LastIssuedAt,
 		LastIssuedSerial: c.LastIssuedSerial, LastIssuedCommonName: c.LastIssuedCommonName,
 		LastIssueStatus: c.LastIssueStatus, LastIssueError: c.LastIssueError,
+		LastInventorySyncedAt: c.LastInventorySyncedAt, LastInventoryStatus: c.LastInventoryStatus,
+		LastInventoryError: c.LastInventoryError, LastInventoryCount: c.LastInventoryCount,
 	}
 }
 

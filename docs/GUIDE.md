@@ -755,9 +755,18 @@ record `last_issue_status=error`/`last_issue_error` on the config, audit
 `PKI_ISSUE` with success/error and serial/common-name metadata, and never log
 the Vault token; config changes audit `PKI_CONFIG_UPDATE`/`PKI_CONFIG_DELETE`.
 Vault tokens are stripped from DSAR exports and configs are purged with the
-tenant. Settings & Admin adds an External PKI issuance panel for config,
-deletion, CSR submission and issued-certificate display. Keyfactor/Venafi/KMS
-connectors and external certificate inventory sync remain future work.
+tenant. `POST /api/admin/pki/sync` (admin, optional `{limit}` 1-500 default 200)
+lists certificates from the configured Vault mount (`GET
+/v1/{mount}/certs?list=true`), fetches each serial (`GET
+/v1/{mount}/cert/{serial}`) through the SSRF-safe client, parses certificate
+subject/issuer/validity and revocation time, atomically replaces the cached
+tenant inventory (removing stale serials, never wiping the last good inventory
+on failure), records `last_inventory_status`/`error`/`count`/`synced_at` on the
+config and audits `PKI_INVENTORY_SYNC`. The cached inventory is readable by
+authenticated tenant users via `GET /api/pki/certificates` (`X-Total-Count`,
+ordered by expiry), is included in DSAR export/purge, and is displayed in the
+Settings & Admin PKI panel with a **Sync PKI inventory** action. Keyfactor/
+Venafi/KMS connectors and Vault/KMS key inventory remain future work.
 
 In the dashboard, opening an agent from **Fleet Command → Agent Inventory**
 shows an **Asset Metadata** panel (owner, business service, criticality, comma-
