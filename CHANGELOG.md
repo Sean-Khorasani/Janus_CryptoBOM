@@ -7,6 +7,11 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Docker Compose evaluation stack passes through optional host
+  `JANUS_ADMIN_PASSWORD`, `JANUS_OPERATOR_PASSWORD` and
+  `JANUS_VIEWER_PASSWORD` variables to the server (still fail-closed when
+  unset); README and QUICKSTART quickstart updated with accurate current
+  feature/tab overview and honest maturity guidance.
 - Configurable gRPC stream/connection limits: `JANUS_GRPC_MAX_CONCURRENT_STREAMS`
   (default 256, clamped 1–65535), `JANUS_GRPC_MAX_CONNECTION_IDLE` (default
   15m, 0 disables) and `JANUS_GRPC_MAX_CONNECTION_AGE` (default 1h with 30s

@@ -78,6 +78,7 @@ Everything (PostgreSQL + server + a passive agent) on one host. No DB setup need
 ```bash
 # from the repo root
 export JANUS_COMMAND_SIGNING_KEY=$(openssl rand -hex 32)
+export JANUS_ADMIN_PASSWORD='choose-a-strong-password'
 docker compose up -d
 docker compose ps          # postgres healthy, server + agent up
 ```
@@ -91,9 +92,11 @@ dashboard directly alongside the API/WebSocket on the same origin. (To host the 
 separately, unset `JANUS_UI_DIR` and see [§ Serving the dashboard](#serving-the-dashboard).)
 Then jump to [First results](#first-results).
 
-To set dashboard passwords, add `JANUS_ADMIN_PASSWORD=…` (etc.) to the `janus-server`
-service environment (there are no default credentials; without any password login is
-disabled and fails closed).
+To set dashboard passwords, export `JANUS_ADMIN_PASSWORD` (and optionally
+`JANUS_OPERATOR_PASSWORD` / `JANUS_VIEWER_PASSWORD`) before `docker compose up`, or add
+them to the `janus-server` service environment (compose passes the host variables
+through). There are no default credentials; without any password login is disabled and
+fails closed.
 
 ---
 

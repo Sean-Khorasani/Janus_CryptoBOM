@@ -46,6 +46,11 @@ services:
       JANUS_ALLOW_INSECURE_GRPC: "true"
       JANUS_COMMAND_SIGNING_KEY_FILE: /run/janus-secrets/command-signing-key
       JANUS_GRPC_MAX_RECV_BYTES: "33554432"
+      # Optional dashboard credentials (fail-closed when unset). Pass through from
+      # the host shell: JANUS_ADMIN_PASSWORD=... docker compose up -d
+      JANUS_ADMIN_PASSWORD: "${JANUS_ADMIN_PASSWORD:-}"
+      JANUS_OPERATOR_PASSWORD: "${JANUS_OPERATOR_PASSWORD:-}"
+      JANUS_VIEWER_PASSWORD: "${JANUS_VIEWER_PASSWORD:-}"
     volumes:
       - command-secret:/run/janus-secrets:ro
     depends_on:
