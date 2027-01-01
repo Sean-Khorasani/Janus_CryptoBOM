@@ -321,11 +321,14 @@ paths:
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/Order'
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque keyset cursor for default scan_finished desc, host_uuid asc, bom_ref asc, scan_id asc ordering; requires offset=0 and default sort/order }
       responses:
         '200':
           description: Components (limit clamped to 1-500; X-Total-Count always set)
           headers:
             X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+            X-Next-Cursor: { description: Cursor for the next page when the page is full, schema: { type: string } }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/findings:
     get:
       tags: [Findings]
@@ -342,11 +345,13 @@ paths:
         - { name: min_confidence, in: query, schema: { type: number, minimum: 0, maximum: 1 }, description: Minimum detection confidence }
         - { name: sla_breached, in: query, schema: { type: boolean }, description: Restrict to open assigned findings past their due date }
         - { name: include_baselined, in: query, schema: { type: boolean, default: false }, description: Include findings covered by active tenant baselines (excluded by default) }
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque keyset cursor for default severity desc, finding_id asc ordering; requires offset=0 and default sort/order }
       responses:
         '200':
           description: Findings ordered with deterministic finding_id tie-break
           headers:
             X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+            X-Next-Cursor: { description: Cursor for the next page when the page is full, schema: { type: string } }
           content:
             application/json:
               schema:

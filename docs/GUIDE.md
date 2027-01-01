@@ -717,11 +717,13 @@ maps to policy role and numeric parameter sets to key bits; SPDX packages also
 run local advisory checks), so imports produce findings as well as inventory.
 This lets CI or external scanners feed inventory without an installed agent.
 
-**Agent inventory cursor pagination.** `GET /api/assets` supports offset paging
-plus opaque keyset cursors for the default `last_seen desc, host_uuid asc`
-ordering: full pages return `X-Next-Cursor` and callers pass it as `cursor`
-with `offset=0` (incompatible sort/order or malformed cursors return `400`).
-`X-Total-Count` always reports all matching rows, and newer assets inserted
+**Keyset cursor pagination.** `GET /api/assets`, `/api/components` and
+`/api/findings` support offset paging plus opaque keyset cursors for their
+default orderings (`last_seen desc, host_uuid asc`; `scan_finished desc,
+host_uuid asc, bom_ref asc, scan_id asc`; and `severity desc, finding_id asc`):
+full pages return `X-Next-Cursor` and callers pass it as `cursor` with
+`offset=0` (incompatible sort/order or malformed cursors return `400`).
+`X-Total-Count` always reports all matching rows, and newer rows inserted
 before the cursor do not shift subsequent pages. This is intended for very
 large inventories alongside the Fleet Command 50-row paginated table.
 

@@ -629,6 +629,22 @@ type Finding struct {
 	ScanFinished     *time.Time `json:"scan_finished,omitempty"`
 }
 
+// FindingCursor is the keyset position for the default findings ordering
+// (severity DESC, finding_id ASC).
+type FindingCursor struct {
+	Severity  int32
+	FindingID string
+}
+
+// ComponentCursor is the keyset position for the default component ordering
+// (scan_finished DESC, host_uuid ASC, bom_ref ASC, scan_id ASC).
+type ComponentCursor struct {
+	ScanFinished time.Time
+	HostUUID     string
+	BomRef       string
+	ScanID       string
+}
+
 // QueryParams is used for paginated, filtered, sorted queries.
 type QueryParams struct {
 	Limit     int
@@ -652,7 +668,9 @@ type QueryParams struct {
 	DateTo      *time.Time
 	// TenantID, when non-empty, restricts results to the tenant's assets (WP-020). Only
 	// honored by queries that join assets (findings); empty = no tenant filter.
-	TenantID string
+	TenantID        string
+	CursorFinding   *FindingCursor
+	CursorComponent *ComponentCursor
 }
 
 type FleetQueryParams struct {
@@ -746,18 +764,19 @@ type AgentScanConfig struct {
 }
 
 type Component struct {
-	HostUUID       string   `json:"host_uuid"`
-	TelemetryID    string   `json:"telemetry_id"`
-	BomRef         string   `json:"bom_ref"`
-	Name           string   `json:"name"`
-	Version        string   `json:"version"`
-	ComponentType  string   `json:"component_type"`
-	FilePath       string   `json:"file_path"`
-	Language       string   `json:"language"`
-	Algorithms     []string `json:"algorithms"`
-	Dependencies   []string `json:"dependencies"`
-	Reachable      bool     `json:"reachable"`
-	ScanFinishedAt int64    `json:"scan_finished_unix"`
+	HostUUID       string    `json:"host_uuid"`
+	TelemetryID    string    `json:"telemetry_id"`
+	BomRef         string    `json:"bom_ref"`
+	Name           string    `json:"name"`
+	Version        string    `json:"version"`
+	ComponentType  string    `json:"component_type"`
+	FilePath       string    `json:"file_path"`
+	Language       string    `json:"language"`
+	Algorithms     []string  `json:"algorithms"`
+	Dependencies   []string  `json:"dependencies"`
+	Reachable      bool      `json:"reachable"`
+	ScanFinishedAt int64     `json:"scan_finished_unix"`
+	ScanFinished   time.Time `json:"-"`
 }
 
 type Migration struct {
@@ -3464,7 +3483,16 @@ func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([
 	if !params.IncludeBaselined {
 		where += activeBaselineExclusionSQL("a.tenant_id")
 	}
+	countWhere := where
 	countArgs := append([]any(nil), args...)
+	if params.CursorFinding != nil {
+		sortCol = "severity"
+		order = "DESC"
+		params.Offset = 0
+		args = append(args, params.CursorFinding.Severity, params.CursorFinding.FindingID)
+		sevArg, idArg := len(args)-1, len(args)
+		where += fmt.Sprintf(" AND (cf.severity < $%d OR (cf.severity = $%d AND cf.finding_id > $%d))", sevArg, sevArg, idArg)
+	}
 	args = append(args, params.Limit, params.Offset)
 	lp, op := "$"+fmt.Sprint(len(args)-1), "$"+fmt.Sprint(len(args))
 	orderCol := "cf." + sortCol
@@ -3496,7 +3524,7 @@ func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
-	countQuery := `SELECT count(*) FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid JOIN telemetry_payloads tp ON tp.telemetry_id=cf.telemetry_id` + where
+	countQuery := `SELECT count(*) FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid JOIN telemetry_payloads tp ON tp.telemetry_id=cf.telemetry_id` + countWhere
 	var total int64
 	if err := p.pool.QueryRow(ctx, countQuery, countArgs...).Scan(&total); err != nil {
 		total = int64(len(findings))
@@ -3558,10 +3586,21 @@ func (p *Postgres) ComponentsPaginated(ctx context.Context, params QueryParams) 
 		n := fmt.Sprint(len(args))
 		where += " AND (name ILIKE $" + n + " OR file_path ILIKE $" + n + " OR bom_ref ILIKE $" + n + ")"
 	}
+	countWhere := where
 	countArgs := append([]any(nil), args...)
+	if params.CursorComponent != nil {
+		sortCol = "scan_finished"
+		order = "DESC"
+		params.Offset = 0
+		c := params.CursorComponent
+		args = append(args, c.ScanFinished, c.HostUUID, c.BomRef, c.ScanID)
+		tArg, hArg, bArg, sArg := len(args)-3, len(args)-2, len(args)-1, len(args)
+		where += fmt.Sprintf(` AND (scan_finished < $%d OR (scan_finished = $%d AND (host_uuid > $%d OR (host_uuid = $%d AND (bom_ref > $%d OR (bom_ref = $%d AND scan_id > $%d))))))`,
+			tArg, tArg, hArg, hArg, bArg, bArg, sArg)
+	}
 	args = append(args, params.Limit, max(params.Offset, 0))
 	lp, op := "$"+fmt.Sprint(len(args)-1), "$"+fmt.Sprint(len(args))
-	rows, err := p.pool.Query(ctx, `SELECT host_uuid,scan_id,bom_ref,name,version,component_type,file_path,language,algorithms,dependencies,reachable,extract(epoch from scan_finished)::bigint
+	rows, err := p.pool.Query(ctx, `SELECT host_uuid,scan_id,bom_ref,name,version,component_type,file_path,language,algorithms,dependencies,reachable,extract(epoch from scan_finished)::bigint,scan_finished
 FROM scan_components`+where+` ORDER BY `+sortCol+` `+order+`, host_uuid ASC, bom_ref ASC, scan_id ASC LIMIT `+lp+` OFFSET `+op, args...)
 	if err != nil {
 		return nil, 0, err
@@ -3571,7 +3610,7 @@ FROM scan_components`+where+` ORDER BY `+sortCol+` `+order+`, host_uuid ASC, bom
 	for rows.Next() {
 		var c Component
 		var algorithms, dependencies []byte
-		if err := rows.Scan(&c.HostUUID, &c.TelemetryID, &c.BomRef, &c.Name, &c.Version, &c.ComponentType, &c.FilePath, &c.Language, &algorithms, &dependencies, &c.Reachable, &c.ScanFinishedAt); err != nil {
+		if err := rows.Scan(&c.HostUUID, &c.TelemetryID, &c.BomRef, &c.Name, &c.Version, &c.ComponentType, &c.FilePath, &c.Language, &algorithms, &dependencies, &c.Reachable, &c.ScanFinishedAt, &c.ScanFinished); err != nil {
 			return nil, 0, err
 		}
 		_ = json.Unmarshal(algorithms, &c.Algorithms)
@@ -3579,7 +3618,7 @@ FROM scan_components`+where+` ORDER BY `+sortCol+` `+order+`, host_uuid ASC, bom
 		components = append(components, c)
 	}
 	var total int64
-	_ = p.pool.QueryRow(ctx, `SELECT count(*) FROM scan_components`+where, countArgs...).Scan(&total)
+	_ = p.pool.QueryRow(ctx, `SELECT count(*) FROM scan_components`+countWhere, countArgs...).Scan(&total)
 	return components, total, rows.Err()
 }
 

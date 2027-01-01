@@ -541,12 +541,33 @@ func (a *API) components(w http.ResponseWriter, r *http.Request) {
 		Search:   r.URL.Query().Get("search"),
 		TenantID: TenantFromContext(r.Context()),
 	}
+	cursorCompatible := (params.Sort == "" || params.Sort == "scan_finished") &&
+		(params.Order == "" || strings.EqualFold(params.Order, "desc"))
+	if cursorRaw := strings.TrimSpace(r.URL.Query().Get("cursor")); cursorRaw != "" {
+		if !cursorCompatible || params.Offset != 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cursor pagination requires the default scan_finished desc ordering and offset=0"})
+			return
+		}
+		cursor, err := decodeComponentCursor(cursorRaw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		params.CursorComponent = cursor
+	}
 	comps, total, err := a.store.ComponentsPaginated(r.Context(), params)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
+	if cursorCompatible && len(comps) == limit {
+		last := comps[len(comps)-1]
+		w.Header().Set("X-Next-Cursor", encodeComponentCursor(store.ComponentCursor{
+			ScanFinished: last.ScanFinished, HostUUID: last.HostUUID,
+			BomRef: last.BomRef, ScanID: last.TelemetryID,
+		}))
+	}
 	writeJSON(w, http.StatusOK, comps)
 }
 
@@ -601,12 +622,30 @@ func (a *API) findings(w http.ResponseWriter, r *http.Request) {
 		SlaBreached:      slaBreached,
 		TenantID:         TenantFromContext(r.Context()),
 	}
+	cursorCompatible := (params.Sort == "" || params.Sort == "severity") &&
+		(params.Order == "" || strings.EqualFold(params.Order, "desc"))
+	if cursorRaw := strings.TrimSpace(r.URL.Query().Get("cursor")); cursorRaw != "" {
+		if !cursorCompatible || params.Offset != 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cursor pagination requires the default severity desc ordering and offset=0"})
+			return
+		}
+		cursor, err := decodeFindingCursor(cursorRaw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		params.CursorFinding = cursor
+	}
 	findings, total, err := a.store.FindingsPaginated(r.Context(), params)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
+	if cursorCompatible && len(findings) == limit {
+		last := findings[len(findings)-1]
+		w.Header().Set("X-Next-Cursor", encodeFindingCursor(last.Severity, last.FindingID))
+	}
 	writeJSON(w, http.StatusOK, findings)
 }
 

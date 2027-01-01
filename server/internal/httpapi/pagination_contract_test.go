@@ -14,6 +14,8 @@ type paginationMockStore struct {
 	*handlerMockStore
 	compParams    store.QueryParams
 	findingParams store.QueryParams
+	compResult    []store.Component
+	findingResult []store.Finding
 	assetParams   store.FleetQueryParams
 	assetResult   []store.Asset
 	assetTotal    int64
@@ -26,12 +28,18 @@ func (m *paginationMockStore) AssetsPaginated(_ context.Context, params store.Fl
 
 func (m *paginationMockStore) ComponentsPaginated(_ context.Context, params store.QueryParams) ([]store.Component, int64, error) {
 	m.compParams = params
-	return []store.Component{}, 42, nil
+	if m.compResult == nil {
+		return []store.Component{}, 42, nil
+	}
+	return m.compResult, 42, nil
 }
 
 func (m *paginationMockStore) FindingsPaginated(_ context.Context, params store.QueryParams) ([]store.Finding, int64, error) {
 	m.findingParams = params
-	return []store.Finding{}, 77, nil
+	if m.findingResult == nil {
+		return []store.Finding{}, 77, nil
+	}
+	return m.findingResult, 77, nil
 }
 
 func TestComponentsAndFindingsAlwaysReturnTotalAndClampLimits(t *testing.T) {
@@ -99,6 +107,91 @@ func TestComponentsAndFindingsAlwaysReturnTotalAndClampLimits(t *testing.T) {
 		api.findings(w, req)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("invalid query %q: status=%d body=%s", bad, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestFindingsAndComponentsCursorPaginationContract(t *testing.T) {
+	scanTime := time.Date(2027, 2, 3, 4, 5, 6, 123456000, time.UTC)
+	st := &paginationMockStore{
+		handlerMockStore: &handlerMockStore{},
+		compResult: []store.Component{
+			{HostUUID: "host-1", TelemetryID: "scan-1", BomRef: "pkg:a@1", ScanFinished: scanTime},
+			{HostUUID: "host-2", TelemetryID: "scan-2", BomRef: "pkg:b@1", ScanFinished: scanTime.Add(-time.Minute)},
+		},
+		findingResult: []store.Finding{
+			{FindingID: "finding-1", Severity: 5, Status: "open"},
+			{FindingID: "finding-2", Severity: 4, Status: "open"},
+		},
+	}
+	api := &API{store: st}
+
+	// Components cursor.
+	w := httptest.NewRecorder()
+	api.components(w, iamCtxRequest(http.MethodGet, "/api/components?limit=2", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "42" {
+		t.Fatalf("components page: %d %q %s", w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
+	}
+	next := w.Header().Get("X-Next-Cursor")
+	if next == "" {
+		t.Fatal("missing component X-Next-Cursor")
+	}
+	compCursor, err := decodeComponentCursor(next)
+	if err != nil || compCursor.HostUUID != "host-2" || compCursor.BomRef != "pkg:b@1" ||
+		compCursor.ScanID != "scan-2" || !compCursor.ScanFinished.Equal(st.compResult[1].ScanFinished) {
+		t.Fatalf("decoded component cursor = %+v err=%v", compCursor, err)
+	}
+	w = httptest.NewRecorder()
+	api.components(w, iamCtxRequest(http.MethodGet, "/api/components?limit=2&sort=scan_finished&order=desc&cursor="+next, "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || st.compParams.CursorComponent == nil ||
+		st.compParams.CursorComponent.HostUUID != "host-2" || st.compParams.Offset != 0 {
+		t.Fatalf("components cursor request = %d params=%+v", w.Code, st.compParams)
+	}
+	for _, bad := range []string{
+		"limit=2&sort=name&cursor=" + next,
+		"limit=2&order=asc&cursor=" + next,
+		"limit=2&offset=1&cursor=" + next,
+		"limit=2&cursor=not-base64!",
+		"limit=2&cursor=bm90LWEtY3Vyc29y",
+	} {
+		w = httptest.NewRecorder()
+		api.components(w, iamCtxRequest(http.MethodGet, "/api/components?"+bad, "", "viewer", "viewer", "tenant-a"))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid component cursor %q = %d %s", bad, w.Code, w.Body.String())
+		}
+	}
+
+	// Findings cursor.
+	w = httptest.NewRecorder()
+	api.findings(w, iamCtxRequest(http.MethodGet, "/api/findings?limit=2", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "77" {
+		t.Fatalf("findings page: %d %q %s", w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
+	}
+	next = w.Header().Get("X-Next-Cursor")
+	if next == "" {
+		t.Fatal("missing finding X-Next-Cursor")
+	}
+	findingCursor, err := decodeFindingCursor(next)
+	if err != nil || findingCursor.Severity != 4 || findingCursor.FindingID != "finding-2" {
+		t.Fatalf("decoded finding cursor = %+v err=%v", findingCursor, err)
+	}
+	w = httptest.NewRecorder()
+	api.findings(w, iamCtxRequest(http.MethodGet, "/api/findings?limit=2&sort=severity&order=desc&cursor="+next, "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || st.findingParams.CursorFinding == nil ||
+		st.findingParams.CursorFinding.FindingID != "finding-2" || st.findingParams.Offset != 0 {
+		t.Fatalf("findings cursor request = %d params=%+v", w.Code, st.findingParams)
+	}
+	for _, bad := range []string{
+		"limit=2&sort=hostname&cursor=" + next,
+		"limit=2&order=asc&cursor=" + next,
+		"limit=2&offset=1&cursor=" + next,
+		"limit=2&cursor=not-base64!",
+		"limit=2&cursor=bm90LWEtY3Vyc29y",
+	} {
+		w = httptest.NewRecorder()
+		api.findings(w, iamCtxRequest(http.MethodGet, "/api/findings?"+bad, "", "viewer", "viewer", "tenant-a"))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid finding cursor %q = %d %s", bad, w.Code, w.Body.String())
 		}
 	}
 }

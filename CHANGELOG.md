@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Keyset cursor pagination for findings and components: `GET /api/findings`
+  accepts an opaque `cursor` for default `severity desc, finding_id asc`
+  ordering and `GET /api/components` for default `scan_finished desc,
+  host_uuid asc, bom_ref asc, scan_id asc` ordering, returning
+  `X-Next-Cursor` on full pages and rejecting incompatible sort/order/offset
+  or malformed cursors with `400`; filtered totals remain in `X-Total-Count`.
+  Component cursors preserve exact scan timestamps internally. Handler
+  contract tests, live PostgreSQL tie-break/mid-walk-insert test and
+  API_REFERENCE/OpenAPI/GUIDE updates included.
 - Tenant audit pack export: admin-only `GET /api/audit-pack` returns a
   no-store `janus-audit-pack-v1` JSON attachment combining tenant settings,
   active policy profile/revisions, overview, up to 1000 findings, framework
