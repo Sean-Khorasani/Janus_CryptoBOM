@@ -700,8 +700,10 @@ SBOM/CBOM (≤8 MiB, up to 5000 components including nested ones) to
 components and `cryptoProperties`-derived algorithm names (for example
 `RSA-2048`, `AES-256-GCM`) are stored as a tenant-scoped synthetic asset
 through the normal telemetry/component inventory pipeline and audited as
-`SBOM_IMPORT`. This lets CI or external scanners feed inventory without an
-installed agent.
+`SBOM_IMPORT`. SPDX 2.x JSON SBOMs use the same identity/limits via
+`POST /api/imports/spdx` (packages map to components with purpose/type, PURL
+external references, and `DEPENDS_ON`/`DEPENDENCY_OF` dependency edges).
+This lets CI or external scanners feed inventory without an installed agent.
 
 **Agent inventory cursor pagination.** `GET /api/assets` supports offset paging
 plus opaque keyset cursors for the default `last_seen desc, host_uuid asc`

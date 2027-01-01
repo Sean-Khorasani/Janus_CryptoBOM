@@ -236,6 +236,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/demo-data", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminDemoData)))
 	// CI/SBOM import is operator/admin-only and tenant-scoped.
 	mux.Handle("/api/imports/cyclonedx", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importCycloneDX)))
+	mux.Handle("/api/imports/spdx", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importSPDX)))
 	// Local-user directory, scoped API tokens (IAM).
 	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))

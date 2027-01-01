@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SPDX 2.x JSON SBOM import: operator/admin `POST /api/imports/spdx` accepts
+  SPDX-2.x documents up to 8 MiB / 5000 packages with the same
+  `host_uuid`/`source` tenant identity handling as CycloneDX imports, maps
+  package names/versions, `primaryPackagePurpose` to component types, PURL
+  external references and `DEPENDS_ON`/`DEPENDENCY_OF` relationships to
+  component dependencies, and audits `SBOM_IMPORT` with `format=spdx`.
+  Handler guard/mapping/error tests and API_REFERENCE/OpenAPI/GUIDE/
+  ARCHITECTURE updates included.
 - Asset keyset cursor pagination and 50k load coverage: `GET /api/assets`
   accepts an opaque `cursor` for the default `last_seen desc, host_uuid asc`
   ordering, returns `X-Next-Cursor` on full pages, rejects incompatible
