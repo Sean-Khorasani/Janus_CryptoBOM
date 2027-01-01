@@ -193,8 +193,8 @@ curl -X PUT http://localhost:8080/api/findings/$ID/status \
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/api/policies` | - | tenant effective active version + available profiles (built-ins plus tenant-local overrides) |
-| POST | `/api/policies/active` | op/admin | `{version}` → activate profile for caller tenant only (WS tenant `policy_switched`, audit-logged) |
+| GET | `/api/policies` | - | tenant effective active version, available profiles (built-ins plus tenant-local overrides) and pending `scheduled` activation (`version`, `effective_at`, `scheduled_by`, or null) |
+| POST | `/api/policies/active` | op/admin | `{version}` activates immediately (clears any schedule, clears schedule, WS tenant `policy_switched`, audit `ACTIVATE_POLICY_PROFILE`) or `{version, effective_at}` (future RFC3339) schedules activation for the caller tenant (audit `SCHEDULE_POLICY_PROFILE`); the policy schedule worker promotes due schedules with `FOR UPDATE SKIP LOCKED`, audits `APPLY_POLICY_SCHEDULE` and broadcasts `policy_switched` |
 | POST | `/api/policies/create` | op/admin | create a tenant-local profile (version sanitized to `[A-Za-z0-9._-]`) |
 | PUT/DELETE | `/api/policies/{version}` | op/admin (DELETE admin) | upsert / delete a tenant override; active and built-in-only profiles cannot be deleted |
 | POST | `/api/policies/import` | op/admin | import a tenant-local YAML profile (creates an `import` revision snapshot) |

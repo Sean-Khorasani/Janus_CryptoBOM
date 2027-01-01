@@ -345,6 +345,10 @@ func main() {
 		go httpapi.RunReportWorker(ctx, api, cfg.ReportWorkerInterval)
 		slog.Info("scheduled report worker enabled", "interval", cfg.ReportWorkerInterval.String())
 	}
+	if cfg.PolicyScheduleWorkerInterval > 0 {
+		go httpapi.RunPolicyScheduleWorker(ctx, api, cfg.PolicyScheduleWorkerInterval)
+		slog.Info("policy schedule worker enabled", "interval", cfg.PolicyScheduleWorkerInterval.String())
+	}
 	if cfg.UIDir != "" {
 		slog.Info("serving dashboard UI", "dir", cfg.UIDir)
 	}

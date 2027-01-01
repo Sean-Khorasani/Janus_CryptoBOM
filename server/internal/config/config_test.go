@@ -94,6 +94,19 @@ func TestLLMBatchWorkerAndTTLConfig(t *testing.T) {
 	}
 }
 
+func TestPolicyScheduleWorkerConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+	t.Setenv("JANUS_POLICY_SCHEDULE_WORKER_INTERVAL", "")
+	if got := FromEnv().PolicyScheduleWorkerInterval; got != DefaultPolicyScheduleInterval {
+		t.Fatalf("default PolicyScheduleWorkerInterval = %v", got)
+	}
+	t.Setenv("JANUS_POLICY_SCHEDULE_WORKER_INTERVAL", "5s")
+	if got := FromEnv().PolicyScheduleWorkerInterval; got != 5*time.Second {
+		t.Fatalf("explicit PolicyScheduleWorkerInterval = %v", got)
+	}
+}
+
 func TestLLMCostBudgetConfig(t *testing.T) {
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")

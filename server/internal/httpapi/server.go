@@ -1325,9 +1325,18 @@ func (a *API) policies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := TenantFromContext(r.Context())
+	var scheduled any
+	if st, err := a.store.GetTenantPolicyState(r.Context(), tenant); err == nil && st != nil && st.ScheduledVersion != "" && st.ScheduledEffectiveAt != nil {
+		scheduled = map[string]any{
+			"version":      st.ScheduledVersion,
+			"effective_at": st.ScheduledEffectiveAt.UTC().Format(time.RFC3339),
+			"scheduled_by": st.ScheduledBy,
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"active":    a.policyProfileActiveVersion(r.Context(), tenant),
 		"available": a.availableProfilesForTenant(r.Context(), tenant),
+		"scheduled": scheduled,
 	})
 }
 
@@ -1340,7 +1349,8 @@ func (a *API) activePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Version string `json:"version"`
+		Version     string `json:"version"`
+		EffectiveAt string `json:"effective_at"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
@@ -1352,6 +1362,32 @@ func (a *API) activePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := auditActor(r)
+	if strings.TrimSpace(req.EffectiveAt) != "" {
+		effectiveAt, err := time.Parse(time.RFC3339, strings.TrimSpace(req.EffectiveAt))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "effective_at must be an RFC3339 timestamp"})
+			return
+		}
+		effectiveAt = effectiveAt.UTC()
+		if !effectiveAt.After(time.Now().UTC()) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "effective_at must be in the future"})
+			return
+		}
+		if err := a.store.SetTenantPolicySchedule(r.Context(), tenant, req.Version, effectiveAt, actor); err != nil {
+			writeError(w, err)
+			return
+		}
+		a.insertAudit(r, &store.AuditLog{
+			Username: actor, Action: "SCHEDULE_POLICY_PROFILE",
+			Details: fmt.Sprintf("version=%s effective_at=%s", req.Version, effectiveAt.Format(time.RFC3339)),
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":       "scheduled",
+			"version":      req.Version,
+			"effective_at": effectiveAt.Format(time.RFC3339),
+		})
+		return
+	}
 	if err := a.store.SetTenantPolicyState(r.Context(), tenant, req.Version, actor); err != nil {
 		writeError(w, err)
 		return

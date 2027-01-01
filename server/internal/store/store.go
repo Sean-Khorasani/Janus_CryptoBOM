@@ -122,6 +122,8 @@ type Store interface {
 	UpsertTenantSettings(ctx context.Context, tenantID string, s *TenantSettings, updatedBy string) error
 	GetTenantPolicyState(ctx context.Context, tenantID string) (*TenantPolicyState, error)
 	SetTenantPolicyState(ctx context.Context, tenantID, activeVersion, updatedBy string) error
+	SetTenantPolicySchedule(ctx context.Context, tenantID, version string, effectiveAt time.Time, updatedBy string) error
+	ApplyDueTenantPolicySchedules(ctx context.Context, now time.Time) ([]TenantPolicyState, error)
 	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
 	GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error)
 	UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error
@@ -2195,6 +2197,14 @@ CREATE TABLE IF NOT EXISTS tenant_policy_proposals (
 CREATE INDEX IF NOT EXISTS idx_policy_proposals_tenant_version
   ON tenant_policy_proposals(tenant_id, version, status, requested_at DESC);
 `},
+	{79, "Scheduled tenant policy activation", `
+ALTER TABLE tenant_policy_state ADD COLUMN IF NOT EXISTS scheduled_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE tenant_policy_state ADD COLUMN IF NOT EXISTS scheduled_effective_at TIMESTAMPTZ;
+ALTER TABLE tenant_policy_state ADD COLUMN IF NOT EXISTS scheduled_updated_by TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_policy_state_scheduled_due
+  ON tenant_policy_state(scheduled_effective_at)
+  WHERE scheduled_effective_at IS NOT NULL;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4080,10 +4090,13 @@ type OIDCAuthState struct {
 
 // TenantPolicyState records the active policy profile version for a tenant.
 type TenantPolicyState struct {
-	TenantID      string    `json:"tenant_id"`
-	ActiveVersion string    `json:"active_version"`
-	UpdatedBy     string    `json:"updated_by,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	TenantID             string     `json:"tenant_id"`
+	ActiveVersion        string     `json:"active_version"`
+	ScheduledVersion     string     `json:"scheduled_version,omitempty"`
+	ScheduledEffectiveAt *time.Time `json:"scheduled_effective_at,omitempty"`
+	ScheduledBy          string     `json:"scheduled_by,omitempty"`
+	UpdatedBy            string     `json:"updated_by,omitempty"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }
 
 // ComplianceException is an operator-approved, time-bounded exception that excludes a rule
@@ -4742,8 +4755,9 @@ func (p *Postgres) GetTenantPolicyState(ctx context.Context, tenantID string) (*
 		tenantID = "default"
 	}
 	var s TenantPolicyState
-	err := p.pool.QueryRow(ctx, `SELECT tenant_id, active_version, updated_by, updated_at FROM tenant_policy_state WHERE tenant_id=$1`, tenantID).
-		Scan(&s.TenantID, &s.ActiveVersion, &s.UpdatedBy, &s.UpdatedAt)
+	err := p.pool.QueryRow(ctx, `SELECT tenant_id, active_version, scheduled_version, scheduled_effective_at, scheduled_updated_by, updated_by, updated_at
+FROM tenant_policy_state WHERE tenant_id=$1`, tenantID).
+		Scan(&s.TenantID, &s.ActiveVersion, &s.ScheduledVersion, &s.ScheduledEffectiveAt, &s.ScheduledBy, &s.UpdatedBy, &s.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -4754,11 +4768,70 @@ func (p *Postgres) SetTenantPolicyState(ctx context.Context, tenantID, activeVer
 	if tenantID == "" {
 		tenantID = "default"
 	}
-	_, err := p.pool.Exec(ctx, `INSERT INTO tenant_policy_state (tenant_id, active_version, updated_by, updated_at)
-VALUES ($1, $2, $3, now())
-ON CONFLICT (tenant_id) DO UPDATE SET active_version=EXCLUDED.active_version, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+	_, err := p.pool.Exec(ctx, `INSERT INTO tenant_policy_state (tenant_id, active_version, updated_by, updated_at, scheduled_version, scheduled_effective_at, scheduled_updated_by)
+VALUES ($1, $2, $3, now(), '', NULL, '')
+ON CONFLICT (tenant_id) DO UPDATE SET
+  active_version=EXCLUDED.active_version,
+  updated_by=EXCLUDED.updated_by,
+  updated_at=now(),
+  scheduled_version='',
+  scheduled_effective_at=NULL,
+  scheduled_updated_by=''`,
 		tenantID, activeVersion, updatedBy)
 	return err
+}
+
+func (p *Postgres) SetTenantPolicySchedule(ctx context.Context, tenantID, version string, effectiveAt time.Time, updatedBy string) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if _, err := p.pool.Exec(ctx, `INSERT INTO tenant_policy_state
+(tenant_id, active_version, updated_by, updated_at, scheduled_version, scheduled_effective_at, scheduled_updated_by)
+VALUES ($1, '', $4, now(), $2, $3, $4)
+ON CONFLICT (tenant_id) DO UPDATE SET
+  scheduled_version=EXCLUDED.scheduled_version,
+  scheduled_effective_at=EXCLUDED.scheduled_effective_at,
+  scheduled_updated_by=EXCLUDED.scheduled_updated_by,
+  updated_at=now()`,
+		tenantID, version, effectiveAt, updatedBy); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ApplyDueTenantPolicySchedules atomically promotes due scheduled policy
+// activations (FOR UPDATE SKIP LOCKED across replicas) and clears the schedule.
+func (p *Postgres) ApplyDueTenantPolicySchedules(ctx context.Context, now time.Time) ([]TenantPolicyState, error) {
+	rows, err := p.pool.Query(ctx, `WITH due AS (
+  SELECT tenant_id FROM tenant_policy_state
+  WHERE scheduled_version <> '' AND scheduled_effective_at IS NOT NULL AND scheduled_effective_at <= $1
+  ORDER BY scheduled_effective_at ASC
+  FOR UPDATE SKIP LOCKED
+  LIMIT 100
+)
+UPDATE tenant_policy_state s
+SET active_version=s.scheduled_version,
+    updated_by=CASE WHEN s.scheduled_updated_by <> '' THEN s.scheduled_updated_by ELSE s.updated_by END,
+    updated_at=now(),
+    scheduled_version='',
+    scheduled_effective_at=NULL,
+    scheduled_updated_by=''
+FROM due
+WHERE s.tenant_id=due.tenant_id
+RETURNING s.tenant_id, s.active_version, s.updated_by, s.updated_at`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TenantPolicyState
+	for rows.Next() {
+		var s TenantPolicyState
+		if err := rows.Scan(&s.TenantID, &s.ActiveVersion, &s.UpdatedBy, &s.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 func (p *Postgres) ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error) {

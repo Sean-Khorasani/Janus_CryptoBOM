@@ -565,14 +565,19 @@ paths:
   /api/policies/active:
     post:
       tags: [Policies & compliance]
-      summary: Activate a policy profile for the caller's tenant (broadcasts tenant WS policy_switched)
+      summary: Activate or schedule a policy profile for the caller's tenant (immediate broadcasts tenant WS policy_switched; future effective_at is applied by the policy schedule worker)
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [version], properties: { version: { type: string } } }
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: string }
+                effective_at: { type: string, format: date-time, description: Optional future RFC3339 time to schedule activation }
       responses:
-        '200': { description: Activated }
+        '200': { description: Activated or scheduled }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/policies/create:

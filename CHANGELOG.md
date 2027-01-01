@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Scheduled tenant policy activation (migration 79):
+  `POST /api/policies/active` accepts a future RFC3339 `effective_at` to store
+  a pending schedule (`GET /api/policies` reports it); immediate activation
+  clears pending schedules. A background policy schedule worker
+  (`JANUS_POLICY_SCHEDULE_WORKER_INTERVAL`, default 15s) atomically promotes
+  due schedules with `FOR UPDATE SKIP LOCKED`, audits `APPLY_POLICY_SCHEDULE`
+  and broadcasts tenant `policy_switched`. Config/store/handler/live Postgres
+  tests and API_REFERENCE/OpenAPI/GUIDE updates included.
 - `janus-server config validate [--json]` CLI subcommand: runs the same
   environment/config-file validation as startup with panic recovery, exits
   non-zero with sanitized errors (or JSON `{ok:false,error}`), and prints a
