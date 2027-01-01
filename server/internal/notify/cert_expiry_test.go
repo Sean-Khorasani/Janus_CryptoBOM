@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,10 +75,9 @@ func TestDispatchCertificateExpiryAlertsPerTenantWithDedup(t *testing.T) {
 	var mu sync.Mutex
 	var bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		buf := make([]byte, 4096)
-		n, _ := r.Body.Read(buf)
+		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
-		bodies = append(bodies, string(buf[:n]))
+		bodies = append(bodies, string(body))
 		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))

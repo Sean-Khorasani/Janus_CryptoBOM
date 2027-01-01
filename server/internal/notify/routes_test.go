@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/smtp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 type memRouteStore struct {
 	mu         sync.Mutex
+	seq        uint64
 	routes     map[string]store.NotificationRoute
 	deliveries map[string]*store.NotificationDelivery
 	dueAt      map[string]time.Time
@@ -63,7 +65,8 @@ func (m *memRouteStore) InsertNotificationDelivery(_ context.Context, d *store.N
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if d.DeliveryID == "" {
-		d.DeliveryID = "del-" + time.Now().Format("150405.000000000")
+		m.seq++
+		d.DeliveryID = "del-" + time.Now().Format("150405.000000000") + "-" + strconv.FormatUint(m.seq, 10)
 	}
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = time.Now()
