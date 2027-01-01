@@ -1,3 +1,4 @@
+mod baseline;
 mod command_cert;
 mod command_sig;
 mod comms;
@@ -52,6 +53,17 @@ pub enum Commands {
         /// CI gate). Falls back to a full scan if git is unavailable.
         #[arg(long, value_name = "GIT_REF")]
         changed_since: Option<String>,
+    },
+    /// Generate `.janusbaseline` side-channel fingerprints for a path
+    Baseline {
+        #[arg(default_value = ".")]
+        path: String,
+        /// Merge generated fingerprints into PATH/.janusbaseline instead of printing
+        #[arg(long)]
+        write: bool,
+        /// Replace PATH/.janusbaseline with generated fingerprints (implies --write)
+        #[arg(long, conflicts_with = "write")]
+        replace: bool,
     },
 }
 
@@ -112,6 +124,41 @@ async fn main() -> Result<()> {
 
     if args.service {
         return service::run_service(args);
+    }
+
+    if let Some(Commands::Baseline {
+        path,
+        write,
+        replace,
+    }) = args.command.clone()
+    {
+        let mut cfg = if std::path::Path::new(&args.config).exists() {
+            AgentConfig::load(&args.config).context("load config")?
+        } else {
+            AgentConfig::default()
+        };
+        cfg.scan_roots = vec![path.clone()];
+        let entries = discovery::sidechannel::collect_baseline(&cfg)
+            .context("collect baseline fingerprints")?;
+        if !write && !replace {
+            print!("{}", baseline::render_entries(&entries));
+            return Ok(());
+        }
+        let baseline_path = std::path::Path::new(&path).join(".janusbaseline");
+        let existing = if replace {
+            String::new()
+        } else {
+            std::fs::read_to_string(&baseline_path).unwrap_or_default()
+        };
+        let content = baseline::merge_baseline_text(&existing, &entries);
+        std::fs::write(&baseline_path, content)
+            .with_context(|| format!("write {}", baseline_path.display()))?;
+        println!(
+            "Wrote {} baseline fingerprint(s) to {}",
+            entries.len(),
+            baseline_path.display()
+        );
+        return Ok(());
     }
 
     if let Some(Commands::Check {

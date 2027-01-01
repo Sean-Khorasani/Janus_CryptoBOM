@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agent `.janusbaseline` CLI workflow: `janus-agent baseline [PATH]` prints
+  stable side-channel fingerprints, `--write` merges generated entries into
+  `PATH/.janusbaseline` while preserving existing notes/entries, and
+  `--replace` regenerates it; collection ignores the existing baseline so
+  baselines can be refreshed. Unit tests cover rendering/merge/dedup and
+  baseline-ignoring collection; GUIDE updated.
 - Tenant-shared saved findings views (migration 75): `GET/POST
   /api/findings/views` and `DELETE /api/findings/views/{id}` store
   tenant-scoped saved search/SLA/min-confidence/sort views with validation,

@@ -18,17 +18,38 @@ struct SidePattern {
     description: &'static str,
 }
 
-/// Scan source files for side-channel leakage patterns and return findings.
-pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
+#[derive(Debug)]
+struct SideFinding {
+    relative_path: String,
+    display_path: String,
+    line_idx: usize,
+    policy_rule_id: String,
+    matched: String,
+    file_hash: String,
+    severity: RiskSeverity,
+    title: &'static str,
+    description: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BaselineFinding {
+    pub fingerprint: String,
+    pub relative_path: String,
+    pub policy_rule_id: String,
+    pub algorithm: String,
+}
+
+fn collect_findings(cfg: &AgentConfig, apply_baseline: bool) -> Result<Vec<SideFinding>> {
     let patterns = build_side_patterns()?;
-    let mut out = ScanResult::default();
+    let mut findings = Vec::new();
 
     for root in &cfg.scan_roots {
-        let ignore_rules = super::ignore::IgnoreRules::load(Path::new(root));
-        let baseline = super::ignore::BaselineRules::load(Path::new(root));
+        let root_path = Path::new(root);
+        let ignore_rules = super::ignore::IgnoreRules::load(root_path);
+        let baseline = super::ignore::BaselineRules::load(root_path);
         for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
             include_entry(e.path(), cfg)
-                && !ignore_rules.is_ignored(Path::new(root), e.path(), e.file_type().is_dir())
+                && !ignore_rules.is_ignored(root_path, e.path(), e.file_type().is_dir())
         }) {
             let entry = match entry {
                 Ok(e) => e,
@@ -69,6 +90,13 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
             let stripped = strip_comments(&text, &ext);
             let text_lines: Vec<&str> = text.lines().collect();
             let stripped_lines: Vec<&str> = stripped.lines().collect();
+            let relative_path = entry
+                .path()
+                .strip_prefix(root_path)
+                .unwrap_or(entry.path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            let mut file_hash: Option<String> = None;
 
             for (line_idx, stripped_line) in stripped_lines.iter().enumerate() {
                 if stripped_line.trim().is_empty()
@@ -82,46 +110,27 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
                             "sidechannel-{}",
                             pat.title.replace(' ', "-").to_ascii_lowercase()
                         );
-                        if baseline.is_suppressed(
-                            Path::new(root),
-                            entry.path(),
-                            &policy_rule_id,
-                            "side-channel",
-                        ) {
+                        if apply_baseline
+                            && baseline.is_suppressed(
+                                root_path,
+                                entry.path(),
+                                &policy_rule_id,
+                                "side-channel",
+                            )
+                        {
                             continue;
                         }
-                        let file_hash = sha256_hex(&raw);
-                        let evidence_id = Uuid::new_v4().to_string();
-
-                        let asset_ref = format!("{}#L{}", entry.path().display(), line_idx + 1);
-
-                        out.evidence.push(crate::proto::Evidence {
-                            evidence_id: evidence_id.clone(),
-                            source_type: "side-channel-analysis".to_string(),
-                            source_tool: "janus-agent-sidechannel".to_string(),
-                            target: entry.path().display().to_string(),
-                            collection_time_unix: now(),
-                            raw_artifact_sha256: file_hash,
-                            confidence: 0.85,
-                            sensitivity_class: "security".to_string(),
-                        });
-
-                        out.findings.push(CryptoFinding {
-                            finding_id: Uuid::new_v4().to_string(),
-                            severity: pat.severity as i32,
-                            title: pat.title.to_string(),
-                            description: format!(
-                                "{} — matched pattern `{}` on line {} of {}",
-                                pat.description,
-                                m.as_str(),
-                                line_idx + 1,
-                                entry.path().display()
-                            ),
-                            asset_ref,
-                            algorithm: "side-channel".to_string(),
+                        let hash = file_hash.get_or_insert_with(|| sha256_hex(&raw)).clone();
+                        findings.push(SideFinding {
+                            relative_path: relative_path.clone(),
+                            display_path: entry.path().display().to_string(),
+                            line_idx,
                             policy_rule_id,
-                            evidence_ids: vec![evidence_id],
-                            migration_profile: String::new(),
+                            matched: m.as_str().to_string(),
+                            file_hash: hash,
+                            severity: pat.severity,
+                            title: pat.title,
+                            description: pat.description,
                         });
                     }
                 }
@@ -129,6 +138,66 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
         }
     }
 
+    Ok(findings)
+}
+
+/// Collect stable baseline fingerprints for all current side-channel matches,
+/// ignoring any existing `.janusbaseline` so baselines can be regenerated.
+pub fn collect_baseline(cfg: &AgentConfig) -> Result<Vec<BaselineFinding>> {
+    let findings = collect_findings(cfg, false)?;
+    let mut out: Vec<BaselineFinding> = findings
+        .into_iter()
+        .map(|finding| BaselineFinding {
+            fingerprint: super::ignore::finding_fingerprint(
+                &finding.relative_path,
+                &finding.policy_rule_id,
+                "side-channel",
+            ),
+            relative_path: finding.relative_path,
+            policy_rule_id: finding.policy_rule_id,
+            algorithm: "side-channel".to_string(),
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// Scan source files for side-channel leakage patterns and return findings.
+pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
+    let findings = collect_findings(cfg, true)?;
+    let mut out = ScanResult::default();
+    for finding in findings {
+        let evidence_id = Uuid::new_v4().to_string();
+        let asset_ref = format!("{}#L{}", finding.display_path, finding.line_idx + 1);
+        out.evidence.push(crate::proto::Evidence {
+            evidence_id: evidence_id.clone(),
+            source_type: "side-channel-analysis".to_string(),
+            source_tool: "janus-agent-sidechannel".to_string(),
+            target: finding.display_path.clone(),
+            collection_time_unix: now(),
+            raw_artifact_sha256: finding.file_hash,
+            confidence: 0.85,
+            sensitivity_class: "security".to_string(),
+        });
+        out.findings.push(CryptoFinding {
+            finding_id: Uuid::new_v4().to_string(),
+            severity: finding.severity as i32,
+            title: finding.title.to_string(),
+            description: format!(
+                "{} — matched pattern `{}` on line {} of {}",
+                finding.description,
+                finding.matched,
+                finding.line_idx + 1,
+                finding.display_path
+            ),
+            asset_ref,
+            algorithm: "side-channel".to_string(),
+            policy_rule_id: finding.policy_rule_id,
+            evidence_ids: vec![evidence_id],
+            migration_profile: String::new(),
+        });
+    }
     Ok(out)
 }
 
@@ -578,6 +647,11 @@ mod tests {
             "baseline fingerprint should suppress finding: {:?}",
             third.findings
         );
+        let collected = collect_baseline(&cfg).unwrap();
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0].fingerprint, fp);
+        assert_eq!(collected[0].relative_path, "app/other.go");
+        assert_eq!(collected[0].algorithm, "side-channel");
         let _ = fs::remove_dir_all(&dir);
     }
 }

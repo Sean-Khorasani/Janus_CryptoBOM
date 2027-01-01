@@ -33,7 +33,7 @@ Janus CryptoBOM has four components connected by one protobuf contract:
 
 - **Go server** (`janus-server`) — gRPC ingest (:9443) + HTTP/REST/WS API (:8080), PostgreSQL-backed, policy engine, orchestrator, HSM, sandbox simulator.
 - **React dashboard** (`ui/`) - static SPA built to `ui/dist`; eleven tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Analytics, Wave Plans, LLM Analysis, Settings & Admin); header global search (`Ctrl/Cmd+K`) queries tenant-scoped `/api/search` across assets, findings, components and certificates with grouped results and tab navigation; dark mode, accessibility scaffolding with Playwright axe-core critical-flow scans, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
-- **Rust agent** (`janus-agent`) — endpoint scanner + active migration engine; passive by default; CLI `--once`, daemon, and `check` (CI gate) modes.
+- **Rust agent** (`janus-agent`) — endpoint scanner + active migration engine; passive by default; CLI `--once`, daemon, `check` (CI gate) and `baseline` (`.janusbaseline` generation) modes.
 - **Interceptor** (`janus_interceptor`) — optional OpenSSL hook cdylib.
 
 Delivery formats: portable copy-and-run bundles (server+UI zip, agent zip — Windows
@@ -386,7 +386,16 @@ stable SHA-256 fingerprint: each non-comment line starts with a 64-hex digest
 the digest is `SHA-256(relative/path|policy_rule_id|algorithm)` normalized to
 forward slashes. Line numbers are excluded so the baseline survives unrelated
 edits and rescans; keep the file in version control so suppressions are
-auditable.
+auditable. Generate entries with the agent CLI (it ignores any existing
+baseline while scanning, so it can be regenerated; `--write` merges new
+fingerprints while preserving existing entries/notes and `--replace` rewrites
+the file):
+
+```bash
+janus-agent baseline ./src             # print generated .janusbaseline entries
+janus-agent baseline ./src --write     # merge into ./src/.janusbaseline
+janus-agent baseline ./src --replace   # replace ./src/.janusbaseline
+```
 
 **Enrollment tokens (per-agent onboarding).** Set `JANUS_AGENT_KEY_MASTER[_FILE]` on the
 server (required for `JANUS_AGENT_AUTH_MODE=per-agent`), then mint a single-use,
