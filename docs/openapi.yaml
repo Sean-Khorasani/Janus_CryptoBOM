@@ -1005,6 +1005,224 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Active enrollment token not found in caller tenant }
+  /scim/v2/ServiceProviderConfig:
+    get:
+      tags: [SCIM]
+      summary: SCIM 2.0 service provider configuration (admin bearer; application/scim+json)
+      responses:
+        '200': { description: SCIM ServiceProviderConfig document }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /scim/v2/ResourceTypes:
+    get:
+      tags: [SCIM]
+      summary: SCIM 2.0 resource types (User, Group)
+      responses:
+        '200':
+          description: SCIM ListResponse of resource types
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMListResponse' }
+  /scim/v2/Schemas:
+    get:
+      tags: [SCIM]
+      summary: SCIM 2.0 schemas served by Janus
+      responses:
+        '200':
+          description: SCIM ListResponse of schemas
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMListResponse' }
+  /scim/v2/Users:
+    get:
+      tags: [SCIM]
+      summary: List/filter/paginate tenant users (admin bearer; SCIM 2.0)
+      parameters:
+        - { name: filter, in: query, schema: { type: string }, description: 'simple attr eq "value" for userName, externalId, displayName, id, active, emails.value' }
+        - { name: startIndex, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: count, in: query, schema: { type: integer, minimum: 0, maximum: 200, default: 100 } }
+      responses:
+        '200':
+          description: SCIM ListResponse of users
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMListResponse' }
+        '400':
+          description: SCIM error (invalidValue, invalidFilter)
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMError' }
+    post:
+      tags: [SCIM]
+      summary: Provision a tenant user (admin bearer; default role viewer; no password -> OIDC-only !sso account)
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { $ref: '#/components/schemas/SCIMUser' }
+      responses:
+        '201':
+          description: Created SCIM user (Location header set)
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMUser' }
+        '400':
+          description: SCIM error
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMError' }
+        '409':
+          description: Duplicate userName or tenant user quota reached
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMError' }
+  /scim/v2/Users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: SCIM user id (UUID) or userName }
+    get:
+      tags: [SCIM]
+      summary: Fetch a tenant user by id
+      responses:
+        '200':
+          description: SCIM user
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMUser' }
+        '404':
+          description: User not found in caller tenant
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMError' }
+    put:
+      tags: [SCIM]
+      summary: Replace mutable SCIM user attributes (userName immutable; active/externalId/emails/password)
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { $ref: '#/components/schemas/SCIMUser' }
+      responses:
+        '200':
+          description: Updated SCIM user
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMUser' }
+        '400': { description: SCIM error (invalidValue, mutability) }
+        '409': { description: Last active admin protection }
+    patch:
+      tags: [SCIM]
+      summary: SCIM PatchOp on active/externalId/emails/password (path-less value objects and remove supported)
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              properties:
+                schemas:
+                  type: array
+                  items: { type: string }
+                Operations:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      op: { type: string, enum: [add, replace, remove] }
+                      path: { type: string }
+                      value: {}
+      responses:
+        '200':
+          description: Updated SCIM user
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMUser' }
+        '400': { description: SCIM error }
+        '409': { description: Last active admin protection }
+    delete:
+      tags: [SCIM]
+      summary: Deprovision (delete) a tenant user
+      responses:
+        '204': { description: Deleted }
+        '404': { description: User not found in caller tenant }
+        '409': { description: Self-delete or last active admin protection }
+  /scim/v2/Groups:
+    get:
+      tags: [SCIM]
+      summary: List fixed role groups (admin, operator, viewer) for the caller tenant
+      parameters:
+        - { name: filter, in: query, schema: { type: string }, description: 'displayName or id eq "value"' }
+        - { name: startIndex, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: count, in: query, schema: { type: integer, minimum: 0, maximum: 200, default: 100 } }
+      responses:
+        '200':
+          description: SCIM ListResponse of groups
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMListResponse' }
+    post:
+      tags: [SCIM]
+      summary: Creating custom SCIM groups is not supported (fixed role groups only)
+      responses:
+        '405': { description: SCIM error (mutability) }
+  /scim/v2/Groups/{role}:
+    parameters:
+      - { name: role, in: path, required: true, schema: { type: string, enum: [admin, operator, viewer] } }
+    get:
+      tags: [SCIM]
+      summary: Fetch a fixed role group and its members
+      responses:
+        '200':
+          description: SCIM group
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMGroup' }
+        '404': { description: Unknown role group }
+    put:
+      tags: [SCIM]
+      summary: Replace role group membership (displayName immutable; role precedence admin > operator > viewer)
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { $ref: '#/components/schemas/SCIMGroup' }
+      responses:
+        '200':
+          description: Updated SCIM group
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMGroup' }
+        '400': { description: SCIM error }
+        '409': { description: Last active admin protection }
+    patch:
+      tags: [SCIM]
+      summary: Add/replace/remove members (members[value eq "..."] remove syntax supported)
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              properties:
+                Operations:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      op: { type: string, enum: [add, replace, remove] }
+                      path: { type: string }
+                      value: {}
+      responses:
+        '200':
+          description: Updated SCIM group
+          content:
+            application/scim+json:
+              schema: { $ref: '#/components/schemas/SCIMGroup' }
+        '400': { description: SCIM error }
+        '409': { description: Last active admin protection }
+    delete:
+      tags: [SCIM]
+      summary: Deleting fixed role groups is not supported
+      responses:
+        '405': { description: SCIM error (mutability) }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -1490,3 +1708,74 @@ components:
         id: { type: string }
         name: { type: string }
         created_at: { type: string, format: date-time }
+    SCIMUser:
+      type: object
+      properties:
+        schemas:
+          type: array
+          items: { type: string }
+        id: { type: string }
+        externalId: { type: string }
+        userName: { type: string }
+        displayName: { type: string }
+        name:
+          type: object
+          properties:
+            formatted: { type: string }
+        active: { type: boolean }
+        emails:
+          type: array
+          items:
+            type: object
+            properties:
+              value: { type: string, format: email }
+              type: { type: string }
+              primary: { type: boolean }
+        password: { type: string, writeOnly: true }
+        meta:
+          type: object
+          properties:
+            resourceType: { type: string }
+            created: { type: string, format: date-time }
+            lastModified: { type: string, format: date-time }
+            location: { type: string }
+    SCIMGroup:
+      type: object
+      properties:
+        schemas:
+          type: array
+          items: { type: string }
+        id: { type: string, enum: [admin, operator, viewer] }
+        displayName: { type: string, enum: [admin, operator, viewer] }
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              value: { type: string }
+              display: { type: string }
+              $ref: { type: string }
+              type: { type: string }
+        meta:
+          type: object
+    SCIMListResponse:
+      type: object
+      properties:
+        schemas:
+          type: array
+          items: { type: string }
+        totalResults: { type: integer }
+        startIndex: { type: integer }
+        itemsPerPage: { type: integer }
+        Resources:
+          type: array
+          items: { type: object }
+    SCIMError:
+      type: object
+      properties:
+        schemas:
+          type: array
+          items: { type: string }
+        status: { type: string }
+        scimType: { type: string }
+        detail: { type: string }

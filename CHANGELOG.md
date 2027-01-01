@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SCIM 2.0 provisioning API under `/scim/v2` (tenant-scoped admin bearer
+  credential): discovery (`ServiceProviderConfig`, `ResourceTypes`,
+  `Schemas`), `Users` list/filter/paginate/create/read/replace/patch/delete
+  with `externalId`/`email` profile storage (schema 55
+  `scim_user_profiles`), optional password (`!sso` placeholder when omitted),
+  quota and last-active-admin/self-delete guards, and fixed role groups
+  (`admin`/`operator`/`viewer`) with membership patches that update user
+  roles (`admin` > `operator` > `viewer` precedence). All operations are
+  tenant-isolated, `admin`-gated, SCIM-error-shaped and audit-logged as
+  `SCIM_*`; tests cover discovery/gating, lifecycle/filters/pagination/
+  isolation/validation, password hashing/session invalidation, quota, last
+  admin protection and group role mapping.
+
 - Apache-2.0 `LICENSE`/`NOTICE`, contributor/community/governance documentation,
   issue/PR templates, CODEOWNERS and Dependabot configuration.
 - `GET /api/agent/config` and `GET /api/agent/scan-command` handlers (agent remote

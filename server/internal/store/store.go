@@ -104,6 +104,9 @@ type Store interface {
 	SetLocalUserMFA(ctx context.Context, username, secret string, enabled bool) error
 	DeleteLocalUser(ctx context.Context, username string) error
 	ListLocalUsers(ctx context.Context, tenantID string) ([]LocalUser, error)
+	GetSCIMProfile(ctx context.Context, username string) (*SCIMProfile, error)
+	ListSCIMProfilesForTenant(ctx context.Context, tenantID string) (map[string]SCIMProfile, error)
+	UpsertSCIMProfile(ctx context.Context, p *SCIMProfile) error
 	RecordLoginFailure(ctx context.Context, username string, maxAttempts int, lockDuration time.Duration) (time.Time, error)
 	RecordLoginSuccess(ctx context.Context, username string) error
 	CreateAPIToken(ctx context.Context, t *APIToken) error
@@ -1513,6 +1516,15 @@ CREATE TABLE IF NOT EXISTS tenant_settings (
   updated_by      TEXT NOT NULL DEFAULT '',
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+`},
+	{55, "SCIM 2.0 user provisioning profiles", `
+CREATE TABLE IF NOT EXISTS scim_user_profiles (
+  username    TEXT PRIMARY KEY REFERENCES local_users(username) ON DELETE CASCADE,
+  external_id TEXT NOT NULL DEFAULT '',
+  email       TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_scim_user_profiles_external_id ON scim_user_profiles(external_id);
 `},
 }
 
@@ -3182,6 +3194,15 @@ type LocalUser struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
+// SCIMProfile holds the SCIM-managed attributes that are not part of the
+// local user table (externalId and primary email). Keyed by username.
+type SCIMProfile struct {
+	Username   string    `json:"username"`
+	ExternalID string    `json:"external_id"`
+	Email      string    `json:"email"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 // APIToken is a scoped service-account credential. Only the SHA-256 hash and a
 // short display prefix are persisted; the plaintext token is returned once at
 // creation. Role/tenant scope requests made with the token.
@@ -3626,6 +3647,57 @@ func (p *Postgres) SetLocalUserMFA(ctx context.Context, username, secret string,
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+// GetSCIMProfile returns the SCIM provisioning attributes for a local user.
+// Returns pgx.ErrNoRows when the user has no SCIM profile row yet.
+func (p *Postgres) GetSCIMProfile(ctx context.Context, username string) (*SCIMProfile, error) {
+	var prof SCIMProfile
+	err := p.pool.QueryRow(ctx, `SELECT username, external_id, email, updated_at
+FROM scim_user_profiles WHERE username=$1`, username).Scan(&prof.Username, &prof.ExternalID, &prof.Email, &prof.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &prof, nil
+}
+
+// ListSCIMProfilesForTenant returns SCIM profiles keyed by username for one
+// tenant (tenant isolation comes from local_users.tenant_id).
+func (p *Postgres) ListSCIMProfilesForTenant(ctx context.Context, tenantID string) (map[string]SCIMProfile, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT p.username, p.external_id, p.email, p.updated_at
+FROM scim_user_profiles p JOIN local_users u ON u.username = p.username
+WHERE u.tenant_id=$1`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]SCIMProfile{}
+	for rows.Next() {
+		var prof SCIMProfile
+		if err := rows.Scan(&prof.Username, &prof.ExternalID, &prof.Email, &prof.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out[prof.Username] = prof
+	}
+	return out, rows.Err()
+}
+
+// UpsertSCIMProfile creates or updates a user's externalId/email attributes.
+func (p *Postgres) UpsertSCIMProfile(ctx context.Context, prof *SCIMProfile) error {
+	if prof == nil || prof.Username == "" {
+		return fmt.Errorf("username is required")
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO scim_user_profiles (username, external_id, email, updated_at)
+VALUES ($1,$2,$3,now())
+ON CONFLICT (username) DO UPDATE SET
+  external_id=EXCLUDED.external_id,
+  email=EXCLUDED.email,
+  updated_at=now()
+RETURNING updated_at`, prof.Username, prof.ExternalID, prof.Email).Scan(&prof.UpdatedAt)
+	return err
 }
 
 func (p *Postgres) DeleteLocalUser(ctx context.Context, username string) error {

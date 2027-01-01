@@ -136,7 +136,8 @@ and accepts RS/PS/ES/EdDSA ID tokens verified against the provider JWKS with
 issuer, audience, expiry and nonce checks. First login JIT-provisions a local user
 (`!sso` password placeholder so password login is impossible); subsequent logins
 refresh role and email. Group/role claims map to `admin`/`operator`/`viewer`, and
-optional allowed email domains are enforced. LDAP/AD and SCIM remain future work.
+optional allowed email domains are enforced. SCIM 2.0 user/group provisioning is
+available under `/scim/v2` (see below); LDAP/AD sync remains future work.
 
 **Service-account API tokens.** Admins create tenant-scoped `jn_…` tokens with
 `POST /api/admin/api-tokens`; only the SHA-256 hash and a display prefix are stored,
@@ -283,6 +284,22 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET/PUT/DELETE | `/api/admin/oidc-config` | admin | per-tenant OIDC provider config (`issuer_url`, `client_id`, masked `client_secret`, `redirect_url`, scopes, allowed domains, group claim/mappings, default role); masked secret echoed back is preserved; audit-logged |
 | GET/PUT | `/api/tenant/settings` | — / admin | caller-tenant branding (`display_name`, `primary_color` `#RRGGBB`), support contacts (`support_email`, `support_url` https) and quotas (`max_api_tokens`, `max_local_users`; 0 = unlimited). Read is any authenticated user; update is admin-only, tenant-scoped and audit-logged |
 | GET/POST/DELETE | `/api/admin/enrollment-tokens` | admin | tenant-scoped one-time agent enrollment tokens: list metadata + computed `status` (active/used/expired/revoked), mint `{label?,host_uuid?,expires_in_minutes?}` returning the `jen_…` plaintext once (hash stored only; requires `JANUS_AGENT_KEY_MASTER`), revoke unused by `?id=` |
+
+**SCIM 2.0 provisioning.** SCIM clients authenticate with any admin-role bearer
+credential for the tenant (preferably a dedicated `jn_.` admin API token from
+`POST /api/admin/api-tokens`, or an admin session JWT). Responses use
+`Content-Type: application/scim+json`; errors follow the SCIM error schema with
+`status`, `detail` and `scimType` where applicable. Group role mapping is
+single-valued with precedence `admin` > `operator` > `viewer` (viewer is the
+default floor), and all SCIM operations emit `SCIM_*` audit entries.
+
+| Method | Path | Role | Purpose / response |
+|---|---|---|---|
+| GET | `/scim/v2/ServiceProviderConfig`, `/scim/v2/ResourceTypes`, `/scim/v2/Schemas` | admin bearer | SCIM 2.0 discovery documents |
+| GET/POST | `/scim/v2/Users` | admin bearer | list/filter/paginate (`startIndex`, `count`, `filter=attr eq "value"` for `userName`, `externalId`, `displayName`, `id`, `active`, `emails.value`) or provision a tenant local user. Create accepts `userName`, optional `externalId`, `displayName`, `name`, `active`, `emails`, `password`; accounts without a password use the OIDC-only `!sso` placeholder and default role `viewer`; tenant user quota enforced; audit-logged |
+| GET/PUT/PATCH/DELETE | `/scim/v2/Users/{id}` | admin bearer | fetch/replace/patch/delete a user in the caller tenant (`id` is the SCIM `id`/`user_id`, `userName` also accepted). PUT/PATCH support `active`, `externalId`, `emails`, `password`, path-less object values and `remove` (userName immutable); last active admin cannot be deactivated/deleted and self-delete is rejected; session revocation applies on password change |
+| GET | `/scim/v2/Groups` | admin bearer | fixed role groups `admin`, `operator`, `viewer` with tenant members and filter/pagination (`displayName`/`id eq`) |
+| GET/PUT/PATCH | `/scim/v2/Groups/{role}` | admin bearer | read or replace/patch membership of a fixed role group (`add`/`replace`/`remove` on `members`, including `members[value eq "..."]` remove syntax). Adding to `admin`/`operator` elevates, removing from an active role demotes to `viewer`, viewer membership is implicit; last active admin protected. Group create/delete returns `405` |
 
 ## Exports
 

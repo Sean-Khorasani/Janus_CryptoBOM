@@ -198,6 +198,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Local-user directory, scoped API tokens (IAM).
 	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))
+	// SCIM 2.0 provisioning (tenant-scoped admin bearer credential).
+	mux.Handle("/scim/v2/", RequireRole([]string{"admin"})(http.HandlerFunc(api.scimDispatch)))
 	mux.Handle("/api/admin/api-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokens)))
 	mux.Handle("/api/admin/oidc-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOIDCConfig)))
 	mux.Handle("/api/admin/enrollment-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminEnrollmentTokens)))
@@ -266,6 +268,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 		root = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p := r.URL.Path
 			if p == "/api" || strings.HasPrefix(p, "/api/") ||
+				p == "/scim" || strings.HasPrefix(p, "/scim/") ||
 				p == "/metrics" || strings.HasPrefix(p, "/metrics/") {
 				inner.ServeHTTP(w, r)
 				return

@@ -24,7 +24,7 @@ OPENAPI = ROOT / "docs" / "openapi.yaml"
 
 
 def registered_routes(text: str) -> set[str]:
-    routes = set(re.findall(r'mux\.Handle(?:Func)?\(\s*"(/(?:api|metrics)[^"]*)"', text))
+    routes = set(re.findall(r'mux\.Handle(?:Func)?\(\s*"(/(?:api|metrics|scim)[^"]*)"', text))
     return routes
 
 

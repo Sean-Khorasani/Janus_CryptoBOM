@@ -405,7 +405,7 @@ authenticated user:
 | Probe the LLM provider (`/api/llm/test-connection`); release-evidence check; tenant administration; audit verification | admin |
 | Everything else - view dashboards/exports, run dry-run simulations | any authenticated user |
 
-> **Remaining hardening:** LLM provider configuration and LDAP/SCIM directory sync
+> **Remaining hardening:** LLM provider configuration and LDAP/AD directory sync
 > remain unimplemented/process-global (SIEM webhooks, notification routes, fleet
 > config/profiles, retention policies, audit-log listing/export, policy
 > profiles/activation, readiness scoring and OIDC SSO are tenant-scoped; the
@@ -438,7 +438,8 @@ scopes, allowed email domains, group claim and admin/operator group mappings).
 `GET /api/auth/oidc/login?tenant=…` starts authorization-code + PKCE; the callback
 verifies the ID token against the provider JWKS, JIT-provisions a local user on
 first login, refreshes role on later logins, and returns a Janus JWT. Client
-secrets are masked on reads. LDAP/SCIM sync is not yet implemented.
+secrets are masked on reads. LDAP/AD sync is not yet implemented; SCIM 2.0
+provisioning is available under `/scim/v2` (see below).
 
 Admins can mint tenant-scoped service-account tokens via
 `POST /api/admin/api-tokens` (`name`, `role`, optional `expires_in_hours`). The
@@ -446,6 +447,29 @@ plaintext `jn_…` token is shown once; only its SHA-256 hash and a display pref
 stored. Send it as `Authorization: Bearer jn_…`; it acts with its role and tenant
 scope on every JWT-protected endpoint, and `GET/DELETE /api/admin/api-tokens` list or
 revoke tokens (tenant-scoped, audit-logged).
+
+**SCIM 2.0 provisioning.** SCIM clients (Okta/Entra/Keycloak etc.) provision
+users and role membership through `/scim/v2` using a tenant-scoped admin bearer
+credential — preferably a dedicated admin-scoped `jn_.` API token
+(`POST /api/admin/api-tokens {"name":"idp-scim","role":"admin"}`) sent as
+`Authorization: Bearer`. Implemented endpoints: `ServiceProviderConfig`,
+`ResourceTypes`, `Schemas`, `Users` (GET list/filter/paginate, POST create,
+GET/PUT/PATCH/DELETE by `id`), and the fixed role `Groups` `admin`/`operator`/
+`viewer` (GET, PUT, PATCH membership; create/delete rejected). User attributes:
+`userName`, `externalId`, `displayName`, `name.formatted`, `active`, `emails`,
+optional `password`; SCIM users default to role `viewer`, and accounts created
+without a password use the OIDC-only `!sso` placeholder so they sign in via
+SSO. Supported filters are simple `attr eq "value"` (`userName`, `externalId`,
+`displayName`, `id`, `active`, `emails.value`); pagination uses `startIndex`
+and `count` (max 200). Group membership maps to the single-valued role with
+precedence `admin` > `operator` > `viewer` (viewer is the default floor;
+adding a user to `admin`/`operator` elevates, removing demotes to `viewer`, and
+viewer membership is implicit). The last active admin per tenant cannot be
+deactivated, deleted or removed from the admin group; tenant user quotas and
+self-delete protection apply; all changes are audit-logged as `SCIM_*` without
+credential material. All SCIM routes require the `admin` role and are scoped to
+the token/session tenant. Not yet supported: custom (non-role) groups, SCIM
+bulk operations, group create/delete, and LDAP/AD directory sync.
 
 **Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
