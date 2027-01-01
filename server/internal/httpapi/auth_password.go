@@ -49,6 +49,16 @@ func (c *revocationCache) before(username string) int64 {
 	return c.m[username]
 }
 
+// revocationCutoff converts a revocation timestamp into the unix second cutoff
+// used by AuthMiddleware. Adding one second invalidates tokens minted during the
+// same wall-clock second as the revocation (JWTs carry second-granularity iat).
+func revocationCutoff(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix() + 1
+}
+
 // beforeCtx returns the cutoff and refreshes it from the shared database when the
 // local cache entry is stale, propagating password changes across replicas.
 func (c *revocationCache) beforeCtx(ctx context.Context, username string) int64 {
@@ -68,7 +78,7 @@ func (c *revocationCache) beforeCtx(ctx context.Context, username string) int64 
 	c.mu.Lock()
 	c.fetched[username] = now
 	if ok {
-		u := updated.Unix()
+		u := revocationCutoff(updated)
 		if u > c.m[username] {
 			c.m[username] = u
 		}
@@ -89,7 +99,7 @@ func (c *revocationCache) seedFromTimes(in map[string]time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for u, t := range in {
-		c.m[u] = t.Unix()
+		c.m[u] = revocationCutoff(t)
 		c.fetched[u] = time.Now()
 	}
 }
@@ -210,7 +220,7 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Invalidate this user's existing sessions: tokens with iat < updated are rejected.
-	a.revoked.set(username, updated.Unix())
+	a.revoked.set(username, revocationCutoff(updated))
 	a.insertAudit(r, &store.AuditLog{
 		Username: username,
 		Action:   "PASSWORD_CHANGE",

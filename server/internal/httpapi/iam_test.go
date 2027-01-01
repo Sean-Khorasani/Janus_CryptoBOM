@@ -738,4 +738,107 @@ func TestChangePasswordLocalUserAndRevocation(t *testing.T) {
 	}
 }
 
+func TestAdminRevokeUserSessions(t *testing.T) {
+	st := newIAMMockStore()
+	hash, _ := bcrypt.GenerateFromPassword([]byte("long-password-123"), bcrypt.MinCost)
+	st.users["alice"] = &store.LocalUser{
+		UserID: "u-alice", Username: "alice", PasswordHash: string(hash),
+		Role: "operator", TenantID: "tenant-a", Status: "active",
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	api := &API{store: st, revoked: newRevocationCache()}
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	oldToken, err := GenerateToken("alice", "operator", "tenant-a", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobToken, err := GenerateToken("bob", "viewer", "tenant-a", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cut := api.revoked.before("alice"); cut != 0 {
+		t.Fatalf("unexpected initial cutoff %d", cut)
+	}
+
+	// Malformed paths and methods.
+	w := httptest.NewRecorder()
+	api.adminUserByUsername(w, iamCtxRequest(http.MethodGet, "/api/admin/users/alice/revoke-sessions", "", "admin-a", "admin", "tenant-a"))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET revoke-sessions = %d, want 405", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.adminUserByUsername(w, iamCtxRequest(http.MethodPost, "/api/admin/users//revoke-sessions", "", "admin-a", "admin", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("empty username revoke-sessions = %d, want 404", w.Code)
+	}
+
+	// Cross-tenant requests cannot revoke another tenant's user.
+	w = httptest.NewRecorder()
+	api.adminUserByUsername(w, iamCtxRequest(http.MethodPost, "/api/admin/users/alice/revoke-sessions", "", "admin-b", "admin", "tenant-b"))
+	if w.Code != http.StatusNotFound || api.revoked.before("alice") != 0 {
+		t.Fatalf("cross-tenant revoke = %d cutoff=%d, want 404/0", w.Code, api.revoked.before("alice"))
+	}
+	w = httptest.NewRecorder()
+	api.adminUserByUsername(w, iamCtxRequest(http.MethodPost, "/api/admin/users/missing/revoke-sessions", "", "admin-a", "admin", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing user revoke = %d, want 404", w.Code)
+	}
+
+	// Revocation succeeds, advances the cutoff, and audits without secrets.
+	w = httptest.NewRecorder()
+	api.adminUserByUsername(w, iamCtxRequest(http.MethodPost, "/api/admin/users/alice/revoke-sessions", "", "admin-a", "admin", "tenant-a"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("revoke sessions = %d, body %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Status   string `json:"status"`
+		Username string `json:"username"`
+		TenantID string `json:"tenant_id"`
+		Cutoff   int64  `json:"invalid_before"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "revoked" || resp.Username != "alice" || resp.TenantID != "tenant-a" || resp.Cutoff <= time.Now().Unix() {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	if got := api.revoked.before("alice"); got != resp.Cutoff {
+		t.Fatalf("cache cutoff = %d, want %d", got, resp.Cutoff)
+	}
+	actions := strings.Join(st.auditActions(), ",")
+	if !strings.Contains(actions, "IAM_USER_SESSIONS_REVOKED") {
+		t.Fatalf("expected IAM_USER_SESSIONS_REVOKED audit, got %s", actions)
+	}
+	if strings.Contains(st.audit[len(st.audit)-1].Details, string(hash)) {
+		t.Fatal("audit details leaked password hash")
+	}
+
+	// The revoked user's earlier token is rejected; other users are unaffected.
+	handler := AuthMiddleware(secret, secret, false, api.revoked.beforeCtx, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	req.Header.Set("Authorization", "Bearer "+oldToken)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("old token after revocation = %d, want 401", w.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	req.Header.Set("Authorization", "Bearer "+bobToken)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("other user's token after revocation = %d, want 200", w.Code)
+	}
+
+	// New login still works after revocation (override mirrors the local hash).
+	login := LoginHandler(secret, false, nil, st)
+	w = httptest.NewRecorder()
+	login(w, loginReq(`{"username":"alice","password":"long-password-123"}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("login after revoke = %d, body %s", w.Code, w.Body.String())
+	}
+}
+
 var _ = config.DefaultTenant

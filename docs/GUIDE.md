@@ -428,7 +428,7 @@ authenticated user:
 > authenticate accordingly until directory sync is implemented.
 
 **Passwords, local users & sessions.** Logins start from env-configured bcrypt hashes
-(`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users` and `DELETE /api/admin/users/{username}` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`. An authenticated user can change their own password
+(`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users`, `DELETE /api/admin/users/{username}` and `POST /api/admin/users/{username}/revoke-sessions` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum; session revocation invalidates that user's existing JWTs across replicas without changing the password). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`. An authenticated user can change their own password
 via `POST /api/auth/change-password` (current password required; 12-char minimum; no
 reuse) — the new hash is persisted and supersedes the env hash (or updates the local user), and the change
 **invalidates that user's existing tokens**. Session lifetime is the JWT TTL
@@ -674,7 +674,7 @@ create, enable/disable, run now and delete signed-webhook report schedules),
 with readiness checklist + dependency ordering), **LLM Analysis** (provider
 status, prompt registry metadata + offline injection-defense eval report,
 offline prompt dry-run rendering, per-model usage/cost, analysis jobs - provider
-calls active only when an LLM provider is configured), and **Settings & Admin** (system health/version and release
+calls active only when an LLM provider is configured), and **Settings & Admin** (system health/version, local users with session revocation, and release
 checks, local-user CRUD, scoped API-token issue/revoke with one-time plaintext
 display, tenant list/create, data lifecycle controls (tenant retention policy
 and manual purge with confirmation, legal-hold status, confirmed tenant

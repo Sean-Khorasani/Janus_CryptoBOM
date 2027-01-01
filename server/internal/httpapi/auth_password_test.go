@@ -32,8 +32,14 @@ func TestRevocationCache(t *testing.T) {
 		t.Fatalf("alice cutoff: want 1000, got %d", got)
 	}
 	c.seedFromTimes(map[string]time.Time{"bob": time.Unix(2000, 0)})
-	if got := c.before("bob"); got != 2000 {
-		t.Fatalf("bob cutoff after seed: want 2000, got %d", got)
+	if got := c.before("bob"); got != 2001 {
+		t.Fatalf("bob cutoff after seed: want 2001, got %d", got)
+	}
+	if got := revocationCutoff(time.Unix(2000, 0)); got != 2001 {
+		t.Fatalf("revocationCutoff: want 2001, got %d", got)
+	}
+	if got := revocationCutoff(time.Time{}); got != 0 {
+		t.Fatalf("revocationCutoff(zero): want 0, got %d", got)
 	}
 }
 
@@ -51,8 +57,8 @@ func TestRevocationCacheRefreshesFromSharedStore(t *testing.T) {
 		}
 		return time.Time{}, false
 	}
-	if got := c.beforeCtx(context.Background(), "admin"); got != future.Unix() {
-		t.Fatalf("cutoff = %d, want %d", got, future.Unix())
+	if got := c.beforeCtx(context.Background(), "admin"); got != future.Unix()+1 {
+		t.Fatalf("cutoff = %d, want %d", got, future.Unix()+1)
 	}
 	// A locally observed cutoff is never lowered by an older loader value.
 	c.set("admin", future.Unix()+100)

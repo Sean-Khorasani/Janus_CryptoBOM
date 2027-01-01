@@ -264,6 +264,16 @@ export function AdminConsole() {
     }
   };
 
+  const revokeUserSessions = async (username: string) => {
+    setUserStatus("");
+    try {
+      await requestJSON(`/api/admin/users/${encodeURIComponent(username)}/revoke-sessions`, { method: "POST" });
+      setUserStatus(`Revoked sessions for ${username}`);
+    } catch (error) {
+      setUserStatus(`Session revoke failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
   const submitToken = async (event: FormEvent) => {
     event.preventDefault();
     setTokenStatus("");
@@ -506,9 +516,14 @@ export function AdminConsole() {
                       <td>{user.mfa_enabled ? "enabled" : "off"}</td>
                       <td>{formatTime(user.last_login_at)}</td>
                       <td>
-                        <button type="button" className={buttonClass} aria-label={`Delete user ${user.username}`} onClick={() => void deleteUser(user.username)}>
-                          <Trash2 size={13} aria-hidden="true" /> Delete
-                        </button>
+                        <div className="flex flex-wrap gap-1">
+                          <button type="button" className={buttonClass} aria-label={`Revoke sessions for ${user.username}`} onClick={() => void revokeUserSessions(user.username)}>
+                            Revoke sessions
+                          </button>
+                          <button type="button" className={buttonClass} aria-label={`Delete user ${user.username}`} onClick={() => void deleteUser(user.username)}>
+                            <Trash2 size={13} aria-hidden="true" /> Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

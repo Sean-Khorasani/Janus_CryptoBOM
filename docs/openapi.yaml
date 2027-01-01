@@ -1107,6 +1107,16 @@ paths:
         '200': { description: Deleted }
         '404': { description: User not found in caller tenant }
         '409': { description: Cannot delete the signed-in account or the last active admin of the tenant }
+  /api/admin/users/{username}/revoke-sessions:
+    post:
+      tags: [Admin & governance]
+      summary: Revoke all existing JWT sessions for a local user (admin; tenant-scoped, audit-logged)
+      parameters:
+        - { name: username, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Revoked; returns status, username, revoked_before and invalid_before cutoff }
+        '404': { description: User not found in caller tenant }
+        '405': { description: Method not allowed }
   /api/admin/api-tokens:
     get:
       tags: [Admin & governance]

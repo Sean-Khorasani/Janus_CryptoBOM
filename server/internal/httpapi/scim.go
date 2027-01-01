@@ -593,7 +593,7 @@ func (a *API) scimPasswordChanged(ctx context.Context, username, hash string, us
 		updated = time.Now()
 	}
 	if a.revoked != nil {
-		a.revoked.set(username, updated.Unix())
+		a.revoked.set(username, revocationCutoff(updated))
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -168,7 +169,7 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
 			if updated.IsZero() {
 				updated = time.Now()
 			}
-			a.revoked.set(user.Username, updated.Unix())
+			a.revoked.set(user.Username, revocationCutoff(updated))
 		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: username, Action: action,
@@ -180,14 +181,65 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// adminUserByUsername handles DELETE /api/admin/users/{username}.
+// adminUserByUsername handles DELETE /api/admin/users/{username} and
+// POST /api/admin/users/{username}/revoke-sessions.
 func (a *API) adminUserByUsername(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
+	rest := strings.TrimPrefix(r.URL.Path, "/api/admin/users/")
+	if strings.HasSuffix(rest, "/revoke-sessions") {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		target := strings.TrimSuffix(rest, "/revoke-sessions")
+		if target == "" || strings.Contains(target, "/") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+			return
+		}
+		user, err := a.store.GetLocalUser(r.Context(), target)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		if user.TenantID != tenant {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+			return
+		}
+		// Mirror the user's current hash into credential_overrides so the new
+		// updated_at becomes the shared session-revocation cutoff across replicas.
+		updated, err := a.store.SetCredentialOverride(r.Context(), user.Username, []byte(user.PasswordHash))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if updated.IsZero() {
+			updated = time.Now()
+		}
+		cutoff := revocationCutoff(updated)
+		a.revoked.set(user.Username, cutoff)
+		actor, _ := r.Context().Value(UserContextKey).(string)
+		a.insertAudit(r, &store.AuditLog{
+			Username: actor, Action: "IAM_USER_SESSIONS_REVOKED",
+			Details: "user=" + user.Username + " tenant=" + tenant + " invalid_before_unix=" + strconv.FormatInt(cutoff, 10),
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"status":         "revoked",
+			"username":       user.Username,
+			"revoked_before": time.Unix(cutoff, 0).UTC().Format(time.RFC3339),
+			"invalid_before": cutoff,
+			"tenant_id":      tenant,
+		})
+		return
+	}
 	if r.Method != http.MethodDelete {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	tenant := TenantFromContext(r.Context())
-	username := strings.TrimPrefix(r.URL.Path, "/api/admin/users/")
+	username := rest
 	if username == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username is required"})
 		return

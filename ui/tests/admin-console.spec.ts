@@ -42,6 +42,11 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
         return route.fulfill({ status: 200, json: { username: body.username, role: body.role, status: body.status } });
       }
     }
+    if (path.startsWith("/api/admin/users/") && path.endsWith("/revoke-sessions") && method === "POST") {
+      const username = decodeURIComponent(path.slice("/api/admin/users/".length, -"/revoke-sessions".length));
+      captured.revokeSessionUser = username;
+      return route.fulfill({ status: 200, json: { status: "revoked", username } });
+    }
     if (path.startsWith("/api/admin/users/") && method === "DELETE") {
       const username = decodeURIComponent(path.slice("/api/admin/users/".length));
       const idx = users.findIndex(user => user.username === username);
@@ -109,6 +114,9 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await expect(page.getByText("Saved user bob (operator/active)")).toBeVisible();
   expect(captured.user).toMatchObject({ username: "bob", password: "long-password-123", role: "operator", status: "active" });
   await expect(page.getByRole("cell", { name: "bob", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Revoke sessions for alice" }).click();
+  await expect(page.getByText("Revoked sessions for alice")).toBeVisible();
+  expect(captured.revokeSessionUser).toBe("alice");
   await page.getByRole("button", { name: "Delete user alice" }).click();
   await expect(page.getByText("Deleted user alice")).toBeVisible();
 

@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Admin session revocation: `POST /api/admin/users/{username}/revoke-sessions`
+  (admin-only, caller-tenant local users, `404` cross-tenant/unknown) mirrors
+  the user's hash into `credential_overrides` with a fresh timestamp, advances
+  the shared revocation cutoff (second-granular `revocationCutoff`, also used
+  by password changes and replica refreshes) so previously issued JWTs are
+  rejected across replicas without changing the password, and audits
+  `IAM_USER_SESSIONS_REVOKED` without secret material. Settings & Admin local
+  users table adds a "Revoke sessions" action; Go handler/auth tests and
+  Playwright `admin-console.spec.ts` cover success, tenant isolation, audit,
+  token rejection and unaffected users. GUIDE/API_REFERENCE/OpenAPI updated.
 - Header global search / quick-jump palette: debounced tenant-scoped queries
   to `/api/search?q=&limit=10` with `Ctrl/Cmd+K` focus shortcut, Escape close,
   grouped Assets/Findings/Components/Certificates results with severity/lifecycle
