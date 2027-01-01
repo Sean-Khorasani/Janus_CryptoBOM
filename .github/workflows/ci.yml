@@ -58,6 +58,35 @@ jobs:
         working-directory: server
         run: go test -mod=readonly -race -count=1 ./...
 
+  postgres-integration:
+    name: Postgres integration / ubuntu-latest
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: janus_test
+          POSTGRES_PASSWORD: janus_test_password
+          POSTGRES_DB: janus_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U janus_test -d janus_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      JANUS_TEST_DATABASE_URL: postgres://janus_test:janus_test_password@127.0.0.1:5432/janus_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.12"
+          cache-dependency-path: server/go.sum
+      - name: Run live Postgres store integration tests
+        working-directory: server
+        run: go test -mod=readonly -count=1 -v ./internal/store/...
+
   agent:
     name: Agent / ${{ matrix.os }}
     strategy:

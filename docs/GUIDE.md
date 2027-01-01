@@ -675,7 +675,12 @@ via the `Linux Live systemd Lifecycle` workflow on a self-hosted runner; hosted
 The required Linux CI gate is `Linux Gate L0`. Pinned toolchains: Go 1.26.12,
 Rust 1.96.0 (+ rustfmt, clippy), Node.js 22.x, protobuf 3.21.x, PostgreSQL 16.x.
 Fast PR/main checks also publish a Go coverage profile and enforce
-critical-package coverage floors (`scripts/check-coverage.py`); the scheduled
+critical-package coverage floors (`scripts/check-coverage.py`); the
+`postgres-integration` job runs the live store integration tests against a
+disposable `postgres:16` service (`make test-postgres` locally with
+`JANUS_TEST_DATABASE_URL` set), covering schema migrations, cross-replica
+migration command claim/requeue, PostgreSQL LISTEN/NOTIFY fan-out, tenant-scoped
+reads, wave plans and policy revision/telemetry queries; the scheduled
 `nightly` workflow runs the full Linux gate plus a Go policy fuzz smoke and the
 agent regression corpus.
 

@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Disposable PostgreSQL integration CI job (`postgres-integration` with a
+  `postgres:16-alpine` service) and `make test-postgres` target running the
+  live store integration suite via `JANUS_TEST_DATABASE_URL` (schema
+  migrations, cross-replica migration drain and NOTIFY delivery, tenant reads,
+  rescan idempotency, wave plans, policy revisions/telemetry); GUIDE and CI
+  coverage summary updated.
 - Trusted reverse-proxy client IP resolution (`JANUS_TRUSTED_PROXIES`,
   comma-separated IPs/CIDRs validated at startup): requests from trusted peers
   resolve the effective client IP from `X-Forwarded-For` using the right-most

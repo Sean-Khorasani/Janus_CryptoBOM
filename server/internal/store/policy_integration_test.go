@@ -33,6 +33,16 @@ func TestTenantPolicyRevisionsAndLatestTelemetryLive(t *testing.T) {
 	const tenant = "policytest"
 	const otherTenant = "policytest-other"
 	const host = "policytest-host-1"
+	cleanup := func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenant_policy_revisions WHERE tenant_id IN ($1,$2)`, tenant, otherTenant)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenant_policy_profiles WHERE tenant_id IN ($1,$2)`, tenant, otherTenant)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenant_policy_state WHERE tenant_id IN ($1,$2)`, tenant, otherTenant)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM assets WHERE host_uuid=$1`, host)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id IN ($1,$2)`, tenant, otherTenant)
+	}
+	// Make the test repeatable against a shared development database too.
+	cleanup()
+	t.Cleanup(cleanup)
 	_ = pg.CreateTenant(ctx, &Tenant{TenantID: tenant, Name: "Policy Revision Test"})
 	_ = pg.CreateTenant(ctx, &Tenant{TenantID: otherTenant, Name: "Policy Revision Other"})
 	if err := pg.UpsertAgent(ctx, &pb.AgentRegistration{
@@ -40,13 +50,6 @@ func TestTenantPolicyRevisionsAndLatestTelemetryLive(t *testing.T) {
 	}, "127.0.0.1", tenant); err != nil {
 		t.Fatalf("upsert agent: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenant_policy_revisions WHERE tenant_id IN ($1,$2)`, tenant, otherTenant)
-		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenant_policy_profiles WHERE tenant_id IN ($1,$2)`, tenant, otherTenant)
-		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenant_policy_state WHERE tenant_id IN ($1,$2)`, tenant, otherTenant)
-		_, _ = pg.pool.Exec(ctx, `DELETE FROM assets WHERE host_uuid=$1`, host)
-		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id IN ($1,$2)`, tenant, otherTenant)
-	})
 
 	p1 := `{"version":"live-policy","minimum_rsa_key_bits":2048,"require_tls_13":false,"preferred_kem":"X25519MLKEM768","preferred_signature":"ML-DSA-65"}`
 	p2 := `{"version":"live-policy","minimum_rsa_key_bits":4096,"require_tls_13":true,"preferred_kem":"X25519MLKEM768","preferred_signature":"ML-DSA-87"}`
