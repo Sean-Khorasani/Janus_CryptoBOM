@@ -68,6 +68,22 @@ func (m *assetMetadataMockStore) ListAssetMetadataForTenant(_ context.Context, t
 	return out, nil
 }
 
+func (m *assetMetadataMockStore) ListRegistryAssetsForTenant(_ context.Context, tenantID string) ([]store.AssetRegistryEntry, error) {
+	out := []store.AssetRegistryEntry{}
+	for host, meta := range m.meta {
+		if m.hostTenants[host] != tenantID {
+			continue
+		}
+		out = append(out, store.AssetRegistryEntry{
+			HostUUID: host, Hostname: meta.Hostname, OSName: "linux", OSVersion: "6.8",
+			Arch: "x86_64", Owner: meta.Owner, BusinessService: meta.BusinessService,
+			Criticality: meta.Criticality, Tags: append([]string(nil), meta.Tags...),
+			LifecycleStatus: meta.LifecycleStatus, DecommissionReason: meta.DecommissionReason,
+		})
+	}
+	return out, nil
+}
+
 func (m *assetMetadataMockStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {
 	m.audits = append(m.audits, *al)
 	return nil

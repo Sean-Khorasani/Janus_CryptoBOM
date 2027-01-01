@@ -504,6 +504,21 @@ an active/quarantined state. Decommissioned assets are excluded from
 `/api/overview` fleet counts and readiness scoring, and asset metadata is
 included in tenant DSAR exports and purges.
 
+Operators can bulk-manage metadata with the asset registry API:
+`GET /api/assets/registry/export` returns the caller tenant's assets with host
+identity plus metadata (`X-Total-Count`, `no-store`, audited
+`ASSET_REGISTRY_EXPORT`), and `POST /api/assets/registry/import` accepts
+`{"dry_run":true|false,"assets":[...]}` (1-1000 entries, operator/admin) where
+each entry carries `host_uuid` and optional `owner`, `business_service`,
+`criticality`, `tags`, `lifecycle_status` and `decommission_reason`. Import
+only updates existing assets in the caller's tenant (unknown/cross-tenant ids
+fail as "asset not found in caller tenant"), detects duplicate ids, validates
+the whole batch before writing anything and returns per-index `errors` on
+failure. Successful responses report `{dry_run,total,changed,applied,unchanged,items}`
+(no writes/audits on dry run or when nothing changed); applied changes audit
+`ASSET_METADATA_UPDATE`/`ASSET_DECOMMISSION`/`ASSET_RECOMMISSION` with
+`source=registry_import` plus an `ASSET_REGISTRY_IMPORT` summary.
+
 **Global search.** `GET /api/search?q=<term>` (viewer and above) searches the
 caller's tenant across assets (hostname, UUID, OS, observed IP, DNS name,
 owner, business service and tags), findings (title, description, algorithm,

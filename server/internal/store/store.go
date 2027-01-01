@@ -150,6 +150,7 @@ type Store interface {
 	UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, updatedBy string) error
 	DeleteAssetMetadata(ctx context.Context, hostUUID string) (bool, error)
 	ListAssetMetadataForTenant(ctx context.Context, tenantID string) ([]AssetMetadata, error)
+	ListRegistryAssetsForTenant(ctx context.Context, tenantID string) ([]AssetRegistryEntry, error)
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
 	UpdateAgentDiagnostics(ctx context.Context, hostUUID, logs string) error
 	GetWebhooks(ctx context.Context, tenantID string) ([]Webhook, error)
@@ -4524,6 +4525,24 @@ type AssetMetadata struct {
 	UpdatedAt          time.Time `json:"updated_at,omitempty"`
 }
 
+// AssetRegistryEntry is one tenant asset exported/imported by the asset
+// registry API: host identity plus its lifecycle metadata.
+type AssetRegistryEntry struct {
+	HostUUID           string   `json:"host_uuid"`
+	Hostname           string   `json:"hostname"`
+	OSName             string   `json:"os_name,omitempty"`
+	OSVersion          string   `json:"os_version,omitempty"`
+	Arch               string   `json:"arch,omitempty"`
+	ObservedIP         string   `json:"observed_ip,omitempty"`
+	DNSName            string   `json:"dns_name,omitempty"`
+	Owner              string   `json:"owner"`
+	BusinessService    string   `json:"business_service"`
+	Criticality        string   `json:"criticality"`
+	Tags               []string `json:"tags"`
+	LifecycleStatus    string   `json:"lifecycle_status"`
+	DecommissionReason string   `json:"decommission_reason,omitempty"`
+}
+
 // DefaultAssetMetadata returns metadata defaults for an asset without a row.
 func DefaultAssetMetadata(hostUUID string) *AssetMetadata {
 	return &AssetMetadata{
@@ -4615,6 +4634,40 @@ WHERE a.tenant_id=$1 ORDER BY a.hostname, m.host_uuid`, tenantID)
 			m.Tags = []string{}
 		}
 		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListRegistryAssetsForTenant returns every asset in the tenant with defaults
+// for unset lifecycle metadata, ordered by hostname then host id.
+func (p *Postgres) ListRegistryAssetsForTenant(ctx context.Context, tenantID string) ([]AssetRegistryEntry, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT a.host_uuid, a.hostname,
+  COALESCE(a.os_name,''), COALESCE(a.os_version,''), COALESCE(a.arch,''),
+  COALESCE(a.observed_ip,''), COALESCE(a.dns_name,''),
+  COALESCE(m.owner,''), COALESCE(m.business_service,''), COALESCE(m.criticality,'medium'),
+  COALESCE(m.tags,'{}'::text[]), COALESCE(m.lifecycle_status,'active'), COALESCE(m.decommission_reason,'')
+FROM assets a LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
+WHERE a.tenant_id=$1
+ORDER BY a.hostname, a.host_uuid`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AssetRegistryEntry{}
+	for rows.Next() {
+		var e AssetRegistryEntry
+		if err := rows.Scan(&e.HostUUID, &e.Hostname, &e.OSName, &e.OSVersion, &e.Arch,
+			&e.ObservedIP, &e.DNSName, &e.Owner, &e.BusinessService, &e.Criticality,
+			&e.Tags, &e.LifecycleStatus, &e.DecommissionReason); err != nil {
+			return nil, err
+		}
+		if e.Tags == nil {
+			e.Tags = []string{}
+		}
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }

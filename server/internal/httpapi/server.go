@@ -126,6 +126,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/assets", api.assets)
 	mux.HandleFunc("/api/assets/metadata", api.assetMetadataList)
 	mux.HandleFunc("/api/assets/metadata/", api.assetMetadataItem)
+	mux.HandleFunc("/api/assets/registry/export", api.assetRegistryExport)
+	mux.HandleFunc("/api/assets/registry/import", api.assetRegistryImport)
 	mux.HandleFunc("/api/components", api.components)
 	mux.HandleFunc("/api/findings", api.findings)
 	// Exact path wins over the /api/findings/ subtree below (UX-002 bulk status update).

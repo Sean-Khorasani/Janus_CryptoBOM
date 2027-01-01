@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Asset registry import/export: `GET /api/assets/registry/export` returns
+  tenant assets with host identity plus lifecycle metadata (`X-Total-Count`,
+  no-store, audited) and `POST /api/assets/registry/import` applies batch
+  partial metadata updates by `host_uuid` (operator/admin, 1–1000 entries,
+  caller-tenant assets only, duplicate-id detection, all-or-nothing field
+  validation with per-index errors, dry-run mode, normalized values, per-asset
+  `source=registry_import` audits + `ASSET_REGISTRY_IMPORT` summary); unit
+  tests cover validation, dry-run, cross-tenant isolation, audits and export
+  round-trip, and live Postgres export/import round-trip is verified.
 - Certificate inventory and expiry alerts: tenant-scoped
   `GET /api/certificates` listing with computed `state`
   (`expired`/`expiring_30d`/`expiring_90d`/`valid`/`unknown`) and

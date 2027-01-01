@@ -171,6 +171,10 @@ func (m *handlerMockStore) ListAssetMetadataForTenant(_ context.Context, _ strin
 	return []store.AssetMetadata{}, nil
 }
 
+func (m *handlerMockStore) ListRegistryAssetsForTenant(_ context.Context, _ string) ([]store.AssetRegistryEntry, error) {
+	return []store.AssetRegistryEntry{}, nil
+}
+
 func newTestAPI(mock *handlerMockStore) *API {
 	return &API{store: mock}
 }

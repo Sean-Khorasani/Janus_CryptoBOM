@@ -67,6 +67,90 @@ func (a *API) assetTenantCheck(w http.ResponseWriter, r *http.Request, hostUUID 
 	return tenant, true
 }
 
+// assetMetadataInput is the partial-update payload shared by PUT metadata and
+// registry import entries. Nil fields leave the current value unchanged.
+type assetMetadataInput struct {
+	Owner              *string   `json:"owner"`
+	BusinessService    *string   `json:"business_service"`
+	Criticality        *string   `json:"criticality"`
+	Tags               *[]string `json:"tags"`
+	LifecycleStatus    *string   `json:"lifecycle_status"`
+	DecommissionReason *string   `json:"decommission_reason"`
+}
+
+func applyAssetMetadataInput(current *store.AssetMetadata, in assetMetadataInput) {
+	if in.Owner != nil {
+		current.Owner = *in.Owner
+	}
+	if in.BusinessService != nil {
+		current.BusinessService = *in.BusinessService
+	}
+	if in.Criticality != nil {
+		current.Criticality = *in.Criticality
+	}
+	if in.Tags != nil {
+		current.Tags = *in.Tags
+	}
+	if in.LifecycleStatus != nil {
+		current.LifecycleStatus = *in.LifecycleStatus
+	}
+	if in.DecommissionReason != nil {
+		current.DecommissionReason = *in.DecommissionReason
+	}
+}
+
+// normalizeAssetMetadata trims/normalizes all metadata fields in place and
+// returns a validation message when any field is invalid.
+func normalizeAssetMetadata(m *store.AssetMetadata) string {
+	m.Owner = strings.TrimSpace(m.Owner)
+	if len(m.Owner) > 128 {
+		return "owner must be at most 128 characters"
+	}
+	m.BusinessService = strings.TrimSpace(m.BusinessService)
+	if len(m.BusinessService) > 128 {
+		return "business_service must be at most 128 characters"
+	}
+	m.Criticality = strings.ToLower(strings.TrimSpace(m.Criticality))
+	if !validAssetCriticality[m.Criticality] {
+		return "criticality must be low, medium, high or critical"
+	}
+	tags, msg := normalizeAssetTags(m.Tags)
+	if msg != "" {
+		return msg
+	}
+	m.Tags = tags
+	m.LifecycleStatus = strings.ToLower(strings.TrimSpace(m.LifecycleStatus))
+	if !validAssetLifecycle[m.LifecycleStatus] {
+		return "lifecycle_status must be active, quarantined or decommissioned"
+	}
+	m.DecommissionReason = strings.TrimSpace(m.DecommissionReason)
+	if len(m.DecommissionReason) > 256 {
+		return "decommission_reason must be at most 256 characters"
+	}
+	if m.LifecycleStatus != "decommissioned" {
+		m.DecommissionReason = ""
+	}
+	return ""
+}
+
+func (a *API) auditAssetMetadataChange(r *http.Request, actor, tenant, hostUUID, prevLifecycle string, current *store.AssetMetadata, source string) {
+	action := "ASSET_METADATA_UPDATE"
+	if current.LifecycleStatus == "decommissioned" && prevLifecycle != "decommissioned" {
+		action = "ASSET_DECOMMISSION"
+	} else if prevLifecycle == "decommissioned" && current.LifecycleStatus != "decommissioned" {
+		action = "ASSET_RECOMMISSION"
+	}
+	details := "host_uuid=" + hostUUID + " tenant=" + tenant + " lifecycle=" + current.LifecycleStatus +
+		" criticality=" + current.Criticality + " tags=" + intStr(int64(len(current.Tags)))
+	if source != "" {
+		details = "source=" + source + " " + details
+	}
+	if current.DecommissionReason != "" {
+		details += " reason=" + current.DecommissionReason
+	}
+	a.insertAudit(r, &store.AuditLog{Username: actor, Action: action, Details: details})
+}
+
 func assetMetadataMatches(m store.AssetMetadata, q url.Values) bool {
 	if v := strings.ToLower(strings.TrimSpace(q.Get("lifecycle_status"))); v != "" && strings.ToLower(m.LifecycleStatus) != v {
 		return false
@@ -155,69 +239,16 @@ func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		var in struct {
-			Owner              *string   `json:"owner"`
-			BusinessService    *string   `json:"business_service"`
-			Criticality        *string   `json:"criticality"`
-			Tags               *[]string `json:"tags"`
-			LifecycleStatus    *string   `json:"lifecycle_status"`
-			DecommissionReason *string   `json:"decommission_reason"`
-		}
+		var in assetMetadataInput
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<15)).Decode(&in); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 			return
 		}
-		if in.Owner != nil {
-			v := strings.TrimSpace(*in.Owner)
-			if len(v) > 128 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "owner must be at most 128 characters"})
-				return
-			}
-			current.Owner = v
-		}
-		if in.BusinessService != nil {
-			v := strings.TrimSpace(*in.BusinessService)
-			if len(v) > 128 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "business_service must be at most 128 characters"})
-				return
-			}
-			current.BusinessService = v
-		}
-		if in.Criticality != nil {
-			v := strings.ToLower(strings.TrimSpace(*in.Criticality))
-			if !validAssetCriticality[v] {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "criticality must be low, medium, high or critical"})
-				return
-			}
-			current.Criticality = v
-		}
-		if in.Tags != nil {
-			tags, msg := normalizeAssetTags(*in.Tags)
-			if msg != "" {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
-				return
-			}
-			current.Tags = tags
-		}
 		prevLifecycle := current.LifecycleStatus
-		if in.LifecycleStatus != nil {
-			v := strings.ToLower(strings.TrimSpace(*in.LifecycleStatus))
-			if !validAssetLifecycle[v] {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "lifecycle_status must be active, quarantined or decommissioned"})
-				return
-			}
-			current.LifecycleStatus = v
-		}
-		if in.DecommissionReason != nil {
-			v := strings.TrimSpace(*in.DecommissionReason)
-			if len(v) > 256 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "decommission_reason must be at most 256 characters"})
-				return
-			}
-			current.DecommissionReason = v
-		}
-		if current.LifecycleStatus != "decommissioned" {
-			current.DecommissionReason = ""
+		applyAssetMetadataInput(current, in)
+		if msg := normalizeAssetMetadata(current); msg != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+			return
 		}
 		current.HostUUID = hostUUID
 		if err := a.store.UpsertAssetMetadata(ctx, current, actor); err != nil {
@@ -225,18 +256,7 @@ func (a *API) assetMetadataItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		current.UpdatedBy = actor
-		action := "ASSET_METADATA_UPDATE"
-		if current.LifecycleStatus == "decommissioned" && prevLifecycle != "decommissioned" {
-			action = "ASSET_DECOMMISSION"
-		} else if prevLifecycle == "decommissioned" && current.LifecycleStatus != "decommissioned" {
-			action = "ASSET_RECOMMISSION"
-		}
-		details := "host_uuid=" + hostUUID + " tenant=" + tenant + " lifecycle=" + current.LifecycleStatus +
-			" criticality=" + current.Criticality + " tags=" + intStr(int64(len(current.Tags)))
-		if current.DecommissionReason != "" {
-			details += " reason=" + current.DecommissionReason
-		}
-		a.insertAudit(r, &store.AuditLog{Username: actor, Action: action, Details: details})
+		a.auditAssetMetadataChange(r, actor, tenant, hostUUID, prevLifecycle, current, "")
 		writeJSON(w, http.StatusOK, current)
 	case http.MethodDelete:
 		if !canWriteAssetMetadata(r) {
