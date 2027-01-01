@@ -86,6 +86,10 @@ version lives in `VERSION.env`.
 - CI now enforces critical Go package coverage floors and uploads coverage
   profiles/artifacts; a scheduled nightly workflow runs the full Linux gate, Go
   policy fuzz smoke and agent regression tests.
+- Agent TOML now accepts `command_signing_key_file` (relative paths resolve against
+  the config directory; env overrides still win), letting deployments keep the
+  HMAC key in a separate 0600 file instead of embedding it. Agent tests: 109 pass;
+  clippy `-D warnings` green.
 - Helm chart hardening: image tags default from `Chart.AppVersion` instead of
   hardcoded versions; optional TLS Secret/file mounts (`JANUS_TLS_*`, client CA),
   CPU HPA and scheduled `pg_dump` backup CronJob/PVC templates with fail-closed

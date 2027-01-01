@@ -291,7 +291,11 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 ### 4.2 Agent configuration (`janus-agent.toml`)
 
 `command_signing_key` has **no default** - it must be set in shared mode (shared with
-the server) and for HMAC-signed migration commands. In `per-agent` auth mode an enrolled
+the server) and for HMAC-signed migration commands. Prefer
+`command_signing_key_file = "/path/to/command-signing.key"` (trailing CR/LF stripped,
+relative paths resolved against the config file directory; `JANUS_COMMAND_SIGNING_KEY_FILE`
+and `JANUS_COMMAND_SIGNING_KEY` env overrides still take precedence) so the secret is not
+embedded in the TOML. In `per-agent` auth mode an enrolled
 `agent_id`/`agent_key` (or a one-time `enrollment_token` that produces them at startup)
 authenticates agent requests without copying the shared key.
 All invasive discovery modes are off by default.
@@ -314,9 +318,10 @@ max_command_age_seconds = 300       # reject migration commands older than this 
 # agent_credentials_path = "/var/lib/janus-agent/agent-credentials.json"  # default: beside cache_path
 # plugin_signing_key = "<hex>"        # require signed plugin.toml.sig sidecars (SEC-02)
 
-# REQUIRED — no fallback. Generate: openssl rand -hex 32
+# REQUIRED - no fallback. Generate: openssl rand -hex 32
 # On Windows may be a DPAPI blob ("dpapi:" prefix); on Linux prefer a key file.
 command_signing_key = "your-32-byte-hex-key"
+# Or: command_signing_key_file = "/run/secrets/command-signing.key"
 
 scan_roots = ["."]
 exclude_dirs = [".git", "target", "node_modules", "dist", ".venv"]

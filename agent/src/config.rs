@@ -55,6 +55,11 @@ pub struct AgentConfig {
     #[serde(default = "default_max_cache_age_hours")]
     pub max_cache_age_hours: u64,
     pub command_signing_key: String,
+    /// Optional path to a file containing the command signing key (trailing CR/LF
+    /// stripped). Relative paths resolve against the config file directory. When
+    /// set, it supplies `command_signing_key`; environment overrides still win.
+    #[serde(default)]
+    pub command_signing_key_file: Option<String>,
     /// Optional: hex SHA-256 fingerprint of the server's ML-DSA command-signing public
     /// key. When set, migration commands must ALSO carry a valid ML-DSA signature from
     /// the key with this fingerprint (additional layer + downgrade protection). Obtain it
@@ -248,9 +253,10 @@ impl Default for AgentConfig {
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
             max_binary_bytes: DEFAULT_MAX_BINARY_BYTES,
             max_cache_age_hours: default_max_cache_age_hours(),
-            command_signing_key: String::new(), // must be set explicitly — no insecure default
+            command_signing_key: String::new(), // must be set explicitly - no insecure default
+            command_signing_key_file: None,
             command_pqc_fingerprint: String::new(), // empty = HMAC baseline only
-            command_root_ca: None,              // unset = fingerprint-pin / HMAC baseline
+            command_root_ca: None,                  // unset = fingerprint-pin / HMAC baseline
             max_command_age_seconds: default_max_command_age_seconds(),
             agent_id: None,
             agent_key: None,
@@ -285,6 +291,7 @@ impl AgentConfig {
         let raw = fs::read_to_string(path.as_ref())
             .with_context(|| format!("read {}", path.as_ref().display()))?;
         let mut cfg: AgentConfig = toml::from_str(&raw).context("parse TOML")?;
+        cfg.resolve_signing_key_file(path.as_ref())?;
         cfg.apply_environment_overrides()?;
         cfg.resolve_enrollment_token_file()?;
         if cfg.command_signing_key.starts_with("dpapi:")
@@ -495,6 +502,30 @@ impl AgentConfig {
                 anyhow::bail!("plugin_signing_key, if set, must be a non-empty hex key");
             }
         }
+        Ok(())
+    }
+
+    fn resolve_signing_key_file(&mut self, config_path: &Path) -> Result<()> {
+        let Some(raw_path) = self.command_signing_key_file.clone() else {
+            return Ok(());
+        };
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let candidate = Path::new(trimmed);
+        let resolved = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            config_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .join(candidate)
+        };
+        let raw = fs::read_to_string(&resolved)
+            .with_context(|| format!("read command_signing_key_file {}", resolved.display()))?;
+        self.command_signing_key = raw.trim_end_matches(['\r', '\n']).to_string();
         Ok(())
     }
 
@@ -864,6 +895,33 @@ backup_dir = ".janus-backups"
         let cfg = AgentConfig::load(config_path).expect("load file signing key");
 
         assert_eq!(cfg.command_signing_key, "file-signing-key  ");
+    }
+
+    #[test]
+    fn signing_key_file_in_toml_resolves_relative_to_config() {
+        let _env = EnvironmentGuard::clean();
+        let files = TestFiles::new();
+        let _key_path = files.write("signing-key", "toml-file-signing-key\r\n");
+        let mut cfg = valid_config();
+        cfg.command_signing_key.clear();
+        cfg.command_signing_key_file = Some("signing-key".to_string());
+        let config_path = files.config(cfg);
+
+        let loaded = AgentConfig::load(config_path).expect("load TOML signing key file");
+        assert_eq!(loaded.command_signing_key, "toml-file-signing-key");
+    }
+
+    #[test]
+    fn missing_toml_signing_key_file_is_reported() {
+        let _env = EnvironmentGuard::clean();
+        let files = TestFiles::new();
+        let mut cfg = valid_config();
+        cfg.command_signing_key.clear();
+        cfg.command_signing_key_file = Some("missing-signing-key".to_string());
+        let config_path = files.config(cfg);
+
+        let err = AgentConfig::load(config_path).expect_err("missing TOML key file must fail");
+        assert!(err.to_string().contains("read command_signing_key_file"));
     }
 
     #[test]
