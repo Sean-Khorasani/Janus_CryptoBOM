@@ -7,6 +7,24 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Per-tenant and per-user HTTP in-flight concurrency quotas with wedged-stream
+  fault-injection coverage (JT-027): new concurrency guard runs after auth
+  inside global body limits (`JANUS_TENANT_MAX_INFLIGHT` default 256,
+  `JANUS_USER_MAX_INFLIGHT` default 64, `0` disables, negative values clamp to
+  0 in `config.FromEnv`; Helm values `server.tenantMaxInflight` /
+  `server.userMaxInflight` and ConfigMap entries added). Over-limit requests
+  fail fast without queueing with `429` `Retry-After: 1` and machine-readable
+  `code:tenant_concurrency_limit` or `code:user_concurrency_limit`; `/api/ws`
+  long-lived WebSocket upgrades are exempt. Check-and-increment is atomic under
+  a single mutex (no over-admission under concurrent bursts), counts decrement
+  via `defer` on normal return and panic unwind, and zeroed map keys are deleted
+  so memory stays bounded to currently active tenants/users. Rejections surface
+  in existing `janus_http_requests_total` 429 metrics and request logs. Tests
+  cover per-user vs per-tenant limit precedence, cross-tenant username
+  isolation, `/api/ws` and unauthenticated exemptions, panic release, 400-way
+  concurrent invariant checks and a real TCP `io.Pipe` wedged-body fault
+  injection test (partial stalled uploads, fast-fail 429 probes, EOF release,
+  client reset recovery, zero leaked slots) all passing under `go test -race`.
 - Official Go and Python API SDKs (JT-054): Go client package
   `server/pkg/janusclient` (standard library only) and single-file Python
   stdlib client `sdk/python/janus_sdk.py` (Python 3.9+, no dependencies).
@@ -1320,6 +1338,12 @@ version lives in `VERSION.env`.
 
 ### Fixed
 
+- `writeError` now maps `*http.MaxBytesError` (including wrapped errors) to
+  `413` `{"error":"request body exceeds maximum size","code":"request_body_too_large"}`
+  instead of generic `500` with a spurious internal-error log. Handlers using
+  `bodyLimit` and delegating JSON decode errors to `writeError` (such as
+  `POST /api/migrations/enqueue`) now report an accurate client status for
+  bodies over the 8 MiB cap while small requests are unaffected.
 - `PUT /api/findings/{id}/status` now returns `400` on malformed/oversized JSON
   bodies (capped at 8 KiB) and on `status` values outside `open`,
   `accepted_risk`, `false_positive`, `remediated` (previously surfaced as

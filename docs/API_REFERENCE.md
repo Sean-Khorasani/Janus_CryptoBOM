@@ -150,13 +150,31 @@ records; cross-tenant IDs return 404. Tenant-scoped config endpoints:
 - **Error shape** — 4xx: `{"error":"<message>"}`. 5xx: `{"error":"internal server
   error","correlation_id":"<id>"}` (detail is logged server-side, never returned).
 - **Common status codes** — `200` ok, `201` created, `204` no content, `400` bad request,
-  `401` unauthenticated/expired, `403` insufficient role, `404` not found, `422`
-  validation, `429` rate-limited (with `Retry-After`), `500` internal, `503` draining or
-  LLM-disabled.
+  `401` unauthenticated/expired, `403` insufficient role, `404` not found, `409`
+  conflict (including idempotency/window conflicts), `412` precondition failed
+  (`If-Match`), `413` request body too large, `422` validation (or idempotency key
+  reuse), `429` rate-limited or concurrency-limited (with `Retry-After`), `500`
+  internal, `503` draining, policy lookup failure or LLM-disabled.
 - **Pagination** — list endpoints accept `?limit=&offset=&search=&sort=&order=` and return
-  `X-Total-Count`.
-- **Rate limits** — `/api/auth/login` and `/api/auth/change-password` are throttled to
-  20/min/IP; request bodies are capped at 8 MiB.
+  `X-Total-Count`; default-ordered asset/finding lists also emit `X-Next-Cursor` for
+  keyset cursor pagination.
+- **Rate limits, body and in-flight concurrency limits** —
+  `/api/auth/login` and `/api/auth/change-password` are throttled to 20/min/IP and
+  global per-client-IP REST requests are limited by `JANUS_API_RATE_LIMIT_PER_MIN`
+  (default 600/min). JSON request bodies are capped at 8 MiB (`bodyLimit`
+  middleware, except `/api/ws`): handlers delegating decode errors to `writeError`
+  return `413 {"error":"request body exceeds maximum size","code":"request_body_too_large"}`
+  on `http.MaxBytesError` instead of `500`. After JWT/token auth and inside global
+  body limits, a concurrency guard caps simultaneous in-flight HTTP requests per
+  tenant (`JANUS_TENANT_MAX_INFLIGHT`, default 256) and per user within a tenant
+  (`JANUS_USER_MAX_INFLIGHT`, default 64). Over-limit requests fail fast (never
+  queue) with `429` and `Retry-After: 1` plus `code:tenant_concurrency_limit` or
+  `code:user_concurrency_limit`; `0` disables a limit. Limits are enforced per
+  server replica/process (with N replicas behind a load balancer, cluster-wide
+  in-flight capacity scales with N and per-replica traffic distribution).
+  `/api/ws` long-lived WebSocket connections are exempt, slots are released on
+  handler return and on panic unwind, and 429 responses are counted by
+  `janus_http_requests_total`.
 - **CORS** — restricted to `JANUS_CORS_ORIGIN`.
 
 ---

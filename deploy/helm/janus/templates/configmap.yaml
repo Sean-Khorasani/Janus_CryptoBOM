@@ -18,6 +18,8 @@ data:
   JANUS_AGENT_STALL_SECONDS: "300"
   JANUS_GRPC_MAX_RECV_BYTES: "{{ .Values.server.grpcMaxRecvBytes }}"
   JANUS_GRPC_MAX_CONCURRENT_STREAMS: "{{ .Values.server.grpcMaxConcurrentStreams }}"
+  JANUS_TENANT_MAX_INFLIGHT: "{{ .Values.server.tenantMaxInflight }}"
+  JANUS_USER_MAX_INFLIGHT: "{{ .Values.server.userMaxInflight }}"
   JANUS_GRPC_MAX_CONNECTION_IDLE: "{{ .Values.server.grpcMaxConnectionIdle }}"
   JANUS_GRPC_MAX_CONNECTION_AGE: "{{ .Values.server.grpcMaxConnectionAge }}"
   JANUS_CORS_ORIGIN: "{{ .Values.server.corsOrigin }}"

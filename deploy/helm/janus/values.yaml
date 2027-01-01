@@ -51,6 +51,8 @@ server:
   grpcPort: 9443
   grpcMaxRecvBytes: 33554432
   grpcMaxConcurrentStreams: 256
+  tenantMaxInflight: 256
+  userMaxInflight: 64
   grpcMaxConnectionIdle: 15m
   grpcMaxConnectionAge: 1h
   logLevel: info

@@ -249,3 +249,39 @@ func TestAPIRateLimitConfig(t *testing.T) {
 		t.Fatalf("negative APIRateLimitPerMin = %d, want clamped to 0", got)
 	}
 }
+
+func TestInflightConcurrencyQuotaConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+
+	t.Setenv("JANUS_TENANT_MAX_INFLIGHT", "")
+	t.Setenv("JANUS_USER_MAX_INFLIGHT", "")
+	cfg := FromEnv()
+	if DefaultTenantMaxInflight != 256 || cfg.TenantMaxInflight != DefaultTenantMaxInflight {
+		t.Fatalf("default TenantMaxInflight = %d (const %d), want 256", cfg.TenantMaxInflight, DefaultTenantMaxInflight)
+	}
+	if DefaultUserMaxInflight != 64 || cfg.UserMaxInflight != DefaultUserMaxInflight {
+		t.Fatalf("default UserMaxInflight = %d (const %d), want 64", cfg.UserMaxInflight, DefaultUserMaxInflight)
+	}
+
+	t.Setenv("JANUS_TENANT_MAX_INFLIGHT", "512")
+	t.Setenv("JANUS_USER_MAX_INFLIGHT", "128")
+	cfg = FromEnv()
+	if cfg.TenantMaxInflight != 512 || cfg.UserMaxInflight != 128 {
+		t.Fatalf("explicit in-flight limits = %d/%d, want 512/128", cfg.TenantMaxInflight, cfg.UserMaxInflight)
+	}
+
+	t.Setenv("JANUS_TENANT_MAX_INFLIGHT", "0")
+	t.Setenv("JANUS_USER_MAX_INFLIGHT", "0")
+	cfg = FromEnv()
+	if cfg.TenantMaxInflight != 0 || cfg.UserMaxInflight != 0 {
+		t.Fatalf("disabled in-flight limits = %d/%d, want 0/0", cfg.TenantMaxInflight, cfg.UserMaxInflight)
+	}
+
+	t.Setenv("JANUS_TENANT_MAX_INFLIGHT", "-10")
+	t.Setenv("JANUS_USER_MAX_INFLIGHT", "-1")
+	cfg = FromEnv()
+	if cfg.TenantMaxInflight != 0 || cfg.UserMaxInflight != 0 {
+		t.Fatalf("negative in-flight limits must clamp to 0, got %d/%d", cfg.TenantMaxInflight, cfg.UserMaxInflight)
+	}
+}

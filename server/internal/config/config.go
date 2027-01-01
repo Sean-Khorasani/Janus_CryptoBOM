@@ -50,7 +50,12 @@ const (
 	// DefaultAPIRateLimitPerMin caps requests per client IP per minute across the whole
 	// REST API (OPS-002). Generous so normal dashboard polling/WS-fallback is unaffected;
 	// set JANUS_API_RATE_LIMIT_PER_MIN=0 to disable. Auth endpoints keep a stricter 20/min.
-	DefaultAPIRateLimitPerMin     = 600
+	DefaultAPIRateLimitPerMin = 600
+	// DefaultTenantMaxInflight / DefaultUserMaxInflight cap simultaneous in-flight
+	// HTTP requests per tenant and per user (JT-027); 0 disables. Protects server
+	// goroutines and the DB pool from one tenant's burst of slow/wedged requests.
+	DefaultTenantMaxInflight      = 256
+	DefaultUserMaxInflight        = 64
 	DefaultAgentAuthMode          = "shared"
 	DefaultAgentAuthWindowSeconds = 300
 	// DefaultTenant is the tenant a login (and pre-existing data) belongs to when no
@@ -169,6 +174,12 @@ type Config struct {
 	// APIRateLimitPerMin caps requests per client IP per minute across the REST API
 	// (OPS-002). 0 disables the global limiter; auth endpoints keep their own stricter cap.
 	APIRateLimitPerMin int
+	// TenantMaxInflight caps concurrent in-flight HTTP requests per tenant
+	// (JANUS_TENANT_MAX_INFLIGHT, default 256; 0 disables). /api/ws is exempt.
+	TenantMaxInflight int
+	// UserMaxInflight caps concurrent in-flight HTTP requests per user within a
+	// tenant (JANUS_USER_MAX_INFLIGHT, default 64; 0 disables).
+	UserMaxInflight int
 	// TrustedProxies holds normalized CIDR strings for reverse proxies whose
 	// X-Forwarded-For chain is trusted to resolve the real client IP for rate
 	// limiting and login audit records (JT-059). Empty means never trust XFF.
@@ -455,6 +466,8 @@ func FromEnv() Config {
 		GRPCMaxConnectionAge:         durationEnv("JANUS_GRPC_MAX_CONNECTION_AGE", DefaultGRPCMaxConnectionAge),
 		GracefulShutdownSeconds:      intEnv("JANUS_GRACEFUL_SHUTDOWN_SECONDS", DefaultGracefulShutdownSeconds),
 		APIRateLimitPerMin:           intEnv("JANUS_API_RATE_LIMIT_PER_MIN", DefaultAPIRateLimitPerMin),
+		TenantMaxInflight:            intEnv("JANUS_TENANT_MAX_INFLIGHT", DefaultTenantMaxInflight),
+		UserMaxInflight:              intEnv("JANUS_USER_MAX_INFLIGHT", DefaultUserMaxInflight),
 		TrustedProxies:               parseTrustedProxies(getStr("JANUS_TRUSTED_PROXIES")),
 		MetricsAddr:                  getStr("JANUS_METRICS_ADDR"),
 		MetricsToken:                 getStr("JANUS_METRICS_TOKEN"),
@@ -517,6 +530,12 @@ func FromEnv() Config {
 	// A negative rate limit is meaningless; treat it as "disabled" (0) (OPS-002).
 	if cfg.APIRateLimitPerMin < 0 {
 		cfg.APIRateLimitPerMin = 0
+	}
+	if cfg.TenantMaxInflight < 0 {
+		cfg.TenantMaxInflight = 0
+	}
+	if cfg.UserMaxInflight < 0 {
+		cfg.UserMaxInflight = 0
 	}
 
 	// Per-agent auth (WP-029 P1) requires a master key to derive per-agent keys.

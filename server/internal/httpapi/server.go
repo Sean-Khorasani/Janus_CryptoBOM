@@ -73,6 +73,10 @@ type API struct {
 	// llmBatchDraining guards the per-API durable LLM batch worker pool from
 	// overlapping drains triggered by request kicks and the background poller.
 	llmBatchDraining atomic.Bool
+	// conc / concInit back per-tenant and per-user in-flight HTTP concurrency
+	// quotas (JT-027); lazily initialized via concInit for test-constructed APIs.
+	conc     *concurrencyGuard
+	concInit sync.Once
 }
 
 // BeginDraining flips the API into draining mode (OPS-001). After this call the
@@ -367,7 +371,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// inner is the application stack; the auth-credential endpoints keep their own stricter
 	// 20/min limiter (wired on the mux above). tenantStatusGuard runs after auth so it
 	// can block archived/purged tenant identities before reaching the API mux.
-	var inner http.Handler = apiVersionMiddleware(drainGuard(api, authWrapper(bodyLimit(api.tenantStatusGuard(ScopeEnforce(api.idempotencyMiddleware(mux)))))))
+	var inner http.Handler = apiVersionMiddleware(drainGuard(api, authWrapper(bodyLimit(api.concurrencyGuard(api.tenantStatusGuard(ScopeEnforce(api.idempotencyMiddleware(mux))))))))
 	// Global per-IP rate limit across the whole REST API (OPS-002). Generous default so
 	// dashboard polling / WS-fallback is unaffected; JANUS_API_RATE_LIMIT_PER_MIN=0 disables.
 	if cfg.APIRateLimitPerMin > 0 {
@@ -1050,6 +1054,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // server-side (HTTP-03). Internal errors — SQL text, pgx errors, file paths, config
 // values — must never reach an API client; operators get the detail in the logs.
 func writeError(w http.ResponseWriter, err error) {
+	// Body-size rejections from http.MaxBytesReader are client errors (413), not
+	// server faults: never turn them into 500 or log them as internal errors.
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+			"error": "request body exceeds maximum size",
+			"code":  "request_body_too_large",
+		})
+		return
+	}
 	cid := w.Header().Get(CorrelationHeader)
 	slog.Error("internal API error", "error", err, "correlation_id", cid)
 	writeJSON(w, http.StatusInternalServerError, map[string]string{
