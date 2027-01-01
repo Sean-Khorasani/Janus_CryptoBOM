@@ -3,6 +3,7 @@ import { CheckCircle2, Download, KeyRound, RefreshCw, Search, Shield, ShieldAler
 import { errorMessage } from "../apiError";
 import { openAuthenticatedResource } from "../authenticatedResource";
 import { uiVersion } from "../version";
+import { AdminOIDCPanel } from "./AdminOIDCPanel";
 
 type Health = { status?: string; db?: string; api_version?: string };
 type ReleaseCheck = { release_ready?: boolean; checks?: { name: string; status: string; detail: string }[] };
@@ -764,6 +765,43 @@ export function AdminConsole() {
               </div>
             )}
             {enrollmentStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{enrollmentStatus}</div>}
+          </div>
+
+          <AdminOIDCPanel />
+
+          <div className={cardClass} aria-labelledby="admin-help-heading">
+            <h3 id="admin-help-heading" className="text-sm font-semibold dark:text-[#e8ede9]">Documentation and setup</h3>
+            <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
+              Day-2 operator references for deployment, SSO, agent enrollment, backup/restore and incident response.
+            </p>
+            <ul className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+              <li>
+                <a className="text-[#17603a] underline dark:text-[#4ade80]" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/QUICKSTART.md" target="_blank" rel="noreferrer">
+                  Quickstart and deployment playbooks
+                </a>
+              </li>
+              <li>
+                <a className="text-[#17603a] underline dark:text-[#4ade80]" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/GUIDE.md" target="_blank" rel="noreferrer">
+                  Operator guide (settings, HSM, SSO, maintenance)
+                </a>
+              </li>
+              <li>
+                <a className="text-[#17603a] underline dark:text-[#4ade80]" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/API_REFERENCE.md" target="_blank" rel="noreferrer">
+                  API reference and authentication
+                </a>
+              </li>
+              <li>
+                <a className="text-[#17603a] underline dark:text-[#4ade80]" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/RUNBOOKS.md" target="_blank" rel="noreferrer">
+                  Alert runbooks and incident response
+                </a>
+              </li>
+            </ul>
+            <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-[#4d594f] dark:text-[#a8bbab]">
+              <li>Confirm system status and release checks above are green.</li>
+              <li>Configure a tenant LLM provider/key in Fleet Command (optional) and enable agent per-agent auth on the server.</li>
+              <li>Mint a one-time enrollment token, install the agent, and verify telemetry in Fleet Command.</li>
+              <li>Configure OIDC SSO and API tokens here; verify the audit chain and record a PostgreSQL backup.</li>
+            </ol>
           </div>
 
           <div className={cardClass} aria-labelledby="admin-diagnostics-heading">

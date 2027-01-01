@@ -414,12 +414,13 @@ authenticated user:
 | Probe the LLM provider (`/api/llm/test-connection`); release-evidence check; tenant administration; audit verification | admin |
 | Everything else - view dashboards/exports, run dry-run simulations | any authenticated user |
 
-> **Remaining hardening:** LLM provider configuration and LDAP/AD directory sync
-> remain unimplemented/process-global (SIEM webhooks, notification routes, fleet
+> **Remaining hardening:** LDAP/AD directory sync, SAML and custom permission
+> groups remain unimplemented (SIEM webhooks, notification routes, fleet
 > config/profiles, retention policies, audit-log listing/export, policy
-> profiles/activation, readiness scoring and OIDC SSO are tenant-scoped; the
-> hash-chain verification endpoint remains a global admin check).
-> Scope who may authenticate accordingly until those items are implemented.
+> profiles/activation, readiness scoring, LLM provider/model/budget overrides,
+> tenant LLM API keys and OIDC SSO are tenant-scoped; the hash-chain
+> verification endpoint remains a global admin check). Scope who may
+> authenticate accordingly until directory sync is implemented.
 
 **Passwords, local users & sessions.** Logins start from env-configured bcrypt hashes
 (`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users` and `DELETE /api/admin/users/{username}` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`. An authenticated user can change their own password
@@ -640,10 +641,12 @@ with readiness checklist + dependency ordering), **LLM Analysis** (provider
 status, per-model usage/cost, analysis jobs - active only when an LLM provider
 is configured), and **Settings & Admin** (system health/version and release
 checks, local-user CRUD, scoped API-token issue/revoke with one-time plaintext
-display, tenant list/create, audit-log filter/verify/export, agent enrollment
-tokens, and tenant-scoped agent diagnostics download; admin-only sections are
-hidden with an access notice for other roles). All data shown is scoped to the
-signed-in user's tenant (WP-020).
+display, tenant list/create, OIDC SSO provider configuration, audit-log
+filter/verify/export, agent enrollment tokens, documentation/setup links, and
+tenant-scoped agent diagnostics download; admin-only sections are hidden with
+an access notice for other roles). Fleet Command includes the Tenant Settings,
+Tenant LLM Configuration, Agent Update Rollout and Notification Routes panels.
+All data shown is scoped to the signed-in user's tenant (WP-020).
 
 **Durable LLM analysis batches.** `POST /api/llm/analyze/batch` persists a
 tenant-scoped batch and one queued item per finding (schema migration 63:

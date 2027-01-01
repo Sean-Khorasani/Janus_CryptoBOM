@@ -81,7 +81,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 - **i18n** — localization scaffolding exists but the UI is currently locked to English while translation/RTL work is completed.
 - **a11y** - FocusTrap, SkipLink, A11yAnnouncer, keyboard navigation, labeled controls and Playwright axe-core scans of critical flows in light/dark themes (WCAG 2.1/2.2 AA targets).
 - **Real-time** — `useWebSocket` hook on `/api/ws`, 10s polling fallback.
-- Ten tabs: Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis, Settings & Admin (role-aware admin console: system/release checks, local users, scoped API tokens, tenants, audit log filter/verify/export, enrollment tokens, diagnostics download).
+- Ten tabs: Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Wave Plans, LLM Analysis, Settings & Admin (role-aware admin console: system/release checks, local users, scoped API tokens, tenants, OIDC SSO config, audit log filter/verify/export, enrollment tokens, documentation links, diagnostics download); Fleet Command includes tenant branding/quotas/legal hold, tenant LLM provider/key config, agent update rollout and notification routes panels.
 
 ### 1.3 Rust agent — module layout
 
@@ -195,9 +195,9 @@ An agent's tenant is fixed at enrollment (`janus-server agent enroll --tenant <i
 stamped onto the asset on first registration only. The `default` tenant is transparent, so
 existing single-tenant deployments are unaffected. Multi-replica deployments share single-use WebSocket tickets, migration-command delivery state,
 password-change revocation checks and cross-replica WebSocket fan-out (PostgreSQL NOTIFY).
-**Not yet:** per-tenant LLM provider/key configuration, Git-backed policy sync
-and maker-checker policy approval, LDAP/AD directory sync, and verified
-multi-region failover.
+**Not yet:** Git-backed policy sync and maker-checker policy approval, LDAP/AD
+directory sync, SAML and custom permission groups, and verified multi-region
+failover.
 
 ---
 

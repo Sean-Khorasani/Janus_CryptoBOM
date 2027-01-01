@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Settings & Admin console additions: OIDC SSO configuration panel backed by
+  `GET/PUT/DELETE /api/admin/oidc-config` (issuer, client ID/secret masked,
+  redirect URL, scopes, allowed domains, group claim/role mappings; save/remove
+  with validation errors) and a Documentation & setup panel linking public
+  quickstart/guide/API/runbook docs with a day-2 checklist; Playwright coverage
+  verifies edit/save/remove and masked secret preservation.
 - Per-tenant LLM provider configuration (schema 67 `tenant_llm_configs`):
   admin-only `GET/PUT/DELETE /api/tenant/llm-config` stores enabled/capability
   mode, SSRF-validated base URL, AES-256-GCM encrypted API key
