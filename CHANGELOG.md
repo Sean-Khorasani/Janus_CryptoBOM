@@ -7,6 +7,11 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Fleet Command **Tenant Settings** dashboard panel: admin editing of
+  display name, primary color, support email/URL, API-token/local-user
+  quotas and legal hold (reason required while active, disabled when
+  released), with read-only view for non-admins; Playwright coverage
+  verifies loading, save payload and legal-hold UI state.
 - Tenant archive/restore lifecycle: `POST /api/tenant/archive` (admin,
   explicit confirmation, default/purged/already-archived guards, audit
   `TENANT_ARCHIVE`) sets `status=archived`; archived/purged tenants are

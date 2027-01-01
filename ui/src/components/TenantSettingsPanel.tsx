@@ -1,0 +1,163 @@
+import { useEffect, useState } from "react";
+
+type TenantSettings = {
+  tenant_id?: string;
+  display_name: string;
+  primary_color: string;
+  support_email: string;
+  support_url: string;
+  max_api_tokens: number;
+  max_local_users: number;
+  legal_hold: boolean;
+  legal_hold_reason?: string;
+  updated_by?: string;
+};
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = localStorage.getItem("janus_token");
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+}
+
+async function responseError(response: Response): Promise<string> {
+  try {
+    const body = await response.json();
+    if (body && typeof body.error === "string") return body.error;
+  } catch {
+    // ignore non-JSON error bodies
+  }
+  return `HTTP ${response.status}`;
+}
+
+export function TenantSettingsPanel() {
+  const role = (typeof localStorage !== "undefined" && localStorage.getItem("janus_role")) || "";
+  const canManage = role === "admin";
+  const [displayName, setDisplayName] = useState("");
+  const [primaryColor, setPrimaryColor] = useState("#11845b");
+  const [supportEmail, setSupportEmail] = useState("");
+  const [supportUrl, setSupportUrl] = useState("");
+  const [maxApiTokens, setMaxApiTokens] = useState(0);
+  const [maxLocalUsers, setMaxLocalUsers] = useState(0);
+  const [legalHold, setLegalHold] = useState(false);
+  const [legalHoldReason, setLegalHoldReason] = useState("");
+  const [updatedBy, setUpdatedBy] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
+
+  const apply = (settings: TenantSettings) => {
+    setDisplayName(settings.display_name || "");
+    setPrimaryColor(settings.primary_color || "#11845b");
+    setSupportEmail(settings.support_email || "");
+    setSupportUrl(settings.support_url || "");
+    setMaxApiTokens(settings.max_api_tokens || 0);
+    setMaxLocalUsers(settings.max_local_users || 0);
+    setLegalHold(Boolean(settings.legal_hold));
+    setLegalHoldReason(settings.legal_hold_reason || "");
+    setUpdatedBy(settings.updated_by || "");
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetch("/api/tenant/settings", { headers: authHeaders() })
+      .then(async response => {
+        if (!response.ok) throw new Error(await responseError(response));
+        const settings = (await response.json()) as TenantSettings;
+        if (!cancelled) apply(settings);
+      })
+      .catch(error => {
+        if (!cancelled) setStatus(`Tenant settings unavailable: ${error instanceof Error ? error.message : "request failed"}`);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    setStatus("");
+    try {
+      const response = await fetch("/api/tenant/settings", {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          display_name: displayName,
+          primary_color: primaryColor,
+          support_email: supportEmail,
+          support_url: supportUrl,
+          max_api_tokens: Number(maxApiTokens),
+          max_local_users: Number(maxLocalUsers),
+          legal_hold: legalHold,
+          legal_hold_reason: legalHoldReason,
+        }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const saved = (await response.json()) as TenantSettings;
+      apply(saved);
+      setStatus("Tenant settings saved");
+    } catch (error) {
+      setStatus(`Save failed: ${error instanceof Error ? error.message : "request failed"}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]" aria-labelledby="tenant-settings-heading">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 id="tenant-settings-heading" className="text-base font-semibold dark:text-[#e8ede9]">Tenant Settings</h2>
+          <p className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">
+            Tenant branding, support contacts, quota limits and legal hold controls.
+          </p>
+        </div>
+        {updatedBy && <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">Last updated by {updatedBy}</span>}
+      </div>
+
+      {loading ? (
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading tenant settings...</p>
+      ) : (
+        <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Display name</span>
+            <input aria-label="Display name" value={displayName} maxLength={120} disabled={!canManage} onChange={event => setDisplayName(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Primary color</span>
+            <input aria-label="Primary color" value={primaryColor} disabled={!canManage} onChange={event => setPrimaryColor(event.target.value)} placeholder="#11845b" className="h-8 rounded border border-[#dfe5dc] px-2 font-mono disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Support email</span>
+            <input aria-label="Support email" type="email" value={supportEmail} disabled={!canManage} onChange={event => setSupportEmail(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Support URL</span>
+            <input aria-label="Support URL" value={supportUrl} disabled={!canManage} onChange={event => setSupportUrl(event.target.value)} placeholder="https://support.example" className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Max API tokens (0 = unlimited)</span>
+            <input aria-label="Max API tokens" type="number" min={0} max={10000} value={maxApiTokens} disabled={!canManage} onChange={event => setMaxApiTokens(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Max local users (0 = unlimited)</span>
+            <input aria-label="Max local users" type="number" min={0} max={10000} value={maxLocalUsers} disabled={!canManage} onChange={event => setMaxLocalUsers(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <input aria-label="Legal hold" type="checkbox" checked={legalHold} disabled={!canManage} onChange={event => setLegalHold(event.target.checked)} />
+            <span>Legal hold (blocks DSAR and retention purges while active)</span>
+          </label>
+          <label className="flex flex-col gap-1 sm:col-span-2 lg:col-span-3">
+            <span className="font-medium">Legal hold reason</span>
+            <input aria-label="Legal hold reason" value={legalHoldReason} maxLength={256} disabled={!canManage || !legalHold} onChange={event => setLegalHoldReason(event.target.value)} placeholder="Required when legal hold is enabled" className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <button type="button" disabled={!canManage || saving} onClick={() => void save()} className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">Save tenant settings</button>
+            {!canManage && <span className="text-[#697469] dark:text-[#8fa991]">Admin role required to change tenant settings.</span>}
+          </div>
+        </div>
+      )}
+      {status && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{status}</div>}
+    </section>
+  );
+}

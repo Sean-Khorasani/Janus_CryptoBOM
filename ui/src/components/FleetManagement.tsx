@@ -5,6 +5,7 @@ import { errorMessage } from "../apiError";
 import { FocusTrap } from "../a11y/FocusTrap";
 import { AgentFleetInventory } from "./AgentFleetInventory";
 import { AgentUpdatePolicyPanel } from "./AgentUpdatePolicyPanel";
+import { TenantSettingsPanel } from "./TenantSettingsPanel";
 import { NotificationRoutes } from "./NotificationRoutes";
 
 interface FleetManagementProps {
@@ -378,6 +379,7 @@ export function FleetManagement({
     <div className="space-y-6">
       <AgentFleetInventory />
       <AgentUpdatePolicyPanel assets={assets} />
+      <TenantSettingsPanel />
       <NotificationRoutes />
       {/* Toast Alert */}
       {toastMessage && (

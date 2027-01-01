@@ -437,7 +437,10 @@ enabled, `DELETE /api/tenant/data` and manual/automatic retention purges are
 rejected (`409` and skipped by the retention worker) so investigation or
 litigation data cannot be erased until an admin lifts the hold. The hold
 state/reason is returned by `GET /api/tenant/settings`, included in DSAR
-exports, and recorded in `TENANT_SETTINGS_UPDATE` audit details.
+exports, and recorded in `TENANT_SETTINGS_UPDATE` audit details. Fleet Command
+includes a **Tenant Settings** panel for admins to edit display name, primary
+color, support contacts, API-token/local-user quotas and legal hold (reason
+required while held); viewers see the same values read-only.
 
 **Agent enrollment tokens.** Admins can create, list and revoke tenant-scoped one-time enrollment tokens via `GET/POST/DELETE /api/admin/enrollment-tokens` in addition to the CLI. `POST` accepts optional `label`, `host_uuid` (binds the token to one host) and `expires_in_minutes` (default 60, max 10080), returns the `jen_…` plaintext once, and stores only its SHA-256 hash; minting requires `JANUS_AGENT_KEY_MASTER[_FILE]`. List responses include a computed `status` and never expose token material. Revoking a token from another tenant returns `404`; audit entries record create/revoke without the raw token.
 
