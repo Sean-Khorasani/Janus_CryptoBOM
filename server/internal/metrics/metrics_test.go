@@ -58,6 +58,27 @@ func TestMigrationAndAuthFailureMetrics(t *testing.T) {
 	}
 }
 
+func TestHTTPLatencyExemplars(t *testing.T) {
+	ObserveHTTP("GET", "/api/noexemplar", 200, 0.02)
+	ObserveHTTPWithTrace("GET", "/api/traced", 200, 0.02, "4bf92f3577b34da6a3ce929d0e0e4736")
+	var sb strings.Builder
+	WriteProcessMetrics(&sb)
+	out := sb.String()
+	want := `janus_http_request_duration_seconds_bucket{path="/api/traced",le="0.025"} 1 # {trace_id="4bf92f3577b34da6a3ce929d0e0e4736"} 0.02 `
+	if !strings.Contains(out, want) {
+		t.Fatalf("missing exemplar on histogram bucket:\n%s", out)
+	}
+	if !strings.Contains(out, `janus_http_request_duration_seconds_bucket{path="/api/traced",le="+Inf"} 1 # {trace_id="4bf92f3577b34da6a3ce929d0e0e4736"} 0.02 `) {
+		t.Fatalf("missing exemplar on +Inf bucket:\n%s", out)
+	}
+	if strings.Contains(out, `janus_http_request_duration_seconds_bucket{path="/api/traced",le="0.01"} 0 #`) {
+		t.Fatalf("exemplar attached to a bucket above the observation:\n%s", out)
+	}
+	if strings.Contains(out, `janus_http_request_duration_seconds_bucket{path="/api/noexemplar",le="0.025"} 1 #`) {
+		t.Fatalf("unexpected exemplar without trace id:\n%s", out)
+	}
+}
+
 func TestAuditFailureMetric(t *testing.T) {
 	ObserveAuditFailure()
 	var sb strings.Builder

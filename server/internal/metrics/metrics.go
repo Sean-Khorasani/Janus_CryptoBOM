@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // latencyBuckets are cumulative upper bounds (seconds) for the request histogram.
@@ -22,13 +23,20 @@ type httpKey struct {
 	method, path, status string
 }
 
+type exemplar struct {
+	traceID string
+	value   float64
+	ts      float64
+}
+
 var (
-	mu        sync.Mutex
-	httpReqs  = map[httpKey]uint64{}
-	durBucket = map[string][]uint64{} // path -> per-bucket cumulative counts
-	durSum    = map[string]float64{}
-	durCount  = map[string]uint64{}
-	webhook   = map[string]uint64{} // status -> count
+	mu           sync.Mutex
+	httpReqs     = map[httpKey]uint64{}
+	durBucket    = map[string][]uint64{} // path -> per-bucket cumulative counts
+	durSum       = map[string]float64{}
+	durCount     = map[string]uint64{}
+	durExemplars = map[string][]exemplar{} // path -> per-bucket (+Inf) last exemplar
+	webhook      = map[string]uint64{}     // status -> count
 
 	webhookLatSum   float64 // FEAT-METRICS: webhook dispatch duration summary
 	webhookLatCount uint64
@@ -43,6 +51,13 @@ var (
 // ObserveHTTP records one served HTTP request: bumps the request counter and the
 // per-path latency histogram. path should be a low-cardinality route template.
 func ObserveHTTP(method, path string, status int, seconds float64) {
+	ObserveHTTPWithTrace(method, path, status, seconds, "")
+}
+
+// ObserveHTTPWithTrace is ObserveHTTP plus a sampled trace ID recorded as a
+// Prometheus exemplar on the latency histogram buckets (trace-to-metric
+// correlation in Grafana/Tempo).
+func ObserveHTTPWithTrace(method, path string, status int, seconds float64, traceID string) {
 	mu.Lock()
 	defer mu.Unlock()
 	httpReqs[httpKey{method, path, strconv.Itoa(status)}]++
@@ -50,12 +65,27 @@ func ObserveHTTP(method, path string, status int, seconds float64) {
 	if b == nil {
 		b = make([]uint64, len(latencyBuckets))
 	}
+	ex := durExemplars[path]
+	if ex == nil {
+		ex = make([]exemplar, len(latencyBuckets)+1)
+	}
+	var exTs float64
+	if traceID != "" && seconds >= 0 {
+		exTs = float64(time.Now().UnixNano()) / 1e9
+	}
 	for i, ub := range latencyBuckets {
 		if seconds <= ub {
 			b[i]++ // cumulative: an observation counts in every bucket whose le >= it
+			if traceID != "" && seconds >= 0 {
+				ex[i] = exemplar{traceID: traceID, value: seconds, ts: exTs}
+			}
 		}
 	}
+	if traceID != "" && seconds >= 0 {
+		ex[len(latencyBuckets)] = exemplar{traceID: traceID, value: seconds, ts: exTs}
+	}
 	durBucket[path] = b
+	durExemplars[path] = ex
 	durSum[path] += seconds
 	durCount[path]++
 }
@@ -152,10 +182,22 @@ func WriteProcessMetrics(w io.Writer) {
 	for _, p := range paths {
 		pl := escapeLabel(p)
 		b := durBucket[p]
+		ex := durExemplars[p]
 		for i, ub := range latencyBuckets {
-			fmt.Fprintf(w, "janus_http_request_duration_seconds_bucket{path=\"%s\",le=\"%s\"} %d\n", pl, formatFloat(ub), b[i])
+			fmt.Fprintf(w, "janus_http_request_duration_seconds_bucket{path=\"%s\",le=\"%s\"} %d", pl, formatFloat(ub), b[i])
+			if ex != nil && i < len(ex) && ex[i].traceID != "" {
+				fmt.Fprintf(w, " # {trace_id=\"%s\"} %s %s", escapeLabel(ex[i].traceID),
+					formatFloat(ex[i].value), strconv.FormatFloat(ex[i].ts, 'f', 3, 64))
+			}
+			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "janus_http_request_duration_seconds_bucket{path=\"%s\",le=\"+Inf\"} %d\n", pl, durCount[p])
+		fmt.Fprintf(w, "janus_http_request_duration_seconds_bucket{path=\"%s\",le=\"+Inf\"} %d", pl, durCount[p])
+		if ex != nil && len(ex) > len(latencyBuckets) && ex[len(latencyBuckets)].traceID != "" {
+			last := ex[len(latencyBuckets)]
+			fmt.Fprintf(w, " # {trace_id=\"%s\"} %s %s", escapeLabel(last.traceID),
+				formatFloat(last.value), strconv.FormatFloat(last.ts, 'f', 3, 64))
+		}
+		fmt.Fprintln(w)
 		fmt.Fprintf(w, "janus_http_request_duration_seconds_sum{path=\"%s\"} %s\n", pl, formatFloat(durSum[p]))
 		fmt.Fprintf(w, "janus_http_request_duration_seconds_count{path=\"%s\"} %d\n", pl, durCount[p])
 	}

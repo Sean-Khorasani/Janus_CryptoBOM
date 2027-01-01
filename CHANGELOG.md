@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Prometheus exemplars on the HTTP latency histogram: when OTLP tracing is
+  active, `janus_http_request_duration_seconds_bucket` samples include
+  `# {trace_id="<id>"} <value> <timestamp>` for the latest sampled request in
+  that bucket (per normalized route), matching the echoed `traceparent`
+  response header; new `metrics.ObserveHTTPWithTrace` API and unit/tracing
+  tests cover exemplar rendering, bucket placement and disabled-trace behavior.
+  GUIDE/CHANGELOG updated.
 - Analytics & Reporting dashboard tab: tenant posture trends over a selectable
   7/30/90/365-day window with latest readiness and readiness/findings/critical/
   stalled deltas, an accessible SVG readiness trend chart, recent snapshot

@@ -845,8 +845,15 @@ func requestLogger(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 
 		// Record request count + latency for /metrics (OPS-006). Path is normalized
-		// to a route template to bound label cardinality.
-		metrics.ObserveHTTP(r.Method, normalizePath(r.URL.Path), rec.status, time.Since(start).Seconds())
+		// to a route template to bound label cardinality. When tracing is enabled,
+		// attach the sampled trace ID as a latency histogram exemplar.
+		traceID := ""
+		if tp := rec.Header().Get(traceparentHeader); tp != "" {
+			if tid, _, sampled, ok := telemetry.ParseTraceparent(tp); ok && sampled {
+				traceID = tid
+			}
+		}
+		metrics.ObserveHTTPWithTrace(r.Method, normalizePath(r.URL.Path), rec.status, time.Since(start).Seconds(), traceID)
 
 		level := slog.LevelInfo
 		switch {

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/janus-cbom/janus/server/internal/metrics"
 	"github.com/janus-cbom/janus/server/internal/telemetry"
 )
 
@@ -48,6 +50,39 @@ func flattenOTLPSpans(payloads []map[string]any) []map[string]any {
 		}
 	}
 	return out
+}
+
+func TestRequestLoggerRecordsTraceExemplar(t *testing.T) {
+	collector, _, _ := newTraceCollector(t)
+	tr, err := telemetry.New(collector.URL+"/v1/traces", "janus-server", 1)
+	if err != nil {
+		t.Fatalf("telemetry.New: %v", err)
+	}
+	defer tr.Shutdown(context.Background())
+	handler := requestLogger(traceMiddleware(tr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	req := httptest.NewRequest(http.MethodGet, "/api/findings/abc", nil)
+	req.Header.Set("traceparent", "00-"+traceID+"-00f067aa0ba902b7-01")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var sb strings.Builder
+	metrics.WriteProcessMetrics(&sb)
+	out := sb.String()
+	needle := `janus_http_request_duration_seconds_bucket{path="/api/findings/*",le="+Inf"} `
+	idx := strings.Index(out, needle)
+	if idx < 0 {
+		t.Fatalf("missing normalized path histogram:\n%s", out)
+	}
+	lineEnd := strings.IndexByte(out[idx:], '\n')
+	if lineEnd < 0 {
+		lineEnd = len(out) - idx
+	}
+	line := out[idx : idx+lineEnd]
+	if !strings.Contains(line, `# {trace_id="`+traceID+`"}`) {
+		t.Fatalf("histogram line missing trace exemplar: %q", line)
+	}
 }
 
 func TestTraceMiddlewareContinuesTraceAndSetssHeader(t *testing.T) {
