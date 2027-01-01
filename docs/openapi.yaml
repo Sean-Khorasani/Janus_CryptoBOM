@@ -1391,6 +1391,60 @@ paths:
         '200': { description: Revoked; returns status, username, revoked_before and invalid_before cutoff }
         '404': { description: User not found in caller tenant }
         '405': { description: Method not allowed }
+  /api/admin/policy-git:
+    get:
+      tags: [Admin & governance]
+      summary: Get caller-tenant Git policy sync configuration (admin; token masked)
+      responses:
+        '200':
+          description: Configuration view with configured flag, token_configured and last sync metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyGitConfig' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Admin & governance]
+      summary: Save caller-tenant Git policy sync configuration (admin; token encrypted/masked; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, repository, path]
+              properties:
+                provider: { type: string, enum: [github, gitlab] }
+                repository: { type: string, description: owner/repo }
+                path: { type: string, description: Relative safe path to YAML/JSON policy profile }
+                branch: { type: string, default: main }
+                base_url: { type: string, description: Optional HTTPS (or localhost HTTP) API base URL }
+                token: { type: string, description: Optional access token; encrypted at rest; blank preserves existing }
+                clear_token: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Saved configuration view (token masked)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyGitConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete caller-tenant Git policy sync configuration (admin; audit-logged)
+      responses:
+        '200': { description: Deleted }
+        '404': { description: Configuration not found }
+  /api/admin/policy-git/sync:
+    post:
+      tags: [Admin & governance]
+      summary: Fetch configured Git policy file and stage a pending maker-checker policy proposal (admin; audit-logged)
+      responses:
+        '201':
+          description: Pending proposal staged with Git revision metadata; includes status, proposal and git fields
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Pending policy proposal limit reached (50) }
+        '502': { description: Git provider fetch or decode error }
   /api/admin/permissions:
     get:
       tags: [Admin & governance]
@@ -3388,6 +3442,24 @@ components:
         last_login_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PolicyGitConfig:
+      type: object
+      properties:
+        configured: { type: boolean }
+        tenant_id: { type: string }
+        provider: { type: string, enum: [github, gitlab] }
+        base_url: { type: string }
+        repository: { type: string }
+        branch: { type: string }
+        path: { type: string }
+        token_configured: { type: boolean }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        last_synced_at: { type: string, format: date-time, nullable: true }
+        last_sync_status: { type: string }
+        last_sync_error: { type: string }
+        last_commit_sha: { type: string }
+        last_proposal_id: { type: string }
     BreakGlassAccount:
       type: object
       properties:

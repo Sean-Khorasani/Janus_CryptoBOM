@@ -36,22 +36,23 @@ import (
 )
 
 type API struct {
-	store         store.Store
-	orch          *orchestrator.Orchestrator
-	engine        *policy.Engine
-	wsHub         *ws.Hub
-	simulator     *sandbox.Simulator
-	confidence    *policy.ConfidenceAnalyzer
-	hsmClient     hsm.HSM
-	cfg           config.Config
-	llmSvc        *llm.Service // set lazily in llmService()
-	llmMu         sync.Mutex
-	llmTenantSvcs map[string]*llm.Service
-	jwtSecret     []byte
-	disableAuth   bool
-	creds         []config.Credential
-	revoked       *revocationCache // session invalidation on password change (AUTH-002)
-	tracer        *telemetry.Tracer
+	store           store.Store
+	orch            *orchestrator.Orchestrator
+	engine          *policy.Engine
+	wsHub           *ws.Hub
+	simulator       *sandbox.Simulator
+	confidence      *policy.ConfidenceAnalyzer
+	hsmClient       hsm.HSM
+	cfg             config.Config
+	llmSvc          *llm.Service // set lazily in llmService()
+	llmMu           sync.Mutex
+	llmTenantSvcs   map[string]*llm.Service
+	jwtSecret       []byte
+	disableAuth     bool
+	policyGitClient *http.Client
+	creds           []config.Credential
+	revoked         *revocationCache // session invalidation on password change (AUTH-002)
+	tracer          *telemetry.Tracer
 	// shutdownCtx is cancelled when draining begins so detached background work
 	// (e.g. LLM batch jobs) stops promptly on SIGTERM instead of running on an
 	// uncancellable context.Background() (OPS-001 / REM-2).
@@ -266,6 +267,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/permission-groups", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissionGroups)))
 	mux.Handle("/api/admin/permission-groups/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissionGroupItem)))
 	mux.Handle("/api/admin/permissions", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissions)))
+	mux.Handle("/api/admin/policy-git", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPolicyGit)))
+	mux.Handle("/api/admin/policy-git/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPolicyGitSync)))
 	mux.Handle("/api/admin/break-glass", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodPost)(http.HandlerFunc(api.adminBreakGlass))))
 	mux.Handle("/api/admin/break-glass/", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodDelete)(http.HandlerFunc(api.adminBreakGlassItem))))
 	mux.HandleFunc("/api/auth/memberships", api.authMemberships)

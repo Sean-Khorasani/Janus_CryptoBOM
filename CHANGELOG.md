@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Git-backed policy sync (migration 94): tenant-scoped GitHub/GitLab policy
+  source configuration (`GET/PUT/DELETE /api/admin/policy-git`) with safe
+  repository/branch/path validation, configurable GitHub Enterprise/self-managed
+  GitLab `base_url`, token encrypted at rest (masked, preserved when blank,
+  `clear_token` to remove), last-sync metadata and DSAR export/purge. `POST
+  /api/admin/policy-git/sync` fetches the policy profile through the SSRF-safe
+  client (GitHub contents API base64/SHA or GitLab raw file/SHA-256), validates
+  the version, and stages a pending maker-checker policy proposal for separate
+  admin approval, auditing `POLICY_GIT_SYNC` and enforcing the 50-pending limit.
+  Settings & Admin adds a Policy Git sync panel (config, sync, last-sync
+  visibility, delete). Handler/store/live Postgres tests and Playwright
+  `policy-git` coverage added.
 - MFA step-up for privileged actions: `POST /api/auth/step-up` verifies the
   signed-in local user's password + TOTP code (requires MFA enabled, rate
   limited, lockout-counted, audits `STEP_UP_GRANTED`/`STEP_UP_FAILED`) and mints

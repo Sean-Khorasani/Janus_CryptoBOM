@@ -142,6 +142,10 @@ type Store interface {
 	SetTenantPolicyState(ctx context.Context, tenantID, activeVersion, updatedBy string) error
 	SetTenantPolicySchedule(ctx context.Context, tenantID, version string, effectiveAt time.Time, updatedBy string) error
 	ApplyDueTenantPolicySchedules(ctx context.Context, now time.Time) ([]TenantPolicyState, error)
+	GetTenantPolicyGitConfig(ctx context.Context, tenantID string) (*TenantPolicyGitConfig, error)
+	UpsertTenantPolicyGitConfig(ctx context.Context, c *TenantPolicyGitConfig) (*TenantPolicyGitConfig, error)
+	DeleteTenantPolicyGitConfig(ctx context.Context, tenantID string) (bool, error)
+	RecordTenantPolicyGitSync(ctx context.Context, tenantID, status, errMsg, commitSHA, proposalID string, syncedAt time.Time) error
 	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
 	GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error)
 	UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error
@@ -2443,6 +2447,24 @@ ALTER TABLE api_tokens
 CREATE INDEX IF NOT EXISTS idx_api_tokens_permission_group
   ON api_tokens(permission_group_id)
   WHERE permission_group_id IS NOT NULL;
+`},
+	{94, "Tenant policy Git repository sync configuration", `
+CREATE TABLE IF NOT EXISTS tenant_policy_git_configs (
+  tenant_id        TEXT PRIMARY KEY,
+  provider         TEXT NOT NULL CHECK (provider IN ('github','gitlab')),
+  base_url         TEXT NOT NULL DEFAULT '',
+  repository       TEXT NOT NULL,
+  branch           TEXT NOT NULL DEFAULT 'main',
+  path             TEXT NOT NULL,
+  token_ciphertext TEXT NOT NULL DEFAULT '',
+  updated_by       TEXT NOT NULL DEFAULT '',
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_synced_at   TIMESTAMPTZ,
+  last_sync_status TEXT NOT NULL DEFAULT '',
+  last_sync_error  TEXT NOT NULL DEFAULT '',
+  last_commit_sha  TEXT NOT NULL DEFAULT '',
+  last_proposal_id TEXT NOT NULL DEFAULT ''
+);
 `},
 }
 
@@ -7001,6 +7023,7 @@ type TenantDataExport struct {
 	Tenant                 *Tenant         `json:"tenant,omitempty"`
 	TenantSettings         json.RawMessage `json:"tenant_settings"`
 	TenantFeatureFlags     json.RawMessage `json:"tenant_feature_flags"`
+	TenantPolicyGitConfigs json.RawMessage `json:"tenant_policy_git_configs"`
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
@@ -7098,6 +7121,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 	}{
 		{&out.TenantSettings, `SELECT * FROM tenant_settings WHERE tenant_id=$1`, nil},
 		{&out.TenantFeatureFlags, `SELECT * FROM tenant_feature_flags WHERE tenant_id=$1`, nil},
+		{&out.TenantPolicyGitConfigs, `SELECT * FROM tenant_policy_git_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
 		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
@@ -7259,6 +7283,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_oidc_configs", `DELETE FROM tenant_oidc_configs WHERE tenant_id=$1`},
 		{"tenant_feature_flags", `DELETE FROM tenant_feature_flags WHERE tenant_id=$1`},
 		{"tenant_settings", `DELETE FROM tenant_settings WHERE tenant_id=$1`},
+		{"tenant_policy_git_configs", `DELETE FROM tenant_policy_git_configs WHERE tenant_id=$1`},
 		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
 		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},

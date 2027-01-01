@@ -1086,6 +1086,28 @@ tables are included in tenant DSAR export/purge.
 
 **Policy revision history and dry-run impact preview.** Every tenant-local policy profile write (create/update/import/rollback) appends an immutable snapshot to `tenant_policy_revisions` (schema migration 65); built-in profiles stay read-only with no snapshots. `GET /api/policies/{version}/revisions` lists newest-first revision metadata and SHA-256 digests, `GET /api/policies/{version}/revisions/{id}` returns a snapshot, `GET /api/policies/{version}/diff?from=&to=` (or no parameters for previous vs latest) reports field-level changes, and `POST /api/policies/{version}/rollback` restores a snapshot as a new audited revision (`ROLLBACK_POLICY_PROFILE`). `POST /api/policies/dry-run` accepts an existing `version` or inline `profile` (optional `max_hosts` 1-2000, default 500), re-evaluates each active tenant asset's latest stored telemetry offline under the active and candidate profiles (OSV network lookups skipped; non-policy findings cancel out), and returns current/candidate finding totals, affected hosts, and added/removed/severity-changed findings (samples capped at 50, truncation flagged). Policy Studio exposes **Preview impact**, **History**, **Compare revisions** and **Restore** controls; policy revisions are included in tenant DSAR export/purge. Maker-checker policy proposals are available through `GET/POST /api/policies/{version}/proposals` (pending change requests) and `POST /api/policies/{version}/proposals/{id}/approve|reject`: operators/admins propose `{profile, action, note}` without applying it, a different admin approves or rejects, approval atomically updates the profile and records an `approved` revision, and all actions are audited; proposals are included in DSAR export/purge. Policy activation also supports effective-date scheduling: `POST /api/policies/active` with `{version, effective_at}` stores a pending tenant schedule (`GET /api/policies` reports it); the background policy schedule worker (`JANUS_POLICY_SCHEDULE_WORKER_INTERVAL`, default 15s) atomically promotes due schedules across replicas, audits `APPLY_POLICY_SCHEDULE` and broadcasts `policy_switched`, while an immediate `{version}` activation clears any pending schedule. Policy Studio shows a pending scheduled-activation banner when set and, for non-active profiles, offers a local date/time picker plus **Schedule activation** button. Policy Studio adds a **Policy Change Proposals (Maker-Checker)** panel for selecting a policy version, editing/submitting a proposed profile JSON with a note, and for admins (other than the requester) approving or rejecting pending proposals with inline status updates.
 
+**Git-backed policy sync.** Admins configure a tenant-scoped GitHub or GitLab
+policy source with `GET/PUT/DELETE /api/admin/policy-git` (`provider`
+`github`/`gitlab`, `repository` `owner/repo`, optional `branch` default `main`,
+`path` to the YAML/JSON profile, optional `base_url` for GitHub Enterprise or
+self-managed GitLab validated as HTTPS or localhost HTTP, and an optional access
+`token`). Tokens are encrypted at rest with the tenant secret key, masked on
+reads (`token_configured`), preserved when the token field is omitted/blank, and
+removed only with `clear_token:true` or config deletion; config changes audit
+`POLICY_GIT_CONFIG_UPDATE`/`DELETE`. `POST /api/admin/policy-git/sync` fetches
+the file through the SSRF-safe HTTP client (GitHub contents API with base64
+decoding and commit SHA, or GitLab raw file API with content SHA-256), validates
+the profile version, and stages a pending maker-checker policy proposal
+(`import` when the tenant has no profile for that version, else `update`) with
+a Git provenance note; the existing proposals approve/reject endpoints apply or
+reject it. Sync records `pending_approval`/`error` status, last error, revision
+and proposal id (`GET /api/admin/policy-git`), audits `POLICY_GIT_SYNC`, handles
+upstream/parse errors, and enforces the 50-pending-proposal limit. Policy Git
+configs are included in DSAR export with ciphertext stripped and purged with the
+tenant; Settings & Admin adds a Policy Git sync panel for config, sync,
+last-sync visibility and deletion. Writing back PRs/commit status and signed
+policy bundles remain future work.
+
 **Typical workflows:** an *operator* triages critical/high findings, runs a dry-run
 simulation, creates a wave plan, records approval, enqueues signed migrations and
 watches the live status. An *admin* manages policy profiles, fleet config,
