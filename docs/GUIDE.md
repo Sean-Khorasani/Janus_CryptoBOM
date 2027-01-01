@@ -714,6 +714,31 @@ asset and included in tenant DSAR export/purge); viewers can read the latest
 200 snapshots newest-first via `GET /api/assets/metadata/{host_uuid}/history`
 (caller-tenant asset required, `X-Total-Count`, `no-store`).
 
+**CMDB inventory sync.** Admins configure a tenant-scoped ServiceNow CMDB or
+Device42 inventory source through `GET/PUT/DELETE /api/admin/cmdb`:
+`provider` (`servicenow`/`device42`), `base_url` (HTTPS or localhost HTTP),
+`resource` (ServiceNow table, default `cmdb_ci`; Device42 path, default
+`/api/1.0/devices/`), optional ServiceNow `query` (`sysparm_query`),
+`username`, encrypted `password` (masked on reads as `password_configured`,
+preserved when blank, removable with `clear_password`) and optional
+`field_mapping` JSON (`hostname`, `owner`, `business_service`, `criticality`,
+`tags` dotted source field paths; provider defaults apply; ServiceNow reference
+objects use `display_value` fallback `value`). `POST /api/admin/cmdb/sync`
+fetches up to 1,000 records through the SSRF-safe client with Basic auth
+(ServiceNow Table API with `sysparm_display_value=all` or Device42 devices
+endpoint), matches records to existing caller-tenant assets by hostname or
+host UUID case-insensitively, and applies mapped owner/business service/
+criticality/tags (tags merge without duplicates, criticality normalizes common
+labels/numeric prefixes) through validated metadata writes with history. Up to
+8 MiB response bodies are accepted; records without a hostname are skipped and
+unknown hosts counted unmatched; no new assets are invented and unchanged
+assets are not rewritten (syncs are idempotent). Each sync audits `CMDB_SYNC`
+with matched/updated/unmatched/skipped counts and `CMDB_ASSET_UPDATE` per
+changed asset, and stores last status/error/counts/timestamp on the config.
+Credentials are encrypted at rest, stripped from DSAR exports, and configs are
+purged with the tenant. Settings & Admin adds a CMDB inventory sync panel for
+config, sync, last-sync visibility and deletion.
+
 In the dashboard, opening an agent from **Fleet Command → Agent Inventory**
 shows an **Asset Metadata** panel (owner, business service, criticality, comma-
 separated tags, lifecycle status, decommission reason) with **Save metadata** /

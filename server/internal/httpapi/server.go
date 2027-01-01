@@ -50,6 +50,7 @@ type API struct {
 	jwtSecret       []byte
 	disableAuth     bool
 	policyGitClient *http.Client
+	cmdbClient      *http.Client
 	creds           []config.Credential
 	revoked         *revocationCache // session invalidation on password change (AUTH-002)
 	tracer          *telemetry.Tracer
@@ -271,6 +272,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/permissions", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissions)))
 	mux.Handle("/api/admin/policy-git", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPolicyGit)))
 	mux.Handle("/api/admin/policy-git/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPolicyGitSync)))
+	mux.Handle("/api/admin/cmdb", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminCMDB)))
+	mux.Handle("/api/admin/cmdb/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminCMDBSync)))
 	mux.Handle("/api/admin/break-glass", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodPost)(http.HandlerFunc(api.adminBreakGlass))))
 	mux.Handle("/api/admin/break-glass/", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodDelete)(http.HandlerFunc(api.adminBreakGlassItem))))
 	mux.HandleFunc("/api/auth/memberships", api.authMemberships)

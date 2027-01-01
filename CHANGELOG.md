@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- CMDB inventory sync (migration 95): tenant-scoped ServiceNow CMDB or Device42
+  connector configuration (`GET/PUT/DELETE /api/admin/cmdb`) with safe base
+  URL/resource/query/field-mapping validation, encrypted Basic-auth password
+  (masked, preserved when blank, `clear_password`), last-sync metadata and DSAR
+  export/purge. `POST /api/admin/cmdb/sync` fetches up to 1,000 records through
+  the SSRF-safe client, matches existing tenant assets by hostname or host UUID,
+  applies mapped owner/business service/criticality/tags with metadata
+  validation/history and tag merging, skips unchanged/unmatched/invalid records,
+  audits `CMDB_SYNC`/`CMDB_ASSET_UPDATE`, and records last status/counts/errors.
+  Settings & Admin adds a CMDB inventory sync panel. Handler/store/live
+  Postgres tests and Playwright `cmdb-sync` coverage added.
 - Signed policy bundles: `GET /api/policies/{version}/bundle` exports an
   Ed25519-signed JSON bundle (canonical payload with profile SHA-256 and
   deterministic `key_id` derived from the command-signing secret), and

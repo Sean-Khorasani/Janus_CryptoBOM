@@ -146,6 +146,10 @@ type Store interface {
 	UpsertTenantPolicyGitConfig(ctx context.Context, c *TenantPolicyGitConfig) (*TenantPolicyGitConfig, error)
 	DeleteTenantPolicyGitConfig(ctx context.Context, tenantID string) (bool, error)
 	RecordTenantPolicyGitSync(ctx context.Context, tenantID, status, errMsg, commitSHA, proposalID string, syncedAt time.Time) error
+	GetTenantCMDBConfig(ctx context.Context, tenantID string) (*TenantCMDBConfig, error)
+	UpsertTenantCMDBConfig(ctx context.Context, c *TenantCMDBConfig) (*TenantCMDBConfig, error)
+	DeleteTenantCMDBConfig(ctx context.Context, tenantID string) (bool, error)
+	RecordTenantCMDBSync(ctx context.Context, tenantID, status, errMsg string, matched, updated, unmatched, skipped int, syncedAt time.Time) error
 	ListTenantPolicyProfiles(ctx context.Context, tenantID string) ([]TenantPolicyProfile, error)
 	GetTenantPolicyProfile(ctx context.Context, tenantID, version string) (*TenantPolicyProfile, error)
 	UpsertTenantPolicyProfile(ctx context.Context, tenantID, version, profileJSON, updatedBy string) error
@@ -2464,6 +2468,27 @@ CREATE TABLE IF NOT EXISTS tenant_policy_git_configs (
   last_sync_error  TEXT NOT NULL DEFAULT '',
   last_commit_sha  TEXT NOT NULL DEFAULT '',
   last_proposal_id TEXT NOT NULL DEFAULT ''
+);
+`},
+	{95, "Tenant CMDB inventory sync configuration", `
+CREATE TABLE IF NOT EXISTS tenant_cmdb_configs (
+  tenant_id           TEXT PRIMARY KEY,
+  provider            TEXT NOT NULL CHECK (provider IN ('servicenow','device42')),
+  base_url            TEXT NOT NULL,
+  resource            TEXT NOT NULL,
+  query               TEXT NOT NULL DEFAULT '',
+  username            TEXT NOT NULL DEFAULT '',
+  password_ciphertext TEXT NOT NULL DEFAULT '',
+  field_mapping       TEXT NOT NULL DEFAULT '',
+  updated_by          TEXT NOT NULL DEFAULT '',
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_synced_at      TIMESTAMPTZ,
+  last_sync_status    TEXT NOT NULL DEFAULT '',
+  last_sync_error     TEXT NOT NULL DEFAULT '',
+  last_matched        INTEGER NOT NULL DEFAULT 0,
+  last_updated        INTEGER NOT NULL DEFAULT 0,
+  last_unmatched      INTEGER NOT NULL DEFAULT 0,
+  last_skipped        INTEGER NOT NULL DEFAULT 0
 );
 `},
 }
@@ -7024,6 +7049,7 @@ type TenantDataExport struct {
 	TenantSettings         json.RawMessage `json:"tenant_settings"`
 	TenantFeatureFlags     json.RawMessage `json:"tenant_feature_flags"`
 	TenantPolicyGitConfigs json.RawMessage `json:"tenant_policy_git_configs"`
+	TenantCMDBConfigs      json.RawMessage `json:"tenant_cmdb_configs"`
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyProposals  json.RawMessage `json:"tenant_policy_proposals"`
@@ -7122,6 +7148,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.TenantSettings, `SELECT * FROM tenant_settings WHERE tenant_id=$1`, nil},
 		{&out.TenantFeatureFlags, `SELECT * FROM tenant_feature_flags WHERE tenant_id=$1`, nil},
 		{&out.TenantPolicyGitConfigs, `SELECT * FROM tenant_policy_git_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
+		{&out.TenantCMDBConfigs, `SELECT * FROM tenant_cmdb_configs WHERE tenant_id=$1`, []string{"password_ciphertext"}},
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
 		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
@@ -7284,6 +7311,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_feature_flags", `DELETE FROM tenant_feature_flags WHERE tenant_id=$1`},
 		{"tenant_settings", `DELETE FROM tenant_settings WHERE tenant_id=$1`},
 		{"tenant_policy_git_configs", `DELETE FROM tenant_policy_git_configs WHERE tenant_id=$1`},
+		{"tenant_cmdb_configs", `DELETE FROM tenant_cmdb_configs WHERE tenant_id=$1`},
 		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
 		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},

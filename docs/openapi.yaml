@@ -1431,6 +1431,62 @@ paths:
         '200': { description: Revoked; returns status, username, revoked_before and invalid_before cutoff }
         '404': { description: User not found in caller tenant }
         '405': { description: Method not allowed }
+  /api/admin/cmdb:
+    get:
+      tags: [Admin & governance]
+      summary: Get caller-tenant CMDB inventory sync configuration (admin; password masked)
+      responses:
+        '200':
+          description: Configuration view with configured flag, password_configured and last sync metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CMDBConfig' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Admin & governance]
+      summary: Save caller-tenant CMDB inventory sync configuration (admin; password encrypted/masked; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, base_url, username]
+              properties:
+                provider: { type: string, enum: [servicenow, device42] }
+                base_url: { type: string, description: HTTPS or localhost HTTP URL without query/fragment }
+                resource: { type: string, description: ServiceNow table (default cmdb_ci) or Device42 absolute path (default /api/1.0/devices/) }
+                query: { type: string, description: ServiceNow sysparm_query (not supported for device42) }
+                username: { type: string, maxLength: 128 }
+                password: { type: string, description: Encrypted at rest; required when creating; blank preserves existing }
+                clear_password: { type: boolean, default: false }
+                field_mapping:
+                  type: object
+                  additionalProperties: { type: string }
+                  description: Optional dotted source field paths for hostname, owner, business_service, criticality, tags
+      responses:
+        '200':
+          description: Saved configuration view (password masked)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CMDBConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete caller-tenant CMDB inventory sync configuration (admin; audit-logged)
+      responses:
+        '200': { description: Deleted }
+        '404': { description: Configuration not found }
+  /api/admin/cmdb/sync:
+    post:
+      tags: [Admin & governance]
+      summary: Fetch CMDB inventory records and apply mapped metadata to existing tenant assets (admin; audit-logged)
+      responses:
+        '200': { description: Sync complete with matched, updated, unmatched, skipped counts and synced_at }
+        '400': { description: CMDB sync not configured, invalid stored config or oversized/invalid response }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { description: CMDB provider HTTP or fetch error }
   /api/admin/policy-git:
     get:
       tags: [Admin & governance]
@@ -3501,6 +3557,29 @@ components:
         algorithm: { type: string, enum: [ed25519] }
         key_id: { type: string }
         public_key: { type: string, description: Base64 Ed25519 public key }
+    CMDBConfig:
+      type: object
+      properties:
+        configured: { type: boolean }
+        tenant_id: { type: string }
+        provider: { type: string, enum: [servicenow, device42] }
+        base_url: { type: string }
+        resource: { type: string }
+        query: { type: string }
+        username: { type: string }
+        password_configured: { type: boolean }
+        field_mapping:
+          type: object
+          additionalProperties: { type: string }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        last_synced_at: { type: string, format: date-time, nullable: true }
+        last_sync_status: { type: string }
+        last_sync_error: { type: string }
+        last_matched: { type: integer }
+        last_updated: { type: integer }
+        last_unmatched: { type: integer }
+        last_skipped: { type: integer }
     PolicyGitConfig:
       type: object
       properties:
