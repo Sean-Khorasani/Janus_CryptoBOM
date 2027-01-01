@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, BarChart3, FileSearch, Gauge, TerminalSquare, Shield, Sliders, Activity, Brain, TrendingUp, Layers, Settings } from "lucide-react";
 import { useApi } from "./hooks/useApi";
 import { Header } from "./components/Header";
+import type { SearchHit } from "./components/GlobalSearch";
 import { OverviewView } from "./components/OverviewView";
 import { CbomViewer } from "./components/CbomViewer";
 import { MigrationConsole } from "./components/MigrationConsole";
@@ -138,10 +139,27 @@ function App() {
     { id: "admin" as const, label: t("nav.admin", "Settings & Admin"), icon: <Settings size={16} /> },
   ];
 
+  const handleSearchNavigate = (hit: SearchHit) => {
+    if (hit.type === "asset") {
+      const params = new URLSearchParams(window.location.search);
+      if (hit.host_uuid) params.set("agent", hit.host_uuid);
+      else params.delete("agent");
+      const query = params.toString();
+      window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+      setTab("fleet");
+      return;
+    }
+    if (hit.type === "component") {
+      setTab("cbom");
+      return;
+    }
+    setTab("overview");
+  };
+
   return (
     <main className="min-h-screen bg-[#f7f8f5] text-[#17211c] dark:bg-[#0d1210] dark:text-[#e8ede9]">
       <SkipLink targetId="main-content" />
-      <Header error={error} authenticated={authenticated} live={live} lastUpdated={lastUpdated} />
+      <Header error={error} authenticated={authenticated} live={live} lastUpdated={lastUpdated} onSearchNavigate={handleSearchNavigate} />
 
       {authenticated && <section id="main-content" className="mx-auto max-w-7xl px-5 py-5">
         {error && (

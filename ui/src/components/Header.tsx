@@ -4,12 +4,14 @@ import { FocusTrap } from "../a11y/FocusTrap";
 import { clearSession, notifyAuthChanged } from "../auth";
 import { openAuthenticatedResource } from "../authenticatedResource";
 import { uiVersion } from "../version";
+import { GlobalSearch, type SearchHit } from "./GlobalSearch";
 
 interface HeaderProps {
   error: string;
   authenticated: boolean;
   live?: boolean;
   lastUpdated?: number | null;
+  onSearchNavigate: (hit: SearchHit) => void;
 }
 
 function freshnessLabel(lastUpdated?: number | null): string {
@@ -21,7 +23,7 @@ function freshnessLabel(lastUpdated?: number | null): string {
   return `${minutes}m ago`;
 }
 
-export function Header({ error, authenticated, live, lastUpdated }: HeaderProps) {
+export function Header({ error, authenticated, live, lastUpdated, onSearchNavigate }: HeaderProps) {
   const [user, setUser] = useState<string | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [isLoginOpen, setIsLoginOpen] = useState(!authenticated);
@@ -79,7 +81,7 @@ export function Header({ error, authenticated, live, lastUpdated }: HeaderProps)
 
   return (
     <header className="border-b border-[#dfe5dc] bg-white dark:border-[#2a3a30] dark:bg-[#1a2620]">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-md bg-[#17211c] text-white dark:bg-[#2a3a32]" aria-hidden="true">
             <ShieldCheck size={22} />
@@ -106,7 +108,8 @@ export function Header({ error, authenticated, live, lastUpdated }: HeaderProps)
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {authenticated && <GlobalSearch onNavigate={onSearchNavigate} />}
           {user ? (
             <div className="flex items-center gap-2 text-xs">
               <span className="text-[#697469] dark:text-[#8fa991]">

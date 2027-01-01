@@ -32,7 +32,7 @@ technical/architecture reference, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 Janus CryptoBOM has four components connected by one protobuf contract:
 
 - **Go server** (`janus-server`) — gRPC ingest (:9443) + HTTP/REST/WS API (:8080), PostgreSQL-backed, policy engine, orchestrator, HSM, sandbox simulator.
-- **React dashboard** (`ui/`) - static SPA built to `ui/dist`; eleven tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Analytics, Wave Plans, LLM Analysis, Settings & Admin); dark mode, accessibility scaffolding with Playwright axe-core critical-flow scans, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
+- **React dashboard** (`ui/`) - static SPA built to `ui/dist`; eleven tabs (Overview, CBOM, Compliance, Policy Studio, Migrations, Fleet Command, Agility, Analytics, Wave Plans, LLM Analysis, Settings & Admin); header global search (`Ctrl/Cmd+K`) queries tenant-scoped `/api/search` across assets, findings, components and certificates with grouped results and tab navigation; dark mode, accessibility scaffolding with Playwright axe-core critical-flow scans, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
 - **Rust agent** (`janus-agent`) — endpoint scanner + active migration engine; passive by default; CLI `--once`, daemon, and `check` (CI gate) modes.
 - **Interceptor** (`janus_interceptor`) — optional OpenSSL hook cdylib.
 

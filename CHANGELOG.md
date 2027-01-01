@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Header global search / quick-jump palette: debounced tenant-scoped queries
+  to `/api/search?q=&limit=10` with `Ctrl/Cmd+K` focus shortcut, Escape close,
+  grouped Assets/Findings/Components/Certificates results with severity/lifecycle
+  badges, no-results/error/loading states and navigation to Fleet Command
+  (deep link `?agent=<host_uuid>`), CBOM or Overview. Playwright
+  `global-search.spec.ts` covers shortcut/focus, grouped rendering, navigation,
+  deep link, empty state and Escape; existing polish/accessibility specs pass.
 - Expanded tenant retention purge (schema 70 index): retention purges now also
   remove expired historical `scan_runs` (cascading `scan_components` and
   `finding_occurrences`) and terminal `llm_analysis_jobs` (cascading verdicts,
