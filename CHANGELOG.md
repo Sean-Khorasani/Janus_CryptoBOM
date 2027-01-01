@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Fleet Host Infrastructure virtualization: the legacy agent inventory table
+  uses a reusable fixed-row-height `useVirtualRows` windowing hook inside a
+  520px scroll container (104px rows, 4-row overscan), rendering only the
+  visible slice with top/bottom spacer rows and a range indicator; the
+  propAssets merge is now O(n) via a host-ID map. Playwright
+  `fleet-virtualization.spec.ts` covers a 10,000-asset inventory scrolling
+  from row 1 to row 10,000 while keeping rendered rows under 100; GUIDE updated.
 - Asset department assignment and organization rollups (migration 86): asset
   metadata gains optional `department_id` validated against same-tenant
   departments on `PUT /api/assets/metadata/{host_uuid}` and registry import,

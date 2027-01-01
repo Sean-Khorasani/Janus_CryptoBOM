@@ -814,7 +814,13 @@ full pages return `X-Next-Cursor` and callers pass it as `cursor` with
 `offset=0` (incompatible sort/order or malformed cursors return `400`).
 `X-Total-Count` always reports all matching rows, and newer rows inserted
 before the cursor do not shift subsequent pages. This is intended for very
-large inventories alongside the Fleet Command 50-row paginated table.
+large inventories alongside the Fleet Command 50-row paginated table. The
+legacy Fleet Command **Host Infrastructure Inventory** table is additionally
+window-virtualized (fixed 104px rows, visible range plus 4-row overscan inside a
+520px scroll container) and merges incoming agent snapshots through a host-ID
+map instead of a quadratic lookup, so scrolling a 10,000-asset inventory keeps
+only the visible rows in the DOM; a subtle range line reports `Rendering rows
+X-Y of N (virtualized)`.
 
 **Component catalog pagination.** The CBOM component table is server-paginated
 in 12-row pages against `GET /api/components`, sending `limit`/`offset`,

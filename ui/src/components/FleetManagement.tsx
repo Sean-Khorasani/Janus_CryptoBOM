@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
+import { useVirtualRows } from "../hooks/useVirtualRows";
 import { Activity, Terminal, Settings, Play, CheckCircle, RefreshCw, X, Sliders, Server, Cpu, HardDrive, Shield } from "lucide-react";
 import { Asset } from "../hooks/useApi";
 import { errorMessage } from "../apiError";
@@ -210,9 +211,11 @@ export function FleetManagement({
 
   useEffect(() => {
     setAssets(prev => {
+      const previousByID = new Map(prev.map(existing => [existing.host_uuid, existing]));
+      const now = Date.now();
       return propAssets.map(a => {
-        const isLive = Date.now() - new Date(a.last_seen).getTime() < 60000;
-        const existing = prev.find(ea => ea.host_uuid === a.host_uuid);
+        const isLive = now - new Date(a.last_seen).getTime() < 60000;
+        const existing = previousByID.get(a.host_uuid);
         const isSimulating = existing && existing.status !== "Idle" && existing.status !== "offline" && existing.status !== "" && existing.scan_progress < 100;
         if (isSimulating) {
           return existing;
@@ -230,6 +233,13 @@ export function FleetManagement({
       });
     });
   }, [propAssets]);
+
+  const HOST_ROW_HEIGHT = 104;
+  const virtualRows = useVirtualRows({ total: assets.length, rowHeight: HOST_ROW_HEIGHT, overscan: 4 });
+  const visibleAssets = useMemo(
+    () => assets.slice(virtualRows.start, virtualRows.end),
+    [assets, virtualRows.start, virtualRows.end],
+  );
 
   useEffect(() => {
     if (fetchFleetConfig) {
@@ -486,8 +496,8 @@ export function FleetManagement({
             </span>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm border-collapse" role="table">
+          <div ref={virtualRows.containerRef} onScroll={virtualRows.onScroll} className="max-h-[520px] overflow-auto" data-testid="host-inventory-scroll">
+            <table className="w-full text-left text-sm border-collapse" role="table" data-testid="host-inventory-table">
               <thead>
                 <tr className="border-b border-[#dfe5dc] text-xs font-semibold text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">
                   <th className="p-3" scope="col">Host details</th>
@@ -504,11 +514,15 @@ export function FleetManagement({
                     </td>
                   </tr>
                 ) : (
-                  assets.map(asset => {
+                  <>
+                  {virtualRows.start > 0 && (
+                    <tr aria-hidden="true"><td colSpan={4} style={{ height: virtualRows.start * HOST_ROW_HEIGHT, padding: 0 }} /></tr>
+                  )}
+                  {visibleAssets.map(asset => {
                     const isOffline = asset.status === "offline";
                     const isScanning = asset.status !== "offline" && asset.status !== "Idle" && asset.status !== "";
                     return (
-                      <tr key={asset.host_uuid} className="hover:bg-[#f7f8f5] transition dark:hover:bg-[#0d1210]">
+                      <tr key={asset.host_uuid} data-testid={`host-row-${asset.host_uuid}`} style={{ height: HOST_ROW_HEIGHT }} className="hover:bg-[#f7f8f5] transition dark:hover:bg-[#0d1210]">
                         <td className="p-3">
                           <div className="font-semibold text-[#17211c] dark:text-[#e8ede9]">{asset.hostname}</div>
                           <div className="text-[10px] text-[#697469] mt-0.5 font-mono dark:text-[#8fa991]">
@@ -638,11 +652,20 @@ export function FleetManagement({
                         </td>
                       </tr>
                     );
-                  })
+                  })}
+                  {virtualRows.end < assets.length && (
+                    <tr aria-hidden="true"><td colSpan={4} style={{ height: (assets.length - virtualRows.end) * HOST_ROW_HEIGHT, padding: 0 }} /></tr>
+                  )}
+                  </>
                 )}
               </tbody>
             </table>
           </div>
+          {assets.length > 0 && (
+            <p className="mt-2 text-[11px] text-[#697469] dark:text-[#8fa991]" data-testid="host-inventory-range">
+              Rendering rows {virtualRows.start + 1}-{virtualRows.end} of {assets.length} (virtualized)
+            </p>
+          )}
         </section>
 
         {/* Global Settings Configuration Column */}
