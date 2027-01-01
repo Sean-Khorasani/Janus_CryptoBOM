@@ -660,7 +660,9 @@ blast radius, negotiation coverage), **Analytics** (tenant posture trend
 snapshots with readiness/findings/critical/stalled deltas, SVG readiness trend
 chart, recent snapshot table, manual snapshot capture, and scan-to-scan
 component/finding diff for a selected host with new/removed/changed and
-resolved/regressed items), **Wave Plans** (phased migration planning
+resolved/regressed items, and an operator/admin Scheduled reports panel to
+create, enable/disable, run now and delete signed-webhook report schedules),
+**Wave Plans** (phased migration planning
 with readiness checklist + dependency ordering), **LLM Analysis** (provider
 status, prompt registry metadata + offline injection-defense eval report,
 offline prompt dry-run rendering, per-model usage/cost, analysis jobs - provider

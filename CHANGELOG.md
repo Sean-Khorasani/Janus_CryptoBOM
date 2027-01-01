@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Scheduled reports UI in the Analytics & Reporting tab for operator/admin
+  roles: schedule table (format, interval, webhook, next run, last status/error,
+  enabled toggle, signed indicator), create form (name, format, interval,
+  webhook URL, write-only secret), run-now and delete actions with status/error
+  handling; Playwright `scheduled-reports.spec.ts` covers list, run-now,
+  disable/enable, create and delete flows.
 - Scheduled tenant reports (schema 68 `report_schedules`): operator/admin
   `GET/POST /api/reports/schedules` and
   `GET/PUT/DELETE /api/reports/schedules/{id}` manage tenant-scoped schedules

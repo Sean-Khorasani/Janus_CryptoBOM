@@ -12,6 +12,7 @@ import { FleetManagement } from "./components/FleetManagement";
 import { LLMAnalysis } from "./components/LLMAnalysis";
 import { AgilityDashboard } from "./components/AgilityDashboard";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
+import { ReportSchedulesPanel } from "./components/ReportSchedulesPanel";
 import { WavePlanning } from "./components/WavePlanning";
 import { AdminConsole } from "./components/AdminConsole";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -264,6 +265,7 @@ function App() {
             {tab === "analytics" && (
               <div role="tabpanel" id="tabpanel-analytics" aria-labelledby="tab-analytics">
                 <AnalyticsPanel assets={assets} />
+                <ReportSchedulesPanel />
               </div>
             )}
             {tab === "admin" && (
