@@ -124,6 +124,36 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/step-up:
+    post:
+      tags: [Auth]
+      summary: Mint a short-lived MFA step-up token for privileged actions (local user with TOTP MFA enabled; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, code]
+              properties:
+                password: { type: string }
+                code: { type: string }
+      responses:
+        '200':
+          description: Step-up token issued (pass as X-Janus-Step-Up)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  step_up_token: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  ttl_seconds: { type: integer }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: API-token session, missing local account or MFA not enabled (code=mfa_required) }
+        '405': { description: Method not allowed }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/auth/mfa/enroll:
     post:
       tags: [Auth]
@@ -837,7 +867,9 @@ paths:
   /api/migrations/enqueue:
     post:
       tags: [Migrations]
-      summary: Enqueue an HMAC-signed migration (operator/admin; cross-tenant target rejected)
+      summary: Enqueue an HMAC-signed migration (operator/admin; cross-tenant target rejected; dry_run=false requires X-Janus-Step-Up)
+      parameters:
+        - { name: X-Janus-Step-Up, in: header, required: false, schema: { type: string }, description: MFA step-up token required when dry_run=false; 403 code=step_up_required otherwise }
       requestBody:
         required: true
         content:
@@ -1465,7 +1497,9 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [Admin & governance]
-      summary: Mint a short-lived break-glass admin account with one-time password (admin; audit-logged)
+      summary: Mint a short-lived break-glass admin account with one-time password (admin; requires MFA step-up; audit-logged)
+      parameters:
+        - $ref: '#/components/parameters/StepUpToken'
       requestBody:
         required: true
         content:
@@ -1484,8 +1518,9 @@ paths:
   /api/admin/break-glass/{username}:
     delete:
       tags: [Admin & governance]
-      summary: Revoke a break-glass account, disable its user and end its sessions (admin; audit-logged)
+      summary: Revoke a break-glass account, disable its user and end its sessions (admin; requires MFA step-up; audit-logged)
       parameters:
+        - $ref: '#/components/parameters/StepUpToken'
         - { name: username, in: path, required: true, schema: { type: string } }
       responses:
         '200': { description: Revoked }
@@ -1681,8 +1716,9 @@ paths:
   /api/tenant/archive:
     post:
       tags: [Tenants]
-      summary: Archive the caller tenant after confirmation (admin; audit-logged)
+      summary: Archive the caller tenant after confirmation (admin; requires MFA step-up; audit-logged)
       parameters:
+        - $ref: '#/components/parameters/StepUpToken'
         - { name: confirm, in: query, schema: { type: string } }
       requestBody:
         required: false
@@ -1705,8 +1741,9 @@ paths:
   /api/tenant/restore:
     post:
       tags: [Tenants]
-      summary: Restore an archived caller tenant after confirmation (admin; audit-logged)
+      summary: Restore an archived caller tenant after confirmation (admin; requires MFA step-up; audit-logged)
       parameters:
+        - $ref: '#/components/parameters/StepUpToken'
         - { name: confirm, in: query, schema: { type: string } }
       requestBody:
         required: false
@@ -1910,8 +1947,9 @@ paths:
   /api/tenant/data:
     delete:
       tags: [Tenants]
-      summary: Irreversibly purge caller-tenant operational data (admin only; confirm required; audit trail and tombstone retained)
+      summary: Irreversibly purge caller-tenant operational data (admin only; requires MFA step-up; confirm required; audit trail and tombstone retained)
       parameters:
+        - $ref: '#/components/parameters/StepUpToken'
         - { name: confirm, in: query, required: false, schema: { type: string }, description: 'Must equal the caller tenant id; may instead be supplied as a JSON body confirm field' }
       responses:
         '200':
@@ -3249,6 +3287,12 @@ components:
       scheme: bearer
       description: JANUS_METRICS_TOKEN, required for /metrics only when that env var is set.
   parameters:
+    StepUpToken:
+      name: X-Janus-Step-Up
+      in: header
+      required: true
+      schema: { type: string }
+      description: Short-lived MFA step-up token from POST /api/auth/step-up bound to the caller username and tenant; missing/invalid/expired returns 403 code=step_up_required
     Limit: { name: limit, in: query, schema: { type: integer, default: 50 }, description: Page size }
     Offset: { name: offset, in: query, schema: { type: integer, default: 0 }, description: Page offset }
     Search: { name: search, in: query, schema: { type: string }, description: Free-text filter }

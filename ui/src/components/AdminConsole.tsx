@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { CheckCircle2, Download, KeyRound, RefreshCw, Search, Shield, ShieldAlert, Trash2, Users } from "lucide-react";
 import { errorMessage } from "../apiError";
 import { openAuthenticatedResource } from "../authenticatedResource";
+import { isStepUpRequiredResponse, requestStepUpToken } from "../stepUp";
 import { uiVersion } from "../version";
+import { StepUpForm } from "./StepUpForm";
 import { AdminOIDCPanel } from "./AdminOIDCPanel";
 import { AdminDataLifecyclePanel } from "./AdminDataLifecyclePanel";
 import { AdminSecurityHealthPanel } from "./AdminSecurityHealthPanel";
@@ -160,6 +162,11 @@ export function AdminConsole() {
   const [breakGlassBusy, setBreakGlassBusy] = useState(false);
   const [issuedBreakGlass, setIssuedBreakGlass] = useState<IssuedBreakGlass | null>(null);
   const [breakGlassForm, setBreakGlassForm] = useState({ reason: "", ttl_minutes: "60" });
+  const [breakGlassStepUp, setBreakGlassStepUp] = useState<
+    { kind: "create"; reason: string; ttlMinutes: number } | { kind: "revoke"; username: string } | null
+  >(null);
+  const [breakGlassStepUpBusy, setBreakGlassStepUpBusy] = useState(false);
+  const [breakGlassStepUpError, setBreakGlassStepUpError] = useState("");
 
   const [tokens, setTokens] = useState<APIToken[]>([]);
   const [tokensError, setTokensError] = useState("");
@@ -408,20 +415,40 @@ export function AdminConsole() {
     }
   };
 
+  const performBreakGlassCreate = (reason: string, ttlMinutes: number, stepUpToken = "") => {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (stepUpToken) headers["X-Janus-Step-Up"] = stepUpToken;
+    return fetch("/api/admin/break-glass", {
+      method: "POST",
+      headers: authHeaders(headers),
+      body: JSON.stringify({ reason, ttl_minutes: ttlMinutes })
+    });
+  };
+
+  const performBreakGlassRevoke = (username: string, stepUpToken = "") =>
+    fetch(`/api/admin/break-glass/${encodeURIComponent(username)}`, {
+      method: "DELETE",
+      headers: authHeaders(stepUpToken ? { "X-Janus-Step-Up": stepUpToken } : {})
+    });
+
   const createBreakGlass = async (event: FormEvent) => {
     event.preventDefault();
     setBreakGlassError("");
     setBreakGlassStatus("");
+    setBreakGlassStepUp(null);
+    setBreakGlassStepUpError("");
     setIssuedBreakGlass(null);
     setBreakGlassBusy(true);
+    const reason = breakGlassForm.reason.trim();
+    const ttlMinutes = Number(breakGlassForm.ttl_minutes) || 0;
     try {
-      const created = await requestJSON<IssuedBreakGlass>("/api/admin/break-glass", {
-        method: "POST",
-        body: JSON.stringify({
-          reason: breakGlassForm.reason.trim(),
-          ttl_minutes: Number(breakGlassForm.ttl_minutes) || 0
-        })
-      });
+      const response = await performBreakGlassCreate(reason, ttlMinutes);
+      if (await isStepUpRequiredResponse(response)) {
+        setBreakGlassStepUp({ kind: "create", reason, ttlMinutes });
+        return;
+      }
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const created = await response.json() as IssuedBreakGlass;
       setIssuedBreakGlass(created);
       setBreakGlassStatus(`Created break-glass account ${created.username}; password shown once below.`);
       setBreakGlassForm({ reason: "", ttl_minutes: "60" });
@@ -436,12 +463,46 @@ export function AdminConsole() {
   const revokeBreakGlass = async (username: string) => {
     setBreakGlassError("");
     setBreakGlassStatus("");
+    setBreakGlassStepUp(null);
+    setBreakGlassStepUpError("");
     try {
-      await requestJSON(`/api/admin/break-glass/${encodeURIComponent(username)}`, { method: "DELETE" });
+      const response = await performBreakGlassRevoke(username);
+      if (await isStepUpRequiredResponse(response)) {
+        setBreakGlassStepUp({ kind: "revoke", username });
+        return;
+      }
+      if (!response.ok) throw new Error(await errorMessage(response));
       setBreakGlassStatus(`Revoked break-glass account ${username}`);
       await loadBreakGlass();
     } catch (error) {
       setBreakGlassError(error instanceof Error ? error.message : "Break-glass revoke failed");
+    }
+  };
+
+  const confirmBreakGlassStepUp = async (password: string, code: string) => {
+    if (!breakGlassStepUp) return;
+    setBreakGlassStepUpBusy(true);
+    setBreakGlassStepUpError("");
+    try {
+      const { token } = await requestStepUpToken(password, code);
+      if (breakGlassStepUp.kind === "create") {
+        const response = await performBreakGlassCreate(breakGlassStepUp.reason, breakGlassStepUp.ttlMinutes, token);
+        if (!response.ok) throw new Error(await errorMessage(response));
+        const created = await response.json() as IssuedBreakGlass;
+        setIssuedBreakGlass(created);
+        setBreakGlassStatus(`Created break-glass account ${created.username}; password shown once below.`);
+        setBreakGlassForm({ reason: "", ttl_minutes: "60" });
+      } else {
+        const response = await performBreakGlassRevoke(breakGlassStepUp.username, token);
+        if (!response.ok) throw new Error(await errorMessage(response));
+        setBreakGlassStatus(`Revoked break-glass account ${breakGlassStepUp.username}`);
+      }
+      setBreakGlassStepUp(null);
+      await loadBreakGlass();
+    } catch (error) {
+      setBreakGlassStepUpError(error instanceof Error ? error.message : "Step-up verification failed");
+    } finally {
+      setBreakGlassStepUpBusy(false);
     }
   };
 
@@ -894,6 +955,14 @@ export function AdminConsole() {
                 <button type="submit" className={primaryClass} disabled={breakGlassBusy}>{breakGlassBusy ? "Creating..." : "Create break-glass account"}</button>
               </div>
             </form>
+            {breakGlassStepUp && (
+              <StepUpForm
+                busy={breakGlassStepUpBusy}
+                error={breakGlassStepUpError}
+                onSubmit={confirmBreakGlassStepUp}
+                onCancel={() => { setBreakGlassStepUp(null); setBreakGlassStepUpError(""); }}
+              />
+            )}
             {issuedBreakGlass && (
               <div role="status" className="mt-2 rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-xs dark:border-[#5a4720] dark:bg-[#2b2413]">
                 <p className="font-semibold">Copy this emergency password now; it will not be shown again.</p>

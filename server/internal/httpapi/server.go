@@ -48,6 +48,7 @@ type API struct {
 	llmMu         sync.Mutex
 	llmTenantSvcs map[string]*llm.Service
 	jwtSecret     []byte
+	disableAuth   bool
 	creds         []config.Credential
 	revoked       *revocationCache // session invalidation on password change (AUTH-002)
 	tracer        *telemetry.Tracer
@@ -79,16 +80,17 @@ func (a *API) BeginDraining() {
 // caller can drive graceful-shutdown draining via api.BeginDraining() (OPS-001).
 func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engine, jwtSecret []byte, disableAuth bool, wsHub *ws.Hub, cfg config.Config) (http.Handler, *API) {
 	api := &API{
-		store:      store,
-		orch:       orch,
-		engine:     engine,
-		wsHub:      wsHub,
-		simulator:  sandbox.NewSimulator(store, orch, engine),
-		confidence: policy.NewConfidenceAnalyzer(store),
-		cfg:        cfg,
-		jwtSecret:  jwtSecret,
-		creds:      cfg.Credentials,
-		revoked:    newRevocationCache(),
+		store:       store,
+		orch:        orch,
+		engine:      engine,
+		wsHub:       wsHub,
+		simulator:   sandbox.NewSimulator(store, orch, engine),
+		confidence:  policy.NewConfidenceAnalyzer(store),
+		cfg:         cfg,
+		jwtSecret:   jwtSecret,
+		disableAuth: disableAuth,
+		creds:       cfg.Credentials,
+		revoked:     newRevocationCache(),
 	}
 	api.shutdownCtx, api.shutdownCancel = context.WithCancel(context.Background())
 	if cfg.OTLPEndpoint != "" {
@@ -123,6 +125,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/auth/oidc/callback", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.oidcCallback)))
 	// Authenticated user changes their own password (AUTH-002).
 	mux.Handle("/api/auth/change-password", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.changePassword)))
+	mux.Handle("/api/auth/step-up", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.authStepUp)))
 	// Local-user TOTP MFA enrollment and management (authenticated + rate limited).
 	mux.Handle("/api/auth/mfa/enroll", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaEnroll)))
 	mux.Handle("/api/auth/mfa/verify", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaVerify)))
@@ -170,7 +173,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// CSR generation is operator/admin-only (AUTH-003): certificate issuance must stay under operator control.
 	mux.Handle("/api/certificates/csr", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.createCSR)))
 
-	// Require operator or admin role to enqueue migrations
+	// Require operator or admin role to enqueue migrations; active (non-dry-run)
+	// migrations require MFA step-up inside the handler.
 	mux.Handle("/api/migrations/enqueue", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.enqueueMigration)))
 
 	mux.HandleFunc("/api/export/cyclonedx", api.exportCycloneDX)
@@ -262,8 +266,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/permission-groups", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissionGroups)))
 	mux.Handle("/api/admin/permission-groups/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissionGroupItem)))
 	mux.Handle("/api/admin/permissions", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissions)))
-	mux.Handle("/api/admin/break-glass", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminBreakGlass)))
-	mux.Handle("/api/admin/break-glass/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminBreakGlassItem)))
+	mux.Handle("/api/admin/break-glass", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodPost)(http.HandlerFunc(api.adminBreakGlass))))
+	mux.Handle("/api/admin/break-glass/", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodDelete)(http.HandlerFunc(api.adminBreakGlassItem))))
 	mux.HandleFunc("/api/auth/memberships", api.authMemberships)
 	mux.HandleFunc("/api/auth/switch-tenant", api.authSwitchTenant)
 	// SCIM 2.0 provisioning (tenant-scoped admin bearer credential).
@@ -279,7 +283,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Tenant data subject export and purge (admin-only, caller tenant).
 	mux.Handle("/api/tenant/ropa", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantROPA)))
 	mux.Handle("/api/tenant/data-export", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataExport)))
-	mux.Handle("/api/tenant/data", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataDelete)))
+	mux.Handle("/api/tenant/data", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodDelete)(http.HandlerFunc(api.tenantDataDelete))))
 	// Migration wave planning (WAVE-01/WP-022)
 	mux.Handle("/api/waves", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlans)))
 	mux.Handle("/api/waves/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlanByID)))
@@ -290,8 +294,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/compliance/evidence", api.complianceEvidence)
 	// Tenant administration (WP-020) - admin only.
 	mux.Handle("/api/tenants", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenants)))
-	mux.Handle("/api/tenant/archive", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantArchive)))
-	mux.Handle("/api/tenant/restore", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantRestore)))
+	mux.Handle("/api/tenant/archive", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodPost)(http.HandlerFunc(api.tenantArchive))))
+	mux.Handle("/api/tenant/restore", RequireRole([]string{"admin"})(RequireStepUpFor(jwtSecret, disableAuth, http.MethodPost)(http.HandlerFunc(api.tenantRestore))))
 	// /api/ws is authorized by a short-lived single-use ticket (issued below),
 	// not the session JWT in the URL (SEC). serveWS validates ?ticket= then
 	// hands off to the hub. The ticket endpoint is JWT-authed via the header.
@@ -870,6 +874,9 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 	var req enqueueRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, err)
+		return
+	}
+	if !req.DryRun && !requireStepUpRequest(w, r, a.jwtSecret, a.disableAuth) {
 		return
 	}
 	// Tenant isolation (WP-020): an operator may only enqueue migrations against hosts in

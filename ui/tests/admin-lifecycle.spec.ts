@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 test("settings and admin manages retention, purge, legal hold, DSAR export and tenant archive", async ({ page }) => {
   let legalHold = false;
   const retentionPosts: Record<string, unknown>[] = [];
+  const stepUpPosts: Record<string, unknown>[] = [];
   const retention = { retention_days: 90, auto_purge: true };
   const captured: Record<string, string> = {};
   let tenantStatus = "active";
@@ -44,12 +45,22 @@ test("settings and admin manages retention, purge, legal hold, DSAR export and t
       tenants[0].status = tenantStatus;
       return route.fulfill({ status: 200, json: tenants });
     }
+    if (path === "/api/auth/step-up" && method === "POST") {
+      stepUpPosts.push(request.postDataJSON() as Record<string, unknown>);
+      return route.fulfill({ status: 200, json: { step_up_token: "su_test-token", expires_at: "2027-01-01T00:15:00Z", ttl_seconds: 300 } });
+    }
     if (path === "/api/tenant/archive" && method === "POST") {
+      if (request.headers()["x-janus-step-up"] !== "su_test-token") {
+        return route.fulfill({ status: 403, json: { error: "step-up authentication required", code: "step_up_required" } });
+      }
       captured.archiveConfirm = url.searchParams.get("confirm") || "";
       tenantStatus = "archived";
       return route.fulfill({ status: 200, json: { tenant_id: "default", name: "Default", status: "archived" } });
     }
     if (path === "/api/tenant/restore" && method === "POST") {
+      if (request.headers()["x-janus-step-up"] !== "su_test-token") {
+        return route.fulfill({ status: 403, json: { error: "step-up authentication required", code: "step_up_required" } });
+      }
       captured.restoreConfirm = url.searchParams.get("confirm") || "";
       tenantStatus = "active";
       return route.fulfill({ status: 200, json: { tenant_id: "default", name: "Default", status: "active" } });
@@ -118,7 +129,12 @@ test("settings and admin manages retention, purge, legal hold, DSAR export and t
   await page.getByRole("button", { name: "Archive tenant" }).click();
   await page.getByLabel("Confirm tenant id").fill("default");
   await page.getByRole("button", { name: "Confirm archive" }).click();
+  await expect(page.getByText("Step-up authentication required")).toBeVisible();
+  await page.getByLabel("Step-up password").fill("long-password-123");
+  await page.getByLabel("Step-up authenticator code").fill("123456");
+  await page.getByRole("button", { name: "Confirm step-up" }).click();
   await expect(page.getByText("Tenant default archived")).toBeVisible();
+  expect(stepUpPosts[0]).toEqual({ password: "long-password-123", code: "123456" });
   expect(captured.archiveConfirm).toBe("default");
   await expect(page.getByText("Tenant lifecycle (status: archived)")).toBeVisible();
   await expect(page.getByRole("button", { name: "Restore tenant" })).toBeVisible();
@@ -126,7 +142,12 @@ test("settings and admin manages retention, purge, legal hold, DSAR export and t
   await page.getByRole("button", { name: "Restore tenant" }).click();
   await page.getByLabel("Confirm tenant id").fill("default");
   await page.getByRole("button", { name: "Confirm restore" }).click();
+  await expect(page.getByText("Step-up authentication required")).toBeVisible();
+  await page.getByLabel("Step-up password").fill("long-password-123");
+  await page.getByLabel("Step-up authenticator code").fill("654321");
+  await page.getByRole("button", { name: "Confirm step-up" }).click();
   await expect(page.getByText("Tenant default restored")).toBeVisible();
+  expect(stepUpPosts[1]).toEqual({ password: "long-password-123", code: "654321" });
   expect(captured.restoreConfirm).toBe("default");
   await expect(page.getByText("Tenant lifecycle (status: active)")).toBeVisible();
   await expect(page.getByText(/scripts\/backup-postgres\.sh \/secure\/backups/)).toBeVisible();

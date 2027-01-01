@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Archive, Database, Download, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
 import { errorMessage } from "../apiError";
 import { openAuthenticatedResource } from "../authenticatedResource";
+import { isStepUpRequiredResponse, requestStepUpToken } from "../stepUp";
+import { StepUpForm } from "./StepUpForm";
 
 type RetentionPolicy = {
   policy_key?: string;
@@ -57,6 +59,9 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
   const [tenantAction, setTenantAction] = useState<"archive" | "restore" | null>(null);
   const [confirmTenantInput, setConfirmTenantInput] = useState("");
   const [tenantActionBusy, setTenantActionBusy] = useState(false);
+  const [stepUpPending, setStepUpPending] = useState<{ endpoint: string; body: string } | null>(null);
+  const [stepUpBusy, setStepUpBusy] = useState(false);
+  const [stepUpError, setStepUpError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -174,28 +179,61 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
     }
   };
 
+  const executeTenantAction = (endpoint: string, body: string, stepUpToken = "") =>
+    fetch(`${endpoint}?confirm=${encodeURIComponent(tenantId)}`, {
+      method: "POST",
+      headers: authHeaders({
+        "Content-Type": "application/json",
+        ...(stepUpToken ? { "X-Janus-Step-Up": stepUpToken } : {}),
+      }),
+      body,
+    });
+
+  const completeTenantAction = async (response: Response) => {
+    if (!response.ok) throw new Error(await errorMessage(response));
+    setStatus(`Tenant ${tenantId} ${tenantAction === "archive" ? "archived" : "restored"}`);
+    setTenantAction(null);
+    setConfirmTenantInput("");
+    setStepUpPending(null);
+    setStepUpError("");
+    await load();
+    onTenantsChanged?.();
+  };
+
   const runTenantAction = async () => {
     if (!tenantAction || confirmTenantInput !== tenantId) return;
     setTenantActionBusy(true);
     setStatus("");
     setError("");
+    setStepUpError("");
     try {
       const endpoint = tenantAction === "archive" ? "/api/tenant/archive" : "/api/tenant/restore";
-      const response = await fetch(`${endpoint}?confirm=${encodeURIComponent(tenantId)}`, {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ confirm: tenantId }),
-      });
-      if (!response.ok) throw new Error(await errorMessage(response));
-      setStatus(`Tenant ${tenantId} ${tenantAction === "archive" ? "archived" : "restored"}`);
-      setTenantAction(null);
-      setConfirmTenantInput("");
-      await load();
-      onTenantsChanged?.();
+      const body = JSON.stringify({ confirm: tenantId });
+      const response = await executeTenantAction(endpoint, body);
+      if (await isStepUpRequiredResponse(response)) {
+        setStepUpPending({ endpoint, body });
+        return;
+      }
+      await completeTenantAction(response);
     } catch (err) {
       setError(err instanceof Error ? err.message : `Tenant ${tenantAction} failed`);
     } finally {
       setTenantActionBusy(false);
+    }
+  };
+
+  const confirmTenantStepUp = async (password: string, code: string) => {
+    if (!stepUpPending || !tenantAction) return;
+    setStepUpBusy(true);
+    setStepUpError("");
+    try {
+      const { token } = await requestStepUpToken(password, code);
+      const response = await executeTenantAction(stepUpPending.endpoint, stepUpPending.body, token);
+      await completeTenantAction(response);
+    } catch (err) {
+      setStepUpError(err instanceof Error ? err.message : "Step-up failed");
+    } finally {
+      setStepUpBusy(false);
     }
   };
 
@@ -337,8 +375,23 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
                   >
                     {tenantActionBusy ? "Applying..." : tenantAction === "archive" ? "Confirm archive" : "Confirm restore"}
                   </button>
-                  <button type="button" className={buttonClass} disabled={tenantActionBusy} onClick={() => setTenantAction(null)}>Cancel</button>
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    disabled={tenantActionBusy || stepUpBusy}
+                    onClick={() => { setTenantAction(null); setStepUpPending(null); setStepUpError(""); }}
+                  >
+                    Cancel
+                  </button>
                 </div>
+                {stepUpPending && (
+                  <StepUpForm
+                    busy={stepUpBusy}
+                    error={stepUpError}
+                    onSubmit={confirmTenantStepUp}
+                    onCancel={() => { setStepUpPending(null); setStepUpError(""); }}
+                  />
+                )}
               </div>
             )}
           </div>

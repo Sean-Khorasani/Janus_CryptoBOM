@@ -240,6 +240,7 @@ env > file > default chain — so a single config file can fully configure the s
 | `JANUS_ALLOW_INSECURE_GRPC` | `false` | Allow plaintext gRPC on a non-loopback bind (local development only; loopback does not require it) |
 | `JANUS_DISABLE_AUTH` | `false` | Skip JWT auth (dev only) |
 | `JANUS_JWT_TTL` | `24h` | Access-token lifetime / session timeout (Go duration; clamped 5m–720h) |
+| `JANUS_STEP_UP_TTL` | `5m` | MFA step-up token lifetime for privileged actions (Go duration; clamped 1m–15m) |
 | `JANUS_<ROLE>_PASSWORD` | — | Dev login password for `admin`/`operator`/`viewer` (hashed at startup; no compiled-in defaults) |
 | `JANUS_<ROLE>_PASSWORD_HASH` | - | bcrypt hash for a role login (preferred over plaintext) |
 | `JANUS_<ROLE>_PASSWORD_FILE` | - | Path to a file holding the role password (keeps plaintext out of process env; hashed at startup) |
@@ -525,6 +526,26 @@ active accounts. Tokens minted by break-glass logins are capped at the account
 `expires_at` instead of the normal JWT TTL. Break-glass metadata is included in
 DSAR export/purge, and Settings & Admin exposes create/list/revoke with one-time
 password display.
+
+**MFA step-up for privileged actions.** A signed-in local user with TOTP MFA
+enabled can mint a short-lived, username/tenant-bound step-up token via `POST
+/api/auth/step-up` with `{password, code}` (rate limited; `403` `code:
+mfa_required` if MFA is not enabled; `401` on invalid password/code with lockout
+counting and `STEP_UP_FAILED` audit; success audits `STEP_UP_GRANTED` and
+returns `{step_up_token, expires_at, ttl_seconds}`, TTL from
+`JANUS_STEP_UP_TTL`, default `5m`, clamped 1–15m). The `su_…` token uses a
+derived signing key separate from session JWTs and is never accepted as a
+session bearer token. Pass it in the `X-Janus-Step-Up` header for privileged
+actions: `POST /api/tenant/archive`, `POST /api/tenant/restore`, `DELETE
+/api/tenant/data`, `POST /api/admin/break-glass`, `DELETE
+/api/admin/break-glass/{username}`, active migration enqueue (`POST
+/api/migrations/enqueue` with `dry_run:false`) and active remediation apply
+(`POST /api/llm/suggestions/{id}/apply` with `dry_run:false`). Missing, invalid,
+expired or wrong-user/tenant tokens return `403` with `{"code":
+"step_up_required"}`; dry-run operations remain ungated and `disableAuth`
+deployments bypass the check. API-token sessions cannot mint step-up tokens.
+Settings & Admin shows an inline step-up form after a `step_up_required`
+response for tenant archive/restore and break-glass mint/revoke.
 
 **Multi-tenant memberships and tenant switcher.** Migration 88 adds
 `tenant_memberships` (`username`, `tenant_id`, `role`, `created_by`, timestamps)

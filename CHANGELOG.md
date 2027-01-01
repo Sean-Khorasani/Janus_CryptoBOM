@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- MFA step-up for privileged actions: `POST /api/auth/step-up` verifies the
+  signed-in local user's password + TOTP code (requires MFA enabled, rate
+  limited, lockout-counted, audits `STEP_UP_GRANTED`/`STEP_UP_FAILED`) and mints
+  a short-lived `su_` token bound to username + tenant (separate derived signing
+  key, TTL `JANUS_STEP_UP_TTL` default 5m clamped 1–15m). `X-Janus-Step-Up` is
+  now required for tenant archive/restore, DSAR purge, break-glass mint/revoke,
+  and active (`dry_run:false`) migration enqueue / remediation apply, returning
+  `403` with `code:step_up_required` when missing/invalid/expired; dry-run
+  operations and `disableAuth` deployments remain ungated. Settings & Admin adds
+  an inline step-up form for archive/restore and break-glass flows. Handler
+  tests, UI build and Playwright admin-console/admin-lifecycle/accessibility
+  coverage added.
 - API-token permission-group scoping (migration 93): `api_tokens` gains
   `permission_group_id` (FK `ON DELETE SET NULL`), `POST /api/admin/api-tokens`
   accepts `permission_group_id` (admin-role tokens and unknown/cross-tenant

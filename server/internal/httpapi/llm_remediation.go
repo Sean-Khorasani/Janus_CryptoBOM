@@ -129,6 +129,9 @@ func (a *API) applySuggestion(w http.ResponseWriter, r *http.Request, suggestion
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body) // body is optional; defaults below
 
+	if body.DryRun != nil && !*body.DryRun && !requireStepUpRequest(w, r, a.jwtSecret, a.disableAuth) {
+		return
+	}
 	s, err := a.store.GetSuggestionByID(r.Context(), suggestionID)
 	if errors.Is(err, store.ErrSuggestionNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "suggestion not found"})

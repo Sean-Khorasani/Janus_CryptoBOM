@@ -6,6 +6,7 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   ];
   const groups: Array<Record<string, unknown>> = [];
   const breakGlass: Array<Record<string, unknown>> = [];
+  const stepUpBodies: Record<string, unknown>[] = [];
   const breakGlassPassword = ["bg", "emergency", "pass"].join("-");
   const permissions = [
     { name: "cases:read", description: "View SOC cases and evidence" },
@@ -67,9 +68,16 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
         return route.fulfill({ status: 200, json: { deleted: true, group_id: groupID } });
       }
     }
+    if (path === "/api/auth/step-up" && method === "POST") {
+      stepUpBodies.push(request.postDataJSON() as Record<string, unknown>);
+      return route.fulfill({ status: 200, json: { step_up_token: "su_test-token", expires_at: "2027-01-01T01:15:00Z", ttl_seconds: 300 } });
+    }
     if (path === "/api/admin/break-glass") {
       if (method === "GET") return route.fulfill({ status: 200, json: breakGlass });
       if (method === "POST") {
+        if (request.headers()["x-janus-step-up"] !== "su_test-token") {
+          return route.fulfill({ status: 403, json: { error: "step-up authentication required", code: "step_up_required" } });
+        }
         captured.breakGlass = request.postDataJSON();
         const body = captured.breakGlass as { reason: string; ttl_minutes: number };
         const saved = {
@@ -88,6 +96,9 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
       }
     }
     if (path.startsWith("/api/admin/break-glass/") && method === "DELETE") {
+      if (request.headers()["x-janus-step-up"] !== "su_test-token") {
+        return route.fulfill({ status: 403, json: { error: "step-up authentication required", code: "step_up_required" } });
+      }
       const username = decodeURIComponent(path.slice("/api/admin/break-glass/".length));
       captured.breakGlassRevoke = username;
       const target = breakGlass.find(account => account.username === username);
@@ -232,12 +243,22 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await page.getByLabel("Break-glass reason").fill("SEV-1 admin lockout");
   await page.getByLabel("Break-glass TTL minutes").fill("30");
   await page.getByRole("button", { name: "Create break-glass account" }).click();
+  await expect(page.getByText("Step-up authentication required")).toBeVisible();
+  await page.getByLabel("Step-up password").fill("long-password-123");
+  await page.getByLabel("Step-up authenticator code").fill("123456");
+  await page.getByRole("button", { name: "Confirm step-up" }).click();
   await expect(page.getByText("Created break-glass account breakglass-abc123; password shown once below.")).toBeVisible();
   await expect(page.getByText(breakGlassPassword)).toBeVisible();
+  expect(stepUpBodies[0]).toEqual({ password: "long-password-123", code: "123456" });
   expect(captured.breakGlass).toMatchObject({ reason: "SEV-1 admin lockout", ttl_minutes: 30 });
   await expect(page.getByRole("cell", { name: "breakglass-abc123", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Revoke break-glass account breakglass-abc123" }).click();
+  await expect(page.getByText("Step-up authentication required")).toBeVisible();
+  await page.getByLabel("Step-up password").fill("long-password-123");
+  await page.getByLabel("Step-up authenticator code").fill("654321");
+  await page.getByRole("button", { name: "Confirm step-up" }).click();
   await expect(page.getByText("Revoked break-glass account breakglass-abc123")).toBeVisible();
+  expect(stepUpBodies[1]).toEqual({ password: "long-password-123", code: "654321" });
   expect(captured.breakGlassRevoke).toBe("breakglass-abc123");
 
   await page.getByRole("button", { name: "Revoke sessions for alice" }).click();
