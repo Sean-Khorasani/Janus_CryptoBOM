@@ -473,7 +473,9 @@ rejected (`409` and skipped by the retention worker) so investigation or
 litigation data cannot be erased until an admin lifts the hold. The hold
 state/reason is returned by `GET /api/tenant/settings`, included in DSAR
 exports, and recorded in `TENANT_SETTINGS_UPDATE` audit details. Fleet Command
-includes a **Tenant Settings** panel for admins to edit display name, primary
+includes a **Tenant Settings** panel for admins to edit data-residency
+`data_region` tag and `consent_llm_processing` (when disabled, LLM
+analyze/batch/proxy return `403 consent_required`), display name, primary
 color, support contacts, API-token/local-user quotas and legal hold (reason
 required while held); viewers see the same values read-only.
 

@@ -2350,6 +2350,8 @@ components:
         max_local_users: { type: integer, minimum: 0, maximum: 10000, description: 0 = unlimited }
         legal_hold: { type: boolean, description: Blocks DSAR and retention purges while true }
         legal_hold_reason: { type: string, maxLength: 256, description: Required when legal_hold is true; cleared when false }
+        data_region: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,64}$', description: Optional tenant data-residency region tag }
+        consent_llm_processing: { type: boolean, default: true, description: When false, LLM analyze/batch/proxy endpoints return 403 consent_required }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     EnrollmentToken:

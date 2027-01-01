@@ -77,7 +77,7 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &defaults); err != nil {
 		t.Fatal(err)
 	}
-	if defaults.TenantID != "tenant-a" || defaults.PrimaryColor != "#11845b" || defaults.MaxAPITokens != 0 {
+	if defaults.TenantID != "tenant-a" || defaults.PrimaryColor != "#11845b" || defaults.MaxAPITokens != 0 || !defaults.ConsentLLMProcessing || defaults.DataRegion != "" {
 		t.Fatalf("default settings = %+v", defaults)
 	}
 
@@ -152,6 +152,100 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("missing TENANT_SETTINGS_UPDATE audit entry: %+v", st.iamMockStore.audit)
+	}
+}
+
+func TestTenantDataRegionAndLLMConsentSettings(t *testing.T) {
+	st := newTenantSettingsMockStore()
+	api := &API{store: st, revoked: newRevocationCache()}
+
+	rec := httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings",
+		`{"display_name":"EU","data_region":" eu-central-1 ","consent_llm_processing":false}`,
+		"admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update region/consent: %d %s", rec.Code, rec.Body.String())
+	}
+	var saved store.TenantSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.DataRegion != "eu-central-1" || saved.ConsentLLMProcessing {
+		t.Fatalf("saved region/consent = %+v", saved)
+	}
+
+	// A legacy/partial PUT without the new fields preserves stored values.
+	rec = httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings",
+		`{"display_name":"EU SOC"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("partial update: %d %s", rec.Code, rec.Body.String())
+	}
+	var preserved store.TenantSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &preserved); err != nil {
+		t.Fatal(err)
+	}
+	if preserved.DataRegion != "eu-central-1" || preserved.ConsentLLMProcessing {
+		t.Fatalf("new fields were not preserved: %+v", preserved)
+	}
+
+	for _, bad := range []string{
+		`{"data_region":"bad region"}`,
+		`{"data_region":"` + strings.Repeat("r", 65) + `"}`,
+	} {
+		rec = httptest.NewRecorder()
+		api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings", bad, "admin-a", "admin", "tenant-a"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid body %q = %d, want 400", bad, rec.Code)
+		}
+	}
+
+	// Disabled consent blocks LLM evidence-processing entry points only for that tenant.
+	st.settings["tenant-a"] = &preserved
+	api2 := &API{store: st}
+	for name, call := range map[string]func(http.ResponseWriter, *http.Request){
+		"llmAnalyze":      api2.llmAnalyze,
+		"llmAnalyzeBatch": api2.llmAnalyzeBatch,
+		"llmProxy":        api2.llmProxy,
+	} {
+		rec = httptest.NewRecorder()
+		method := http.MethodPost
+		target := "/api/llm/analyze"
+		if name == "llmProxy" {
+			target = "/api/llm/proxy"
+		} else if name == "llmAnalyzeBatch" {
+			target = "/api/llm/analyze/batch"
+		}
+		call(rec, iamCtxRequest(method, target, `{}`, "op", "operator", "tenant-a"))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "consent_required") {
+			t.Fatalf("%s consent disabled = %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	// Tenant B defaults to consent enabled and reaches normal disabled-provider handling.
+	rec = httptest.NewRecorder()
+	api2.llmAnalyze(rec, iamCtxRequest(http.MethodPost, "/api/llm/analyze", `{}`, "op", "operator", "tenant-b"))
+	if rec.Code == http.StatusForbidden {
+		t.Fatalf("tenant-b should not be blocked by tenant-a consent: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// llm status reports consent and region.
+	rec = httptest.NewRecorder()
+	api2.llmStatus(rec, iamCtxRequest(http.MethodGet, "/api/llm/status", "", "viewer", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"consent_llm_processing":false`) || !strings.Contains(rec.Body.String(), `"data_region":"eu-central-1"`) {
+		t.Fatalf("llm status = %d %s", rec.Code, rec.Body.String())
+	}
+
+	st.iamMockStore.mu.Lock()
+	audits := append([]store.AuditLog(nil), st.iamMockStore.audit...)
+	st.iamMockStore.mu.Unlock()
+	found := false
+	for _, al := range audits {
+		if al.Action == "TENANT_SETTINGS_UPDATE" && strings.Contains(al.Details, "data_region=eu-central-1 consent_llm_processing=false") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("audit missing data_region/consent fields: %+v", audits)
 	}
 }
 

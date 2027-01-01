@@ -10,6 +10,8 @@ type TenantSettings = {
   max_local_users: number;
   legal_hold: boolean;
   legal_hold_reason?: string;
+  data_region?: string;
+  consent_llm_processing: boolean;
   updated_by?: string;
 };
 
@@ -39,6 +41,8 @@ export function TenantSettingsPanel() {
   const [maxLocalUsers, setMaxLocalUsers] = useState(0);
   const [legalHold, setLegalHold] = useState(false);
   const [legalHoldReason, setLegalHoldReason] = useState("");
+  const [dataRegion, setDataRegion] = useState("");
+  const [consentLLM, setConsentLLM] = useState(true);
   const [updatedBy, setUpdatedBy] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -53,6 +57,8 @@ export function TenantSettingsPanel() {
     setMaxLocalUsers(settings.max_local_users || 0);
     setLegalHold(Boolean(settings.legal_hold));
     setLegalHoldReason(settings.legal_hold_reason || "");
+    setDataRegion(settings.data_region || "");
+    setConsentLLM(settings.consent_llm_processing !== false);
     setUpdatedBy(settings.updated_by || "");
   };
 
@@ -90,6 +96,8 @@ export function TenantSettingsPanel() {
           max_local_users: Number(maxLocalUsers),
           legal_hold: legalHold,
           legal_hold_reason: legalHoldReason,
+          data_region: dataRegion,
+          consent_llm_processing: consentLLM,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -142,6 +150,14 @@ export function TenantSettingsPanel() {
           <label className="flex flex-col gap-1">
             <span className="font-medium">Max local users (0 = unlimited)</span>
             <input aria-label="Max local users" type="number" min={0} max={10000} value={maxLocalUsers} disabled={!canManage} onChange={event => setMaxLocalUsers(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Data region</span>
+            <input aria-label="Data region" value={dataRegion} maxLength={64} disabled={!canManage} onChange={event => setDataRegion(event.target.value)} placeholder="e.g. eu-central-1 or on-prem" className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <input aria-label="Allow LLM evidence processing" type="checkbox" checked={consentLLM} disabled={!canManage} onChange={event => setConsentLLM(event.target.checked)} />
+            <span>Allow LLM evidence processing for this tenant (required for analyze/batch/proxy; disabling returns consent_required)</span>
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
             <input aria-label="Legal hold" type="checkbox" checked={legalHold} disabled={!canManage} onChange={event => setLegalHold(event.target.checked)} />

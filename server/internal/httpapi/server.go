@@ -1889,6 +1889,9 @@ func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 	if a.rejectDisabledFeature(w, r, "llm_analysis") {
 		return
 	}
+	if !a.requireLLMProcessingConsent(w, r) {
+		return
+	}
 
 	// Raw passthrough is an operator-only escape hatch: it bypasses the normal
 	// analysis/remediation service (provenance, schema validation, budgets), so

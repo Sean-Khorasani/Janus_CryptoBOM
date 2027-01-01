@@ -2063,6 +2063,10 @@ CREATE TABLE IF NOT EXISTS tenant_feature_flags (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 `},
+	{72, "Tenant data region and LLM evidence-processing consent", `
+ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS data_region TEXT NOT NULL DEFAULT '';
+ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS consent_llm_processing BOOLEAN NOT NULL DEFAULT true;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3837,24 +3841,27 @@ var (
 )
 
 type TenantSettings struct {
-	TenantID        string    `json:"tenant_id"`
-	DisplayName     string    `json:"display_name"`
-	PrimaryColor    string    `json:"primary_color"`
-	SupportEmail    string    `json:"support_email"`
-	SupportURL      string    `json:"support_url"`
-	MaxAPITokens    int       `json:"max_api_tokens"`
-	MaxLocalUsers   int       `json:"max_local_users"`
-	LegalHold       bool      `json:"legal_hold"`
-	LegalHoldReason string    `json:"legal_hold_reason,omitempty"`
-	UpdatedBy       string    `json:"updated_by,omitempty"`
-	UpdatedAt       time.Time `json:"updated_at,omitempty"`
+	TenantID             string    `json:"tenant_id"`
+	DisplayName          string    `json:"display_name"`
+	PrimaryColor         string    `json:"primary_color"`
+	SupportEmail         string    `json:"support_email"`
+	SupportURL           string    `json:"support_url"`
+	MaxAPITokens         int       `json:"max_api_tokens"`
+	MaxLocalUsers        int       `json:"max_local_users"`
+	LegalHold            bool      `json:"legal_hold"`
+	LegalHoldReason      string    `json:"legal_hold_reason,omitempty"`
+	DataRegion           string    `json:"data_region,omitempty"`
+	ConsentLLMProcessing bool      `json:"consent_llm_processing"`
+	UpdatedBy            string    `json:"updated_by,omitempty"`
+	UpdatedAt            time.Time `json:"updated_at,omitempty"`
 }
 
 // DefaultTenantSettings returns tenant settings defaults for tenants without a row.
 func DefaultTenantSettings(tenantID string) *TenantSettings {
 	return &TenantSettings{
-		TenantID:     tenantID,
-		PrimaryColor: "#11845b",
+		TenantID:             tenantID,
+		PrimaryColor:         "#11845b",
+		ConsentLLMProcessing: true,
 	}
 }
 
@@ -4468,10 +4475,11 @@ func (p *Postgres) GetTenantSettings(ctx context.Context, tenantID string) (*Ten
 	var updatedBy string
 	var updatedAt time.Time
 	err := p.pool.QueryRow(ctx, `SELECT display_name, primary_color, support_email, support_url,
-  max_api_tokens, max_local_users, legal_hold, legal_hold_reason, updated_by, updated_at
+  max_api_tokens, max_local_users, legal_hold, legal_hold_reason, data_region, consent_llm_processing, updated_by, updated_at
 FROM tenant_settings WHERE tenant_id=$1`, tenantID).Scan(
 		&s.DisplayName, &s.PrimaryColor, &s.SupportEmail, &s.SupportURL,
-		&s.MaxAPITokens, &s.MaxLocalUsers, &s.LegalHold, &s.LegalHoldReason, &updatedBy, &updatedAt)
+		&s.MaxAPITokens, &s.MaxLocalUsers, &s.LegalHold, &s.LegalHoldReason,
+		&s.DataRegion, &s.ConsentLLMProcessing, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, nil
 	}
@@ -4493,8 +4501,8 @@ func (p *Postgres) UpsertTenantSettings(ctx context.Context, tenantID string, s 
 	}
 	err := p.pool.QueryRow(ctx, `INSERT INTO tenant_settings
 (tenant_id, display_name, primary_color, support_email, support_url, max_api_tokens, max_local_users,
- legal_hold, legal_hold_reason, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
+ legal_hold, legal_hold_reason, data_region, consent_llm_processing, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   display_name=EXCLUDED.display_name,
   primary_color=EXCLUDED.primary_color,
@@ -4504,11 +4512,14 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   max_local_users=EXCLUDED.max_local_users,
   legal_hold=EXCLUDED.legal_hold,
   legal_hold_reason=EXCLUDED.legal_hold_reason,
+  data_region=EXCLUDED.data_region,
+  consent_llm_processing=EXCLUDED.consent_llm_processing,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING updated_at`,
 		tenantID, s.DisplayName, s.PrimaryColor, s.SupportEmail, s.SupportURL,
-		s.MaxAPITokens, s.MaxLocalUsers, s.LegalHold, s.LegalHoldReason, updatedBy).Scan(&s.UpdatedAt)
+		s.MaxAPITokens, s.MaxLocalUsers, s.LegalHold, s.LegalHoldReason,
+		s.DataRegion, s.ConsentLLMProcessing, updatedBy).Scan(&s.UpdatedAt)
 	if err != nil {
 		return err
 	}

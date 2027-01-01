@@ -32,6 +32,9 @@ func (a *API) llmAnalyze(w http.ResponseWriter, r *http.Request) {
 	if a.rejectDisabledFeature(w, r, "llm_analysis") {
 		return
 	}
+	if !a.requireLLMProcessingConsent(w, r) {
+		return
+	}
 	svc := a.llmServiceForTenant(r.Context(), TenantFromContext(r.Context()))
 	if !svc.IsEnabled() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
@@ -319,17 +322,25 @@ func (a *API) llmStatus(w http.ResponseWriter, r *http.Request) {
 	tenant := TenantFromContext(r.Context())
 	svc := a.llmServiceForTenant(r.Context(), tenant)
 	eff, source := a.effectiveTenantLLMSummary(r.Context(), tenant)
+	consentSent := true
+	dataRegion := ""
+	if settings, err := a.store.GetTenantSettings(r.Context(), tenant); err == nil && settings != nil {
+		consentSent = settings.ConsentLLMProcessing
+		dataRegion = settings.DataRegion
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"capability_mode":     string(svc.Mode()),
-		"enabled":             svc.IsEnabled(),
-		"suggest_remediation": svc.CanSuggestRemediation(),
-		"model_analysis":      eff.ModelAnalysis,
-		"model_remediation":   eff.ModelRemediation,
-		"base_url_configured": eff.BaseURL != "",
-		"api_key_configured":  eff.APIKey() != "",
-		"config_source":       source,
-		"tenant_configured":   source == "tenant",
-		"feature_enabled":     a.tenantFeatureEnabled(r.Context(), "llm_analysis"),
+		"capability_mode":        string(svc.Mode()),
+		"enabled":                svc.IsEnabled(),
+		"suggest_remediation":    svc.CanSuggestRemediation(),
+		"model_analysis":         eff.ModelAnalysis,
+		"model_remediation":      eff.ModelRemediation,
+		"base_url_configured":    eff.BaseURL != "",
+		"api_key_configured":     eff.APIKey() != "",
+		"config_source":          source,
+		"tenant_configured":      source == "tenant",
+		"feature_enabled":        a.tenantFeatureEnabled(r.Context(), "llm_analysis"),
+		"consent_llm_processing": consentSent,
+		"data_region":            dataRegion,
 	})
 }
 

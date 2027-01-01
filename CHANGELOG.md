@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant data-residency tag and LLM processing consent (migration 72):
+  `tenant_settings` adds optional `data_region` (`[A-Za-z0-9_.:-]{1,64}`)
+  and `consent_llm_processing` (default true). Partial PUTs omitting either
+  field preserve stored values; admin writes are validated and audited.
+  Disabling consent blocks `/api/llm/analyze`, `/api/llm/analyze/batch` and
+  `/api/llm/proxy` with `403 consent_required`; `/api/llm/status` reports
+  consent and region. Fleet Command Tenant Settings exposes both fields with
+  Playwright coverage; Go handler tests and live Postgres persistence/
+  isolation test `TestTenantSettingsRegionAndConsentLive` pass.
+  API_REFERENCE/OpenAPI/GUIDE updated.
 - Findings confidence filter: the findings toolbar adds a minimum-confidence
   selector (Any/50/70/85%) filtering client-visible findings using the
   reported detection confidence, and saved views now persist/restore it

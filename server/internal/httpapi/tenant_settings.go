@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -14,7 +15,10 @@ import (
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
-var hexColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var (
+	hexColorPattern   = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	dataRegionPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+)
 
 // validateTenantSettings validates branding/support/quota fields and normalizes
 // whitespace. Returns a user-facing error string on validation failure.
@@ -24,6 +28,10 @@ func validateTenantSettings(s *store.TenantSettings) string {
 	s.SupportEmail = strings.TrimSpace(s.SupportEmail)
 	s.SupportURL = strings.TrimSpace(s.SupportURL)
 	s.LegalHoldReason = strings.TrimSpace(s.LegalHoldReason)
+	s.DataRegion = strings.TrimSpace(s.DataRegion)
+	if s.DataRegion != "" && !dataRegionPattern.MatchString(s.DataRegion) {
+		return "data_region must be 1-64 characters of letters, digits, _, ., : or -"
+	}
 	if len(s.LegalHoldReason) > 256 {
 		return "legal_hold_reason must be at most 256 characters"
 	}
@@ -85,10 +93,32 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "changing tenant settings requires admin role"})
 			return
 		}
-		var s store.TenantSettings
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<15)).Decode(&s); err != nil {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<15))
+		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 			return
+		}
+		var s store.TenantSettings
+		if err := json.Unmarshal(raw, &s); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+			return
+		}
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &fields)
+		_, hasConsent := fields["consent_llm_processing"]
+		_, hasRegion := fields["data_region"]
+		if !hasConsent || !hasRegion {
+			existing, gerr := a.store.GetTenantSettings(r.Context(), tenant)
+			if gerr == nil && existing != nil {
+				if !hasConsent {
+					s.ConsentLLMProcessing = existing.ConsentLLMProcessing
+				}
+				if !hasRegion {
+					s.DataRegion = existing.DataRegion
+				}
+			} else if !hasConsent {
+				s.ConsentLLMProcessing = true
+			}
 		}
 		if msg := validateTenantSettings(&s); msg != "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
@@ -104,6 +134,7 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 		if s.LegalHold {
 			details += " legal_hold_reason=" + s.LegalHoldReason
 		}
+		details += " data_region=" + s.DataRegion + " consent_llm_processing=" + strconv.FormatBool(s.ConsentLLMProcessing)
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "TENANT_SETTINGS_UPDATE",
@@ -113,4 +144,18 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// requireLLMProcessingConsent enforces the tenant's privacy consent registry
+// for LLM evidence processing. Missing settings default to allowed.
+func (a *API) requireLLMProcessingConsent(w http.ResponseWriter, r *http.Request) bool {
+	settings, err := a.store.GetTenantSettings(r.Context(), TenantFromContext(r.Context()))
+	if err == nil && settings != nil && !settings.ConsentLLMProcessing {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "LLM evidence processing consent is disabled for this tenant",
+			"code":  "consent_required",
+		})
+		return false
+	}
+	return true
 }
