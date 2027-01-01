@@ -151,6 +151,10 @@ func scimBaseURL(r *http.Request) string {
 }
 
 func (a *API) scimDispatch(w http.ResponseWriter, r *http.Request) {
+	if !a.tenantFeatureEnabled(r.Context(), "scim_provisioning") {
+		writeSCIMError(w, http.StatusForbidden, "", "SCIM provisioning is disabled for this tenant")
+		return
+	}
 	base := scimBaseURL(r)
 	const usersPath = "/scim/v2/Users"
 	const groupsPath = "/scim/v2/Groups"

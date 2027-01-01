@@ -127,6 +127,9 @@ func (a *API) reportSchedules(w http.ResponseWriter, r *http.Request) {
 		if !requireWriteRole(w, r) {
 			return
 		}
+		if a.rejectDisabledFeature(w, r, "scheduled_reports") {
+			return
+		}
 		var in reportScheduleInput
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&in); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -186,6 +189,9 @@ func (a *API) reportScheduleItem(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, sched)
 	case http.MethodPut:
 		if !requireWriteRole(w, r) {
+			return
+		}
+		if a.rejectDisabledFeature(w, r, "scheduled_reports") {
 			return
 		}
 		existing, err := a.store.GetReportSchedule(r.Context(), tenant, rest)
@@ -250,6 +256,9 @@ func (a *API) reportScheduleItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) runReportScheduleNow(w http.ResponseWriter, r *http.Request, scheduleID string) {
+	if a.rejectDisabledFeature(w, r, "scheduled_reports") {
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return

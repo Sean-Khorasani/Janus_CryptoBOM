@@ -691,7 +691,10 @@ archive/restore, DSAR data export and PostgreSQL backup/restore command
 reference), security & secret rotation health (`GET /api/admin/security-health`
 checks command-signing/JWT/encryption/agent-master keys, TLS/mTLS, metrics
 token exposure and LLM key state without returning secret values, with
-warnings and a rotation-procedure reference), guided setup checklist
+warnings and a rotation-procedure reference), tenant feature flags
+(`GET/PUT /api/tenant/feature-flags` for `llm_analysis`, `scheduled_reports`,
+`async_exports` and `scim_provisioning`; disabled features return `403
+feature_disabled`), guided setup checklist
 (`GET /api/admin/onboarding-status` covering database, secret hygiene,
 TLS/mTLS, optional OIDC, enrolled agents and audit-chain verification with
 section anchors), OIDC SSO provider configuration,

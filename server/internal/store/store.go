@@ -2055,6 +2055,14 @@ CREATE INDEX IF NOT EXISTS idx_llm_provenance_created ON llm_provenance(created_
 	{70, "Retention purge index for LLM analysis jobs", `
 CREATE INDEX IF NOT EXISTS idx_llm_analysis_jobs_created ON llm_analysis_jobs(created_at);
 `},
+	{71, "Per-tenant feature flags", `
+CREATE TABLE IF NOT EXISTS tenant_feature_flags (
+  tenant_id  TEXT PRIMARY KEY,
+  flags      JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -6298,6 +6306,7 @@ type TenantDataExport struct {
 	TenantID               string          `json:"tenant_id"`
 	Tenant                 *Tenant         `json:"tenant,omitempty"`
 	TenantSettings         json.RawMessage `json:"tenant_settings"`
+	TenantFeatureFlags     json.RawMessage `json:"tenant_feature_flags"`
 	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
 	TenantPolicyRevisions  json.RawMessage `json:"tenant_policy_revisions"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
@@ -6382,6 +6391,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		strip []string
 	}{
 		{&out.TenantSettings, `SELECT * FROM tenant_settings WHERE tenant_id=$1`, nil},
+		{&out.TenantFeatureFlags, `SELECT * FROM tenant_feature_flags WHERE tenant_id=$1`, nil},
 		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
 		{&out.TenantPolicyRevisions, `SELECT * FROM tenant_policy_revisions WHERE tenant_id=$1 ORDER BY revision_id`, nil},
 		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
@@ -6518,6 +6528,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
 		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},
 		{"tenant_oidc_configs", `DELETE FROM tenant_oidc_configs WHERE tenant_id=$1`},
+		{"tenant_feature_flags", `DELETE FROM tenant_feature_flags WHERE tenant_id=$1`},
 		{"tenant_settings", `DELETE FROM tenant_settings WHERE tenant_id=$1`},
 		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},

@@ -44,6 +44,9 @@ func exportJobDefaultType(format string) (filename, contentType string) {
 func (a *API) exports(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
+		if a.rejectDisabledFeature(w, r, "async_exports") {
+			return
+		}
 		var body struct {
 			Format string `json:"format"`
 		}

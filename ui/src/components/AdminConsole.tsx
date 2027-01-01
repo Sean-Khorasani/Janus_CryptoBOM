@@ -7,6 +7,7 @@ import { AdminOIDCPanel } from "./AdminOIDCPanel";
 import { AdminDataLifecyclePanel } from "./AdminDataLifecyclePanel";
 import { AdminSecurityHealthPanel } from "./AdminSecurityHealthPanel";
 import { AdminSetupPanel } from "./AdminSetupPanel";
+import { AdminFeatureFlagsPanel } from "./AdminFeatureFlagsPanel";
 
 type Health = { status?: string; db?: string; api_version?: string };
 type ReleaseCheck = { release_ready?: boolean; checks?: { name: string; status: string; detail: string }[] };
@@ -496,6 +497,7 @@ export function AdminConsole() {
       {isAdmin && (
         <>
           <AdminSetupPanel />
+          <AdminFeatureFlagsPanel />
           <AdminSecurityHealthPanel />
 
           <div className={cardClass} aria-labelledby="admin-users-heading">

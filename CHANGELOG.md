@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Per-tenant feature flags (schema 71 `tenant_feature_flags`):
+  `GET/PUT /api/tenant/feature-flags` (admin, partial merge, validation,
+  audit `TENANT_FEATURE_FLAGS_UPDATE`, DSAR export/purge and tenant purge
+  integration) for `llm_analysis`, `scheduled_reports`, `async_exports` and
+  `scim_provisioning` (all default enabled). Disabled flags fail closed with
+  `403` `code:"feature_disabled"` on LLM analyze/batch/proxy, scheduled-report
+  create/update/run, `POST /api/exports` and SCIM endpoints; `/api/llm/status`
+  reports `feature_enabled`. Settings & Admin adds a Tenant feature flags panel
+  with checkboxes and save; Go handler tests and live PostgreSQL persistence/
+  isolation test pass; Playwright `admin-feature-flags.spec.ts` passes.
+  API_REFERENCE/OpenAPI/GUIDE/ARCHITECTURE updated.
 - Remediation burn-down, velocity and SLA history:
   `GET /api/analytics/remediation?days=1..365` computes tenant-scoped daily
   points (created, resolved, reopened, on-time/late closures, end-of-day open

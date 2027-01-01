@@ -108,6 +108,9 @@ func (a *API) llmAnalyzeBatch(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if a.rejectDisabledFeature(w, r, "llm_analysis") {
+		return
+	}
 	tenant := TenantFromContext(r.Context())
 	svc := a.llmServiceForTenant(r.Context(), tenant)
 	if !svc.IsEnabled() {

@@ -29,6 +29,9 @@ func (a *API) llmAnalyze(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if a.rejectDisabledFeature(w, r, "llm_analysis") {
+		return
+	}
 	svc := a.llmServiceForTenant(r.Context(), TenantFromContext(r.Context()))
 	if !svc.IsEnabled() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
@@ -326,6 +329,7 @@ func (a *API) llmStatus(w http.ResponseWriter, r *http.Request) {
 		"api_key_configured":  eff.APIKey() != "",
 		"config_source":       source,
 		"tenant_configured":   source == "tenant",
+		"feature_enabled":     a.tenantFeatureEnabled(r.Context(), "llm_analysis"),
 	})
 }
 

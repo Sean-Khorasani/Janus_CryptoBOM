@@ -1288,6 +1288,31 @@ paths:
       responses:
         '200': { description: Deleted }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/tenant/feature-flags:
+    get:
+      tags: [Admin & governance]
+      summary: Caller-tenant feature flag settings (admin)
+      responses:
+        '200': { description: Tenant ID, effective flags, available flag metadata and update metadata }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Admin & governance]
+      summary: Update caller-tenant feature flag overrides (admin; partial merge, audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flags]
+              properties:
+                flags:
+                  type: object
+                  additionalProperties: { type: boolean }
+      responses:
+        '200': { description: Saved effective flags }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/tenant/settings:
     get:
       tags: [Tenants]

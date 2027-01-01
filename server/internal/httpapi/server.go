@@ -240,6 +240,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/tenant/settings", api.tenantSettings)
 	mux.HandleFunc("/api/tenant/update-policy", api.tenantUpdatePolicy)
 	mux.Handle("/api/tenant/llm-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantLLMConfig)))
+	mux.Handle("/api/tenant/feature-flags", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantFeatureFlags)))
 	// Tenant data subject export and purge (admin-only, caller tenant).
 	mux.Handle("/api/tenant/data-export", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataExport)))
 	mux.Handle("/api/tenant/data", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataDelete)))
@@ -1877,6 +1878,9 @@ func (a *API) exportSIEM(w http.ResponseWriter, r *http.Request) {
 func (a *API) llmProxy(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if a.rejectDisabledFeature(w, r, "llm_analysis") {
 		return
 	}
 
