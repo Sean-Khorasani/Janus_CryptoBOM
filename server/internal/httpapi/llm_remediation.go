@@ -203,6 +203,15 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 	if dryRunReq != nil {
 		dryRun = *dryRunReq
 	}
+	if !dryRun {
+		tenant := TenantFromContext(ctx)
+		if tenant == "" {
+			tenant = "default"
+		}
+		if status, _, msg := a.checkActiveMigrationWindow(ctx, tenant, actor, "llm_remediation_"+mode, f.HostUUID, func(al *store.AuditLog) { insertAuditFor(ctx, a.store, al) }); status != 0 {
+			return nil, status, msg
+		}
+	}
 	profile := f.MigrationProfile
 	if profile == "" {
 		profile = "llm-remediation"

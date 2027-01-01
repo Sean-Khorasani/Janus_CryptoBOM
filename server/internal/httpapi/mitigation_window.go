@@ -15,8 +15,15 @@ import (
 type mitigationWindowRequest struct {
 	Label       string `json:"label"`
 	Description string `json:"description"`
+	Kind        string `json:"kind"`
 	StartsAt    string `json:"starts_at"`
 	EndsAt      string `json:"ends_at"`
+}
+
+var mitigationWindowKinds = map[string]bool{
+	"annotation":  true,
+	"blackout":    true,
+	"maintenance": true,
 }
 
 // mitigationWindows handles GET/POST /api/analytics/mitigation-windows.
@@ -48,14 +55,29 @@ func (a *API) mitigationWindows(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "from must be before to"})
 			return
 		}
+		kindFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+		if kindFilter != "" && !mitigationWindowKinds[kindFilter] {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "kind must be annotation, blackout or maintenance"})
+			return
+		}
 		windows, err := a.store.ListMitigationWindows(r.Context(), tenant, from, to)
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		if windows == nil {
-			windows = []store.MitigationWindow{}
+		filtered := make([]store.MitigationWindow, 0, len(windows))
+		for _, w := range windows {
+			kind := w.Kind
+			if kind == "" {
+				kind = "annotation"
+			}
+			w.Kind = kind
+			if kindFilter != "" && kind != kindFilter {
+				continue
+			}
+			filtered = append(filtered, w)
 		}
+		windows = filtered
 		w.Header().Set("X-Total-Count", fmt.Sprintf("%d", len(windows)))
 		writeJSON(w, http.StatusOK, windows)
 	case http.MethodPost:
@@ -77,6 +99,14 @@ func (a *API) mitigationWindows(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "description must be at most 512 characters"})
 			return
 		}
+		kind := strings.ToLower(strings.TrimSpace(req.Kind))
+		if kind == "" {
+			kind = "annotation"
+		}
+		if !mitigationWindowKinds[kind] {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "kind must be annotation, blackout or maintenance"})
+			return
+		}
 		startsAt, err := time.Parse(time.RFC3339, strings.TrimSpace(req.StartsAt))
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "starts_at must be an RFC3339 timestamp"})
@@ -94,7 +124,7 @@ func (a *API) mitigationWindows(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		saved, err := a.store.CreateMitigationWindow(r.Context(), &store.MitigationWindow{
-			TenantID: tenant, Label: req.Label, Description: req.Description,
+			TenantID: tenant, Label: req.Label, Description: req.Description, Kind: kind,
 			StartsAt: startsAt, EndsAt: endsAt, CreatedBy: auditActor(r),
 		})
 		if err != nil {
@@ -103,7 +133,7 @@ func (a *API) mitigationWindows(w http.ResponseWriter, r *http.Request) {
 		}
 		a.insertAudit(r, &store.AuditLog{
 			Action:  "MITIGATION_WINDOW_CREATE",
-			Details: fmt.Sprintf("window_id=%s label=%s starts_at=%s ends_at=%s", saved.WindowID, saved.Label, startsAt.Format(time.RFC3339), endsAt.Format(time.RFC3339)),
+			Details: fmt.Sprintf("window_id=%s label=%s kind=%s starts_at=%s ends_at=%s", saved.WindowID, saved.Label, kind, startsAt.Format(time.RFC3339), endsAt.Format(time.RFC3339)),
 		})
 		writeJSON(w, http.StatusCreated, saved)
 	default:

@@ -110,7 +110,8 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 		_, hasRegion := fields["data_region"]
 		_, hasBinary := fields["consent_binary_analysis"]
 		_, hasMemory := fields["consent_memory_scraping"]
-		if !hasConsent || !hasRegion || !hasBinary || !hasMemory {
+		_, hasEnforceMaint := fields["enforce_maintenance_windows"]
+		if !hasConsent || !hasRegion || !hasBinary || !hasMemory || !hasEnforceMaint {
 			existing, gerr := a.store.GetTenantSettings(r.Context(), tenant)
 			if gerr == nil && existing != nil {
 				if !hasConsent {
@@ -124,6 +125,9 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 				}
 				if !hasMemory {
 					s.ConsentMemoryScraping = existing.ConsentMemoryScraping
+				}
+				if !hasEnforceMaint {
+					s.EnforceMaintenanceWindows = existing.EnforceMaintenanceWindows
 				}
 			} else {
 				if !hasConsent {
@@ -153,7 +157,8 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		details += " data_region=" + s.DataRegion + " consent_llm_processing=" + strconv.FormatBool(s.ConsentLLMProcessing) +
 			" consent_binary_analysis=" + strconv.FormatBool(s.ConsentBinaryAnalysis) +
-			" consent_memory_scraping=" + strconv.FormatBool(s.ConsentMemoryScraping)
+			" consent_memory_scraping=" + strconv.FormatBool(s.ConsentMemoryScraping) +
+			" enforce_maintenance_windows=" + strconv.FormatBool(s.EnforceMaintenanceWindows)
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "TENANT_SETTINGS_UPDATE",

@@ -11,25 +11,33 @@ import (
 )
 
 // MitigationWindow is a tenant-scoped time range annotation for analytics
-// trends (for example a planned migration or change-freeze window).
+// trends and migration calendar policy. Kind is "annotation" (trend annotation
+// only, default), "blackout" (blocks active non-dry-run migration commands while
+// active) or "maintenance" (approved change window; when tenant settings
+// enforce_maintenance_windows is true, active migrations require an active
+// maintenance window).
 type MitigationWindow struct {
 	WindowID    string    `json:"window_id"`
 	TenantID    string    `json:"tenant_id,omitempty"`
 	Label       string    `json:"label"`
 	Description string    `json:"description,omitempty"`
+	Kind        string    `json:"kind"`
 	StartsAt    time.Time `json:"starts_at"`
 	EndsAt      time.Time `json:"ends_at"`
 	CreatedBy   string    `json:"created_by,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-const mitigationWindowColumns = `window_id::text, tenant_id, label, description, starts_at, ends_at, created_by, created_at`
+const mitigationWindowColumns = `window_id::text, tenant_id, label, description, COALESCE(kind,'annotation'), starts_at, ends_at, created_by, created_at`
 
 func scanMitigationWindow(row pgx.Row) (*MitigationWindow, error) {
 	var w MitigationWindow
-	if err := row.Scan(&w.WindowID, &w.TenantID, &w.Label, &w.Description,
+	if err := row.Scan(&w.WindowID, &w.TenantID, &w.Label, &w.Description, &w.Kind,
 		&w.StartsAt, &w.EndsAt, &w.CreatedBy, &w.CreatedAt); err != nil {
 		return nil, err
+	}
+	if w.Kind == "" {
+		w.Kind = "annotation"
 	}
 	return &w, nil
 }
@@ -77,11 +85,15 @@ func (p *Postgres) CreateMitigationWindow(ctx context.Context, w *MitigationWind
 	if w.WindowID == "" {
 		w.WindowID = uuid.NewString()
 	}
+	kind := w.Kind
+	if kind == "" {
+		kind = "annotation"
+	}
 	row := p.pool.QueryRow(ctx, `INSERT INTO mitigation_windows
-(window_id, tenant_id, label, description, starts_at, ends_at, created_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7)
+(window_id, tenant_id, label, description, kind, starts_at, ends_at, created_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 RETURNING `+mitigationWindowColumns,
-		w.WindowID, w.TenantID, w.Label, w.Description, w.StartsAt, w.EndsAt, w.CreatedBy)
+		w.WindowID, w.TenantID, w.Label, w.Description, kind, w.StartsAt, w.EndsAt, w.CreatedBy)
 	return scanMitigationWindow(row)
 }
 

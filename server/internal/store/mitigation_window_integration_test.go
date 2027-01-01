@@ -16,6 +16,7 @@ func TestMitigationWindowsStoreAndDSARLive(t *testing.T) {
 	other := fmt.Sprintf("mitigation-other-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM mitigation_windows WHERE tenant_id IN ($1,$2)`, tenant, other)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenant_settings WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id IN ($1,$2)`, tenant, other)
 	})
 	for _, id := range []string{tenant, other} {
@@ -71,5 +72,44 @@ func TestMitigationWindowsStoreAndDSARLive(t *testing.T) {
 	otherList, err := pg.ListMitigationWindows(ctx, other, nil, nil)
 	if err != nil || len(otherList) != 1 {
 		t.Fatalf("other tenant windows = %+v err=%v", otherList, err)
+	}
+
+	// Schema 113 window kinds and tenant enforce_maintenance_windows setting.
+	blackout, err := pg.CreateMitigationWindow(ctx, &MitigationWindow{
+		TenantID: tenant, Label: "Freeze window", Kind: "blackout",
+		StartsAt: base.Add(-time.Hour), EndsAt: base.Add(time.Hour), CreatedBy: "admin",
+	})
+	if err != nil || blackout.Kind != "blackout" {
+		t.Fatalf("create blackout window = %+v err=%v", blackout, err)
+	}
+	nowWindow, err := pg.CreateMitigationWindow(ctx, &MitigationWindow{
+		TenantID: tenant, Label: "Approved change window", Kind: "maintenance",
+		StartsAt: time.Now().UTC().Add(-time.Minute), EndsAt: time.Now().UTC().Add(time.Hour), CreatedBy: "admin",
+	})
+	if err != nil || nowWindow.Kind != "maintenance" {
+		t.Fatalf("create maintenance window = %+v err=%v", nowWindow, err)
+	}
+	nowT := time.Now().UTC()
+	activeWindows, err := pg.ListMitigationWindows(ctx, tenant, &nowT, &nowT)
+	if err != nil || len(activeWindows) != 1 || activeWindows[0].WindowID != nowWindow.WindowID || activeWindows[0].Kind != "maintenance" {
+		t.Fatalf("active windows at now = %+v err=%v", activeWindows, err)
+	}
+
+	// Default tenant settings have enforce_maintenance_windows=false; Upsert persists it.
+	s, err := pg.GetTenantSettings(ctx, tenant)
+	if err != nil || s.EnforceMaintenanceWindows {
+		t.Fatalf("default enforce_maintenance_windows = %+v err=%v", s, err)
+	}
+	s.EnforceMaintenanceWindows = true
+	if err := pg.UpsertTenantSettings(ctx, tenant, s, "admin"); err != nil {
+		t.Fatalf("upsert tenant settings enforce=true: %v", err)
+	}
+	loadedS, err := pg.GetTenantSettings(ctx, tenant)
+	if err != nil || !loadedS.EnforceMaintenanceWindows || loadedS.UpdatedBy != "admin" {
+		t.Fatalf("loaded tenant settings enforce=true = %+v err=%v", loadedS, err)
+	}
+	otherS, err := pg.GetTenantSettings(ctx, other)
+	if err != nil || otherS.EnforceMaintenanceWindows {
+		t.Fatalf("other tenant settings enforce should be false = %+v err=%v", otherS, err)
 	}
 }

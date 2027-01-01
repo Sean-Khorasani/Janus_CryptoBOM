@@ -4,6 +4,7 @@ type MitigationWindow = {
   window_id: string;
   label: string;
   description?: string;
+  kind?: string;
   starts_at: string;
   ends_at: string;
   created_by?: string;
@@ -23,6 +24,7 @@ export function MitigationWindowsPanel() {
   const [windows, setWindows] = useState<MitigationWindow[]>([]);
   const [label, setLabel] = useState("");
   const [description, setDescription] = useState("");
+  const [kind, setKind] = useState("annotation");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [loading, setLoading] = useState(false);
@@ -68,6 +70,7 @@ export function MitigationWindowsPanel() {
         body: JSON.stringify({
           label,
           description,
+          kind,
           starts_at: start.toISOString(),
           ends_at: end.toISOString(),
         }),
@@ -85,6 +88,7 @@ export function MitigationWindowsPanel() {
       setStatus(`Mitigation window "${saved.label}" added.`);
       setLabel("");
       setDescription("");
+      setKind("annotation");
       setStartsAt("");
       setEndsAt("");
       await load();
@@ -126,7 +130,7 @@ export function MitigationWindowsPanel() {
       <div className="mb-4">
         <h2 id="mitigation-windows-title" className="text-base font-semibold dark:text-[#e8ede9]">Mitigation Windows</h2>
         <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-          Annotate planned migration, change-freeze or remediation windows for analytics context.
+          Annotation windows appear only on trend charts; blackout windows block active (non-dry-run) migrations; maintenance windows define approved change windows when maintenance-window enforcement is enabled in Tenant Settings.
         </p>
       </div>
 
@@ -135,6 +139,14 @@ export function MitigationWindowsPanel() {
           <label>
             Label
             <input aria-label="Mitigation window label" required maxLength={120} value={label} onChange={event => setLabel(event.target.value)} placeholder="Q1 TLS migration" className="mt-1 w-full rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label>
+            Kind
+            <select aria-label="Mitigation window kind" value={kind} onChange={event => setKind(event.target.value)} className="mt-1 w-full rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+              <option value="annotation">annotation (chart overlay)</option>
+              <option value="blackout">blackout (block active migrations)</option>
+              <option value="maintenance">maintenance (approved window)</option>
+            </select>
           </label>
           <label>
             Description
@@ -175,7 +187,12 @@ export function MitigationWindowsPanel() {
               <tr><td colSpan={canManage ? 6 : 5} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">{loading ? "Loading mitigation windows..." : "No mitigation windows configured."}</td></tr>
             ) : windows.map(window => (
               <tr key={window.window_id} className="border-b border-[#edf1ea] dark:border-[#2a3a30]" data-testid={`mitigation-window-${window.window_id}`}>
-                <td className="p-2 font-medium dark:text-[#e8ede9]">{window.label}</td>
+                <td className="p-2 font-medium dark:text-[#e8ede9]">
+                  {window.label}
+                  <span className="ml-1.5 rounded bg-[#edf1ea] px-1.5 py-0.5 text-[10px] font-normal text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]" data-testid={`kind-${window.window_id}`}>
+                    {window.kind || "annotation"}
+                  </span>
+                </td>
                 <td className="p-2 max-w-64">{window.description || "-"}</td>
                 <td className="p-2 whitespace-nowrap">{new Date(window.starts_at).toLocaleString()}</td>
                 <td className="p-2 whitespace-nowrap">{new Date(window.ends_at).toLocaleString()}</td>

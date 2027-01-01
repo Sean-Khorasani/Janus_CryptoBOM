@@ -961,7 +961,7 @@ paths:
   /api/migrations/enqueue:
     post:
       tags: [Migrations]
-      summary: Enqueue an HMAC-signed migration (operator/admin; cross-tenant target rejected; dry_run=false requires X-Janus-Step-Up)
+      summary: Enqueue an HMAC-signed migration (operator/admin; dry_run=false requires X-Janus-Step-Up and passes maintenance/blackout window gate)
       parameters:
         - { name: X-Janus-Step-Up, in: header, required: false, schema: { type: string }, description: MFA step-up token required when dry_run=false; 403 code=step_up_required otherwise }
       requestBody:
@@ -982,6 +982,8 @@ paths:
         '202': { description: Command queued }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'Active migration blocked by maintenance/blackout calendar (code migration_blackout_window or outside_maintenance_window)' }
+        '503': { description: 'Maintenance window lookup failed (code migration_window_unavailable); active migration fails closed' }
   /api/sandbox/simulate:
     post:
       tags: [Migrations]
@@ -2937,10 +2939,11 @@ paths:
   /api/analytics/mitigation-windows:
     get:
       tags: [Fleet & inventory]
-      summary: List tenant mitigation windows (optionally overlapping from..to)
+      summary: List tenant mitigation windows (optionally overlapping from..to, filterable by kind)
       parameters:
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: kind, in: query, schema: { type: string, enum: [annotation, blackout, maintenance] } }
       responses:
         '200':
           description: Mitigation windows newest-first (X-Total-Count header)
@@ -2952,7 +2955,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
     post:
       tags: [Fleet & inventory]
-      summary: Create a mitigation window annotation (operator/admin; audit-logged)
+      summary: Create a mitigation window (annotation, blackout or maintenance; operator/admin; audit-logged)
       requestBody:
         required: true
         content:
@@ -2963,6 +2966,7 @@ paths:
               properties:
                 label: { type: string, maxLength: 120 }
                 description: { type: string, maxLength: 512 }
+                kind: { type: string, enum: [annotation, blackout, maintenance], default: annotation }
                 starts_at: { type: string, format: date-time }
                 ends_at: { type: string, format: date-time }
       responses:
@@ -4557,6 +4561,7 @@ components:
         consent_llm_processing: { type: boolean, default: true, description: When false, LLM analyze/batch/proxy endpoints return 403 consent_required }
         consent_binary_analysis: { type: boolean, default: true, description: When false, agent config GET forces binary analysis off and config PUT requesting it returns 403 consent_required }
         consent_memory_scraping: { type: boolean, default: true, description: When false, agent config GET forces process-memory scraping off and config PUT requesting it returns 403 consent_required }
+        enforce_maintenance_windows: { type: boolean, default: false, description: When true, non-dry-run migrations require an active maintenance window (blackouts always block active migrations) }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     EnrollmentToken:
@@ -4775,6 +4780,7 @@ components:
         tenant_id: { type: string }
         label: { type: string }
         description: { type: string }
+        kind: { type: string, enum: [annotation, blackout, maintenance], default: annotation }
         starts_at: { type: string, format: date-time }
         ends_at: { type: string, format: date-time }
         created_by: { type: string }

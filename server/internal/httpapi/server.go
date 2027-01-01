@@ -954,9 +954,17 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 	}
 	// Tenant isolation (WP-020): an operator may only enqueue migrations against hosts in
 	// its own tenant. An unknown host falls through (the config-hash lookup 404s naturally).
-	if tenant := TenantFromContext(r.Context()); tenant != "" {
+	tenant := TenantFromContext(r.Context())
+	if tenant != "" {
 		if owner, terr := a.store.AssetTenant(r.Context(), req.HostUUID); terr == nil && owner != "" && owner != tenant {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "agent not found"})
+			return
+		}
+	}
+	if !req.DryRun {
+		actor := auditActor(r)
+		if status, code, msg := a.checkActiveMigrationWindow(r.Context(), tenant, actor, "manual", req.HostUUID, func(al *store.AuditLog) { a.insertAudit(r, al) }); status != 0 {
+			writeJSON(w, status, map[string]string{"error": msg, "code": code})
 			return
 		}
 	}

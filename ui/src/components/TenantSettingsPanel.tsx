@@ -14,6 +14,7 @@ type TenantSettings = {
   consent_llm_processing: boolean;
   consent_binary_analysis: boolean;
   consent_memory_scraping: boolean;
+  enforce_maintenance_windows?: boolean;
   updated_by?: string;
 };
 
@@ -47,6 +48,7 @@ export function TenantSettingsPanel() {
   const [consentLLM, setConsentLLM] = useState(true);
   const [consentBinary, setConsentBinary] = useState(true);
   const [consentMemory, setConsentMemory] = useState(true);
+  const [enforceMaintenance, setEnforceMaintenance] = useState(false);
   const [updatedBy, setUpdatedBy] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -65,6 +67,7 @@ export function TenantSettingsPanel() {
     setConsentLLM(settings.consent_llm_processing !== false);
     setConsentBinary(settings.consent_binary_analysis !== false);
     setConsentMemory(settings.consent_memory_scraping !== false);
+    setEnforceMaintenance(Boolean(settings.enforce_maintenance_windows));
     setUpdatedBy(settings.updated_by || "");
   };
 
@@ -106,6 +109,7 @@ export function TenantSettingsPanel() {
           consent_llm_processing: consentLLM,
           consent_binary_analysis: consentBinary,
           consent_memory_scraping: consentMemory,
+          enforce_maintenance_windows: enforceMaintenance,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -174,6 +178,10 @@ export function TenantSettingsPanel() {
           <label className="flex items-center gap-2">
             <input aria-label="Allow process-memory scraping" type="checkbox" checked={consentMemory} disabled={!canManage} onChange={event => setConsentMemory(event.target.checked)} />
             <span>Allow process-memory scraping</span>
+          </label>
+          <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <input aria-label="Enforce maintenance windows" type="checkbox" checked={enforceMaintenance} disabled={!canManage} onChange={event => setEnforceMaintenance(event.target.checked)} />
+            <span>Require an active maintenance window for active (non-dry-run) migrations (active blackout windows always block migrations; dry-run is unaffected)</span>
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
             <input aria-label="Legal hold" type="checkbox" checked={legalHold} disabled={!canManage} onChange={event => setLegalHold(event.target.checked)} />

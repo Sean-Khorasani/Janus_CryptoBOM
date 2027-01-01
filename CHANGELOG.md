@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Migration maintenance and blackout window enforcement (migration 113):
+  adds `kind` (`annotation` default, `blackout`, `maintenance`) to
+  `mitigation_windows` and `enforce_maintenance_windows` (default false) to
+  `tenant_settings` (partial settings PUT preserves it when omitted).
+  Active blackout windows block all non-dry-run migration commands while
+  active; when `enforce_maintenance_windows` is enabled, active migrations
+  also require an active maintenance window. Gating applies to manual
+  `POST /api/migrations/enqueue` (`dry_run:false`) and LLM remediation apply
+  (`dry_run:false`, manual and autonomous), runs after step-up/role/tenant
+  checks and before command signing, fails closed (`503`
+  `code:migration_window_unavailable`) on lookup errors, returns `409` with
+  machine-readable `code` on refusals, and audits `MIGRATION_WINDOW_BLOCKED`.
+  Dry-run commands are never window-gated. Window API supports `kind`
+  validation and `?kind=` list filter. UI adds window kind select/badges and a
+  Tenant Settings maintenance-enforcement checkbox. Handler matrix/gate/LLM/
+  fail-closed tests, live Postgres kind/settings/purge tests and Playwright
+  `migration-maintenance-windows` specs added.
 - Scheduled report PDF and email delivery plus trend mitigation overlays
   (migration 112): adds `pdf` format for scheduled reports and async export
   jobs (`POST /api/exports` `format: "pdf"`, `janus-posture-summary.pdf`),

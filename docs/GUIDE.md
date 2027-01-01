@@ -990,17 +990,35 @@ unchanged count, and finding occurrences as new/resolved/regressed (severity
 increase) plus persisting count. All analytics endpoints are tenant-scoped and
 viewer-readable except snapshot capture.
 
-**Mitigation windows.** `GET /api/analytics/mitigation-windows` lists
-tenant-scoped planned migration/change-freeze annotations newest-first (optional
-RFC3339 `from`/`to` overlap filter, `X-Total-Count`). Operator/admin roles
-create windows via `POST /api/analytics/mitigation-windows` (`label` 1-120
-chars, optional `description` <=512 chars, `starts_at`/`ends_at` with
-`ends_at > starts_at`; audit `MITIGATION_WINDOW_CREATE`) and delete them via
-`DELETE /api/analytics/mitigation-windows/{window_id}` (audit
-`MITIGATION_WINDOW_DELETE`; tenant-scoped `404`). Migration 80 adds the
-`mitigation_windows` table; DSAR tenant export/purge includes it. The Analytics
-tab renders a Mitigation Windows panel for listing, adding and deleting windows
-for manager roles.
+**Mitigation, blackout and maintenance windows.** `GET
+/api/analytics/mitigation-windows` lists tenant-scoped windows newest-first
+(optional RFC3339 `from`/`to` overlap filter and `kind` filter in `annotation`,
+`blackout` or `maintenance`, `X-Total-Count`). Operator/admin roles create
+windows via `POST /api/analytics/mitigation-windows` (`label` 1-120 chars,
+optional `description` <=512 chars, `kind` default `annotation`, `starts_at`/
+`ends_at` with `ends_at > starts_at`; audit `MITIGATION_WINDOW_CREATE`) and
+delete them via `DELETE /api/analytics/mitigation-windows/{window_id}` (audit
+`MITIGATION_WINDOW_DELETE`; tenant-scoped `404`). Migration 80 adds
+`mitigation_windows` and migration 113 adds `kind` plus tenant setting
+`enforce_maintenance_windows` (default `false`; partial `PUT
+/api/tenant/settings` preserves it when omitted, audited in
+`TENANT_SETTINGS_UPDATE`). Window kinds and active migration gating:
+`annotation` windows are chart overlays only. `blackout` windows always block
+active (`dry_run:false`) migration enqueues while active (half-open `[starts_at,
+ends_at)` intervals, so a window is inactive at its exact `ends_at`). When
+tenant `enforce_maintenance_windows` is enabled, active migrations also
+require at least one active `maintenance` window. The gate runs on both manual
+`POST /api/migrations/enqueue` with `dry_run:false` and active LLM remediation
+apply (`dry_run:false`, manual and autonomous), runs after role/step-up and
+tenant-ownership checks and before command signing/persistence, and fails
+closed (`503` `code: migration_window_unavailable`) on window/settings lookup
+errors. Refusals return `409` with machine-readable `code`
+(`migration_blackout_window` or `outside_maintenance_window` on manual enqueue)
+and write `MIGRATION_WINDOW_BLOCKED` audit entries; dry-run commands are never
+blocked by windows. Migration 80 `mitigation_windows` are included in DSAR
+export/purge. The Analytics Mitigation Windows panel selects window `kind` and
+shows kind badges, and Tenant Settings includes an admin maintenance-window
+enforcement checkbox.
 
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
 by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,
