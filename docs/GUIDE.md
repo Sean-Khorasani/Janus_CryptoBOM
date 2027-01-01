@@ -771,7 +771,16 @@ same tenant, both non-terminal/unmerged): the store transaction locks both
 cases with `FOR UPDATE`, unions deduplicated `finding_ids` into the target
 (capped at 50), closes the source with `merged_into_case_id`/`merged_at`, and
 audits `CASE_MERGE`; the Cases tab offers a merge-target selector/Merge action
-on open cases and displays `Merged into …` on closed sources.
+on open cases and displays `Merged into …` on closed sources. Migration 90 adds
+`case_evidence` for sanitized plain-text evidence notes/links:
+`GET/POST /api/cases/{case_id}/evidence` and `DELETE
+/api/case-evidence/{evidence_id}` (operator/admin writes, tenant-isolated
+`404`s, note content 1-4000 chars allowing newlines/tabs while rejecting other
+control chars, link content restricted to valid http/https URLs <=2048 chars,
+label <=120; audits `CASE_EVIDENCE_ADD`/`DELETE`; evidence moves to the target
+on case merge and is included in DSAR export/purge). The Cases tab Evidence
+button opens a per-case panel listing evidence with add/delete controls for
+managers and read-only access for viewers, rendering plain text safely.
 
 **Organization hierarchy.** `GET/POST /api/departments` and
 `GET/PUT/DELETE /api/departments/{department_id}` manage tenant-scoped

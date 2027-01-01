@@ -141,6 +141,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/dashboards/", api.customDashboardItem)
 	mux.HandleFunc("/api/cases", api.socCases)
 	mux.HandleFunc("/api/cases/", api.socCaseItem)
+	mux.HandleFunc("/api/case-evidence/", api.caseEvidenceItem)
 	mux.HandleFunc("/api/departments", api.departments)
 	mux.HandleFunc("/api/departments/", api.departmentItem)
 	mux.HandleFunc("/api/org/rollup", api.orgRollup)

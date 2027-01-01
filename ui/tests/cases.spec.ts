@@ -322,6 +322,109 @@ test("Admin approves and rejects pending SOC cases with separation of duties", a
   expect(approvals[1]).toEqual({ id: "case-b", decision: "reject", note: "Need more evidence" });
 });
 
+test("Cases tab manages case evidence notes and links", async ({ page }) => {
+  const cases = [
+    {
+      case_id: "case-a",
+      tenant_id: "default",
+      title: "Case A",
+      summary: "Evidence test case",
+      status: "new",
+      priority: "high",
+      queue: "triage",
+      assignee: "alice",
+      overdue: false,
+      finding_ids: [],
+      created_by: "alice",
+      updated_by: "alice",
+      created_at: "2027-01-10T00:00:00Z",
+      updated_at: "2027-01-10T00:00:00Z",
+    },
+  ];
+  const evidence = [
+    {
+      evidence_id: "ev-1",
+      case_id: "case-a",
+      kind: "note",
+      label: "Analyst note",
+      content: "Initial observation",
+      created_by: "alice",
+      created_at: "2027-01-10T00:00:00Z",
+    },
+  ] as Array<Record<string, unknown>>;
+  const captured: Record<string, unknown> = {};
+
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 0, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "0" }, json: [] });
+    if (path === "/api/cases" && method === "GET") {
+      return route.fulfill({ status: 200, headers: { "X-Total-Count": String(cases.length) }, json: cases });
+    }
+    if (path === "/api/cases/case-a/evidence" && method === "GET") {
+      return route.fulfill({ status: 200, headers: { "X-Total-Count": String(evidence.length) }, json: evidence });
+    }
+    if (path === "/api/cases/case-a/evidence" && method === "POST") {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      captured.create = body;
+      const saved = {
+        evidence_id: "ev-2",
+        case_id: "case-a",
+        kind: String(body.kind),
+        label: String(body.label || ""),
+        content: String(body.content),
+        created_by: "admin",
+        created_at: "2027-01-22T00:00:00Z",
+      };
+      evidence.push(saved);
+      return route.fulfill({ status: 201, json: saved });
+    }
+    if (path.startsWith("/api/case-evidence/") && method === "DELETE") {
+      const id = decodeURIComponent(path.slice("/api/case-evidence/".length));
+      captured.delete = id;
+      const idx = evidence.findIndex(item => item.evidence_id === id);
+      if (idx < 0) return route.fulfill({ status: 404, json: { error: "case evidence not found" } });
+      evidence.splice(idx, 1);
+      return route.fulfill({ status: 200, json: { deleted: true, evidence_id: id } });
+    }
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  await page.waitForFunction(() => document.getElementById("tab-cases") !== null);
+  await page.evaluate(() => document.getElementById("tab-cases")?.click());
+
+  await page.getByRole("button", { name: "Evidence for Case A" }).click();
+  const panel = page.getByTestId("case-evidence-panel");
+  await expect(panel).toBeVisible();
+  const evidenceList = page.getByRole("list", { name: "Evidence items for Case A" });
+  await expect(evidenceList).toContainText("note: Analyst note");
+  await expect(evidenceList).toContainText("Initial observation");
+
+  await page.getByLabel("Evidence kind").selectOption("link");
+  await page.getByLabel("Evidence label").fill("Ticket");
+  await page.getByLabel("Evidence content").fill("https://tickets.example/INC-100");
+  await page.getByRole("button", { name: "Add evidence" }).click();
+  await expect(page.getByText('Evidence added to "Case A".')).toBeVisible();
+  expect(captured.create).toEqual({ kind: "link", label: "Ticket", content: "https://tickets.example/INC-100" });
+  await expect(page.getByTestId("evidence-ev-2")).toContainText("https://tickets.example/INC-100");
+
+  await page.getByRole("button", { name: "Delete evidence ev-1" }).click();
+  await expect(page.getByText("Evidence removed.")).toBeVisible();
+  await expect(page.getByTestId("evidence-ev-1")).toHaveCount(0);
+  expect(captured.delete).toBe("ev-1");
+
+  await page.getByRole("button", { name: "Close case evidence" }).click();
+  await expect(page.getByTestId("case-evidence-panel")).toHaveCount(0);
+});
+
 test("Viewer role sees SOC cases without management controls", async ({ page }) => {
   const cases = [
     {

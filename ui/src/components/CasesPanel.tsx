@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
+type CaseEvidence = {
+  evidence_id: string;
+  case_id: string;
+  kind: string;
+  label?: string;
+  content: string;
+  created_by?: string;
+  created_at: string;
+};
+
 type SOCCase = {
   case_id: string;
   title: string;
@@ -70,6 +80,16 @@ export function CasesPanel() {
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
   const [mergeSelection, setMergeSelection] = useState<Record<string, string>>({});
   const [pendingMerge, setPendingMerge] = useState("");
+  const [evidenceCase, setEvidenceCase] = useState<SOCCase | null>(null);
+  const [evidenceRows, setEvidenceRows] = useState<CaseEvidence[]>([]);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [evidenceKind, setEvidenceKind] = useState("note");
+  const [evidenceLabel, setEvidenceLabel] = useState("");
+  const [evidenceContent, setEvidenceContent] = useState("");
+  const [evidenceBusy, setEvidenceBusy] = useState(false);
+  const [pendingEvidence, setPendingEvidence] = useState("");
+  const [evidenceStatus, setEvidenceStatus] = useState("");
+  const [evidenceError, setEvidenceError] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const roleValue = role();
@@ -254,6 +274,99 @@ export function CasesPanel() {
     }
   };
 
+  const loadEvidence = async (caseID: string) => {
+    setEvidenceLoading(true);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(caseID)}/evidence`, { headers: authHeaders() });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const rows = await res.json();
+      setEvidenceRows(Array.isArray(rows) ? rows : []);
+    } catch {
+      setEvidenceRows([]);
+    } finally {
+      setEvidenceLoading(false);
+    }
+  };
+
+  const openEvidence = async (entry: SOCCase) => {
+    setEvidenceStatus("");
+    setEvidenceError("");
+    setEvidenceCase(entry);
+    setEvidenceKind("note");
+    setEvidenceLabel("");
+    setEvidenceContent("");
+    await loadEvidence(entry.case_id);
+  };
+
+  const addEvidence = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!evidenceCase) return;
+    setEvidenceStatus("");
+    setEvidenceError("");
+    if (!evidenceContent.trim()) {
+      setEvidenceError(evidenceKind === "link" ? "Link URL is required." : "Note content is required.");
+      return;
+    }
+    setEvidenceBusy(true);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(evidenceCase.case_id)}/evidence`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({
+          kind: evidenceKind,
+          label: evidenceLabel.trim(),
+          content: evidenceContent.trim(),
+        }),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep status */ }
+        setEvidenceError(`Add evidence failed: ${detail}`);
+        return;
+      }
+      const saved = await res.json() as CaseEvidence;
+      setEvidenceRows(prev => [...prev, saved]);
+      setEvidenceLabel("");
+      setEvidenceContent("");
+      setEvidenceStatus(`Evidence added to "${evidenceCase.title}".`);
+    } catch (err) {
+      setEvidenceError(`Add evidence failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setEvidenceBusy(false);
+    }
+  };
+
+  const deleteEvidence = async (entry: CaseEvidence) => {
+    if (!evidenceCase) return;
+    setEvidenceStatus("");
+    setEvidenceError("");
+    setPendingEvidence(entry.evidence_id);
+    try {
+      const res = await fetch(`/api/case-evidence/${encodeURIComponent(entry.evidence_id)}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json() as { error?: string };
+          if (body?.error) detail = body.error;
+        } catch { /* keep status */ }
+        setEvidenceError(`Delete evidence failed: ${detail}`);
+        return;
+      }
+      setEvidenceRows(prev => prev.filter(item => item.evidence_id !== entry.evidence_id));
+      setEvidenceStatus("Evidence removed.");
+    } catch (err) {
+      setEvidenceError(`Delete evidence failed: ${err instanceof Error ? err.message : "request failed"}`);
+    } finally {
+      setPendingEvidence("");
+    }
+  };
+
   const isTerminalCase = (status: string) => status === "resolved" || status === "closed";
   const mergeCandidates = (entry: SOCCase) => cases.filter(option =>
     option.case_id !== entry.case_id
@@ -406,6 +519,78 @@ export function CasesPanel() {
         </label>
       </div>
 
+      {evidenceCase && (
+        <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-evidence-panel" aria-label={`Evidence for ${evidenceCase.title}`}>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 className="font-semibold dark:text-[#e8ede9]">Evidence for {evidenceCase.title}</h3>
+            <button
+              type="button"
+              onClick={() => { setEvidenceCase(null); setEvidenceRows([]); setEvidenceStatus(""); setEvidenceError(""); }}
+              aria-label="Close case evidence"
+              className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] dark:border-[#2a3a30]"
+            >
+              Close
+            </button>
+          </div>
+          {evidenceStatus && <p role="status" className="mb-2 rounded border border-[#cfe3d4] bg-[#eef7f0] px-2 py-1 text-[11px] text-[#287243] dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]">{evidenceStatus}</p>}
+          {evidenceError && <p role="alert" className="mb-2 rounded border border-[#efb7a5] bg-[#fff4ee] px-2 py-1 text-[11px] text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{evidenceError}</p>}
+          {canManage && (
+            <form onSubmit={event => void addEvidence(event)} className="mb-3 grid gap-2 rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30] md:grid-cols-4" aria-label="Add case evidence">
+              <label>
+                Kind
+                <select aria-label="Evidence kind" value={evidenceKind} onChange={event => setEvidenceKind(event.target.value)} className="mt-1 w-full rounded border border-[#dfe5dc] p-1.5 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+                  <option value="note">note</option>
+                  <option value="link">link</option>
+                </select>
+              </label>
+              <label>
+                Label (optional)
+                <input aria-label="Evidence label" maxLength={120} value={evidenceLabel} onChange={event => setEvidenceLabel(event.target.value)} className="mt-1 w-full rounded border border-[#dfe5dc] p-1.5 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+              </label>
+              <label className="md:col-span-2">
+                {evidenceKind === "link" ? "URL" : "Note"}
+                {evidenceKind === "link" ? (
+                  <input aria-label="Evidence content" required maxLength={2048} value={evidenceContent} onChange={event => setEvidenceContent(event.target.value)} placeholder="https://tickets.example/INC-100" className="mt-1 w-full rounded border border-[#dfe5dc] p-1.5 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+                ) : (
+                  <textarea aria-label="Evidence content" required maxLength={4000} rows={2} value={evidenceContent} onChange={event => setEvidenceContent(event.target.value)} className="mt-1 w-full rounded border border-[#dfe5dc] p-1.5 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+                )}
+              </label>
+              <div className="md:col-span-4">
+                <button type="submit" disabled={evidenceBusy} aria-label="Add evidence" className="rounded bg-[#17211c] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50 dark:bg-[#2a3a32]">
+                  {evidenceBusy ? "Adding..." : "Add evidence"}
+                </button>
+              </div>
+            </form>
+          )}
+          <ul aria-label={`Evidence items for ${evidenceCase.title}`} className="space-y-2">
+            {evidenceLoading ? (
+              <li className="text-[#697469] dark:text-[#8fa991]">Loading evidence...</li>
+            ) : evidenceRows.length === 0 ? (
+              <li className="text-[#697469] dark:text-[#8fa991]">No evidence attached.</li>
+            ) : evidenceRows.map(entry => (
+              <li key={entry.evidence_id} data-testid={`evidence-${entry.evidence_id}`} className="rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30]">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="dark:text-[#e8ede9]">{entry.kind}{entry.label ? `: ${entry.label}` : ""}</strong>
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={pendingEvidence === entry.evidence_id}
+                      onClick={() => void deleteEvidence(entry)}
+                      aria-label={`Delete evidence ${entry.evidence_id}`}
+                      className="rounded border border-[#dfe5dc] px-2 py-0.5 text-[11px] text-[#b42318] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#f87171]"
+                    >
+                      {pendingEvidence === entry.evidence_id ? "Deleting..." : "Delete"}
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1 break-words whitespace-pre-wrap">{entry.content}</div>
+                <div className="mt-0.5 text-[10px] text-[#697469] dark:text-[#8fa991]">{entry.created_by ? `Added by ${entry.created_by}` : ""}</div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <div className="overflow-x-auto">
         <table aria-label="SOC cases" className="w-full min-w-[1000px] text-left text-xs">
           <thead>
@@ -435,6 +620,14 @@ export function CasesPanel() {
                       Merged into {cases.find(option => option.case_id === entry.merged_into_case_id)?.title || entry.merged_into_case_id}
                     </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => void openEvidence(entry)}
+                    aria-label={`Evidence for ${entry.title}`}
+                    className="mt-1 text-[11px] font-medium text-[#17603a] underline dark:text-[#4ade80]"
+                  >
+                    Evidence
+                  </button>
                 </td>
                 <td className="p-2">{entry.priority}</td>
                 <td className="p-2">

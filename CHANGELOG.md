@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case evidence notes/links (migration 90): `GET/POST
+  /api/cases/{case_id}/evidence` and `DELETE /api/case-evidence/{evidence_id}`
+  store sanitized plain-text notes (1-4000 chars, control chars rejected) or
+  validated http/https links (<=2048 chars) with optional labels, audit
+  `CASE_EVIDENCE_ADD`/`DELETE`, enforce operator/admin writes and tenant
+  isolation, transfer evidence to the target on case merge and include it in
+  DSAR export/purge. Cases tab adds an Evidence panel (list/add/delete, viewer
+  read-only) rendering content as escaped text. Handler/store/live Postgres
+  tests and Playwright cases spec cover the flow.
 - API token rotation: `POST /api/admin/api-tokens/{token_id}/rotate` replaces
   an active non-expired caller-tenant token's SHA-256 hash and display prefix
   in place, preserving name/role/tenant/expiry, returns the new plaintext once,

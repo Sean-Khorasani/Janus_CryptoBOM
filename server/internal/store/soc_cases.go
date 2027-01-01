@@ -335,6 +335,10 @@ RETURNING `+socCaseColumns, tenantID, sourceCaseID, target.CaseID, mergedAt, act
 	if err != nil {
 		return nil, nil, err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE case_evidence SET case_id=$3::uuid
+WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, sourceCaseID, target.CaseID); err != nil {
+		return nil, nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, err
 	}

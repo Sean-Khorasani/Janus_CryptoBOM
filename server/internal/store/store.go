@@ -163,6 +163,9 @@ type Store interface {
 	DecideSOCCase(ctx context.Context, tenantID, caseID, decision, actor, note string, decidedAt time.Time) (*SOCCase, error)
 	MergeSOCCase(ctx context.Context, tenantID, sourceCaseID, targetCaseID, actor string, mergedAt time.Time) (*SOCCase, *SOCCase, error)
 	ClaimOverdueSOCCases(ctx context.Context, now, olderThan time.Time, limit int) ([]SOCCase, error)
+	ListCaseEvidence(ctx context.Context, tenantID, caseID string) ([]CaseEvidence, error)
+	CreateCaseEvidence(ctx context.Context, e *CaseEvidence) (*CaseEvidence, error)
+	DeleteCaseEvidence(ctx context.Context, tenantID, evidenceID string) (bool, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	ListDepartments(ctx context.Context, tenantID string) ([]Department, error)
 	GetDepartment(ctx context.Context, tenantID, departmentID string) (*Department, error)
@@ -2376,6 +2379,20 @@ ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS merged_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_soc_cases_merged_into
   ON soc_cases(merged_into_case_id)
   WHERE merged_into_case_id IS NOT NULL;
+`},
+	{90, "SOC case evidence notes and links", `
+CREATE TABLE IF NOT EXISTS case_evidence (
+  evidence_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id   TEXT NOT NULL DEFAULT 'default',
+  case_id     UUID NOT NULL REFERENCES soc_cases(case_id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL CHECK (kind IN ('note','link')),
+  label       TEXT NOT NULL DEFAULT '',
+  content     TEXT NOT NULL,
+  created_by  TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_case_evidence_case
+  ON case_evidence(tenant_id, case_id, created_at);
 `},
 }
 
@@ -6889,6 +6906,7 @@ type TenantDataExport struct {
 	SocCases               json.RawMessage `json:"soc_cases"`
 	Departments            json.RawMessage `json:"departments"`
 	TenantMemberships      json.RawMessage `json:"tenant_memberships"`
+	CaseEvidence           json.RawMessage `json:"case_evidence"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -7003,6 +7021,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.RiskRegister, `SELECT * FROM risk_register_entries WHERE tenant_id=$1 ORDER BY score DESC, updated_at DESC`, nil},
 		{&out.CustomDashboards, `SELECT * FROM custom_dashboards WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.SocCases, `SELECT * FROM soc_cases WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.CaseEvidence, `SELECT * FROM case_evidence WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Departments, `SELECT * FROM departments WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.TenantMemberships, `SELECT * FROM tenant_memberships
 WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)
@@ -7123,6 +7142,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"mitigation_windows", `DELETE FROM mitigation_windows WHERE tenant_id=$1`},
 		{"risk_register_entries", `DELETE FROM risk_register_entries WHERE tenant_id=$1`},
 		{"custom_dashboards", `DELETE FROM custom_dashboards WHERE tenant_id=$1`},
+		{"case_evidence", `DELETE FROM case_evidence WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
 		{"departments", `DELETE FROM departments WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},

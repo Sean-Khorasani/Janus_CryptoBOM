@@ -247,6 +247,16 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 		a.socCaseMerge(w, r, caseID)
 		return
 	}
+	if strings.HasSuffix(rawPath, "/evidence") {
+		rawCaseID := strings.TrimSuffix(rawPath, "/evidence")
+		caseID, err := url.PathUnescape(rawCaseID)
+		if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		a.socCaseEvidence(w, r, caseID)
+		return
+	}
 	rawID := rawPath
 	caseID, err := url.PathUnescape(rawID)
 	if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
