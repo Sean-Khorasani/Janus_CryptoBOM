@@ -303,10 +303,13 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 			ui.ServeHTTP(w, r)
 		})
 	}
-	// correlationMiddleware is outermost so every layer (logger, handlers, writeError)
-	// shares one request ID (OPS-004). The limiter sits inside the logger so 429s are still
-	// logged with a correlation ID.
-	return correlationMiddleware(requestLogger(traceMiddleware(api.tracer, cors(cfg.CORSOrigin, panicRecovery(securityHeaders(root)))))), api
+	// Resolve the effective client IP behind configured trusted proxies before
+	// request logging, rate limiting and login audit. correlationMiddleware is
+	// outermost so every layer (logger, handlers, writeError) shares one request
+	// ID (OPS-004). The limiter sits inside the logger so 429s are still logged
+	// with a correlation ID.
+	clientIPStack := ClientIPResolver(compileTrustedProxies(cfg.TrustedProxies), traceMiddleware(api.tracer, cors(cfg.CORSOrigin, panicRecovery(securityHeaders(root)))))
+	return correlationMiddleware(requestLogger(clientIPStack)), api
 }
 
 // CloseTelemetry flushes and stops the OTLP trace exporter, if enabled.
@@ -850,6 +853,7 @@ func requestLogger(next http.Handler) http.Handler {
 		slog.LogAttrs(r.Context(), level, "http request",
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
+			slog.String("client_ip", resolvedClientIP(r)),
 			slog.Int("status", rec.status),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.String("correlation_id", correlationID(r.Context())),

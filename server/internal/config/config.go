@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -145,6 +146,10 @@ type Config struct {
 	// APIRateLimitPerMin caps requests per client IP per minute across the REST API
 	// (OPS-002). 0 disables the global limiter; auth endpoints keep their own stricter cap.
 	APIRateLimitPerMin int
+	// TrustedProxies holds normalized CIDR strings for reverse proxies whose
+	// X-Forwarded-For chain is trusted to resolve the real client IP for rate
+	// limiting and login audit records (JT-059). Empty means never trust XFF.
+	TrustedProxies []string
 	// MetricsAddr, when set, serves /metrics on a dedicated listener (OPS-006) in
 	// addition to the main HTTP server, so scraping can be isolated from the API.
 	MetricsAddr string
@@ -211,6 +216,37 @@ type NotifyConfig struct {
 	SMTPPassword    string   // JANUS_NOTIFY_SMTP_PASSWORD
 	PagerDutyKey    string   // JANUS_NOTIFY_PAGERDUTY_ROUTING_KEY
 	MinSeverity     int      // JANUS_NOTIFY_MIN_SEVERITY (default 5)
+}
+
+// parseTrustedProxies parses JANUS_TRUSTED_PROXIES as comma-separated IPs or
+// CIDRs and normalizes each entry to a network in CIDR form. Invalid entries
+// fail startup closed rather than silently trusting or ignoring proxies.
+func parseTrustedProxies(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		entry := strings.TrimSpace(part)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			_, network, err := net.ParseCIDR(entry)
+			if err != nil {
+				panic("JANUS_TRUSTED_PROXIES contains invalid CIDR: " + entry)
+			}
+			out = append(out, network.String())
+			continue
+		}
+		ip := net.ParseIP(entry)
+		if ip == nil {
+			panic("JANUS_TRUSTED_PROXIES contains invalid IP: " + entry)
+		}
+		if v4 := ip.To4(); v4 != nil {
+			out = append(out, v4.String()+"/32")
+		} else {
+			out = append(out, ip.String()+"/128")
+		}
+	}
+	return out
 }
 
 // Credential is one dashboard login: a username, its role, a bcrypt hash, and the tenant it
@@ -360,6 +396,7 @@ func FromEnv() Config {
 		GRPCMaxRecvBytes:        intEnv("JANUS_GRPC_MAX_RECV_BYTES", DefaultGRPCMaxRecvBytes),
 		GracefulShutdownSeconds: intEnv("JANUS_GRACEFUL_SHUTDOWN_SECONDS", DefaultGracefulShutdownSeconds),
 		APIRateLimitPerMin:      intEnv("JANUS_API_RATE_LIMIT_PER_MIN", DefaultAPIRateLimitPerMin),
+		TrustedProxies:          parseTrustedProxies(getStr("JANUS_TRUSTED_PROXIES")),
 		MetricsAddr:             getStr("JANUS_METRICS_ADDR"),
 		MetricsToken:            getStr("JANUS_METRICS_TOKEN"),
 		OTLPEndpoint:            getStr("JANUS_OTLP_ENDPOINT"),

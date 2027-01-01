@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -463,11 +462,7 @@ func HostRateLimit(maxPerMinute int, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimSpace(r.URL.Query().Get("host_uuid"))
 		if key == "" {
-			host := r.RemoteAddr
-			if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-				host = h
-			}
-			key = "ip:" + host
+			key = "ip:" + resolvedClientIP(r)
 		}
 		mu.Lock()
 		now := time.Now()
@@ -504,12 +499,10 @@ func RateLimit(maxPerMinute int, next http.Handler) http.Handler {
 	clients := make(map[string]*clientWindow)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Key by client IP, not ip:port — the ephemeral source port varies per
-		// connection and would otherwise let a single host bypass the limit.
-		key := r.RemoteAddr
-		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-			key = host
-		}
+		// Key by effective client IP, not ip:port - the ephemeral source port
+		// varies per connection and would otherwise bypass the limit. Behind
+		// trusted proxies this resolves the real client from X-Forwarded-For.
+		key := resolvedClientIP(r)
 		mu.Lock()
 		now := time.Now()
 		// Bound memory: sweep expired windows when the table grows (the original

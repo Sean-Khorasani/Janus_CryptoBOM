@@ -247,8 +247,9 @@ env > file > default chain — so a single config file can fully configure the s
 | `JANUS_<ROLE>_USERNAME` | role name | Override the username for a role login |
 | `JANUS_<ROLE>_TENANT` | `default` | Tenant a role login is scoped to (WP-020); rides in the JWT and filters all reads, the migration write path, and WS events. Manage tenants via `GET/POST /api/tenants`; map agents with `janus-server agent enroll --tenant <id>` |
 | `JANUS_CORS_ORIGIN` | `http://localhost:5173` | Dashboard origin for CORS |
-| `JANUS_API_RATE_LIMIT_PER_MIN` | `600` | Global per-client-IP REST rate limit (OPS-002); `0` disables. Auth endpoints keep a stricter 20/min. Raise/disable behind a shared proxy |
-| `JANUS_NOTIFY_SLACK_WEBHOOK_URL` | — | Slack incoming webhook for critical-finding alerts (OPS-003) |
+| `JANUS_API_RATE_LIMIT_PER_MIN` | `600` | Global per-client-IP REST rate limit (OPS-002); `0` disables. Auth endpoints keep a stricter 20/min. Set `JANUS_TRUSTED_PROXIES` behind a reverse proxy so each real client keeps its own budget |
+| `JANUS_TRUSTED_PROXIES` | - | Comma-separated proxy IP/CIDR entries trusted to supply `X-Forwarded-For`. Resolves the effective client IP (right-most untrusted hop, fail-closed on malformed chains) for rate limits, login audit records and request logs; untrusted peers and empty config ignore forwarding headers. Example behind Arremon on loopback: `127.0.0.0/8,::1/128` |
+| `JANUS_NOTIFY_SLACK_WEBHOOK_URL` | - | Slack incoming webhook for critical-finding alerts (OPS-003) |
 | `JANUS_NOTIFY_SMTP_ADDR` / `_FROM` / `_TO` | — | SMTP `host:port`, sender, comma-separated recipients (all three enable email alerts) |
 | `JANUS_NOTIFY_SMTP_USERNAME` / `_PASSWORD` | — | Optional SMTP PLAIN auth |
 | `JANUS_NOTIFY_PAGERDUTY_ROUTING_KEY` | — | PagerDuty Events API v2 routing key (enables PagerDuty alerts) |

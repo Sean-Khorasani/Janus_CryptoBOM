@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Trusted reverse-proxy client IP resolution (`JANUS_TRUSTED_PROXIES`,
+  comma-separated IPs/CIDRs validated at startup): requests from trusted peers
+  resolve the effective client IP from `X-Forwarded-For` using the right-most
+  untrusted hop, ignore forwarding headers from untrusted peers and fail closed
+  to the socket peer on malformed chains. Rate limits (global, credential and
+  heartbeat), login audit records and structured request logs (`client_ip`) use
+  the resolved IP. Unit tests cover spoofed headers, multi-proxy chains, IPv6,
+  malformed chains, middleware ordering, host rate limits and login audit;
+  GUIDE/ARCHITECTURE/env example updated.
 - Policy governance slice (schema migration 65 `tenant_policy_revisions`):
   tenant-scoped immutable snapshots appended on create/update/import/rollback,
   backfilled for existing profiles at migration. New operator/admin APIs:

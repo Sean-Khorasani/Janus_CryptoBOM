@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -391,10 +390,7 @@ func loginAudit(st store.Store, r *http.Request, username, tenant string, succes
 	if st == nil || username == "" {
 		return
 	}
-	host := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
+	host := resolvedClientIP(r)
 	action := "LOGIN_FAILED"
 	if success {
 		action = "LOGIN_SUCCESS"
