@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Migration command status dashboard (JT-047): `GET /api/migrations/status`
+  (any authenticated role, tenant-scoped, read-only) returns total/active/
+  dry-run transaction counts, active command counts by state, delivery status
+  and approval status, in-flight and stalled counts (commands in flight with
+  `updated_at` older than 900s are flagged), up to 100 oldest-updated
+  in-flight active commands with hostname/service/state/approval/requester/
+  change ticket/age, and up to 20 newest active failures with `last_error`;
+  dry-run transactions are counted only in `total`/`dry_run`. Adds the
+  Migrations tab **Migration Command Status** panel with summary cards,
+  state/delivery/approval count tables, in-flight/stalled command rows, recent
+  failures and manual refresh. Includes store aggregation with a live Postgres
+  test, HTTP handler tests, Playwright spec with axe checks, and OpenAPI,
+  API reference and GUIDE updates.
 - Bulk migration blast-radius preview (JT-047): `POST
   /api/migrations/blast-radius` (operator/admin, read-only, no audit/side
   effects) previews a scope of wave plans (max 50) and/or host UUIDs (max 500)

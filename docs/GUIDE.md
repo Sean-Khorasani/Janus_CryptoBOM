@@ -1129,6 +1129,21 @@ or more wave plans, enter additional host UUIDs and/or an algorithm filter, and
 review the risk badge/factors, summary cards, warnings, hosts, dependent waves
 and open migration commands before scheduling the change.
 
+**Migration command status dashboard.** `GET /api/migrations/status` (any
+authenticated role, read-only, tenant-scoped) reports migration command
+status: `total`/`active`/`dry_run` transaction counts, active command counts
+by `state`, `delivery` status and `approval` status, `in_flight`, an accurate
+`stalled` count, up to 100 oldest-updated in-flight active commands (host,
+service, state, delivery/approval, requester, `change_ticket`, `stalled`,
+age and state age) and up to 20 most recent failed active commands with
+`last_error`. A command is flagged `stalled` when its `updated_at` is older
+than 900 seconds (reported as `stalled_after_seconds`). Dry-run transactions
+are counted only in `total`/`dry_run`; state/delivery/approval maps and lists
+describe active (non-dry-run) commands. The Migrations tab adds a **Migration
+Command Status** panel with summary cards, state/delivery/approval count
+tables, in-flight commands with stalled/on-track badges and recent failures,
+plus a manual **Refresh command status** action.
+
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
 by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,
 `owner`, `min_score` (1-25) and case-insensitive `q`, returning the filtered

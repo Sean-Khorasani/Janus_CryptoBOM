@@ -969,6 +969,16 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Migration' }
+  /api/migrations/status:
+    get:
+      tags: [Migrations]
+      summary: Migration command status dashboard (any authenticated role; tenant-scoped; read-only)
+      responses:
+        '200':
+          description: Command state/delivery/approval counts, in-flight/stalled active commands and recent active failures
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationCommandDashboard' }
   /api/migrations/approval-policy:
     get:
       tags: [Migrations]
@@ -5060,6 +5070,78 @@ components:
         decision: { type: string, enum: [approve, reject] }
         note: { type: string }
         created_at: { type: string, format: date-time }
+    MigrationCommandStatusRow:
+      type: object
+      description: One active migration command row (in-flight or recent failure)
+      properties:
+        command_id: { type: string }
+        host_uuid: { type: string }
+        hostname: { type: string }
+        target_service: { type: string }
+        config_path: { type: string }
+        migration_profile: { type: string }
+        state: { type: integer }
+        state_name: { type: string }
+        delivery_status: { type: string }
+        approval_status: { type: string }
+        approval_required: { type: integer }
+        requested_by: { type: string }
+        change_ticket: { type: string }
+        stalled: { type: boolean }
+        age_seconds: { type: integer }
+        state_age_seconds: { type: integer }
+        issued_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_error: { type: string }
+    MigrationCommandDashboard:
+      type: object
+      description: Tenant-scoped migration command status dashboard
+      properties:
+        tenant_id: { type: string }
+        generated_at: { type: string, format: date-time }
+        stalled_after_seconds: { type: integer, description: In-flight active commands without an update for this many seconds are flagged stalled }
+        total: { type: integer }
+        active: { type: integer, description: Non-dry-run commands }
+        dry_run: { type: integer }
+        in_flight: { type: integer }
+        stalled: { type: integer }
+        failed: { type: integer }
+        succeeded: { type: integer }
+        pending_approval: { type: integer }
+        state_counts:
+          type: object
+          properties:
+            pending: { type: integer }
+            locked: { type: integer }
+            applying: { type: integer }
+            validating: { type: integer }
+            rolling_back: { type: integer }
+            succeeded: { type: integer }
+            failed: { type: integer }
+            unspecified: { type: integer }
+        delivery_counts:
+          type: object
+          properties:
+            queued: { type: integer }
+            pending_approval: { type: integer }
+            delivering: { type: integer }
+            delivered: { type: integer }
+            rejected: { type: integer }
+            other: { type: integer }
+        approval_counts:
+          type: object
+          properties:
+            not_required: { type: integer }
+            pending: { type: integer }
+            approved: { type: integer }
+            rejected: { type: integer }
+            other: { type: integer }
+        in_flight_commands:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationCommandStatusRow' }
+        recent_failures:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationCommandStatusRow' }
     BlastRadiusPreview:
       type: object
       description: Read-only bulk migration blast-radius preview

@@ -186,6 +186,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/findings/", api.findingsDispatch) // PUT /api/findings/{id}/status | GET /api/findings/{id}/timeline
 	mux.HandleFunc("/api/hosts/", api.hostFindings)        // GET /api/hosts/{uuid}/findings
 	mux.HandleFunc("/api/migrations", api.migrations)
+	mux.HandleFunc("/api/migrations/status", api.migrationCommandStatus)
 	mux.HandleFunc("/api/report.html", api.reportHTML)
 	mux.HandleFunc("/api/agents/", api.agentRoutes)                 // per-agent detail/scans/connections/config/commands (UX-002)
 	mux.HandleFunc("/api/reports/", api.reportFindings)             // GET /api/reports/{scan_id}/findings (UX-003)

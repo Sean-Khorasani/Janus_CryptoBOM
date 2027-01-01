@@ -47,6 +47,7 @@ type Store interface {
 	GetMigrationCommandApproval(ctx context.Context, tenantID, commandID string) (*MigrationCommandApprovalView, error)
 	ListMigrationCommandApprovals(ctx context.Context, tenantID, statusFilter string) ([]MigrationCommandApprovalView, error)
 	DecideMigrationCommandApproval(ctx context.Context, tenantID, commandID, decision, actor, note string, decidedAt time.Time) (*MigrationCommandApprovalView, error)
+	GetMigrationCommandDashboard(ctx context.Context, tenantID string, now time.Time) (*MigrationCommandDashboard, error)
 	DrainMigrationCommands(context.Context, string) ([]*pb.MigrationCommand, error)
 	MarkMigrationCommandDelivered(context.Context, string) error
 	RequeueMigrationCommands(context.Context, string) error
