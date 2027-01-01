@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/janus-cbom/janus/server/internal/pb"
+	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
@@ -71,7 +72,7 @@ const sampleCycloneDX = `{
 
 func TestImportCycloneDXCreatesTenantTelemetry(t *testing.T) {
 	st := &sbomImportMockStore{handlerMockStore: &handlerMockStore{hostTenants: map[string]string{}}}
-	api := &API{store: st}
+	api := &API{store: st, engine: policy.NewEngine(policy.NIST2026Profile())}
 	handler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importCycloneDX))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/imports/cyclonedx?source=repo%3Aorg%2Fapp", strings.NewReader(sampleCycloneDX))
@@ -114,14 +115,38 @@ func TestImportCycloneDXCreatesTenantTelemetry(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp["status"] != "imported" || resp["host_uuid"] != wantHost || resp["components"] != float64(4) || resp["algorithms"] != float64(3) {
+	if resp["status"] != "imported" || resp["host_uuid"] != wantHost || resp["components"] != float64(4) || resp["algorithms"] != float64(3) || resp["findings"] != float64(1) {
 		t.Fatalf("unexpected response: %+v", resp)
 	}
-	if len(st.audits) != 1 || st.audits[0].Action != "SBOM_IMPORT" || !strings.Contains(st.audits[0].Details, "components=4") || !strings.Contains(st.audits[0].Details, "algorithms=3") {
+	if len(st.telemetry.Findings) != 1 || st.telemetry.Findings[0].PolicyRuleId != "JANUS-PQC-007" {
+		t.Fatalf("expected policy findings on imported payload, got %+v", st.telemetry.Findings)
+	}
+	if len(st.audits) != 1 || st.audits[0].Action != "SBOM_IMPORT" || !strings.Contains(st.audits[0].Details, "components=4") || !strings.Contains(st.audits[0].Details, "algorithms=3") || !strings.Contains(st.audits[0].Details, "findings=1") {
 		t.Fatalf("unexpected audits: %+v", st.audits)
 	}
 	if got := importSourceHostUUID("repo:org/app"); got != wantHost {
 		t.Fatalf("source host uuid not deterministic: %s != %s", got, wantHost)
+	}
+}
+
+func TestCycloneDXPrimitiveRoleAndKeyBitsMapping(t *testing.T) {
+	roles := map[string]int32{
+		"ae": pb.CryptoRoleSymmetric, "block-cipher": pb.CryptoRoleSymmetric,
+		"hash": pb.CryptoRoleHash, "mac": pb.CryptoRoleMAC,
+		"key-agree": pb.CryptoRoleKeyExchange, "kem": pb.CryptoRoleKEM,
+		"pke": pb.CryptoRoleKEM, "signature": pb.CryptoRoleSignature,
+		"kdf": pb.CryptoRoleKDF, "unknown": pb.CryptoRoleUnspecified,
+	}
+	for primitive, want := range roles {
+		if got := cyclonedxCryptoRole(primitive); got != want {
+			t.Fatalf("cyclonedxCryptoRole(%q) = %d, want %d", primitive, got, want)
+		}
+	}
+	if got := cyclonedxKeyBits("2048"); got != 2048 {
+		t.Fatalf("cyclonedxKeyBits(2048) = %d", got)
+	}
+	if got := cyclonedxKeyBits("P-256"); got != 0 {
+		t.Fatalf("cyclonedxKeyBits(P-256) = %d, want 0", got)
 	}
 }
 

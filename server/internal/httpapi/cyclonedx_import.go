@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,6 +104,41 @@ func cyclonedxAlgorithmName(component cdxComponent) string {
 		appendToken(strings.ToUpper(ap.Mode))
 	}
 	return base
+}
+
+func cyclonedxCryptoRole(primitive string) int32 {
+	switch strings.ToLower(strings.TrimSpace(primitive)) {
+	case "ae", "block-cipher", "block_cipher", "symmetric":
+		return pb.CryptoRoleSymmetric
+	case "hash", "xof":
+		return pb.CryptoRoleHash
+	case "mac":
+		return pb.CryptoRoleMAC
+	case "key-agree", "key_agree", "key-exchange", "key_exchange":
+		return pb.CryptoRoleKeyExchange
+	case "kem", "pke":
+		return pb.CryptoRoleKEM
+	case "signature":
+		return pb.CryptoRoleSignature
+	case "kdf", "key-derivation":
+		return pb.CryptoRoleKDF
+	case "key-storage":
+		return pb.CryptoRoleKeyStorage
+	default:
+		return pb.CryptoRoleUnspecified
+	}
+}
+
+func cyclonedxKeyBits(parameterSetIdentifier string) uint32 {
+	value := strings.TrimSpace(parameterSetIdentifier)
+	if value == "" {
+		return 0
+	}
+	n, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint32(n)
 }
 
 func flattenCycloneDXComponents(comps []cdxComponent, out *[]cdxComponent) error {
@@ -219,6 +255,8 @@ func (a *API) importCycloneDX(w http.ResponseWriter, r *http.Request) {
 			ap := props.AlgorithmProperties
 			pbComp.Algorithms = []*pb.CryptoAlgorithm{{
 				Name: alg, Family: strings.TrimSpace(ap.Primitive),
+				Role: cyclonedxCryptoRole(ap.Primitive), KeyBits: cyclonedxKeyBits(ap.ParameterSetIdentifier),
+				Curve:  strings.TrimSpace(ap.Curve),
 				Status: "imported", Confidence: 0.8,
 				ImplementationLibrary: strings.TrimSpace(comp.Group),
 			}}
@@ -243,6 +281,9 @@ func (a *API) importCycloneDX(w http.ResponseWriter, r *http.Request) {
 		ScanFinishedUnix: now.Unix(),
 		Components:       components,
 	}
+	if a.engine != nil {
+		a.engine.AssessWithProfile(payload, a.activeProfileForTenant(r.Context()))
+	}
 	if err := a.store.InsertTelemetry(r.Context(), payload); err != nil {
 		writeError(w, err)
 		return
@@ -251,7 +292,7 @@ func (a *API) importCycloneDX(w http.ResponseWriter, r *http.Request) {
 	a.insertAudit(r, &store.AuditLog{
 		Username: actor,
 		Action:   "SBOM_IMPORT",
-		Details:  fmt.Sprintf("tenant=%s host_uuid=%s source=%s format=cyclonedx spec=%s components=%d algorithms=%d", tenant, hostUUID, source, doc.SpecVersion, len(components), algorithmCount),
+		Details:  fmt.Sprintf("tenant=%s host_uuid=%s source=%s format=cyclonedx spec=%s components=%d algorithms=%d findings=%d", tenant, hostUUID, source, doc.SpecVersion, len(components), algorithmCount, len(payload.Findings)),
 	})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":       "imported",
@@ -262,5 +303,6 @@ func (a *API) importCycloneDX(w http.ResponseWriter, r *http.Request) {
 		"spec_version": doc.SpecVersion,
 		"components":   len(components),
 		"algorithms":   algorithmCount,
+		"findings":     len(payload.Findings),
 	})
 }

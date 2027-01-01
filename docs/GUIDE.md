@@ -703,6 +703,10 @@ through the normal telemetry/component inventory pipeline and audited as
 `SBOM_IMPORT`. SPDX 2.x JSON SBOMs use the same identity/limits via
 `POST /api/imports/spdx` (packages map to components with purpose/type, PURL
 external references, and `DEPENDS_ON`/`DEPENDENCY_OF` dependency edges).
+Both import paths assess the synthetic payload under the caller tenant's
+active policy profile before storing telemetry (CycloneDX algorithm primitive
+maps to policy role and numeric parameter sets to key bits; SPDX packages also
+run local advisory checks), so imports produce findings as well as inventory.
 This lets CI or external scanners feed inventory without an installed agent.
 
 **Agent inventory cursor pagination.** `GET /api/assets` supports offset paging

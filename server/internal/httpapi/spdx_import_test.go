@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/janus-cbom/janus/server/internal/policy"
 )
 
 const sampleSPDX = `{
@@ -38,7 +40,7 @@ const sampleSPDX = `{
 
 func TestImportSPDXCreatesTenantTelemetry(t *testing.T) {
 	st := &sbomImportMockStore{handlerMockStore: &handlerMockStore{hostTenants: map[string]string{}}}
-	api := &API{store: st}
+	api := &API{store: st, engine: policy.NewEngine(policy.NIST2026Profile())}
 	handler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importSPDX))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/imports/spdx?source=repo%3Aorg%2Fspdx", strings.NewReader(sampleSPDX))
@@ -83,13 +85,17 @@ func TestImportSPDXCreatesTenantTelemetry(t *testing.T) {
 	}
 	if resp["status"] != "imported" || resp["format"] != "spdx" || resp["spec_version"] != "SPDX-2.3" ||
 		resp["host_uuid"] != wantHost || resp["components"] != float64(4) || resp["algorithms"] != float64(0) ||
-		resp["dependencies"] != float64(2) {
+		resp["dependencies"] != float64(2) || resp["findings"] != float64(1) {
 		t.Fatalf("unexpected response: %+v", resp)
+	}
+	if len(st.telemetry.Findings) != 1 || st.telemetry.Findings[0].PolicyRuleId != "CVE-2023-3446" {
+		t.Fatalf("expected local advisory finding on imported SPDX payload, got %+v", st.telemetry.Findings)
 	}
 	if len(st.audits) != 1 || st.audits[0].Action != "SBOM_IMPORT" ||
 		!strings.Contains(st.audits[0].Details, "format=spdx") ||
 		!strings.Contains(st.audits[0].Details, "spec=SPDX-2.3") ||
-		!strings.Contains(st.audits[0].Details, "dependencies=2") {
+		!strings.Contains(st.audits[0].Details, "dependencies=2") ||
+		!strings.Contains(st.audits[0].Details, "findings=1") {
 		t.Fatalf("unexpected audits: %+v", st.audits)
 	}
 	if got := importSPDXSourceHostUUID("repo:org/spdx"); got != wantHost || got == importSourceHostUUID("repo:org/spdx") {

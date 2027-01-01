@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SBOM import policy assessment: CycloneDX imports now map algorithm
+  primitives to policy roles (signature, KEM, key exchange, symmetric, hash,
+  MAC, KDF) and numeric parameter sets to key bits, and both CycloneDX and
+  SPDX imports assess the synthetic payload under the caller tenant's active
+  policy profile before telemetry insert. Responses and `SBOM_IMPORT` audits
+  include finding counts; handler tests cover CycloneDX policy findings,
+  SPDX local-advisory findings and role/key-bit mapping.
 - SPDX 2.x JSON SBOM import: operator/admin `POST /api/imports/spdx` accepts
   SPDX-2.x documents up to 8 MiB / 5000 packages with the same
   `host_uuid`/`source` tenant identity handling as CycloneDX imports, maps

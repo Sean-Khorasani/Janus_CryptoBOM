@@ -228,6 +228,9 @@ func (a *API) importSPDX(w http.ResponseWriter, r *http.Request) {
 		ScanFinishedUnix: now.Unix(),
 		Components:       components,
 	}
+	if a.engine != nil {
+		a.engine.AssessWithProfile(payload, a.activeProfileForTenant(r.Context()))
+	}
 	if err := a.store.InsertTelemetry(r.Context(), payload); err != nil {
 		writeError(w, err)
 		return
@@ -236,7 +239,7 @@ func (a *API) importSPDX(w http.ResponseWriter, r *http.Request) {
 	a.insertAudit(r, &store.AuditLog{
 		Username: actor,
 		Action:   "SBOM_IMPORT",
-		Details:  fmt.Sprintf("tenant=%s host_uuid=%s source=%s format=spdx spec=%s components=%d algorithms=0 dependencies=%d", tenant, hostUUID, source, doc.SPDXVersion, len(components), dependencies),
+		Details:  fmt.Sprintf("tenant=%s host_uuid=%s source=%s format=spdx spec=%s components=%d algorithms=0 dependencies=%d findings=%d", tenant, hostUUID, source, doc.SPDXVersion, len(components), dependencies, len(payload.Findings)),
 	})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":       "imported",
@@ -248,5 +251,6 @@ func (a *API) importSPDX(w http.ResponseWriter, r *http.Request) {
 		"components":   len(components),
 		"algorithms":   0,
 		"dependencies": dependencies,
+		"findings":     len(payload.Findings),
 	})
 }

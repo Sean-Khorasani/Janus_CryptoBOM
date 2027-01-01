@@ -1221,7 +1221,7 @@ paths:
         - { name: source, in: query, schema: { type: string, maxLength: 128 } }
         - { name: hostname, in: query, schema: { type: string, maxLength: 120 } }
       responses:
-        '201': { description: Imported; host_uuid, components and algorithms counts }
+        '201': { description: Imported; host_uuid, components, algorithms and findings counts }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: host_uuid belongs to another tenant }
@@ -1234,7 +1234,7 @@ paths:
         - { name: source, in: query, schema: { type: string, maxLength: 128 } }
         - { name: hostname, in: query, schema: { type: string, maxLength: 120 } }
       responses:
-        '201': { description: Imported; host_uuid, components, algorithms and dependencies counts }
+        '201': { description: Imported; host_uuid, components, algorithms, dependencies and findings counts }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: host_uuid belongs to another tenant }
