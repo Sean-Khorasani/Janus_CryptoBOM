@@ -425,3 +425,78 @@ func TestTenantLLMStatusUsesTenantConfig(t *testing.T) {
 		t.Fatalf("llmStatus tenant response = %v", out)
 	}
 }
+
+func TestTenantLLMAirGappedAndPerUserCostBudget(t *testing.T) {
+	st := newMemoryTenantLLMStore()
+	api := newTenantLLMTestAPI(st)
+
+	bad := []struct {
+		body string
+		text string
+	}{
+		{`{"enabled":true,"air_gapped":true,"base_url":"http://8.8.8.8/v1"}`, "air_gapped"},
+		{`{"enabled":true,"air_gapped":true,"base_url":"http://169.254.169.254/latest"}`, "air_gapped"},
+		{`{"enabled":true,"base_url":"http://127.0.0.1:11434/v1","api_key":"k","max_cost_usd_per_user_per_day":10}`, "max_cost_usd_per_user_per_day requires"},
+		{`{"enabled":true,"base_url":"http://127.0.0.1:11434/v1","api_key":"k","max_cost_usd_per_user_per_day":-1}`, "cost fields must be between"},
+		{`{"enabled":true,"base_url":"http://127.0.0.1:11434/v1","api_key":"k","max_cost_usd_per_user_per_day":1000001}`, "cost fields must be between"},
+	}
+	for _, tc := range bad {
+		w := httptest.NewRecorder()
+		api.tenantLLMConfig(w, iamCtxRequest(http.MethodPut, "/api/tenant/llm-config", tc.body, "admin-c", "admin", "tenant-c"))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.text) {
+			t.Fatalf("bad body %s: got %d %s, want 400 containing %q", tc.body, w.Code, w.Body.String(), tc.text)
+		}
+	}
+
+	// Air-gapped local provider: no API key needed, http loopback allowed, per-user USD cap stored.
+	putBody := `{"enabled":true,"capability_mode":"analysis_only","air_gapped":true,"base_url":"http://127.0.0.1:11434/v1/","model_analysis":"local-llama","input_cost_per_million_usd":0.2,"output_cost_per_million_usd":0.8,"max_cost_usd_per_day":5,"max_cost_usd_per_user_per_day":1.5,"timeout_seconds":60}`
+	w := httptest.NewRecorder()
+	api.tenantLLMConfig(w, iamCtxRequest(http.MethodPut, "/api/tenant/llm-config", putBody, "admin-c", "admin", "tenant-c"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("air-gapped PUT: %d %s", w.Code, w.Body.String())
+	}
+	var resp tenantLLMConfigResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.AirGapped || resp.MaxCostUSDPerUserPerDay != 1.5 || resp.MaxCostUSDPerDay != 5 ||
+		resp.APIKeyConfigured || resp.BaseURL != "http://127.0.0.1:11434/v1" || !resp.Enabled {
+		t.Fatalf("air-gapped response = %+v", resp)
+	}
+	stored, err := st.GetTenantLLMConfig(context.Background(), "tenant-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stored.AirGapped || stored.MaxCostUSDPerUserPerDay != 1.5 || stored.APIKeyCiphertext != "" {
+		t.Fatalf("stored air-gapped config = %+v", stored)
+	}
+	foundAudit := false
+	for _, al := range st.audits {
+		if al.Action == "TENANT_LLM_CONFIG_UPDATE" && strings.Contains(al.Details, "air_gapped=true") &&
+			strings.Contains(al.Details, "max_cost_usd_per_user_per_day=1.5000") {
+			foundAudit = true
+		}
+	}
+	if !foundAudit {
+		t.Fatalf("missing air-gapped/per-user cost audit details: %+v", st.audits)
+	}
+	eff, source, present, err := api.effectiveLLMConfigForTenant(context.Background(), "tenant-c")
+	if err != nil || source != "tenant" || !present {
+		t.Fatalf("effective air-gapped config source=%q present=%t err=%v", source, present, err)
+	}
+	if !eff.AirGapped || eff.MaxCostUSDPerUserPerDay != 1.5 || eff.BaseURL != "http://127.0.0.1:11434/v1" ||
+		eff.CapabilityMode != "analysis_only" || eff.ModelAnalysis != "local-llama" || eff.APIKeyValue != "" {
+		t.Fatalf("effective air-gapped config = %+v", eff)
+	}
+	// Cleanup tenant-c override; tenant-d still rejects enabled without key outside air-gapped mode.
+	w = httptest.NewRecorder()
+	api.tenantLLMConfig(w, iamCtxRequest(http.MethodDelete, "/api/tenant/llm-config", "", "admin-c", "admin", "tenant-c"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete tenant-c config: %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	api.tenantLLMConfig(w, iamCtxRequest(http.MethodPut, "/api/tenant/llm-config", `{"enabled":true,"air_gapped":false,"base_url":"https://provider.example/v1"}`, "admin-d", "admin", "tenant-d"))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "api_key is required") {
+		t.Fatalf("non-air-gapped enabled without key: %d %s", w.Code, w.Body.String())
+	}
+}

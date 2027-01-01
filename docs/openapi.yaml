@@ -2370,7 +2370,7 @@ paths:
               properties:
                 enabled: { type: boolean }
                 capability_mode: { type: string, enum: [disabled, analysis_only, suggest_remediation] }
-                base_url: { type: string, description: Validated https URL (http only for localhost) }
+                base_url: { type: string, description: Validated https URL (http only for localhost); in air_gapped mode must be loopback/private/link-local (http or https) }
                 api_key: { type: string, description: Plaintext only on write; blank preserves stored key; encrypted at rest }
                 clear_api_key: { type: boolean }
                 model_analysis: { type: string }
@@ -2382,6 +2382,8 @@ paths:
                 input_cost_per_million_usd: { type: number, minimum: 0, maximum: 1000000, description: Input token price per million tokens in USD for daily cost budgets }
                 output_cost_per_million_usd: { type: number, minimum: 0, maximum: 1000000, description: Output token price per million tokens in USD for daily cost budgets }
                 max_cost_usd_per_day: { type: number, minimum: 0, maximum: 1000000, description: Per-tenant daily USD budget (0 = unlimited); requires at least one non-zero token price }
+                max_cost_usd_per_user_per_day: { type: number, minimum: 0, maximum: 1000000, description: Per-creator daily USD budget (0 = unlimited); requires at least one non-zero token price }
+                air_gapped: { type: boolean, default: false, description: Restrict provider calls to loopback/private/link-local addresses with a local-only HTTP client; local endpoints may omit api_key }
                 provider_region: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,64}$', description: Optional provider region for data-residency matching; empty inherits JANUS_LLM_PROVIDER_REGION }
                 timeout_seconds: { type: integer, minimum: 5, maximum: 300 }
       responses:

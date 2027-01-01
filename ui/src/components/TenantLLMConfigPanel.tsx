@@ -14,6 +14,8 @@ type TenantLLMConfig = {
   input_cost_per_million_usd?: number;
   output_cost_per_million_usd?: number;
   max_cost_usd_per_day?: number;
+  max_cost_usd_per_user_per_day?: number;
+  air_gapped?: boolean;
   provider_region?: string;
   timeout_seconds: number;
   api_key_configured: boolean;
@@ -53,6 +55,8 @@ export function TenantLLMConfigPanel() {
   const [inputCostPerMillion, setInputCostPerMillion] = useState(0);
   const [outputCostPerMillion, setOutputCostPerMillion] = useState(0);
   const [maxCostPerDay, setMaxCostPerDay] = useState(0);
+  const [maxCostPerUserDay, setMaxCostPerUserDay] = useState(0);
+  const [airGapped, setAirGapped] = useState(false);
   const [providerRegion, setProviderRegion] = useState("");
   const [timeoutSeconds, setTimeoutSeconds] = useState(30);
   const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
@@ -75,6 +79,8 @@ export function TenantLLMConfigPanel() {
     setInputCostPerMillion(cfg.input_cost_per_million_usd || 0);
     setOutputCostPerMillion(cfg.output_cost_per_million_usd || 0);
     setMaxCostPerDay(cfg.max_cost_usd_per_day || 0);
+    setMaxCostPerUserDay(cfg.max_cost_usd_per_user_per_day || 0);
+    setAirGapped(Boolean(cfg.air_gapped));
     setProviderRegion(cfg.provider_region || "");
     setTimeoutSeconds(cfg.timeout_seconds || 30);
     setApiKeyConfigured(Boolean(cfg.api_key_configured));
@@ -124,6 +130,8 @@ export function TenantLLMConfigPanel() {
           input_cost_per_million_usd: Number(inputCostPerMillion),
           output_cost_per_million_usd: Number(outputCostPerMillion),
           max_cost_usd_per_day: Number(maxCostPerDay),
+          max_cost_usd_per_user_per_day: Number(maxCostPerUserDay),
+          air_gapped: airGapped,
           provider_region: providerRegion.trim(),
           timeout_seconds: Number(timeoutSeconds),
         }),
@@ -170,7 +178,7 @@ export function TenantLLMConfigPanel() {
             Tenant LLM Configuration
           </h2>
           <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#a8bbab]">
-            Tenant-scoped provider URL, encrypted API key, models and request/token budgets. Falls back to server env when no override exists.
+            Tenant-scoped provider URL, encrypted API key, models and request/token/cost budgets. Enable air-gapped mode to restrict calls to loopback/private endpoints (no API key required). Falls back to server env when no override exists.
           </p>
         </div>
         <span className="rounded bg-[#edf1ea] px-2 py-0.5 text-[11px] font-medium text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]">
@@ -198,6 +206,16 @@ export function TenantLLMConfigPanel() {
                 aria-label="Enable tenant LLM"
               />
               Enable tenant LLM
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={airGapped}
+                disabled={!canManage}
+                onChange={event => setAirGapped(event.target.checked)}
+                aria-label="Air-gapped LLM provider"
+              />
+              Air-gapped (local/private provider only)
             </label>
             <span className="text-[#4d594f] dark:text-[#a8bbab]">
               API key: {apiKeyConfigured ? "configured (hidden)" : "not configured"}
@@ -386,6 +404,20 @@ export function TenantLLMConfigPanel() {
                 onChange={event => setMaxCostPerDay(Number(event.target.value))}
                 className={inputClass}
                 aria-label="Tenant LLM max cost USD per day"
+              />
+            </label>
+            <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
+              Max daily cost per user (USD, 0 = unlimited)
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                step="0.01"
+                value={maxCostPerUserDay}
+                disabled={!canManage}
+                onChange={event => setMaxCostPerUserDay(Number(event.target.value))}
+                className={inputClass}
+                aria-label="Tenant LLM max cost USD per user per day"
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">

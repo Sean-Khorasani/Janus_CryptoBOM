@@ -335,6 +335,8 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_LLM_INPUT_COST_PER_MILLION_USD` | `0` | Input token price per million tokens for daily USD cost budgets |
 | `JANUS_LLM_OUTPUT_COST_PER_MILLION_USD` | `0` | Output token price per million tokens for daily USD cost budgets |
 | `JANUS_LLM_MAX_COST_USD_PER_DAY` | `0` | Per-tenant daily USD budget enforced before provider calls (0 = unlimited; requires token prices) |
+| `JANUS_LLM_MAX_COST_USD_PER_USER_PER_DAY` | `0` | Per-creator daily USD budget enforced before provider calls (0 = unlimited; requires token prices) |
+| `JANUS_LLM_AIR_GAPPED` | `false` | Restrict the env-configured LLM endpoint to loopback/private/link-local addresses using a local-only HTTP client (fail closed on public resolution/redirects) |
 | `JANUS_LLM_PROVIDER_REGION` | — | Operator-declared provider region (`[A-Za-z0-9_.:-]{1,64}`) used for tenant `data_region` enforcement when a tenant LLM config omits `provider_region` |
 | `JANUS_LLM_BATCH_WORKER_INTERVAL` | `2s` | Poll interval for the durable LLM batch worker (`<=0` disables; queued items resume on restart) |
 | `JANUS_LLM_BATCH_TTL` | `168h` | Retention before completed/expired batch metadata and items are pruned (7 days) |
@@ -614,9 +616,14 @@ preserve the stored key), `model_analysis`/`model_remediation`,
 `max_requests_per_minute`, `max_tokens_per_request`, `max_tokens_per_day`
 (per-tenant daily quota), `max_tokens_per_user_per_day` (per-creator quota),
 `input_cost_per_million_usd`/`output_cost_per_million_usd` token prices and
-`max_cost_usd_per_day` (tenant-wide daily USD budget; setting it requires at
-least one non-zero price, and cumulative input/output token cost since UTC
-midnight is checked before provider calls and fails closed),
+`max_cost_usd_per_day`/`max_cost_usd_per_user_per_day` (tenant-wide and
+per-creator daily USD budgets; setting either requires at least one non-zero
+price, and cumulative input/output token cost since UTC midnight is checked
+before provider calls and fails closed), `air_gapped` (boolean; when true the
+base URL must be loopback/private/link-local — http or https, metadata hosts
+blocked — an API key becomes optional for local model servers, and the LLM
+service uses a local-only HTTP client that rejects any resolved public
+address or redirect at dial time),
 `provider_region` (optional data-residency region; empty inherits the server
 `JANUS_LLM_PROVIDER_REGION`) and `timeout_seconds`. When a tenant sets
 `data_region`, `/api/llm/analyze`, `/api/llm/analyze/batch`, `/api/llm/proxy`

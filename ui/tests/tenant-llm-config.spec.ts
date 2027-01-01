@@ -17,6 +17,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
     input_cost_per_million_usd: 0,
     output_cost_per_million_usd: 0,
     max_cost_usd_per_day: 0,
+    max_cost_usd_per_user_per_day: 0,
+    air_gapped: false,
     provider_region: "",
     timeout_seconds: 30,
     api_key_configured: false,
@@ -53,6 +55,7 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
         model_analysis: string; model_remediation: string; max_requests_per_minute: number;
         max_tokens_per_request: number; max_tokens_per_day: number; max_tokens_per_user_per_day: number;
         input_cost_per_million_usd?: number; output_cost_per_million_usd?: number; max_cost_usd_per_day?: number;
+        max_cost_usd_per_user_per_day?: number; air_gapped?: boolean;
         provider_region?: string; timeout_seconds: number;
       };
       config = {
@@ -71,6 +74,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
         input_cost_per_million_usd: body.input_cost_per_million_usd || 0,
         output_cost_per_million_usd: body.output_cost_per_million_usd || 0,
         max_cost_usd_per_day: body.max_cost_usd_per_day || 0,
+        max_cost_usd_per_user_per_day: body.max_cost_usd_per_user_per_day || 0,
+        air_gapped: Boolean(body.air_gapped),
         provider_region: body.provider_region || "",
         timeout_seconds: body.timeout_seconds,
         config_source: "tenant",
@@ -131,6 +136,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
   await page.getByLabel("Tenant LLM input cost per million USD").fill("1.50");
   await page.getByLabel("Tenant LLM output cost per million USD").fill("6.00");
   await page.getByLabel("Tenant LLM max cost USD per day").fill("25");
+  await page.getByLabel("Tenant LLM max cost USD per user per day").fill("4.5");
+  await page.getByLabel("Air-gapped LLM provider").check();
   await page.getByLabel("Tenant LLM provider region").fill("eu-central-1");
   await page.getByLabel("Tenant LLM timeout seconds").fill("40");
   await page.getByRole("button", { name: "Save LLM config" }).click();
@@ -149,11 +156,15 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
     input_cost_per_million_usd: 1.5,
     output_cost_per_million_usd: 6,
     max_cost_usd_per_day: 25,
+    max_cost_usd_per_user_per_day: 4.5,
+    air_gapped: true,
     provider_region: "eu-central-1",
     timeout_seconds: 40,
   });
   await expect(page.getByLabel("Tenant LLM provider region")).toHaveValue("eu-central-1");
   await expect(page.getByLabel("Tenant LLM max cost USD per day")).toHaveValue("25");
+  await expect(page.getByLabel("Tenant LLM max cost USD per user per day")).toHaveValue("4.5");
+  await expect(page.getByLabel("Air-gapped LLM provider")).toBeChecked();
   await expect(page.getByText("Tenant override", { exact: true })).toBeVisible();
   await expect(page.getByText("API key: configured (hidden)")).toBeVisible();
   await expect(page.getByLabel("Tenant LLM API key", { exact: true })).toHaveValue("");

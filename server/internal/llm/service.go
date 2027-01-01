@@ -45,9 +45,11 @@ type Service struct {
 }
 
 // NewService creates a new LLM service. If cfg.LLM.BaseURL is empty, mode is forced to disabled.
+// In air-gapped mode local/offline endpoints may omit an API key and the HTTP client refuses
+// any destination outside loopback/private/link-local ranges.
 func NewService(s store.Store, cfg config.Config) *Service {
 	mode := CapabilityMode(cfg.LLM.CapabilityMode)
-	if cfg.LLM.BaseURL == "" || cfg.LLM.APIKey() == "" {
+	if cfg.LLM.BaseURL == "" || (cfg.LLM.APIKey() == "" && !cfg.LLM.AirGapped) {
 		mode = ModeDisabled
 	}
 	if mode == "" {
@@ -57,11 +59,15 @@ func NewService(s store.Store, cfg config.Config) *Service {
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
+	client := netguard.NewSafeClient(timeout)
+	if cfg.LLM.AirGapped {
+		client = netguard.NewLocalOnlyClient(timeout)
+	}
 	return &Service{
 		store:   s,
 		cfg:     cfg,
 		mode:    mode,
-		client:  netguard.NewSafeClient(timeout),
+		client:  client,
 		limiter: newRateLimiter(cfg.LLM.MaxRequestsPerMinute, time.Minute),
 	}
 }

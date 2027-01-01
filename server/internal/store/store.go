@@ -2915,6 +2915,11 @@ CREATE INDEX IF NOT EXISTS idx_migration_approvals_tenant
 CREATE INDEX IF NOT EXISTS idx_migration_transactions_approval
   ON migration_transactions(approval_status, issued_at);
 `},
+	{115, "Tenant LLM per-user USD cost budget and air-gapped mode", `
+ALTER TABLE tenant_llm_configs
+  ADD COLUMN IF NOT EXISTS max_cost_usd_per_user_per_day DOUBLE PRECISION NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS air_gapped BOOLEAN NOT NULL DEFAULT false;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4765,6 +4770,8 @@ type TenantLLMConfig struct {
 	InputCostPerMillionUSD  float64   `json:"input_cost_per_million_usd"`
 	OutputCostPerMillionUSD float64   `json:"output_cost_per_million_usd"`
 	MaxCostUSDPerDay        float64   `json:"max_cost_usd_per_day"`
+	MaxCostUSDPerUserPerDay float64   `json:"max_cost_usd_per_user_per_day"`
+	AirGapped               bool      `json:"air_gapped"`
 	ProviderRegion          string    `json:"provider_region,omitempty"`
 	TimeoutSeconds          int       `json:"timeout_seconds"`
 	UpdatedBy               string    `json:"updated_by,omitempty"`
@@ -5808,12 +5815,12 @@ func (p *Postgres) GetTenantLLMConfig(ctx context.Context, tenantID string) (*Te
 	err := p.pool.QueryRow(ctx, `SELECT tenant_id, enabled, capability_mode, base_url, api_key_ciphertext,
   model_analysis, model_remediation, max_requests_per_minute, max_tokens_per_request,
   max_tokens_per_day, max_tokens_per_user_per_day, input_cost_per_million_usd, output_cost_per_million_usd,
-  max_cost_usd_per_day, provider_region, timeout_seconds, updated_by, updated_at
+  max_cost_usd_per_day, max_cost_usd_per_user_per_day, air_gapped, provider_region, timeout_seconds, updated_by, updated_at
 FROM tenant_llm_configs WHERE tenant_id=$1`, tenantID).Scan(
 		&c.TenantID, &c.Enabled, &c.CapabilityMode, &c.BaseURL, &c.APIKeyCiphertext,
 		&c.ModelAnalysis, &c.ModelRemediation, &c.MaxRequestsPerMinute, &c.MaxTokensPerRequest,
 		&c.MaxTokensPerDay, &c.MaxTokensPerUserPerDay, &c.InputCostPerMillionUSD, &c.OutputCostPerMillionUSD,
-		&c.MaxCostUSDPerDay, &c.ProviderRegion, &c.TimeoutSeconds, &c.UpdatedBy, &c.UpdatedAt)
+		&c.MaxCostUSDPerDay, &c.MaxCostUSDPerUserPerDay, &c.AirGapped, &c.ProviderRegion, &c.TimeoutSeconds, &c.UpdatedBy, &c.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -5828,9 +5835,9 @@ func (p *Postgres) UpsertTenantLLMConfig(ctx context.Context, tenantID string, c
 	_, err := p.pool.Exec(ctx, `INSERT INTO tenant_llm_configs
 (tenant_id, enabled, capability_mode, base_url, api_key_ciphertext, model_analysis, model_remediation,
  max_requests_per_minute, max_tokens_per_request, max_tokens_per_day, max_tokens_per_user_per_day,
- input_cost_per_million_usd, output_cost_per_million_usd, max_cost_usd_per_day,
- provider_region, timeout_seconds, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())
+ input_cost_per_million_usd, output_cost_per_million_usd, max_cost_usd_per_day, max_cost_usd_per_user_per_day,
+ air_gapped, provider_region, timeout_seconds, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   enabled=EXCLUDED.enabled, capability_mode=EXCLUDED.capability_mode, base_url=EXCLUDED.base_url,
   api_key_ciphertext=EXCLUDED.api_key_ciphertext, model_analysis=EXCLUDED.model_analysis,
@@ -5839,13 +5846,15 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   max_tokens_per_user_per_day=EXCLUDED.max_tokens_per_user_per_day,
   input_cost_per_million_usd=EXCLUDED.input_cost_per_million_usd,
   output_cost_per_million_usd=EXCLUDED.output_cost_per_million_usd,
-  max_cost_usd_per_day=EXCLUDED.max_cost_usd_per_day, provider_region=EXCLUDED.provider_region,
+  max_cost_usd_per_day=EXCLUDED.max_cost_usd_per_day,
+  max_cost_usd_per_user_per_day=EXCLUDED.max_cost_usd_per_user_per_day,
+  air_gapped=EXCLUDED.air_gapped, provider_region=EXCLUDED.provider_region,
   timeout_seconds=EXCLUDED.timeout_seconds,
   updated_by=EXCLUDED.updated_by, updated_at=now()`,
 		tenantID, c.Enabled, c.CapabilityMode, c.BaseURL, c.APIKeyCiphertext,
 		c.ModelAnalysis, c.ModelRemediation, c.MaxRequestsPerMinute, c.MaxTokensPerRequest,
 		c.MaxTokensPerDay, c.MaxTokensPerUserPerDay, c.InputCostPerMillionUSD, c.OutputCostPerMillionUSD,
-		c.MaxCostUSDPerDay, c.ProviderRegion, c.TimeoutSeconds, updatedBy)
+		c.MaxCostUSDPerDay, c.MaxCostUSDPerUserPerDay, c.AirGapped, c.ProviderRegion, c.TimeoutSeconds, updatedBy)
 	return err
 }
 

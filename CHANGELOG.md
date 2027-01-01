@@ -7,6 +7,31 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Air-gapped LLM endpoints and per-user USD cost budgets (JT-049; migration
+  115 adds `tenant_llm_configs.max_cost_usd_per_user_per_day` and
+  `air_gapped`). `max_cost_usd_per_user_per_day` (env
+  `JANUS_LLM_MAX_COST_USD_PER_USER_PER_DAY`) enforces a per-creator daily USD
+  cost limit in `llm.Service.enforceTokenBudgets` using split input/output
+  token usage since UTC midnight, failing closed on missing prices or store
+  errors and reporting separately from the tenant budget; jobs with no
+  creator skip the per-user check. `air_gapped` (env
+  `JANUS_LLM_AIR_GAPPED`) restricts provider calls to loopback, private and
+  link-local addresses: config validation uses `netguard.ValidateLocalURL`
+  (http/https, loopback/private/link-local literals, metadata hosts blocked)
+  and the LLM service uses `netguard.NewLocalOnlyClient`, which resolves and
+  pins only local/private/link-local addresses, ignores ambient proxies,
+  fails closed if any resolved address is public, and blocks cross-host or
+  public redirects; local endpoints may omit an API key when air-gapped (the
+  environment-configured LLM also honors the flag). Exposed in
+  `GET/PUT/DELETE /api/tenant/llm-config` (with audit fields
+  `air_gapped`/`max_cost_usd_per_user_per_day`), the Fleet Command Tenant LLM
+  Configuration panel (air-gapped checkbox and per-user daily cost input),
+  OpenAPI, API reference, GUIDE settings and `janus-server.env.example`.
+  Tests cover local URL policy, local-only client blocking of public literals,
+  public DNS resolution and public redirects, air-gapped service mode without
+  API key, per-user cost budget precedence/threshold/store-error/anonymous
+  cases, handler validation/isolation/effective-config/audit behavior, live
+  Postgres round-trip and Playwright save/restore coverage.
 - Reproducible benchmark and accuracy harness (JT-079): `scripts/bench.sh`
   with `make bench` and `make accuracy`. Bench mode discovers Go packages with
   `Benchmark` functions (currently `internal/policy` `BenchmarkAssess`),

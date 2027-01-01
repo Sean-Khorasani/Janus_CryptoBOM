@@ -96,6 +96,8 @@ type LLMConfig struct {
 	InputCostPerMillionUSD  float64 // JANUS_LLM_INPUT_COST_PER_MILLION_USD: provider input token price for cost budgets
 	OutputCostPerMillionUSD float64 // JANUS_LLM_OUTPUT_COST_PER_MILLION_USD: provider output token price for cost budgets
 	MaxCostUSDPerDay        float64 // JANUS_LLM_MAX_COST_USD_PER_DAY: per-tenant daily USD budget (0 = no limit)
+	MaxCostUSDPerUserPerDay float64 // JANUS_LLM_MAX_COST_USD_PER_USER_PER_DAY: per-creator daily USD budget (0 = no limit)
+	AirGapped               bool    // JANUS_LLM_AIR_GAPPED: restrict provider calls to loopback/private/link-local addresses
 	ProviderRegion          string  // JANUS_LLM_PROVIDER_REGION: operator-declared provider region for residency checks
 	TenantID                string  // internal: tenant scope for quota attribution (not read from env)
 }
@@ -599,6 +601,10 @@ func FromEnv() Config {
 		if maxCostPerDay < 0 {
 			maxCostPerDay = 0
 		}
+		maxCostPerUserDay := floatEnv("JANUS_LLM_MAX_COST_USD_PER_USER_PER_DAY", 0)
+		if maxCostPerUserDay < 0 {
+			maxCostPerUserDay = 0
+		}
 		providerRegion := strings.TrimSpace(getStr("JANUS_LLM_PROVIDER_REGION"))
 		if providerRegion != "" && !providerRegionPattern.MatchString(providerRegion) {
 			panic("JANUS_LLM_PROVIDER_REGION must be 1-64 characters of letters, digits, _, ., : or -")
@@ -621,6 +627,8 @@ func FromEnv() Config {
 			InputCostPerMillionUSD:  inputCost,
 			OutputCostPerMillionUSD: outputCost,
 			MaxCostUSDPerDay:        maxCostPerDay,
+			MaxCostUSDPerUserPerDay: maxCostPerUserDay,
+			AirGapped:               BoolValue("JANUS_LLM_AIR_GAPPED"),
 			ProviderRegion:          providerRegion,
 		}
 	}

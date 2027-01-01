@@ -36,6 +36,7 @@ func TestTenantLLMConfigStoreAndDSARLive(t *testing.T) {
 		MaxRequestsPerMinute: 25, MaxTokensPerRequest: 900,
 		MaxTokensPerDay: 50000, MaxTokensPerUserPerDay: 10000,
 		InputCostPerMillionUSD: 1.25, OutputCostPerMillionUSD: 5, MaxCostUSDPerDay: 50,
+		MaxCostUSDPerUserPerDay: 12.5, AirGapped: true,
 		ProviderRegion: "eu-central-1", TimeoutSeconds: 40,
 	}
 	if err := pg.UpsertTenantLLMConfig(ctx, tenant, cfg, "admin"); err != nil {
@@ -50,6 +51,7 @@ func TestTenantLLMConfigStoreAndDSARLive(t *testing.T) {
 		got.ModelRemediation != "remediation-a" || got.MaxRequestsPerMinute != 25 ||
 		got.MaxTokensPerRequest != 900 || got.MaxTokensPerDay != 50000 || got.MaxTokensPerUserPerDay != 10000 ||
 		got.InputCostPerMillionUSD != 1.25 || got.OutputCostPerMillionUSD != 5 || got.MaxCostUSDPerDay != 50 ||
+		got.MaxCostUSDPerUserPerDay != 12.5 || !got.AirGapped ||
 		got.ProviderRegion != "eu-central-1" || got.TimeoutSeconds != 40 || got.UpdatedBy != "admin" {
 		t.Fatalf("stored config = %+v", got)
 	}

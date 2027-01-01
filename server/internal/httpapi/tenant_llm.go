@@ -53,6 +53,8 @@ type tenantLLMConfigRequest struct {
 	InputCostPerMillionUSD  float64 `json:"input_cost_per_million_usd"`
 	OutputCostPerMillionUSD float64 `json:"output_cost_per_million_usd"`
 	MaxCostUSDPerDay        float64 `json:"max_cost_usd_per_day"`
+	MaxCostUSDPerUserPerDay float64 `json:"max_cost_usd_per_user_per_day"`
+	AirGapped               bool    `json:"air_gapped"`
 	ProviderRegion          string  `json:"provider_region"`
 	TimeoutSeconds          int     `json:"timeout_seconds"`
 }
@@ -101,6 +103,8 @@ func envLLMConfigForTenant(base config.LLMConfig, tenant string) store.TenantLLM
 		InputCostPerMillionUSD:  base.InputCostPerMillionUSD,
 		OutputCostPerMillionUSD: base.OutputCostPerMillionUSD,
 		MaxCostUSDPerDay:        base.MaxCostUSDPerDay,
+		MaxCostUSDPerUserPerDay: base.MaxCostUSDPerUserPerDay,
+		AirGapped:               base.AirGapped,
 		ProviderRegion:          base.ProviderRegion,
 		TimeoutSeconds:          timeout,
 	}
@@ -151,6 +155,8 @@ func (a *API) effectiveLLMConfigForTenant(ctx context.Context, tenant string) (c
 	merged.InputCostPerMillionUSD = c.InputCostPerMillionUSD
 	merged.OutputCostPerMillionUSD = c.OutputCostPerMillionUSD
 	merged.MaxCostUSDPerDay = c.MaxCostUSDPerDay
+	merged.MaxCostUSDPerUserPerDay = c.MaxCostUSDPerUserPerDay
+	merged.AirGapped = c.AirGapped
 	if strings.TrimSpace(c.ProviderRegion) != "" {
 		merged.ProviderRegion = strings.TrimSpace(c.ProviderRegion)
 	}
@@ -160,9 +166,19 @@ func (a *API) effectiveLLMConfigForTenant(ctx context.Context, tenant string) (c
 		merged.BaseURL = ""
 		return merged, "tenant", true, nil
 	}
-	if c.APIKeyCiphertext == "" {
+	if c.APIKeyCiphertext == "" && !c.AirGapped {
 		merged.CapabilityMode = "disabled"
 		return merged, "tenant", true, errors.New("tenant LLM API key is not configured")
+	}
+	if c.AirGapped {
+		if err := netguard.ValidateLocalURL(merged.BaseURL); err != nil {
+			merged.CapabilityMode = "disabled"
+			return merged, "tenant", true, fmt.Errorf("air-gapped LLM base URL rejected: %w", err)
+		}
+	}
+	if c.APIKeyCiphertext == "" {
+		merged.APIKeyValue = ""
+		return merged, "tenant", true, nil
 	}
 	plain, err := decryptTenantSecret(a.tenantSecretKey(), c.APIKeyCiphertext)
 	if err != nil {
@@ -272,12 +288,16 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 		validCost := func(v float64) bool {
 			return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1000000
 		}
-		if !validCost(req.InputCostPerMillionUSD) || !validCost(req.OutputCostPerMillionUSD) || !validCost(req.MaxCostUSDPerDay) {
+		if !validCost(req.InputCostPerMillionUSD) || !validCost(req.OutputCostPerMillionUSD) || !validCost(req.MaxCostUSDPerDay) || !validCost(req.MaxCostUSDPerUserPerDay) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cost fields must be between 0 and 1000000"})
 			return
 		}
 		if req.MaxCostUSDPerDay > 0 && req.InputCostPerMillionUSD <= 0 && req.OutputCostPerMillionUSD <= 0 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_cost_usd_per_day requires input_cost_per_million_usd or output_cost_per_million_usd"})
+			return
+		}
+		if req.MaxCostUSDPerUserPerDay > 0 && req.InputCostPerMillionUSD <= 0 && req.OutputCostPerMillionUSD <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_cost_usd_per_user_per_day requires input_cost_per_million_usd or output_cost_per_million_usd"})
 			return
 		}
 		timeout := req.TimeoutSeconds
@@ -293,7 +313,12 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 		if baseURL != "" {
-			if err := netguard.ValidateURL(baseURL); err != nil {
+			if req.AirGapped {
+				if err := netguard.ValidateLocalURL(baseURL); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "base_url (air_gapped): " + err.Error()})
+					return
+				}
+			} else if err := netguard.ValidateURL(baseURL); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "base_url: " + err.Error()})
 				return
 			}
@@ -331,7 +356,7 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "base_url is required when LLM is enabled"})
 				return
 			}
-			if ciphertext == "" {
+			if ciphertext == "" && !req.AirGapped {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "api_key is required when LLM is enabled"})
 				return
 			}
@@ -371,6 +396,8 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 			InputCostPerMillionUSD:  req.InputCostPerMillionUSD,
 			OutputCostPerMillionUSD: req.OutputCostPerMillionUSD,
 			MaxCostUSDPerDay:        req.MaxCostUSDPerDay,
+			MaxCostUSDPerUserPerDay: req.MaxCostUSDPerUserPerDay,
+			AirGapped:               req.AirGapped,
 			ProviderRegion:          providerRegion,
 			TimeoutSeconds:          timeout,
 		}
@@ -382,8 +409,8 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "TENANT_LLM_CONFIG_UPDATE",
-			Details: fmt.Sprintf("enabled=%t capability_mode=%s base_url=%s provider_region=%s max_cost_usd_per_day=%.4f input_cost_per_million_usd=%.4f output_cost_per_million_usd=%.4f api_key_configured=%t api_key_rotated=%t",
-				c.Enabled, c.CapabilityMode, c.BaseURL, c.ProviderRegion, c.MaxCostUSDPerDay, c.InputCostPerMillionUSD, c.OutputCostPerMillionUSD, c.APIKeyCiphertext != "", apiKeyRotated),
+			Details: fmt.Sprintf("enabled=%t capability_mode=%s base_url=%s air_gapped=%t provider_region=%s max_cost_usd_per_day=%.4f max_cost_usd_per_user_per_day=%.4f input_cost_per_million_usd=%.4f output_cost_per_million_usd=%.4f api_key_configured=%t api_key_rotated=%t",
+				c.Enabled, c.CapabilityMode, c.BaseURL, c.AirGapped, c.ProviderRegion, c.MaxCostUSDPerDay, c.MaxCostUSDPerUserPerDay, c.InputCostPerMillionUSD, c.OutputCostPerMillionUSD, c.APIKeyCiphertext != "", apiKeyRotated),
 		})
 		writeJSON(w, http.StatusOK, maskTenantLLMConfig(c, "tenant"))
 	case http.MethodDelete:

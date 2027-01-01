@@ -63,12 +63,15 @@ func maxTokens(configured int) int {
 // enforceTokenBudgets blocks provider calls when the tenant's or the job
 // creator's cumulative token usage since UTC midnight has reached the
 // configured daily quota. Limits <= 0 are unlimited. The usage query is
-// tenant-scoped through the finding's asset tenant.
+// tenant-scoped through the finding's asset tenant. USD cost budgets are
+// enforced for the tenant (MaxCostUSDPerDay) and per job creator
+// (MaxCostUSDPerUserPerDay) using input/output token prices.
 func (s *Service) enforceTokenBudgets(ctx context.Context, job *store.LLMAnalysisJob) error {
 	tenantLimit := s.cfg.LLM.MaxTokensPerDay
 	userLimit := s.cfg.LLM.MaxTokensPerUserPerDay
 	costLimit := s.cfg.LLM.MaxCostUSDPerDay
-	if tenantLimit <= 0 && userLimit <= 0 && costLimit <= 0 {
+	userCostLimit := s.cfg.LLM.MaxCostUSDPerUserPerDay
+	if tenantLimit <= 0 && userLimit <= 0 && costLimit <= 0 && userCostLimit <= 0 {
 		return nil
 	}
 	if s.store == nil {
@@ -98,19 +101,34 @@ func (s *Service) enforceTokenBudgets(ctx context.Context, job *store.LLMAnalysi
 			return fmt.Errorf("LLM daily token budget exceeded for user %s: %d/%d tokens today", job.CreatedBy, used, userLimit)
 		}
 	}
-	if costLimit > 0 {
+	if costLimit > 0 || (userCostLimit > 0 && job != nil && job.CreatedBy != "") {
 		inputRate := s.cfg.LLM.InputCostPerMillionUSD
 		outputRate := s.cfg.LLM.OutputCostPerMillionUSD
 		if inputRate <= 0 && outputRate <= 0 {
-			return fmt.Errorf("LLM cost budget requires non-zero token prices")
+			if costLimit > 0 {
+				return fmt.Errorf("LLM cost budget requires non-zero token prices")
+			}
+			return fmt.Errorf("LLM user cost budget requires non-zero token prices")
 		}
-		usage, err := s.store.LLMTokenUsageSplitSince(ctx, tenant, "", since)
-		if err != nil {
-			return fmt.Errorf("LLM cost budget check failed: %w", err)
+		if costLimit > 0 {
+			usage, err := s.store.LLMTokenUsageSplitSince(ctx, tenant, "", since)
+			if err != nil {
+				return fmt.Errorf("LLM cost budget check failed: %w", err)
+			}
+			cost := (float64(usage.Input)*inputRate + float64(usage.Output)*outputRate) / 1_000_000
+			if cost >= costLimit {
+				return fmt.Errorf("LLM daily cost budget exceeded for tenant %s: $%.4f/$%.2f today", tenant, cost, costLimit)
+			}
 		}
-		cost := (float64(usage.Input)*inputRate + float64(usage.Output)*outputRate) / 1_000_000
-		if cost >= costLimit {
-			return fmt.Errorf("LLM daily cost budget exceeded for tenant %s: $%.4f/$%.2f today", tenant, cost, costLimit)
+		if userCostLimit > 0 && job != nil && job.CreatedBy != "" {
+			usage, err := s.store.LLMTokenUsageSplitSince(ctx, tenant, job.CreatedBy, since)
+			if err != nil {
+				return fmt.Errorf("LLM user cost budget check failed: %w", err)
+			}
+			cost := (float64(usage.Input)*inputRate + float64(usage.Output)*outputRate) / 1_000_000
+			if cost >= userCostLimit {
+				return fmt.Errorf("LLM daily cost budget exceeded for user %s: $%.4f/$%.2f today", job.CreatedBy, cost, userCostLimit)
+			}
 		}
 	}
 	return nil
