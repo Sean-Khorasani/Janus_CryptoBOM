@@ -94,6 +94,19 @@ func TestLLMBatchWorkerAndTTLConfig(t *testing.T) {
 	}
 }
 
+func TestLLMCostBudgetConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+	t.Setenv("JANUS_LLM_BASE_URL", "https://provider.example/v1")
+	t.Setenv("JANUS_LLM_INPUT_COST_PER_MILLION_USD", "1.25")
+	t.Setenv("JANUS_LLM_OUTPUT_COST_PER_MILLION_USD", "5")
+	t.Setenv("JANUS_LLM_MAX_COST_USD_PER_DAY", "-3")
+	cfg := FromEnv()
+	if cfg.LLM.InputCostPerMillionUSD != 1.25 || cfg.LLM.OutputCostPerMillionUSD != 5 || cfg.LLM.MaxCostUSDPerDay != 0 {
+		t.Fatalf("cost config = %+v", cfg.LLM)
+	}
+}
+
 func TestLLMProviderRegionConfig(t *testing.T) {
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")

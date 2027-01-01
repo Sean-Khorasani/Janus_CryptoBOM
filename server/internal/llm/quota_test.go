@@ -15,9 +15,11 @@ import (
 
 type quotaMockStore struct {
 	store.Store
-	usage map[string]int64
-	calls int
-	err   error
+	usage      map[string]int64
+	split      map[string]store.LLMTokenUsage
+	calls      int
+	splitCalls int
+	err        error
 }
 
 func (m *quotaMockStore) LLMTokenUsageSince(_ context.Context, tenantID, createdBy string, since time.Time) (int64, error) {
@@ -30,6 +32,17 @@ func (m *quotaMockStore) LLMTokenUsageSince(_ context.Context, tenantID, created
 	}
 	key := tenantID + "|" + createdBy
 	return m.usage[key], nil
+}
+
+func (m *quotaMockStore) LLMTokenUsageSplitSince(_ context.Context, tenantID, createdBy string, since time.Time) (store.LLMTokenUsage, error) {
+	m.splitCalls++
+	if m.err != nil {
+		return store.LLMTokenUsage{}, m.err
+	}
+	if since.Location() != time.UTC {
+		return store.LLMTokenUsage{}, errors.New("expected UTC since")
+	}
+	return m.split[tenantID+"|"+createdBy], nil
 }
 
 func TestEnforceTokenBudgetsTenantAndUser(t *testing.T) {
@@ -89,6 +102,43 @@ func TestEnforceTokenBudgetsTenantAndUser(t *testing.T) {
 	noStore := &Service{cfg: config.Config{LLM: config.LLMConfig{MaxTokensPerDay: 10}}}
 	if err := noStore.enforceTokenBudgets(context.Background(), job); err == nil || !strings.Contains(err.Error(), "without a usage store") {
 		t.Fatalf("nil store err = %v", err)
+	}
+}
+
+func TestEnforceDailyCostBudget(t *testing.T) {
+	job := &store.LLMAnalysisJob{JobID: "j1", FindingID: "f1", CreatedBy: "alice"}
+	mock := &quotaMockStore{split: map[string]store.LLMTokenUsage{
+		"acme|": {Input: 400_000, Output: 100_000},
+	}}
+	svc := &Service{
+		store: mock,
+		cfg: config.Config{LLM: config.LLMConfig{
+			TenantID: "acme", MaxCostUSDPerDay: 2.0,
+			InputCostPerMillionUSD: 1.0, OutputCostPerMillionUSD: 10.0,
+		}},
+	}
+	// 400k*$1/M + 100k*$10/M = $1.40, under the $2 budget.
+	if err := svc.enforceTokenBudgets(context.Background(), job); err != nil {
+		t.Fatalf("under cost budget err = %v", err)
+	}
+	if mock.splitCalls != 1 || mock.calls != 0 {
+		t.Fatalf("usage calls split=%d total=%d, want 1/0", mock.splitCalls, mock.calls)
+	}
+	mock.split["acme|"] = store.LLMTokenUsage{Input: 1_500_000, Output: 100_000} // $2.50
+	err := svc.enforceTokenBudgets(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "daily cost budget exceeded for tenant acme") {
+		t.Fatalf("over cost budget err = %v", err)
+	}
+	// Cost budget without pricing fails closed; store errors fail closed.
+	svc.cfg.LLM.InputCostPerMillionUSD = 0
+	svc.cfg.LLM.OutputCostPerMillionUSD = 0
+	if err := svc.enforceTokenBudgets(context.Background(), job); err == nil || !strings.Contains(err.Error(), "requires non-zero token prices") {
+		t.Fatalf("missing prices err = %v", err)
+	}
+	svc.cfg.LLM.InputCostPerMillionUSD = 1
+	mock.err = errors.New("db down")
+	if err := svc.enforceTokenBudgets(context.Background(), job); err == nil || !strings.Contains(err.Error(), "cost budget check failed") {
+		t.Fatalf("store error err = %v", err)
 	}
 }
 

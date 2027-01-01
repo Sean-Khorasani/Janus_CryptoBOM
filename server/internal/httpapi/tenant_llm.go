@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -38,19 +39,22 @@ type tenantLLMConfigResponse struct {
 }
 
 type tenantLLMConfigRequest struct {
-	Enabled                bool   `json:"enabled"`
-	CapabilityMode         string `json:"capability_mode"`
-	BaseURL                string `json:"base_url"`
-	APIKey                 string `json:"api_key"`
-	ClearAPIKey            bool   `json:"clear_api_key"`
-	ModelAnalysis          string `json:"model_analysis"`
-	ModelRemediation       string `json:"model_remediation"`
-	MaxRequestsPerMinute   int    `json:"max_requests_per_minute"`
-	MaxTokensPerRequest    int    `json:"max_tokens_per_request"`
-	MaxTokensPerDay        int    `json:"max_tokens_per_day"`
-	MaxTokensPerUserPerDay int    `json:"max_tokens_per_user_per_day"`
-	ProviderRegion         string `json:"provider_region"`
-	TimeoutSeconds         int    `json:"timeout_seconds"`
+	Enabled                 bool    `json:"enabled"`
+	CapabilityMode          string  `json:"capability_mode"`
+	BaseURL                 string  `json:"base_url"`
+	APIKey                  string  `json:"api_key"`
+	ClearAPIKey             bool    `json:"clear_api_key"`
+	ModelAnalysis           string  `json:"model_analysis"`
+	ModelRemediation        string  `json:"model_remediation"`
+	MaxRequestsPerMinute    int     `json:"max_requests_per_minute"`
+	MaxTokensPerRequest     int     `json:"max_tokens_per_request"`
+	MaxTokensPerDay         int     `json:"max_tokens_per_day"`
+	MaxTokensPerUserPerDay  int     `json:"max_tokens_per_user_per_day"`
+	InputCostPerMillionUSD  float64 `json:"input_cost_per_million_usd"`
+	OutputCostPerMillionUSD float64 `json:"output_cost_per_million_usd"`
+	MaxCostUSDPerDay        float64 `json:"max_cost_usd_per_day"`
+	ProviderRegion          string  `json:"provider_region"`
+	TimeoutSeconds          int     `json:"timeout_seconds"`
 }
 
 func validTenantLLMCapabilityMode(mode string) bool {
@@ -84,18 +88,21 @@ func envLLMConfigForTenant(base config.LLMConfig, tenant string) store.TenantLLM
 		timeout = 30
 	}
 	return store.TenantLLMConfig{
-		TenantID:               tenant,
-		Enabled:                enabled,
-		CapabilityMode:         mode,
-		BaseURL:                base.BaseURL,
-		ModelAnalysis:          base.ModelAnalysis,
-		ModelRemediation:       base.ModelRemediation,
-		MaxRequestsPerMinute:   base.MaxRequestsPerMinute,
-		MaxTokensPerRequest:    base.MaxTokensPerRequest,
-		MaxTokensPerDay:        base.MaxTokensPerDay,
-		MaxTokensPerUserPerDay: base.MaxTokensPerUserPerDay,
-		ProviderRegion:         base.ProviderRegion,
-		TimeoutSeconds:         timeout,
+		TenantID:                tenant,
+		Enabled:                 enabled,
+		CapabilityMode:          mode,
+		BaseURL:                 base.BaseURL,
+		ModelAnalysis:           base.ModelAnalysis,
+		ModelRemediation:        base.ModelRemediation,
+		MaxRequestsPerMinute:    base.MaxRequestsPerMinute,
+		MaxTokensPerRequest:     base.MaxTokensPerRequest,
+		MaxTokensPerDay:         base.MaxTokensPerDay,
+		MaxTokensPerUserPerDay:  base.MaxTokensPerUserPerDay,
+		InputCostPerMillionUSD:  base.InputCostPerMillionUSD,
+		OutputCostPerMillionUSD: base.OutputCostPerMillionUSD,
+		MaxCostUSDPerDay:        base.MaxCostUSDPerDay,
+		ProviderRegion:          base.ProviderRegion,
+		TimeoutSeconds:          timeout,
 	}
 }
 
@@ -141,6 +148,9 @@ func (a *API) effectiveLLMConfigForTenant(ctx context.Context, tenant string) (c
 	merged.MaxTokensPerRequest = c.MaxTokensPerRequest
 	merged.MaxTokensPerDay = c.MaxTokensPerDay
 	merged.MaxTokensPerUserPerDay = c.MaxTokensPerUserPerDay
+	merged.InputCostPerMillionUSD = c.InputCostPerMillionUSD
+	merged.OutputCostPerMillionUSD = c.OutputCostPerMillionUSD
+	merged.MaxCostUSDPerDay = c.MaxCostUSDPerDay
 	if strings.TrimSpace(c.ProviderRegion) != "" {
 		merged.ProviderRegion = strings.TrimSpace(c.ProviderRegion)
 	}
@@ -259,6 +269,17 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_tokens_per_user_per_day must be between 0 and 100000000"})
 			return
 		}
+		validCost := func(v float64) bool {
+			return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1000000
+		}
+		if !validCost(req.InputCostPerMillionUSD) || !validCost(req.OutputCostPerMillionUSD) || !validCost(req.MaxCostUSDPerDay) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cost fields must be between 0 and 1000000"})
+			return
+		}
+		if req.MaxCostUSDPerDay > 0 && req.InputCostPerMillionUSD <= 0 && req.OutputCostPerMillionUSD <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_cost_usd_per_day requires input_cost_per_million_usd or output_cost_per_million_usd"})
+			return
+		}
 		timeout := req.TimeoutSeconds
 		if timeout == 0 {
 			timeout = a.cfg.LLM.TimeoutSeconds
@@ -336,19 +357,22 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 			modelRemediation = "gpt-4o"
 		}
 		c := &store.TenantLLMConfig{
-			TenantID:               tenant,
-			Enabled:                effectiveEnabled,
-			CapabilityMode:         mode,
-			BaseURL:                baseURL,
-			APIKeyCiphertext:       ciphertext,
-			ModelAnalysis:          modelAnalysis,
-			ModelRemediation:       modelRemediation,
-			MaxRequestsPerMinute:   req.MaxRequestsPerMinute,
-			MaxTokensPerRequest:    req.MaxTokensPerRequest,
-			MaxTokensPerDay:        req.MaxTokensPerDay,
-			MaxTokensPerUserPerDay: req.MaxTokensPerUserPerDay,
-			ProviderRegion:         providerRegion,
-			TimeoutSeconds:         timeout,
+			TenantID:                tenant,
+			Enabled:                 effectiveEnabled,
+			CapabilityMode:          mode,
+			BaseURL:                 baseURL,
+			APIKeyCiphertext:        ciphertext,
+			ModelAnalysis:           modelAnalysis,
+			ModelRemediation:        modelRemediation,
+			MaxRequestsPerMinute:    req.MaxRequestsPerMinute,
+			MaxTokensPerRequest:     req.MaxTokensPerRequest,
+			MaxTokensPerDay:         req.MaxTokensPerDay,
+			MaxTokensPerUserPerDay:  req.MaxTokensPerUserPerDay,
+			InputCostPerMillionUSD:  req.InputCostPerMillionUSD,
+			OutputCostPerMillionUSD: req.OutputCostPerMillionUSD,
+			MaxCostUSDPerDay:        req.MaxCostUSDPerDay,
+			ProviderRegion:          providerRegion,
+			TimeoutSeconds:          timeout,
 		}
 		if err := llmStore.UpsertTenantLLMConfig(r.Context(), tenant, c, actor); err != nil {
 			writeError(w, err)
@@ -358,8 +382,8 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "TENANT_LLM_CONFIG_UPDATE",
-			Details: fmt.Sprintf("enabled=%t capability_mode=%s base_url=%s provider_region=%s api_key_configured=%t api_key_rotated=%t",
-				c.Enabled, c.CapabilityMode, c.BaseURL, c.ProviderRegion, c.APIKeyCiphertext != "", apiKeyRotated),
+			Details: fmt.Sprintf("enabled=%t capability_mode=%s base_url=%s provider_region=%s max_cost_usd_per_day=%.4f input_cost_per_million_usd=%.4f output_cost_per_million_usd=%.4f api_key_configured=%t api_key_rotated=%t",
+				c.Enabled, c.CapabilityMode, c.BaseURL, c.ProviderRegion, c.MaxCostUSDPerDay, c.InputCostPerMillionUSD, c.OutputCostPerMillionUSD, c.APIKeyCiphertext != "", apiKeyRotated),
 		})
 		writeJSON(w, http.StatusOK, maskTenantLLMConfig(c, "tenant"))
 	case http.MethodDelete:

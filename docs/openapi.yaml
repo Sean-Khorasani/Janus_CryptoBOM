@@ -1448,6 +1448,9 @@ paths:
                 max_tokens_per_request: { type: integer, minimum: 0, maximum: 1000000 }
                 max_tokens_per_day: { type: integer, minimum: 0, maximum: 100000000, description: Per-tenant daily token quota (0 = unlimited) }
                 max_tokens_per_user_per_day: { type: integer, minimum: 0, maximum: 100000000, description: Per-user daily token quota within the tenant (0 = unlimited) }
+                input_cost_per_million_usd: { type: number, minimum: 0, maximum: 1000000, description: Input token price per million tokens in USD for daily cost budgets }
+                output_cost_per_million_usd: { type: number, minimum: 0, maximum: 1000000, description: Output token price per million tokens in USD for daily cost budgets }
+                max_cost_usd_per_day: { type: number, minimum: 0, maximum: 1000000, description: Per-tenant daily USD budget (0 = unlimited); requires at least one non-zero token price }
                 provider_region: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,64}$', description: Optional provider region for data-residency matching; empty inherits JANUS_LLM_PROVIDER_REGION }
                 timeout_seconds: { type: integer, minimum: 5, maximum: 300 }
       responses:

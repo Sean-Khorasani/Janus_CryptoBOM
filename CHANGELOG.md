@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- LLM daily USD cost budgets (migration 77): tenant LLM configs and env
+  defaults add `input_cost_per_million_usd`,
+  `output_cost_per_million_usd`, and `max_cost_usd_per_day`; validation
+  rejects out-of-range values or a budget without token prices. The LLM
+  service totals split input/output tokens from `llm_provenance` since UTC
+  midnight and fails closed before provider calls when the estimated daily
+  cost reaches the budget (`LLMTokenUsageSplitSince`). Fleet Command Tenant
+  LLM Configuration panel exposes the fields with updated Playwright
+  coverage; Go/config/live Postgres tests and API_REFERENCE/OpenAPI/GUIDE
+  updates included.
 - Finding baselines management UI: the Compliance tab now includes a
   Finding Baselines & Suppression panel backed by `/api/finding-baselines`,
   listing scope/rule/algorithm/status/expiry/creator, allowing operators and

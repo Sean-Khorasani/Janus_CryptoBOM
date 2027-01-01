@@ -112,6 +112,14 @@ func TestLLMTokenUsageSinceLive(t *testing.T) {
 	if err != nil || otherTotal != 0 {
 		t.Fatalf("other tenant usage = %d err=%v, want 0", otherTotal, err)
 	}
+	splitTenant, err := pg.LLMTokenUsageSplitSince(ctx, tenant, "", since)
+	if err != nil || splitTenant.Input != 120 || splitTenant.Output != 60 {
+		t.Fatalf("tenant split usage = %+v err=%v, want 120/60", splitTenant, err)
+	}
+	splitAlice, err := pg.LLMTokenUsageSplitSince(ctx, tenant, "alice", since)
+	if err != nil || splitAlice.Input != 100 || splitAlice.Output != 50 {
+		t.Fatalf("alice split usage = %+v err=%v, want 100/50", splitAlice, err)
+	}
 }
 
 const VerdictPromptNameForTest = "finding-verdict"

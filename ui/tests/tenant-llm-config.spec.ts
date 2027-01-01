@@ -14,6 +14,9 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
     max_tokens_per_request: 0,
     max_tokens_per_day: 0,
     max_tokens_per_user_per_day: 0,
+    input_cost_per_million_usd: 0,
+    output_cost_per_million_usd: 0,
+    max_cost_usd_per_day: 0,
     provider_region: "",
     timeout_seconds: 30,
     api_key_configured: false,
@@ -49,6 +52,7 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
         enabled: boolean; capability_mode: string; base_url: string; api_key?: string;
         model_analysis: string; model_remediation: string; max_requests_per_minute: number;
         max_tokens_per_request: number; max_tokens_per_day: number; max_tokens_per_user_per_day: number;
+        input_cost_per_million_usd?: number; output_cost_per_million_usd?: number; max_cost_usd_per_day?: number;
         provider_region?: string; timeout_seconds: number;
       };
       config = {
@@ -64,6 +68,9 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
         max_tokens_per_request: body.max_tokens_per_request,
         max_tokens_per_day: body.max_tokens_per_day,
         max_tokens_per_user_per_day: body.max_tokens_per_user_per_day,
+        input_cost_per_million_usd: body.input_cost_per_million_usd || 0,
+        output_cost_per_million_usd: body.output_cost_per_million_usd || 0,
+        max_cost_usd_per_day: body.max_cost_usd_per_day || 0,
         provider_region: body.provider_region || "",
         timeout_seconds: body.timeout_seconds,
         config_source: "tenant",
@@ -84,6 +91,9 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
         max_tokens_per_request: 0,
         max_tokens_per_day: 0,
         max_tokens_per_user_per_day: 0,
+        input_cost_per_million_usd: 0,
+        output_cost_per_million_usd: 0,
+        max_cost_usd_per_day: 0,
         provider_region: "",
         timeout_seconds: 30,
         api_key_configured: false,
@@ -118,6 +128,9 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
   await page.getByLabel("Tenant LLM max tokens per request").fill("700");
   await page.getByLabel("Tenant LLM max tokens per day").fill("50000");
   await page.getByLabel("Tenant LLM max tokens per user per day").fill("10000");
+  await page.getByLabel("Tenant LLM input cost per million USD").fill("1.50");
+  await page.getByLabel("Tenant LLM output cost per million USD").fill("6.00");
+  await page.getByLabel("Tenant LLM max cost USD per day").fill("25");
   await page.getByLabel("Tenant LLM provider region").fill("eu-central-1");
   await page.getByLabel("Tenant LLM timeout seconds").fill("40");
   await page.getByRole("button", { name: "Save LLM config" }).click();
@@ -133,10 +146,14 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
     max_tokens_per_request: 700,
     max_tokens_per_day: 50000,
     max_tokens_per_user_per_day: 10000,
+    input_cost_per_million_usd: 1.5,
+    output_cost_per_million_usd: 6,
+    max_cost_usd_per_day: 25,
     provider_region: "eu-central-1",
     timeout_seconds: 40,
   });
   await expect(page.getByLabel("Tenant LLM provider region")).toHaveValue("eu-central-1");
+  await expect(page.getByLabel("Tenant LLM max cost USD per day")).toHaveValue("25");
   await expect(page.getByText("Tenant override", { exact: true })).toBeVisible();
   await expect(page.getByText("API key: configured (hidden)")).toBeVisible();
   await expect(page.getByLabel("Tenant LLM API key", { exact: true })).toHaveValue("");

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"regexp"
@@ -69,23 +70,26 @@ const (
 // LLMConfig holds server-side LLM provider configuration.
 // The API key is never stored as a value — only a file path or env var name is kept.
 type LLMConfig struct {
-	Enabled                bool
-	BaseURL                string // JANUS_LLM_BASE_URL, validated as https:// or http://localhost
-	APIKeyEnv              string // JANUS_LLM_API_KEY_ENV: name of env var holding the actual key
-	APIKeyFile             string // JANUS_LLM_API_KEY_FILE: path to file containing the key (takes precedence)
-	APIKeyValue            string // In-memory resolved key (per-tenant config); never persisted or logged
-	ModelAnalysis          string // JANUS_LLM_MODEL_ANALYSIS
-	ModelRemediation       string // JANUS_LLM_MODEL_REMEDIATION
-	TimeoutSeconds         int    // JANUS_LLM_TIMEOUT_SECONDS
-	MaxRetries             int    // JANUS_LLM_MAX_RETRIES
-	MaxConcurrent          int    // JANUS_LLM_MAX_CONCURRENT
-	CapabilityMode         string // JANUS_LLM_CAPABILITY_MODE: "disabled" | "analysis_only" | "suggest_remediation"
-	MaxTokensPerRequest    int    // JANUS_LLM_MAX_TOKENS_PER_REQUEST: per-call output token cap (0 = no limit)
-	MaxRequestsPerMinute   int    // JANUS_LLM_MAX_REQUESTS_PER_MINUTE: rate limit guard (0 = no limit)
-	MaxTokensPerDay        int    // JANUS_LLM_MAX_TOKENS_PER_DAY: per-tenant daily token budget (0 = no limit)
-	MaxTokensPerUserPerDay int    // JANUS_LLM_MAX_TOKENS_PER_USER_PER_DAY: per-user daily token budget (0 = no limit)
-	ProviderRegion         string // JANUS_LLM_PROVIDER_REGION: operator-declared provider region for residency checks
-	TenantID               string // internal: tenant scope for quota attribution (not read from env)
+	Enabled                 bool
+	BaseURL                 string  // JANUS_LLM_BASE_URL, validated as https:// or http://localhost
+	APIKeyEnv               string  // JANUS_LLM_API_KEY_ENV: name of env var holding the actual key
+	APIKeyFile              string  // JANUS_LLM_API_KEY_FILE: path to file containing the key (takes precedence)
+	APIKeyValue             string  // In-memory resolved key (per-tenant config); never persisted or logged
+	ModelAnalysis           string  // JANUS_LLM_MODEL_ANALYSIS
+	ModelRemediation        string  // JANUS_LLM_MODEL_REMEDIATION
+	TimeoutSeconds          int     // JANUS_LLM_TIMEOUT_SECONDS
+	MaxRetries              int     // JANUS_LLM_MAX_RETRIES
+	MaxConcurrent           int     // JANUS_LLM_MAX_CONCURRENT
+	CapabilityMode          string  // JANUS_LLM_CAPABILITY_MODE: "disabled" | "analysis_only" | "suggest_remediation"
+	MaxTokensPerRequest     int     // JANUS_LLM_MAX_TOKENS_PER_REQUEST: per-call output token cap (0 = no limit)
+	MaxRequestsPerMinute    int     // JANUS_LLM_MAX_REQUESTS_PER_MINUTE: rate limit guard (0 = no limit)
+	MaxTokensPerDay         int     // JANUS_LLM_MAX_TOKENS_PER_DAY: per-tenant daily token budget (0 = no limit)
+	MaxTokensPerUserPerDay  int     // JANUS_LLM_MAX_TOKENS_PER_USER_PER_DAY: per-user daily token budget (0 = no limit)
+	InputCostPerMillionUSD  float64 // JANUS_LLM_INPUT_COST_PER_MILLION_USD: provider input token price for cost budgets
+	OutputCostPerMillionUSD float64 // JANUS_LLM_OUTPUT_COST_PER_MILLION_USD: provider output token price for cost budgets
+	MaxCostUSDPerDay        float64 // JANUS_LLM_MAX_COST_USD_PER_DAY: per-tenant daily USD budget (0 = no limit)
+	ProviderRegion          string  // JANUS_LLM_PROVIDER_REGION: operator-declared provider region for residency checks
+	TenantID                string  // internal: tenant scope for quota attribution (not read from env)
 }
 
 // APIKey resolves the LLM API key at call time from an in-memory override,
@@ -547,26 +551,41 @@ func FromEnv() Config {
 		if maxTokensPerUserPerDay < 0 {
 			maxTokensPerUserPerDay = 0
 		}
+		inputCost := floatEnv("JANUS_LLM_INPUT_COST_PER_MILLION_USD", 0)
+		if inputCost < 0 {
+			inputCost = 0
+		}
+		outputCost := floatEnv("JANUS_LLM_OUTPUT_COST_PER_MILLION_USD", 0)
+		if outputCost < 0 {
+			outputCost = 0
+		}
+		maxCostPerDay := floatEnv("JANUS_LLM_MAX_COST_USD_PER_DAY", 0)
+		if maxCostPerDay < 0 {
+			maxCostPerDay = 0
+		}
 		providerRegion := strings.TrimSpace(getStr("JANUS_LLM_PROVIDER_REGION"))
 		if providerRegion != "" && !providerRegionPattern.MatchString(providerRegion) {
 			panic("JANUS_LLM_PROVIDER_REGION must be 1-64 characters of letters, digits, _, ., : or -")
 		}
 		cfg.LLM = LLMConfig{
-			Enabled:                true,
-			BaseURL:                baseURL,
-			APIKeyEnv:              apiKeyEnv,
-			APIKeyFile:             getStr("JANUS_LLM_API_KEY_FILE"),
-			ModelAnalysis:          env("JANUS_LLM_MODEL_ANALYSIS", DefaultLLMModelAnalysis),
-			ModelRemediation:       env("JANUS_LLM_MODEL_REMEDIATION", DefaultLLMModelRemediation),
-			TimeoutSeconds:         timeout,
-			MaxRetries:             maxRetries,
-			MaxConcurrent:          maxConcurrent,
-			CapabilityMode:         env("JANUS_LLM_CAPABILITY_MODE", DefaultLLMCapabilityMode),
-			MaxTokensPerRequest:    maxTokens,
-			MaxRequestsPerMinute:   maxRPM,
-			MaxTokensPerDay:        maxTokensPerDay,
-			MaxTokensPerUserPerDay: maxTokensPerUserPerDay,
-			ProviderRegion:         providerRegion,
+			Enabled:                 true,
+			BaseURL:                 baseURL,
+			APIKeyEnv:               apiKeyEnv,
+			APIKeyFile:              getStr("JANUS_LLM_API_KEY_FILE"),
+			ModelAnalysis:           env("JANUS_LLM_MODEL_ANALYSIS", DefaultLLMModelAnalysis),
+			ModelRemediation:        env("JANUS_LLM_MODEL_REMEDIATION", DefaultLLMModelRemediation),
+			TimeoutSeconds:          timeout,
+			MaxRetries:              maxRetries,
+			MaxConcurrent:           maxConcurrent,
+			CapabilityMode:          env("JANUS_LLM_CAPABILITY_MODE", DefaultLLMCapabilityMode),
+			MaxTokensPerRequest:     maxTokens,
+			MaxRequestsPerMinute:    maxRPM,
+			MaxTokensPerDay:         maxTokensPerDay,
+			MaxTokensPerUserPerDay:  maxTokensPerUserPerDay,
+			InputCostPerMillionUSD:  inputCost,
+			OutputCostPerMillionUSD: outputCost,
+			MaxCostUSDPerDay:        maxCostPerDay,
+			ProviderRegion:          providerRegion,
 		}
 	}
 
@@ -687,19 +706,19 @@ func intEnv(key string, fallback int) int {
 	return fallback
 }
 
-func durationEnv(key string, fallback time.Duration) time.Duration {
-	if v := lookup(key); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
+func floatEnv(key string, fallback float64) float64 {
+	if v := strings.TrimSpace(lookup(key)); v != "" {
+		if val, err := strconv.ParseFloat(v, 64); err == nil && val == val && !math.IsInf(val, 0) {
+			return val
 		}
 	}
 	return fallback
 }
 
-func floatEnv(key string, fallback float64) float64 {
-	if v := strings.TrimSpace(lookup(key)); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
-			return f
+func durationEnv(key string, fallback time.Duration) time.Duration {
+	if v := lookup(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
 		}
 	}
 	return fallback

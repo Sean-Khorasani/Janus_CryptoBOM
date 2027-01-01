@@ -68,6 +68,7 @@ func newTenantLLMTestAPI(st store.Store) *API {
 			BaseURL: "https://env.example/v1", APIKeyValue: "env-key", CapabilityMode: "analysis_only",
 			ModelAnalysis: "env-analysis", ModelRemediation: "env-remediation", TimeoutSeconds: 30,
 			MaxTokensPerDay: 4000, MaxTokensPerUserPerDay: 1000,
+			InputCostPerMillionUSD: 0.5, OutputCostPerMillionUSD: 1.5, MaxCostUSDPerDay: 10,
 		},
 	}
 	return &API{store: st, cfg: cfg}
@@ -88,7 +89,8 @@ func TestTenantLLMConfigValidationMaskingPreservationAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if envResp.ConfigSource != "env" || !envResp.APIKeyConfigured || envResp.BaseURL != "https://env.example/v1" ||
-		envResp.MaxTokensPerDay != 4000 || envResp.MaxTokensPerUserPerDay != 1000 {
+		envResp.MaxTokensPerDay != 4000 || envResp.MaxTokensPerUserPerDay != 1000 ||
+		envResp.InputCostPerMillionUSD != 0.5 || envResp.OutputCostPerMillionUSD != 1.5 || envResp.MaxCostUSDPerDay != 10 {
 		t.Fatalf("env fallback response = %+v", envResp)
 	}
 	if strings.Contains(w.Body.String(), "env-key") || strings.Contains(w.Body.String(), "api_key_ciphertext") {
@@ -117,6 +119,10 @@ func TestTenantLLMConfigValidationMaskingPreservationAndAudit(t *testing.T) {
 		`{"enabled":true,"base_url":"https://provider.example/v1","api_key":"k","max_tokens_per_day":-1}`,
 		`{"enabled":true,"base_url":"https://provider.example/v1","api_key":"k","max_tokens_per_day":100000001}`,
 		`{"enabled":true,"base_url":"https://provider.example/v1","api_key":"k","max_tokens_per_user_per_day":-1}`,
+		`{"enabled":true,"base_url":"https://provider.example/v1","api_key":"k","input_cost_per_million_usd":-1}`,
+		`{"enabled":true,"base_url":"https://provider.example/v1","api_key":"k","output_cost_per_million_usd":1000001}`,
+		`{"enabled":true,"base_url":"https://provider.example/v1","api_key":"k","max_cost_usd_per_day":-1}`,
+		`{"enabled":true,"base_url":"https://provider.example/v1","api_key":"k","max_cost_usd_per_day":10}`,
 		`{"enabled":true,"base_url":"https://provider.example/v1","api_key":"k","timeout_seconds":2}`,
 	}
 	for _, body := range badBodies {
@@ -128,7 +134,7 @@ func TestTenantLLMConfigValidationMaskingPreservationAndAudit(t *testing.T) {
 	}
 
 	// Valid create with API key; response masks the key and stores ciphertext only.
-	putBody := `{"enabled":true,"capability_mode":"suggest_remediation","base_url":"https://provider.example/v1/","api_key":"unit-test-api-key","model_analysis":"m1","model_remediation":"m2","max_requests_per_minute":30,"max_tokens_per_request":1200,"max_tokens_per_day":50000,"max_tokens_per_user_per_day":10000,"timeout_seconds":45}`
+	putBody := `{"enabled":true,"capability_mode":"suggest_remediation","base_url":"https://provider.example/v1/","api_key":"unit-test-api-key","model_analysis":"m1","model_remediation":"m2","max_requests_per_minute":30,"max_tokens_per_request":1200,"max_tokens_per_day":50000,"max_tokens_per_user_per_day":10000,"input_cost_per_million_usd":1.25,"output_cost_per_million_usd":5,"max_cost_usd_per_day":50,"timeout_seconds":45}`
 	w = httptest.NewRecorder()
 	api.tenantLLMConfig(w, iamCtxRequest(http.MethodPut, "/api/tenant/llm-config", putBody, "admin-a", "admin", "tenant-a"))
 	if w.Code != http.StatusOK {
@@ -144,6 +150,7 @@ func TestTenantLLMConfigValidationMaskingPreservationAndAudit(t *testing.T) {
 	}
 	if !putResp.APIKeyConfigured || putResp.ConfigSource != "tenant" || putResp.BaseURL != "https://provider.example/v1" ||
 		putResp.MaxRequestsPerMinute != 30 || putResp.MaxTokensPerDay != 50000 || putResp.MaxTokensPerUserPerDay != 10000 ||
+		putResp.InputCostPerMillionUSD != 1.25 || putResp.OutputCostPerMillionUSD != 5 || putResp.MaxCostUSDPerDay != 50 ||
 		putResp.TimeoutSeconds != 45 || !putResp.Enabled || putResp.TenantID != "tenant-a" {
 		t.Fatalf("PUT response = %+v", putResp)
 	}
@@ -248,6 +255,7 @@ func TestTenantLLMEffectiveConfigAndServiceResolution(t *testing.T) {
 		BaseURL: "https://tenant-a.example/v1/", APIKeyCiphertext: cipher,
 		ModelAnalysis: "ta-model", ModelRemediation: "ta-rem", TimeoutSeconds: 15,
 		MaxRequestsPerMinute: 5, MaxTokensPerRequest: 500, MaxTokensPerDay: 5000, MaxTokensPerUserPerDay: 1000,
+		InputCostPerMillionUSD: 1, OutputCostPerMillionUSD: 2, MaxCostUSDPerDay: 20,
 	}, "admin"); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +266,9 @@ func TestTenantLLMEffectiveConfigAndServiceResolution(t *testing.T) {
 	if eff.BaseURL != "https://tenant-a.example/v1" || eff.APIKey() != "tenant-a-key" ||
 		eff.ModelAnalysis != "ta-model" || eff.ModelRemediation != "ta-rem" || eff.TimeoutSeconds != 15 ||
 		eff.MaxRequestsPerMinute != 5 || eff.MaxTokensPerRequest != 500 ||
-		eff.MaxTokensPerDay != 5000 || eff.MaxTokensPerUserPerDay != 1000 || eff.TenantID != "tenant-a" {
+		eff.MaxTokensPerDay != 5000 || eff.MaxTokensPerUserPerDay != 1000 ||
+		eff.InputCostPerMillionUSD != 1 || eff.OutputCostPerMillionUSD != 2 || eff.MaxCostUSDPerDay != 20 ||
+		eff.TenantID != "tenant-a" {
 		t.Fatalf("effective config = %+v", eff)
 	}
 	svcA := api.llmServiceForTenant(ctx, "tenant-a")

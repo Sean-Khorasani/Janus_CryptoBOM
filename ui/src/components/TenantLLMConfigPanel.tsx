@@ -11,6 +11,9 @@ type TenantLLMConfig = {
   max_tokens_per_request: number;
   max_tokens_per_day?: number;
   max_tokens_per_user_per_day?: number;
+  input_cost_per_million_usd?: number;
+  output_cost_per_million_usd?: number;
+  max_cost_usd_per_day?: number;
   provider_region?: string;
   timeout_seconds: number;
   api_key_configured: boolean;
@@ -47,6 +50,9 @@ export function TenantLLMConfigPanel() {
   const [maxTokens, setMaxTokens] = useState(0);
   const [maxTokensPerDay, setMaxTokensPerDay] = useState(0);
   const [maxTokensPerUserPerDay, setMaxTokensPerUserPerDay] = useState(0);
+  const [inputCostPerMillion, setInputCostPerMillion] = useState(0);
+  const [outputCostPerMillion, setOutputCostPerMillion] = useState(0);
+  const [maxCostPerDay, setMaxCostPerDay] = useState(0);
   const [providerRegion, setProviderRegion] = useState("");
   const [timeoutSeconds, setTimeoutSeconds] = useState(30);
   const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
@@ -66,6 +72,9 @@ export function TenantLLMConfigPanel() {
     setMaxTokens(cfg.max_tokens_per_request || 0);
     setMaxTokensPerDay(cfg.max_tokens_per_day || 0);
     setMaxTokensPerUserPerDay(cfg.max_tokens_per_user_per_day || 0);
+    setInputCostPerMillion(cfg.input_cost_per_million_usd || 0);
+    setOutputCostPerMillion(cfg.output_cost_per_million_usd || 0);
+    setMaxCostPerDay(cfg.max_cost_usd_per_day || 0);
     setProviderRegion(cfg.provider_region || "");
     setTimeoutSeconds(cfg.timeout_seconds || 30);
     setApiKeyConfigured(Boolean(cfg.api_key_configured));
@@ -112,6 +121,9 @@ export function TenantLLMConfigPanel() {
           max_tokens_per_request: Number(maxTokens),
           max_tokens_per_day: Number(maxTokensPerDay),
           max_tokens_per_user_per_day: Number(maxTokensPerUserPerDay),
+          input_cost_per_million_usd: Number(inputCostPerMillion),
+          output_cost_per_million_usd: Number(outputCostPerMillion),
+          max_cost_usd_per_day: Number(maxCostPerDay),
           provider_region: providerRegion.trim(),
           timeout_seconds: Number(timeoutSeconds),
         }),
@@ -332,6 +344,48 @@ export function TenantLLMConfigPanel() {
                 onChange={event => setMaxTokensPerUserPerDay(Number(event.target.value))}
                 className={inputClass}
                 aria-label="Tenant LLM max tokens per user per day"
+              />
+            </label>
+            <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
+              Input cost per 1M tokens (USD)
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                step="0.01"
+                value={inputCostPerMillion}
+                disabled={!canManage}
+                onChange={event => setInputCostPerMillion(Number(event.target.value))}
+                className={inputClass}
+                aria-label="Tenant LLM input cost per million USD"
+              />
+            </label>
+            <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
+              Output cost per 1M tokens (USD)
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                step="0.01"
+                value={outputCostPerMillion}
+                disabled={!canManage}
+                onChange={event => setOutputCostPerMillion(Number(event.target.value))}
+                className={inputClass}
+                aria-label="Tenant LLM output cost per million USD"
+              />
+            </label>
+            <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
+              Max daily cost (USD, 0 = unlimited)
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                step="0.01"
+                value={maxCostPerDay}
+                disabled={!canManage}
+                onChange={event => setMaxCostPerDay(Number(event.target.value))}
+                className={inputClass}
+                aria-label="Tenant LLM max cost USD per day"
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
