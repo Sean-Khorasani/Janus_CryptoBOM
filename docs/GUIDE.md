@@ -694,13 +694,18 @@ through the normal telemetry/component inventory pipeline and audited as
 `SBOM_IMPORT`. This lets CI or external scanners feed inventory without an
 installed agent.
 
-**Finding triage ergonomics.** The findings table supports a minimum-confidence
-filter (Any/50/70/85%) alongside the confidence rating in the finding drawer,
-named saved views of the current search, SLA-breach filter, minimum confidence
-and sort order (stored per tenant in browser local storage, with
-apply/update/delete controls) and an undo toast
-after single-row or bulk status changes that restores the previous status
-within 10 seconds (`data-action="undo-last-triage"`).
+**Finding triage ergonomics.** The findings table is server-paginated in
+25-row pages against `GET /api/findings`, sending `limit`/`offset`, search,
+severity sort, `min_confidence` and `sla_breached` filters to the API and
+showing the server `X-Total-Count` total; responses without `X-Total-Count`
+fall back to the locally loaded list. It supports a minimum-confidence filter
+(Any/50/70/85%) alongside the confidence rating in the finding drawer, named
+saved views of the current search, SLA-breach filter, minimum confidence and
+sort order (stored per tenant in browser local storage, with apply/update/
+delete controls) and an undo toast after single-row or bulk status changes
+that restores the previous status within 10 seconds
+(`data-action="undo-last-triage"`). CSV export uses the active filters (up to
+500 findings).
 
 **Dashboard tabs (eleven):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +

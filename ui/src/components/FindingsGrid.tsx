@@ -3,6 +3,7 @@ import { X, ChevronDown, ChevronUp, Clock } from "lucide-react";
 import { Finding, ComponentRecord, Asset } from "../hooks/useApi";
 import { FocusTrap } from "../a11y/FocusTrap";
 import { openAuthenticatedResource } from "../authenticatedResource";
+import { normalizeFindingStatus } from "../findingStatus";
 import { FindingTimeline } from "./FindingTimeline";
 
 export function SeverityBadge({ severity }: { severity: number }) {
@@ -239,9 +240,10 @@ interface FindingTableProps {
   assets?: Asset[];
   statuses: Record<string, string>;
   updateStatus: (id: string, status: string) => void;
+  serverPaginated?: boolean;
 }
 
-export function FindingTable({ findings, components, assets = [], statuses, updateStatus }: FindingTableProps) {
+export function FindingTable({ findings, components, assets = [], statuses, updateStatus, serverPaginated = true }: FindingTableProps) {
   const [selected, setSelected] = useState<Finding | null>(null);
   const [timelineFindingId, setTimelineFindingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -271,10 +273,76 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
   const [selectedViewId, setSelectedViewId] = useState("");
   const [viewMsg, setViewMsg] = useState("");
   const [undoState, setUndoState] = useState<UndoState | null>(null);
+  const [serverPage, setServerPage] = useState<{ items: Finding[]; total: number } | null>(null);
+  const [serverLoading, setServerLoading] = useState(false);
+  const [serverError, setServerError] = useState("");
+  const [serverReload, setServerReload] = useState(0);
+  const itemsPerPage = 25;
 
   useEffect(() => {
     setPage(1);
-  }, [search, slaOnly, minConfidence]);
+  }, [search, slaOnly, minConfidence, sortCol, sortDir]);
+
+  const serverQueryParams = (limit: number, offset: number) => {
+    const params = new URLSearchParams();
+    params.set("limit", String(limit));
+    params.set("offset", String(offset));
+    if (search.trim()) params.set("search", search.trim());
+    if (minConfidence > 0) params.set("min_confidence", String(minConfidence));
+    if (slaOnly) params.set("sla_breached", "true");
+    if (sortCol && sortDir) {
+      params.set("sort", sortCol);
+      params.set("order", sortDir);
+    }
+    return params;
+  };
+
+  // Server-side pagination/filtering for large fleets. Test doubles and older
+  // servers that omit X-Total-Count fall back to the locally loaded list.
+  useEffect(() => {
+    if (!serverPaginated) {
+      setServerPage(null);
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setServerLoading(true);
+      const params = serverQueryParams(itemsPerPage, (page - 1) * itemsPerPage);
+      fetch(`/api/findings?${params.toString()}`, { headers: llmHeaders(), signal: controller.signal })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const totalHeader = res.headers.get("X-Total-Count");
+          if (cancelled) return;
+          if (totalHeader === null) {
+            setServerPage(null);
+            setServerError("");
+            return;
+          }
+          const total = Number.parseInt(totalHeader, 10);
+          if (!Number.isFinite(total) || total < 0) {
+            setServerPage(null);
+            return;
+          }
+          setServerPage({ items: Array.isArray(data) ? data : [], total });
+          setServerError("");
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          setServerError(err instanceof Error ? `Server pagination unavailable: ${err.message}` : "Server pagination unavailable");
+        })
+        .finally(() => {
+          if (!cancelled) setServerLoading(false);
+        });
+    }, search ? 200 : 0);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [search, slaOnly, minConfidence, sortCol, sortDir, page, findings, serverReload, serverPaginated]);
 
   // Load SLA-breached finding ids for the breach filter (UX-003).
   useEffect(() => {
@@ -394,6 +462,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
         });
         if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
         setBulkMsg(`Restored previous status for ${state.entries.length} finding${state.entries.length === 1 ? "" : "s"}.`);
+        setServerReload(v => v + 1);
       } catch (e) {
         setBulkMsg(`Undo failed: ${e instanceof Error ? e.message : "request failed"}`);
       }
@@ -465,10 +534,19 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     });
   }, [sortedFindings, search, slaOnly, slaBreachIds, minConfidence]);
 
-  const itemsPerPage = 25;
-  const totalPages = Math.max(1, Math.ceil(filteredFindings.length / itemsPerPage));
+  const serverMode = serverPaginated && serverPage !== null;
+  const totalCount = serverMode ? serverPage.total : filteredFindings.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / itemsPerPage));
   const startIndex = (page - 1) * itemsPerPage;
-  const paginatedFindings = filteredFindings.slice(startIndex, startIndex + itemsPerPage);
+  const paginatedFindings = serverMode
+    ? serverPage.items
+    : filteredFindings.slice(startIndex, startIndex + itemsPerPage);
+  const shownEnd = startIndex + paginatedFindings.length;
+  const shownStart = paginatedFindings.length > 0 ? startIndex + 1 : 0;
+
+  useEffect(() => {
+    if (serverMode && page > totalPages) setPage(totalPages);
+  }, [serverMode, page, totalPages]);
 
   const fetchVerdict = async (id: string) => {
     try {
@@ -487,14 +565,15 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     });
     // verdicts intentionally excluded from deps to avoid a refetch loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiEnabled, page, search, sortCol, sortDir, findings]);
+  }, [aiEnabled, page, search, sortCol, sortDir, findings, serverPage]);
 
   const toggleSelect = (id: string) => setSelectedIds(prev => {
     const next = new Set(prev);
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const selectAllCritical = () => setSelectedIds(new Set(filteredFindings.filter(f => f.severity >= 5).map(f => f.finding_id)));
+  const bulkSelectableFindings = serverMode ? paginatedFindings : filteredFindings;
+  const selectAllCritical = () => setSelectedIds(new Set(bulkSelectableFindings.filter(f => f.severity >= 5).map(f => f.finding_id)));
   const selectAllVisible = () => setSelectedIds(new Set(paginatedFindings.map(f => f.finding_id)));
 
   // Bulk triage (UX-002): one POST /api/findings/bulk-update for all selected
@@ -528,6 +607,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
       // the dashboard reconciles from that / the next poll (no double write here).
       setBulkMsg(`Updated ${out.updated} finding${out.updated === 1 ? "" : "s"}${out.failed ? `, ${out.failed} failed` : ""}.`);
       if (out.updated > 0) recordUndo(previousEntries, true);
+      setServerReload(v => v + 1);
       setSelectedIds(new Set());
     } catch (e) {
       setBulkMsg(`Bulk update failed: ${e instanceof Error ? e.message : "request failed"}`);
@@ -563,9 +643,22 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     }
   };
 
-  const downloadCSV = () => {
+  const downloadCSV = async () => {
+    let exportFindings = filteredFindings;
+    if (serverMode) {
+      try {
+        const params = serverQueryParams(500, 0);
+        const res = await fetch(`/api/findings?${params.toString()}`, { headers: llmHeaders() });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        exportFindings = Array.isArray(data) ? data : [];
+      } catch (err) {
+        setServerError(err instanceof Error ? `CSV export failed: ${err.message}` : "CSV export failed");
+        return;
+      }
+    }
     const headers = ["id", "title", "severity", "algorithm", "asset"];
-    const rows = filteredFindings.map((f) => [
+    const rows = exportFindings.map((f) => [
       f.finding_id,
       f.title,
       f.severity,
@@ -654,9 +747,9 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             SLA breached{slaBreachIds.size > 0 ? ` (${slaBreachIds.size})` : ""}
           </button>
           <button
-            onClick={downloadCSV}
+            onClick={() => void downloadCSV()}
             data-action="download-csv"
-            disabled={filteredFindings.length === 0}
+            disabled={totalCount === 0}
             className="h-9 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
             type="button"
             aria-label="Download Findings CSV"
@@ -762,7 +855,13 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
         </div>
       )}
 
-      <div className="max-h-[60vh] overflow-auto">
+      {serverError && (
+        <div role="alert" className="rounded border border-[#efd2c8] bg-[#fff4ee] px-3 py-2 text-xs text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">
+          {serverError}
+        </div>
+      )}
+
+      <div className="max-h-[60vh] overflow-auto" aria-busy={serverMode && serverLoading}>
         <table className="w-full min-w-[820px] text-left text-sm" role="table">
           <thead className="sticky top-0 z-10 border-b border-[#dfe5dc] bg-white text-xs uppercase text-[#697469] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#8fa991]">
             <tr>
@@ -810,7 +909,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
           </thead>
           <tbody>
             {paginatedFindings.map((finding) => {
-              const status = statuses[finding.finding_id];
+              const status = statuses[finding.finding_id] || normalizeFindingStatus(finding.status);
               let rowClass = "border-b border-[#edf1ea] hover:bg-[#edf1ea]/40 cursor-pointer transition-colors dark:border-[#2a3a30] dark:hover:bg-[#22302a]/40";
               if (status === "accepted_risk") {
                 rowClass += " opacity-50 muted accepted";
@@ -889,12 +988,13 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
           </tbody>
         </table>
       </div>
-      {filteredFindings.length === 0 && <Empty label="No findings found" />}
+      {totalCount === 0 && <Empty label="No findings found" />}
 
-      {filteredFindings.length > 0 && (
+      {totalCount > 0 && (
         <div className="flex items-center justify-between border-t border-[#dfe5dc] pt-4 mt-4 dark:border-[#2a3a30]">
-          <span className="text-xs text-[#697469] dark:text-[#8fa991]">
-            Showing {startIndex + 1} to {Math.min(startIndex + itemsPerPage, filteredFindings.length)} of {filteredFindings.length} findings
+          <span className="text-xs text-[#697469] dark:text-[#8fa991]" data-testid="findings-pagination-summary">
+            Showing {shownStart} to {shownEnd} of {totalCount} findings
+            {serverMode && serverLoading ? " (loading…)" : ""}
           </span>
           <div className="flex gap-2">
             <button

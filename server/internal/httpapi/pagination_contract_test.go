@@ -68,4 +68,28 @@ func TestComponentsAndFindingsAlwaysReturnTotalAndClampLimits(t *testing.T) {
 	if st.findingParams.Limit != 500 || st.findingParams.Offset != 5 || st.findingParams.Sort != "hostname" || st.findingParams.Order != "ASC" || st.findingParams.Search != "rsa" {
 		t.Fatalf("findings query params: %+v", st.findingParams)
 	}
+
+	w = httptest.NewRecorder()
+	req = iamCtxRequest(http.MethodGet,
+		"/api/findings?limit=25&offset=25&sort=algorithm&order=desc&status=open&severity_gte=4&severity_lte=5&min_confidence=0.7&sla_breached=true",
+		"", "viewer", "viewer", "tenant-a")
+	api.findings(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "77" {
+		t.Fatalf("findings filters: status=%d total=%q", w.Code, w.Header().Get("X-Total-Count"))
+	}
+	fp := st.findingParams
+	if fp.Limit != 25 || fp.Offset != 25 || fp.Sort != "algorithm" || fp.Order != "desc" ||
+		fp.Status != "open" || fp.SeverityGte != 4 || fp.SeverityLte != 5 ||
+		fp.MinConfidence != 0.7 || !fp.SlaBreached || fp.TenantID != "tenant-a" {
+		t.Fatalf("findings filter params: %+v", fp)
+	}
+
+	for _, bad := range []string{"min_confidence=abc", "min_confidence=1.5", "sla_breached=maybe"} {
+		w = httptest.NewRecorder()
+		req = iamCtxRequest(http.MethodGet, "/api/findings?"+bad, "", "viewer", "viewer", "tenant-a")
+		api.findings(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid query %q: status=%d body=%s", bad, w.Code, w.Body.String())
+		}
+	}
 }

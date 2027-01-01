@@ -92,4 +92,49 @@ func TestPaginationLimitsAndComponentSortLive(t *testing.T) {
 	if findings[0].Hostname != "a-host" || findings[1].Hostname != "a-host" || findings[2].Hostname != "b-host" || findings[3].Hostname != "b-host" {
 		t.Fatalf("hostname sort order: %q %q %q %q", findings[0].Hostname, findings[1].Hostname, findings[2].Hostname, findings[3].Hostname)
 	}
+
+	// Dashboard filter contract: status, severity, confidence and SLA breach.
+	a1 := "pag-a1-" + suffix
+	a2 := "pag-a2-" + suffix
+	b1 := "pag-b1-" + suffix
+	b2 := "pag-b2-" + suffix
+	if _, err := pg.pool.Exec(ctx, `UPDATE crypto_findings SET confidence=0.45 WHERE finding_id=$1`, b1); err != nil {
+		t.Fatalf("set confidence: %v", err)
+	}
+	if err := pg.UpdateFindingStatus(ctx, a2, "remediated", "tester"); err != nil {
+		t.Fatalf("mark remediated: %v", err)
+	}
+	past := time.Now().AddDate(0, 0, -2)
+	if err := pg.UpsertFindingAssignment(ctx, &FindingAssignment{FindingID: a1, AssignedTo: "alice", DueDate: &past}); err != nil {
+		t.Fatalf("assign a1: %v", err)
+	}
+	if err := pg.UpsertFindingAssignment(ctx, &FindingAssignment{FindingID: a2, AssignedTo: "alice", DueDate: &past}); err != nil {
+		t.Fatalf("assign a2: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM finding_assignments WHERE finding_id IN ($1,$2,$3,$4)`, a1, a2, b1, b2)
+	})
+
+	filterCases := []struct {
+		name   string
+		params QueryParams
+		want   int64
+	}{
+		{"status open", QueryParams{Limit: 10, TenantID: tenant, Status: "open"}, 3},
+		{"status remediated", QueryParams{Limit: 10, TenantID: tenant, Status: "remediated"}, 1},
+		{"severity gte 5", QueryParams{Limit: 10, TenantID: tenant, SeverityGte: 5}, 2},
+		{"severity range 4-4", QueryParams{Limit: 10, TenantID: tenant, SeverityGte: 4, SeverityLte: 4}, 2},
+		{"min confidence", QueryParams{Limit: 10, TenantID: tenant, MinConfidence: 0.7}, 3},
+		{"sla breached open", QueryParams{Limit: 10, TenantID: tenant, SlaBreached: true}, 1},
+		{"combined", QueryParams{Limit: 10, TenantID: tenant, Status: "open", SeverityGte: 5, MinConfidence: 0.7, SlaBreached: true}, 0},
+	}
+	for _, tc := range filterCases {
+		got, gotTotal, err := pg.FindingsPaginated(ctx, tc.params)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if gotTotal != tc.want || int64(len(got)) != tc.want {
+			t.Fatalf("%s: total=%d len=%d, want %d", tc.name, gotTotal, len(got), tc.want)
+		}
+	}
 }

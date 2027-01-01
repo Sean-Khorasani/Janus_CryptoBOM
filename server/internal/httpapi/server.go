@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -532,13 +533,36 @@ func (a *API) findings(w http.ResponseWriter, r *http.Request) {
 	} else if limit > 500 {
 		limit = 500
 	}
+	minConfidence := 0.0
+	if raw := strings.TrimSpace(r.URL.Query().Get("min_confidence")); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !(v >= 0 && v <= 1) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "min_confidence must be a number between 0 and 1"})
+			return
+		}
+		minConfidence = v
+	}
+	slaBreached := false
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sla_breached"))) {
+	case "", "false", "0":
+	case "true", "1":
+		slaBreached = true
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "sla_breached must be true or false"})
+		return
+	}
 	params := store.QueryParams{
-		Limit:    limit,
-		Offset:   intParam(r, "offset", 0),
-		Sort:     r.URL.Query().Get("sort"),
-		Order:    r.URL.Query().Get("order"),
-		Search:   r.URL.Query().Get("search"),
-		TenantID: TenantFromContext(r.Context()),
+		Limit:         limit,
+		Offset:        intParam(r, "offset", 0),
+		Sort:          r.URL.Query().Get("sort"),
+		Order:         r.URL.Query().Get("order"),
+		Search:        r.URL.Query().Get("search"),
+		Status:        strings.TrimSpace(r.URL.Query().Get("status")),
+		SeverityGte:   intParam(r, "severity_gte", 0),
+		SeverityLte:   intParam(r, "severity_lte", 0),
+		MinConfidence: minConfidence,
+		SlaBreached:   slaBreached,
+		TenantID:      TenantFromContext(r.Context()),
 	}
 	findings, total, err := a.store.FindingsPaginated(r.Context(), params)
 	if err != nil {

@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Findings dashboard server-side pagination (JT-019): `GET /api/findings` adds
+  `status`, `severity_gte`/`severity_lte`, `min_confidence` and `sla_breached`
+  filters with `400` validation for invalid confidence/SLA values; the
+  findings table now requests 25-row pages from the API with server search,
+  sort and filters, displays the `X-Total-Count` total, and falls back to the
+  bounded local list when responses omit the header. CSV export applies the
+  active filters up to 500 rows. Go handler/live Postgres filter tests,
+  Playwright server-pagination spec and API_REFERENCE/OpenAPI/GUIDE updates
+  included.
 - LLM provider data-residency enforcement (migration 74): tenant LLM configs
   gain optional `provider_region` (`[A-Za-z0-9_.:-]{1,64}`, empty inherits
   `JANUS_LLM_PROVIDER_REGION`), validated/audited and exposed in the Tenant LLM

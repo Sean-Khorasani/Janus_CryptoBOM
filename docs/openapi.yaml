@@ -328,6 +328,11 @@ paths:
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/Order'
+        - { name: status, in: query, schema: { type: string }, description: Finding lifecycle status filter }
+        - { name: severity_gte, in: query, schema: { type: integer, minimum: 1, maximum: 5 }, description: Minimum severity }
+        - { name: severity_lte, in: query, schema: { type: integer, minimum: 1, maximum: 5 }, description: Maximum severity }
+        - { name: min_confidence, in: query, schema: { type: number, minimum: 0, maximum: 1 }, description: Minimum detection confidence }
+        - { name: sla_breached, in: query, schema: { type: boolean }, description: Restrict to open assigned findings past their due date }
       responses:
         '200':
           description: Findings ordered with deterministic finding_id tie-break
@@ -338,6 +343,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Finding' }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/hosts/{id}/findings:
     get:
       tags: [Findings]

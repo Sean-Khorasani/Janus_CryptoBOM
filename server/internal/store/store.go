@@ -619,8 +619,15 @@ type QueryParams struct {
 	ScanID    string
 	Algorithm string
 	AssetRef  string
-	DateFrom  *time.Time
-	DateTo    *time.Time
+	Status    string
+	// SeverityGte/SeverityLte/MinConfidence filter findings (0 = no filter).
+	SeverityGte   int
+	SeverityLte   int
+	MinConfidence float64
+	// SlaBreached restricts findings to open assignments past their due date.
+	SlaBreached bool
+	DateFrom    *time.Time
+	DateTo      *time.Time
 	// TenantID, when non-empty, restricts results to the tenant's assets (WP-020). Only
 	// honored by queries that join assets (findings); empty = no tenant filter.
 	TenantID string
@@ -3339,6 +3346,27 @@ func (p *Postgres) FindingsPaginated(ctx context.Context, params QueryParams) ([
 	}
 	if params.AssetRef != "" {
 		add(" AND cf.asset_ref=", params.AssetRef)
+	}
+	if params.Status != "" {
+		add(" AND COALESCE(cf.status,'open')=", params.Status)
+	}
+	if params.SeverityGte > 0 {
+		add(" AND cf.severity>=", params.SeverityGte)
+	}
+	if params.SeverityLte > 0 {
+		add(" AND cf.severity<=", params.SeverityLte)
+	}
+	if params.MinConfidence > 0 {
+		add(" AND cf.confidence>=", params.MinConfidence)
+	}
+	if params.SlaBreached {
+		// Mirrors the SLA breach definition used by /api/sla/metrics: an
+		// assignment with a due date in the past whose finding is not closed.
+		where += ` AND cf.finding_id IN (
+			SELECT fa.finding_id FROM finding_assignments fa
+			WHERE fa.due_date IS NOT NULL AND fa.due_date < now()
+			  AND COALESCE(cf.status,'open') NOT IN ('remediated','resolved','accepted','accepted_risk','false-positive','false_positive')
+		)`
 	}
 	if params.DateFrom != nil {
 		add(" AND tp.scan_finished>=", *params.DateFrom)

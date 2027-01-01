@@ -292,7 +292,7 @@ export function OverviewView({ overview, score, findings, components, assets, st
               </div>
               <AlertTriangle size={18} className="text-[#d33f49]" aria-hidden="true" />
             </div>
-            <FindingTable findings={contextualFindings} components={components} assets={assets} statuses={statuses} updateStatus={updateStatus} />
+            <FindingTable findings={contextualFindings} components={components} assets={assets} statuses={statuses} updateStatus={updateStatus} serverPaginated={!graphSelection} />
           </section>
 
           <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
