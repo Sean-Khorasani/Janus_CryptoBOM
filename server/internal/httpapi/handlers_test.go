@@ -42,6 +42,23 @@ func (m *handlerMockStore) SearchTenant(_ context.Context, _ string, query strin
 		Components: []store.SearchHit{}, Certificates: []store.SearchHit{},
 	}, nil
 }
+func (m *handlerMockStore) CreateExportJob(_ context.Context, tenantID, format, requestedBy string) (*store.ExportJob, error) {
+	return &store.ExportJob{JobID: "job-1", TenantID: tenantID, Format: format, RequestedBy: requestedBy, Status: "pending"}, nil
+}
+func (m *handlerMockStore) GetExportJob(_ context.Context, _, jobID string) (*store.ExportJob, error) {
+	return nil, pgx.ErrNoRows
+}
+func (m *handlerMockStore) ListExportJobs(_ context.Context, _ string, _ int) ([]store.ExportJob, error) {
+	return []store.ExportJob{}, nil
+}
+func (m *handlerMockStore) ClaimNextExportJob(_ context.Context) (*store.ExportJob, error) {
+	return nil, nil
+}
+func (m *handlerMockStore) CompleteExportJob(_ context.Context, _ string, _ []byte, _, _ string) error {
+	return nil
+}
+func (m *handlerMockStore) FailExportJob(_ context.Context, _, _ string) error { return nil }
+func (m *handlerMockStore) PruneExpiredExportJobs(_ context.Context) error     { return nil }
 func (m *handlerMockStore) CapturePostureSnapshot(_ context.Context, tenantID string) (*store.PostureSnapshot, error) {
 	return &store.PostureSnapshot{TenantID: tenantID}, nil
 }

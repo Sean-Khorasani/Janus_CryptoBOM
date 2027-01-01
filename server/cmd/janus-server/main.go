@@ -325,6 +325,10 @@ func main() {
 
 	// Session tokens use the (separable) JWT secret, not the command-signing key (AUTH-03).
 	httpHandler, api := httpapi.New(pg, orch, engine, cfg.JWTSecret, cfg.DisableAuth, wsHub, cfg)
+	if cfg.ExportWorkerInterval > 0 {
+		go httpapi.RunExportWorker(ctx, api, cfg.ExportWorkerInterval)
+		slog.Info("async export worker enabled", "interval", cfg.ExportWorkerInterval.String())
+	}
 	if cfg.UIDir != "" {
 		slog.Info("serving dashboard UI", "dir", cfg.UIDir)
 	}

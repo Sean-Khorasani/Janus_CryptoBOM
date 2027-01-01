@@ -273,6 +273,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_OTLP_ENDPOINT` | - | Enable OTLP/HTTP JSON trace export to this collector URL (e.g. `http://otel-collector:4318/v1/traces`); empty disables tracing |
 | `JANUS_TRACES_SAMPLE_RATIO` | `1.0` | Root-span sampling ratio `0..1` (incoming sampled `traceparent` continues its trace; `0` treats as `1.0`) |
 | `JANUS_CERT_ALERT_INTERVAL` | `12h` | How often the background worker scans TLS certificates expired or expiring within 90 days and alerts the owning tenant through its notification routes; `0` disables |
+| `JANUS_EXPORT_WORKER_INTERVAL` | `2s` | How often the background worker claims pending async export jobs (`POST /api/exports`); `0` disables |
 | `JANUS_AGENT_UPDATE_DIR` | - | Directory of signed agent update binaries (`janus-agent-{linux,windows}-{amd64,arm64}[.exe]`); enables `artifacts` in `/api/agent/upgrade` and agent-auth artifact downloads |
 | `JANUS_AGENT_UPDATE_VERSION` | server version | Recommended agent version advertised in the signed update manifest |
 | `JANUS_AGENT_AUTH_MODE` | `shared` | Agent→server auth: `shared` (legacy) or `per-agent` (per-agent HMAC keys + revocation, WP-029 P1) |
@@ -573,6 +574,20 @@ host's latest two scans: components are reported as new/removed/changed
 unchanged count, and finding occurrences as new/resolved/regressed (severity
 increase) plus persisting count. All analytics endpoints are tenant-scoped and
 viewer-readable except snapshot capture.
+
+**Async export jobs.** Beside the synchronous `/api/export/*` endpoints,
+`POST /api/exports` with `{"format":"cyclonedx|csv|sarif|siem"}` queues a
+tenant-scoped export job (schema 61 `export_jobs`, `202`, audit
+`EXPORT_JOB_CREATE`). A background worker
+(`JANUS_EXPORT_WORKER_INTERVAL`, default 2s; `0` disables) atomically claims
+pending jobs with `FOR UPDATE SKIP LOCKED` (safe across replicas), renders the
+artifact through the same export logic, and stores it for 7 days with metadata
+(`filename`, `content_type`, `size`); generation failures record `status=failed`
+and an error message. Callers can list jobs with `GET /api/exports` and poll
+`GET /api/exports/{job_id}`; `GET /api/exports/{job_id}/download` returns the
+artifact only when completed (`409` otherwise, `404` for cross-tenant/unknown
+jobs, `Cache-Control: no-store`, audit `EXPORT_JOB_DOWNLOAD`). Expired jobs are
+pruned by the worker, and job rows are included in tenant DSAR export and purge.
 
 **Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +

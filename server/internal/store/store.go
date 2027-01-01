@@ -150,6 +150,13 @@ type Store interface {
 	CapturePostureSnapshot(ctx context.Context, tenantID string) (*PostureSnapshot, error)
 	ListPostureSnapshots(ctx context.Context, tenantID string, since time.Time, limit int) ([]PostureSnapshot, error)
 	ScanDiff(ctx context.Context, tenantID, hostUUID, fromScanID, toScanID string) (*ScanDiff, error)
+	CreateExportJob(ctx context.Context, tenantID, format, requestedBy string) (*ExportJob, error)
+	GetExportJob(ctx context.Context, tenantID, jobID string) (*ExportJob, error)
+	ListExportJobs(ctx context.Context, tenantID string, limit int) ([]ExportJob, error)
+	ClaimNextExportJob(ctx context.Context) (*ExportJob, error)
+	CompleteExportJob(ctx context.Context, jobID string, body []byte, filename, contentType string) error
+	FailExportJob(ctx context.Context, jobID, errMsg string) error
+	PruneExpiredExportJobs(ctx context.Context) error
 	GetAssetMetadata(ctx context.Context, hostUUID string) (*AssetMetadata, error)
 	UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, updatedBy string) error
 	DeleteAssetMetadata(ctx context.Context, hostUUID, deletedBy string) (bool, error)
@@ -324,6 +331,25 @@ type ScanFindingDiff struct {
 	Resolved   []ScanFindingSummary `json:"resolved"`
 	Regressed  []ScanFindingChange  `json:"regressed"`
 	Persisting int                  `json:"persisting"`
+}
+
+// ExportJob is a tenant-scoped asynchronous export request and its generated
+// downloadable artifact. Body is omitted from JSON metadata responses.
+type ExportJob struct {
+	JobID       string     `json:"job_id"`
+	TenantID    string     `json:"tenant_id,omitempty"`
+	Format      string     `json:"format"`
+	RequestedBy string     `json:"requested_by,omitempty"`
+	Status      string     `json:"status"`
+	Filename    string     `json:"filename,omitempty"`
+	ContentType string     `json:"content_type,omitempty"`
+	Size        int        `json:"size,omitempty"`
+	Error       string     `json:"error,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	Body        []byte     `json:"-"`
 }
 
 // ScanDiff is a tenant-scoped scan-to-scan comparison for one host.
@@ -1756,6 +1782,25 @@ CREATE INDEX IF NOT EXISTS idx_posture_snapshots_tenant_time ON posture_snapshot
 	{60, "Tenant legal hold flags blocking retention purge and DSAR deletion", `
 ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS legal_hold BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS legal_hold_reason TEXT NOT NULL DEFAULT '';
+`},
+	{61, "Async tenant export jobs with downloadable artifacts", `
+CREATE TABLE IF NOT EXISTS export_jobs (
+  job_id       TEXT PRIMARY KEY,
+  tenant_id    TEXT NOT NULL DEFAULT 'default',
+  format       TEXT NOT NULL,
+  requested_by TEXT NOT NULL DEFAULT '',
+  status       TEXT NOT NULL DEFAULT 'pending',
+  filename     TEXT NOT NULL DEFAULT '',
+  content_type TEXT NOT NULL DEFAULT '',
+  body         BYTEA,
+  error        TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at   TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  expires_at   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_export_jobs_tenant_created ON export_jobs(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_export_jobs_status ON export_jobs(status, created_at);
 `},
 }
 
@@ -5268,6 +5313,124 @@ FROM finding_occurrences WHERE scan_id=$1 AND host_uuid=$2`, scanID, hostUUID)
 	return diff, nil
 }
 
+// CreateExportJob records a pending asynchronous export request.
+func (p *Postgres) CreateExportJob(ctx context.Context, tenantID, format, requestedBy string) (*ExportJob, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	job := &ExportJob{
+		JobID: uuid.NewString(), TenantID: tenantID, Format: format,
+		RequestedBy: requestedBy, Status: "pending",
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO export_jobs (job_id, tenant_id, format, requested_by, status)
+VALUES ($1,$2,$3,$4,'pending') RETURNING created_at`,
+		job.JobID, job.TenantID, job.Format, job.RequestedBy).Scan(&job.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return job, nil
+}
+
+// GetExportJob returns a tenant-scoped export job including generated body.
+func (p *Postgres) GetExportJob(ctx context.Context, tenantID, jobID string) (*ExportJob, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var j ExportJob
+	var body []byte
+	err := p.pool.QueryRow(ctx, `SELECT job_id, tenant_id, format, requested_by, status, filename,
+  content_type, COALESCE(octet_length(body),0), error, created_at, started_at, completed_at, expires_at, body
+FROM export_jobs WHERE tenant_id=$1 AND job_id=$2`, tenantID, jobID).Scan(
+		&j.JobID, &j.TenantID, &j.Format, &j.RequestedBy, &j.Status, &j.Filename,
+		&j.ContentType, &j.Size, &j.Error, &j.CreatedAt, &j.StartedAt, &j.CompletedAt,
+		&j.ExpiresAt, &body)
+	if err != nil {
+		return nil, err
+	}
+	j.Body = body
+	return &j, nil
+}
+
+// ListExportJobs returns recent tenant export job metadata (no bodies).
+func (p *Postgres) ListExportJobs(ctx context.Context, tenantID string, limit int) ([]ExportJob, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := p.pool.Query(ctx, `SELECT job_id, tenant_id, format, requested_by, status, filename,
+  content_type, COALESCE(octet_length(body),0), error, created_at, started_at, completed_at, expires_at
+FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC, job_id DESC LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ExportJob{}
+	for rows.Next() {
+		var j ExportJob
+		if err := rows.Scan(&j.JobID, &j.TenantID, &j.Format, &j.RequestedBy, &j.Status,
+			&j.Filename, &j.ContentType, &j.Size, &j.Error, &j.CreatedAt, &j.StartedAt,
+			&j.CompletedAt, &j.ExpiresAt); err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// ClaimNextExportJob atomically claims the oldest pending job (safe across
+// replicas via FOR UPDATE SKIP LOCKED); returns nil when the queue is empty.
+func (p *Postgres) ClaimNextExportJob(ctx context.Context) (*ExportJob, error) {
+	var j ExportJob
+	err := p.pool.QueryRow(ctx, `WITH next AS (
+  SELECT job_id FROM export_jobs
+  WHERE status='pending'
+  ORDER BY created_at ASC, job_id ASC
+  LIMIT 1
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE export_jobs e
+SET status='running', started_at=now()
+FROM next WHERE e.job_id=next.job_id
+RETURNING e.job_id, e.tenant_id, e.format, e.requested_by, e.status, e.created_at, e.started_at`).Scan(
+		&j.JobID, &j.TenantID, &j.Format, &j.RequestedBy, &j.Status, &j.CreatedAt, &j.StartedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &j, nil
+}
+
+// CompleteExportJob stores the generated artifact and marks a job completed.
+func (p *Postgres) CompleteExportJob(ctx context.Context, jobID string, body []byte, filename, contentType string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE export_jobs
+SET status='completed', body=$2, filename=$3, content_type=$4, error='',
+    completed_at=now(), expires_at=now() + interval '7 days'
+WHERE job_id=$1 AND status='running'`, jobID, body, filename, contentType)
+	return err
+}
+
+// FailExportJob marks a running job failed with an error message.
+func (p *Postgres) FailExportJob(ctx context.Context, jobID, errMsg string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE export_jobs
+SET status='failed', error=$2, completed_at=now(), expires_at=now() + interval '7 days'
+WHERE job_id=$1 AND status='running'`, jobID, errMsg)
+	return err
+}
+
+// PruneExpiredExportJobs removes completed/failed jobs past their expiry.
+func (p *Postgres) PruneExpiredExportJobs(ctx context.Context) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM export_jobs
+WHERE status IN ('completed','failed') AND expires_at IS NOT NULL AND expires_at < now()`)
+	return err
+}
+
 // AgentUpdatePolicy is the per-tenant agent auto-update rollout policy:
 // agents only receive update artifacts when their update channel matches,
 // rollouts are not paused, and (for staged rollouts) their deterministic
@@ -5360,6 +5523,7 @@ type TenantDataExport struct {
 	Assets                 json.RawMessage `json:"assets"`
 	AssetMetadata          json.RawMessage `json:"asset_metadata"`
 	AssetMetadataHistory   json.RawMessage `json:"asset_metadata_history"`
+	ExportJobs             json.RawMessage `json:"export_jobs"`
 	ScanRuns               json.RawMessage `json:"scan_runs"`
 	TelemetrySummary       json.RawMessage `json:"telemetry_summary"`
 	Findings               json.RawMessage `json:"crypto_findings"`
@@ -5437,6 +5601,9 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.Assets, `SELECT * FROM assets WHERE tenant_id=$1 ORDER BY host_uuid`, nil},
 		{&out.AssetMetadata, `SELECT m.* FROM asset_metadata m JOIN assets a ON a.host_uuid=m.host_uuid WHERE a.tenant_id=$1 ORDER BY m.host_uuid`, nil},
 		{&out.AssetMetadataHistory, `SELECT h.* FROM asset_metadata_history h JOIN assets a ON a.host_uuid=h.host_uuid WHERE a.tenant_id=$1 ORDER BY h.history_id`, nil},
+		{&out.ExportJobs, `SELECT job_id, tenant_id, format, requested_by, status, filename, content_type,
+  COALESCE(octet_length(body),0) AS size, error, created_at, started_at, completed_at, expires_at
+FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.ScanRuns, `SELECT * FROM scan_runs WHERE host_uuid IN (` + assetTenant + `) ORDER BY scan_finished DESC`, nil},
 		{&out.TelemetrySummary, `SELECT telemetry_id, host_uuid, scan_started, scan_finished, component_count, finding_count, network_observation_count, received_at FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `) ORDER BY received_at DESC`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
@@ -5526,6 +5693,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"migration_transactions", `DELETE FROM migration_transactions WHERE host_uuid IN (` + assetTenant + `)`},
 		{"tls_certificates", `DELETE FROM tls_certificates WHERE host_uuid IN (` + assetTenant + `)`},
 		{"agent_credentials", `DELETE FROM agent_credentials WHERE tenant_id=$1`},
+		{"export_jobs", `DELETE FROM export_jobs WHERE tenant_id=$1`},
 		{"asset_metadata_history", `DELETE FROM asset_metadata_history WHERE host_uuid IN (` + assetTenant + `)`},
 		{"asset_metadata", `DELETE FROM asset_metadata WHERE host_uuid IN (` + assetTenant + `)`},
 		{"assets", `DELETE FROM assets WHERE tenant_id=$1`},

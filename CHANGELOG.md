@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Asynchronous export jobs (schema 61 `export_jobs`): `POST /api/exports`
+  queues tenant-scoped `cyclonedx`/`csv`/`sarif`/`siem` artifacts (`202`,
+  audit `EXPORT_JOB_CREATE`); background worker (`JANUS_EXPORT_WORKER_INTERVAL`,
+  default 2s, `0` disables) claims jobs with `FOR UPDATE SKIP LOCKED`,
+  reuses the synchronous export handlers, stores artifacts for 7 days and
+  marks failures; `GET /api/exports` (metadata list), `GET
+  /api/exports/{job_id}` (status) and `GET /api/exports/{job_id}/download`
+  (completed-only `409`, no-store attachment, audit `EXPORT_JOB_DOWNLOAD`)
+  enforce tenant isolation; expired jobs pruned; jobs included in tenant
+  DSAR export/purge; handler tests + live Postgres worker round-trip verified.
 - Tenant legal hold (schema 60 adds `legal_hold`/`legal_hold_reason` to
   `tenant_settings`): admins can enable a hold with a required reason (≤256
   chars, cleared on release) via `PUT /api/tenant/settings`; while held,

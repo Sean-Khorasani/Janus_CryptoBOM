@@ -152,6 +152,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/export/cyclonedx", api.exportCycloneDX)
 	mux.HandleFunc("/api/export/csv", api.exportCSV)
 	mux.HandleFunc("/api/export/sarif", api.exportSARIF)
+	mux.HandleFunc("/api/exports", api.exports)
+	mux.HandleFunc("/api/exports/", api.exportJobItem)
 	mux.HandleFunc("/api/policies", api.policies)
 	mux.HandleFunc("/api/policies/active", api.activePolicy)
 	mux.HandleFunc("/api/policies/create", api.createPolicy)

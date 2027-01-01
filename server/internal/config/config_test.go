@@ -56,6 +56,23 @@ func TestCertAlertIntervalConfig(t *testing.T) {
 	}
 }
 
+func TestExportWorkerIntervalConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+	t.Setenv("JANUS_EXPORT_WORKER_INTERVAL", "")
+	if got := FromEnv().ExportWorkerInterval; got != DefaultExportWorkerInterval {
+		t.Fatalf("default ExportWorkerInterval = %v, want %v", got, DefaultExportWorkerInterval)
+	}
+	t.Setenv("JANUS_EXPORT_WORKER_INTERVAL", "5s")
+	if got := FromEnv().ExportWorkerInterval; got != 5*time.Second {
+		t.Fatalf("explicit ExportWorkerInterval = %v, want 5s", got)
+	}
+	t.Setenv("JANUS_EXPORT_WORKER_INTERVAL", "0s")
+	if got := FromEnv().ExportWorkerInterval; got != 0 {
+		t.Fatalf("disabled ExportWorkerInterval = %v, want 0", got)
+	}
+}
+
 func TestGRPCMaxRecvBytesIsBoundedAndConfigurable(t *testing.T) {
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")

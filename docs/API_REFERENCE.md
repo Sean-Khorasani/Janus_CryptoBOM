@@ -320,6 +320,10 @@ default floor), and all SCIM operations emit `SCIM_*` audit entries.
 | GET | `/api/export/csv` | — | findings CSV |
 | GET | `/api/export/siem` | — | JSON-lines SIEM stream |
 | GET | `/api/export/audit?format=csv` | admin | tenant-scoped audit log export (JSON by default, `format=csv` supported) |
+| POST | `/api/exports` | - | create an asynchronous tenant export job for `format=cyclonedx\|csv\|sarif\|siem`; returns `202` metadata (`job_id`, `status=pending`), audit `EXPORT_JOB_CREATE` |
+| GET | `/api/exports` | - | list caller-tenant export jobs newest-first (`?limit=1..200` default 50; `X-Total-Count`; metadata only, no bodies) |
+| GET | `/api/exports/{job_id}` | - | caller-tenant job status/metadata (`pending\|running\|completed\|failed`, `filename`, `content_type`, `size`, `error`, timestamps); `404` for unknown/cross-tenant jobs |
+| GET | `/api/exports/{job_id}/download` | - | download completed artifact with stored `Content-Type`/`Content-Disposition` attachment, `Cache-Control: no-store`, `X-Export-Job-ID`, audit `EXPORT_JOB_DOWNLOAD`; `409` until completed, `404` cross-tenant/unknown |
 
 ## Analytics & reporting
 

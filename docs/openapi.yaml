@@ -1487,6 +1487,64 @@ paths:
       tags: [Exports]
       summary: JSON-lines SIEM stream
       responses: { '200': { description: NDJSON } }
+  /api/exports:
+    post:
+      tags: [Exports]
+      summary: Queue an asynchronous tenant export job (cyclonedx/csv/sarif/siem)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [format]
+              properties:
+                format: { type: string, enum: [cyclonedx, csv, sarif, siem] }
+      responses:
+        '202':
+          description: Queued export job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportJob' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    get:
+      tags: [Exports]
+      summary: List caller-tenant export jobs (metadata only)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Export jobs
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ExportJob' }
+  /api/exports/{job_id}:
+    parameters:
+      - { name: job_id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Exports]
+      summary: Get caller-tenant export job status
+      responses:
+        '200':
+          description: Export job metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportJob' }
+        '404': { description: Export job not found in caller tenant }
+  /api/exports/{job_id}/download:
+    parameters:
+      - { name: job_id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Exports]
+      summary: Download a completed export artifact (no-store attachment; audited)
+      responses:
+        '200': { description: Export artifact }
+        '404': { description: Export job not found in caller tenant }
+        '409': { description: Export job is not completed }
   /api/export/audit:
     get:
       tags: [Exports]
@@ -2044,6 +2102,22 @@ components:
             resolved: { type: array, items: { type: object } }
             regressed: { type: array, items: { type: object } }
             persisting: { type: integer }
+    ExportJob:
+      type: object
+      properties:
+        job_id: { type: string }
+        tenant_id: { type: string }
+        format: { type: string, enum: [cyclonedx, csv, sarif, siem] }
+        requested_by: { type: string }
+        status: { type: string, enum: [pending, running, completed, failed] }
+        filename: { type: string }
+        content_type: { type: string }
+        size: { type: integer }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
     SearchHit:
       type: object
       properties:
@@ -2179,6 +2253,7 @@ components:
         assets: { type: array, items: { type: object } }
         asset_metadata: { type: array, items: { type: object } }
         asset_metadata_history: { type: array, items: { type: object } }
+        export_jobs: { type: array, items: { type: object } }
         scan_runs: { type: array, items: { type: object } }
         telemetry_summary: { type: array, items: { type: object } }
         crypto_findings: { type: array, items: { type: object } }
