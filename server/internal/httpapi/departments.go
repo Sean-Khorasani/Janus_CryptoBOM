@@ -30,8 +30,7 @@ type departmentRequest struct {
 }
 
 func requireAdminRole(w http.ResponseWriter, r *http.Request) bool {
-	role, _ := r.Context().Value(RoleContextKey).(string)
-	if role != "admin" {
+	if !isAdminRequest(r) {
 		metrics.ObserveAuthFailure("forbidden")
 		http.Error(w, "forbidden: admin role required", http.StatusForbidden)
 		return false

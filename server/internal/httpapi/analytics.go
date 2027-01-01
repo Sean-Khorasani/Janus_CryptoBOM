@@ -20,8 +20,7 @@ func (a *API) postureSnapshot(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	role, _ := r.Context().Value(RoleContextKey).(string)
-	if role != "operator" && role != "admin" {
+	if !canWriteRequest(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "capturing posture snapshots requires operator or admin role"})
 		return
 	}

@@ -75,10 +75,11 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, users)
 	case http.MethodPost:
 		var req struct {
-			Username string `json:"username"`
-			Password string `json:"password"`
-			Role     string `json:"role"`
-			Status   string `json:"status"`
+			Username          string  `json:"username"`
+			Password          string  `json:"password"`
+			Role              string  `json:"role"`
+			Status            string  `json:"status"`
+			PermissionGroupID *string `json:"permission_group_id"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -115,13 +116,43 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		user := &store.LocalUser{Username: req.Username, Role: req.Role, Status: req.Status, TenantID: tenant}
+		if existing != nil && existing.TenantID != tenant {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+			return
+		}
+		var permissionGroupID *string
+		if req.PermissionGroupID != nil {
+			if raw := strings.TrimSpace(*req.PermissionGroupID); raw != "" {
+				group, gErr := a.store.GetPermissionGroup(r.Context(), tenant, raw)
+				if gErr != nil {
+					if errors.Is(gErr, pgx.ErrNoRows) {
+						writeJSON(w, http.StatusBadRequest, map[string]string{"error": "permission_group_id not found in tenant"})
+						return
+					}
+					writeError(w, gErr)
+					return
+				}
+				id := group.GroupID
+				permissionGroupID = &id
+			}
+		} else if existing != nil {
+			permissionGroupID = existing.PermissionGroupID
+		}
+		if req.Role == "admin" && permissionGroupID != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "permission groups cannot be assigned to admin users"})
+			return
+		}
+		previousGroup := ""
+		if existing != nil && existing.PermissionGroupID != nil {
+			previousGroup = *existing.PermissionGroupID
+		}
+		newGroup := ""
+		if permissionGroupID != nil {
+			newGroup = *permissionGroupID
+		}
+		user := &store.LocalUser{Username: req.Username, Role: req.Role, Status: req.Status, TenantID: tenant, PermissionGroupID: permissionGroupID}
 		action := "IAM_USER_CREATE"
 		if existing != nil {
-			if existing.TenantID != tenant {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
-				return
-			}
 			if existing.Role == "admin" && existing.Status == "active" && (req.Role != "admin" || req.Status != "active") {
 				if users, err := a.store.ListLocalUsers(r.Context(), tenant); err == nil {
 					admins := 0
@@ -170,11 +201,21 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
 			if updated.IsZero() {
 				updated = time.Now()
 			}
-			a.revoked.set(user.Username, revocationCutoff(updated))
+			if a.revoked != nil {
+				a.revoked.set(user.Username, revocationCutoff(updated))
+			}
+		} else if existing != nil && previousGroup != newGroup {
+			// A permission-group change ends the target's existing sessions so
+			// stale JWT permission claims cannot outlive the assignment.
+			_ = a.revokeUserSessions(r.Context(), user)
+		}
+		groupDetail := "none"
+		if newGroup != "" {
+			groupDetail = newGroup
 		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: username, Action: action,
-			Details: "user=" + user.Username + " role=" + user.Role + " tenant=" + tenant + " status=" + user.Status,
+			Details: "user=" + user.Username + " role=" + user.Role + " tenant=" + tenant + " status=" + user.Status + " permission_group=" + groupDetail,
 		})
 		writeJSON(w, http.StatusOK, user)
 	default:

@@ -236,7 +236,7 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, maskTenantLLMConfig(c, "tenant"))
 	case http.MethodPut, http.MethodPost:
-		if role, _ := r.Context().Value(RoleContextKey).(string); role != "admin" {
+		if !isAdminRequest(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "changing tenant LLM configuration requires admin role"})
 			return
 		}
@@ -387,7 +387,7 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 		})
 		writeJSON(w, http.StatusOK, maskTenantLLMConfig(c, "tenant"))
 	case http.MethodDelete:
-		if role, _ := r.Context().Value(RoleContextKey).(string); role != "admin" {
+		if !isAdminRequest(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "removing tenant LLM configuration requires admin role"})
 			return
 		}

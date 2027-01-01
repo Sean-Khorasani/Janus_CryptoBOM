@@ -482,6 +482,27 @@ authenticated user:
 **Passwords, local users & sessions.** Logins start from env-configured bcrypt hashes
 (`JANUS_<ROLE>_PASSWORD[_HASH]`, or `_PASSWORD_FILE` / `_PASSWORD_HASH_FILE` to keep plaintext out of the process environment). Admins can additionally manage per-tenant local users through `GET/POST /api/admin/users`, `DELETE /api/admin/users/{username}` and `POST /api/admin/users/{username}/revoke-sessions` (roles `viewer`/`operator`/`admin`, `active`/`disabled`, 12-char password minimum; session revocation invalidates that user's existing JWTs across replicas without changing the password). Local-user logins lock for 15 minutes after 5 failed attempts (login failures and successes are audit-logged). Local users can enable TOTP multi-factor authentication via `POST /api/auth/mfa/enroll`, confirm with `POST /api/auth/mfa/verify` (password + code), and disable with `POST /api/auth/mfa/disable`; once enabled, `/api/auth/login` requires `totp_code`.
 
+**Custom permission groups (scoped RBAC).** Admins can define tenant-scoped
+permission groups through `GET/POST /api/admin/permission-groups`,
+`GET/PUT/DELETE /api/admin/permission-groups/{group_id}` and list the grant
+catalog at `GET /api/admin/permissions` (resources `findings`, `cases`,
+`policies`, `fleet`, `inventory`, `notifications`, `reports`, `compliance`,
+`risk`, `ai`, `crypto`, `organization`, `settings` with `read`/`write` grants;
+names are unique per tenant, permissions are validated/deduplicated/sorted, and
+admin routes remain admin-only and cannot be granted). Assign a group to a
+local user via `POST /api/admin/users` with `permission_group_id` (empty string
+clears it; admin users cannot be assigned groups; group creation/update/deletion
+audits `IAM_PERMISSION_GROUP_CREATE`/`UPDATE`/`DELETE`). Login and primary-tenant
+switching mint JWTs carrying `pgroup`/`perms`; scoped sessions require the
+matching `<resource>:read` or `<resource>:write` grant for their request path
+instead of blanket operator/admin power, cannot access admin-only routes even
+with forged permission names, and keep self-service auth endpoints. Changing a
+user's assignment or a group's permissions revokes affected users' existing
+sessions, deleting an assigned group returns `409`, and permission groups are
+included in DSAR export/purge. Settings & Admin includes a Permission groups
+panel for CRUD and user assignment. API tokens remain role-scoped; SAML, LDAP
+and per-resource department/resource-instance scoping remain future work.
+
 **Multi-tenant memberships and tenant switcher.** Migration 88 adds
 `tenant_memberships` (`username`, `tenant_id`, `role`, `created_by`, timestamps)
 for additional tenant access beyond a local user's primary tenant. Tenant

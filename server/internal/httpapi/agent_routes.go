@@ -74,8 +74,7 @@ func (a *API) agentRoutes(w http.ResponseWriter, r *http.Request) {
 // agentMutationAllowed gates state-changing agent operations (rescan, config save)
 // to operator/admin, mirroring the RequireRole policy used elsewhere.
 func agentMutationAllowed(r *http.Request) bool {
-	role, _ := r.Context().Value(RoleContextKey).(string)
-	return role == "admin" || role == "operator"
+	return canWriteRequest(r)
 }
 
 func (a *API) agentDetail(w http.ResponseWriter, r *http.Request, hostUUID string) {

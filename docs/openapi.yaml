@@ -1328,6 +1328,7 @@ paths:
                 password: { type: string, minLength: 12, description: Required for new users; optional reset for updates }
                 role: { type: string, enum: [viewer, operator, admin] }
                 status: { type: string, enum: [active, disabled], default: active }
+                permission_group_id: { type: string, nullable: true, description: Optional tenant permission group id; empty string clears; admin users cannot be assigned groups }
       responses:
         '200':
           description: Local user
@@ -1358,6 +1359,97 @@ paths:
         '200': { description: Revoked; returns status, username, revoked_before and invalid_before cutoff }
         '404': { description: User not found in caller tenant }
         '405': { description: Method not allowed }
+  /api/admin/permissions:
+    get:
+      tags: [Admin & governance]
+      summary: List the scoped-RBAC permission catalog (admin)
+      responses:
+        '200':
+          description: Permission catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  permissions:
+                    type: array
+                    items: { $ref: '#/components/schemas/PermissionDefinition' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/permission-groups:
+    get:
+      tags: [Admin & governance]
+      summary: List tenant permission groups (admin)
+      responses:
+        '200':
+          description: Permission groups in caller tenant
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PermissionGroup' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin & governance]
+      summary: Create a tenant permission group (admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+                description: { type: string, maxLength: 256 }
+                permissions:
+                  type: array
+                  items: { type: string }
+                  description: Subset of the permission catalog; deduplicated and sorted
+      responses:
+        '201':
+          description: Created permission group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Permission group name already exists in this tenant }
+  /api/admin/permission-groups/{group_id}:
+    get:
+      tags: [Admin & governance]
+      summary: Get a tenant permission group (admin; cross-tenant 404)
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Permission group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionGroup' }
+        '404': { description: Permission group not found in caller tenant }
+    put:
+      tags: [Admin & governance]
+      summary: Update a permission group and revoke assigned users' sessions (admin; audit-logged)
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Updated permission group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PermissionGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { description: Permission group not found in caller tenant }
+        '409': { description: Permission group name already exists in this tenant }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete an unassigned tenant permission group (admin; audit-logged)
+      parameters:
+        - { name: group_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted }
+        '404': { description: Permission group not found in caller tenant }
+        '409': { description: Permission group is assigned to users }
   /api/admin/tenant-memberships:
     get:
       tags: [Admin & governance]
@@ -3203,9 +3295,28 @@ components:
         tenant_id: { type: string }
         status: { type: string, enum: [active, disabled] }
         mfa_enabled: { type: boolean }
+        permission_group_id: { type: string, nullable: true }
         failed_attempts: { type: integer }
         locked_until: { type: string, format: date-time, nullable: true }
         last_login_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PermissionDefinition:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+    PermissionGroup:
+      type: object
+      properties:
+        group_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+        created_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     APIToken:

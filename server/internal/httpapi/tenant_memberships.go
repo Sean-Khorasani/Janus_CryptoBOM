@@ -300,7 +300,15 @@ func (a *API) authSwitchTenant(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant is archived"})
 		return
 	}
-	token, err := GenerateToken(username, targetRole, target, a.jwtSecret)
+	permissionGroupID := ""
+	var permissions []string
+	if target == primaryTenant && local.PermissionGroupID != nil && *local.PermissionGroupID != "" {
+		if group, gErr := a.store.GetPermissionGroup(r.Context(), target, *local.PermissionGroupID); gErr == nil && group != nil {
+			permissionGroupID = group.GroupID
+			permissions = group.Permissions
+		}
+	}
+	token, err := GenerateTokenScoped(username, targetRole, target, permissionGroupID, permissions, a.jwtSecret)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -311,7 +319,13 @@ func (a *API) authSwitchTenant(w http.ResponseWriter, r *http.Request) {
 		Username: actor, Action: "TENANT_SWITCH",
 		Details: fmt.Sprintf("from=%s to=%s role=%s", fromTenant, target, targetRole),
 	})
-	writeJSON(w, http.StatusOK, map[string]string{
+	resp := map[string]any{
 		"token": token, "role": targetRole, "username": username, "tenant_id": target,
-	})
+	}
+	if permissionGroupID != "" {
+		resp["scoped"] = true
+		resp["permission_group"] = permissionGroupID
+		resp["permissions"] = permissions
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

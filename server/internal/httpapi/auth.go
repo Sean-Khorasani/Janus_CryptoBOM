@@ -28,9 +28,10 @@ import (
 type contextKey string
 
 const (
-	RoleContextKey   contextKey = "user_role"
-	UserContextKey   contextKey = "user_name"
-	TenantContextKey contextKey = "tenant_id"
+	RoleContextKey              contextKey = "user_role"
+	UserContextKey              contextKey = "user_name"
+	TenantContextKey            contextKey = "tenant_id"
+	ScopedPermissionsContextKey contextKey = "user_permissions"
 )
 
 // TenantFromContext returns the authenticated request's tenant (WP-020), or the default
@@ -48,11 +49,13 @@ type JWTHeader struct {
 }
 
 type JWTPayload struct {
-	Sub    string `json:"sub"`
-	Role   string `json:"role"`
-	Tenant string `json:"tenant,omitempty"`
-	Iat    int64  `json:"iat"`
-	Exp    int64  `json:"exp"`
+	Sub             string   `json:"sub"`
+	Role            string   `json:"role"`
+	Tenant          string   `json:"tenant,omitempty"`
+	PermissionGroup string   `json:"pgroup,omitempty"`
+	Permissions     []string `json:"perms,omitempty"`
+	Iat             int64    `json:"iat"`
+	Exp             int64    `json:"exp"`
 }
 
 // jwtTTL returns the access-token lifetime. Configurable via JANUS_JWT_TTL (a Go
@@ -76,6 +79,12 @@ func jwtTTL() time.Duration {
 }
 
 func GenerateToken(username, role, tenant string, secret []byte) (string, error) {
+	return GenerateTokenScoped(username, role, tenant, "", nil, secret)
+}
+
+// GenerateTokenScoped mints a JWT carrying a custom permission-group binding.
+// An empty groupID produces a regular role-scoped token.
+func GenerateTokenScoped(username, role, tenant, groupID string, permissions []string, secret []byte) (string, error) {
 	header := JWTHeader{Alg: "HS256", Typ: "JWT"}
 	headerBytes, err := json.Marshal(header)
 	if err != nil {
@@ -88,11 +97,15 @@ func GenerateToken(username, role, tenant string, secret []byte) (string, error)
 	}
 	now := time.Now()
 	payload := JWTPayload{
-		Sub:    username,
-		Role:   role,
-		Tenant: tenant,
-		Iat:    now.Unix(),
-		Exp:    now.Add(jwtTTL()).Unix(),
+		Sub:             username,
+		Role:            role,
+		Tenant:          tenant,
+		PermissionGroup: groupID,
+		Iat:             now.Unix(),
+		Exp:             now.Add(jwtTTL()).Unix(),
+	}
+	if groupID != "" {
+		payload.Permissions = append([]string{}, permissions...)
 	}
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -113,9 +126,23 @@ func GenerateToken(username, role, tenant string, secret []byte) (string, error)
 // issued-at unix, error). The issued-at is used by AuthMiddleware to honor
 // password-change session invalidation (AUTH-002).
 func VerifyToken(tokenStr string, secret []byte) (string, string, string, int64, error) {
+	payload, err := VerifyTokenPayload(tokenStr, secret)
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	tenant := payload.Tenant
+	if tenant == "" {
+		tenant = config.DefaultTenant // back-compat: tokens minted before tenancy
+	}
+	return payload.Sub, payload.Role, tenant, payload.Iat, nil
+}
+
+// VerifyTokenPayload validates the JWT signature/expiry and returns the full
+// claim set including optional custom permission-group bindings.
+func VerifyTokenPayload(tokenStr string, secret []byte) (*JWTPayload, error) {
 	parts := strings.Split(tokenStr, ".")
 	if len(parts) != 3 {
-		return "", "", "", 0, errors.New("invalid token format")
+		return nil, errors.New("invalid token format")
 	}
 
 	headerB64, payloadB64, signatureB64 := parts[0], parts[1], parts[2]
@@ -127,28 +154,26 @@ func VerifyToken(tokenStr string, secret []byte) (string, string, string, int64,
 	expectedSignatureB64 := base64.RawURLEncoding.EncodeToString(expectedSignature)
 
 	if !hmac.Equal([]byte(signatureB64), []byte(expectedSignatureB64)) {
-		return "", "", "", 0, errors.New("invalid signature")
+		return nil, errors.New("invalid signature")
 	}
 
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(payloadB64)
 	if err != nil {
-		return "", "", "", 0, err
+		return nil, err
 	}
 
 	var payload JWTPayload
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
-		return "", "", "", 0, err
+		return nil, err
 	}
 
 	if time.Now().Unix() > payload.Exp {
-		return "", "", "", 0, errors.New("token expired")
+		return nil, errors.New("token expired")
 	}
-
-	tenant := payload.Tenant
-	if tenant == "" {
-		tenant = config.DefaultTenant // back-compat: tokens minted before tenancy
+	if payload.Tenant == "" {
+		payload.Tenant = config.DefaultTenant
 	}
-	return payload.Sub, payload.Role, tenant, payload.Iat, nil
+	return &payload, nil
 }
 
 // AuthMiddleware verifies the bearer JWT. revokedBefore, if non-nil, returns the
@@ -251,12 +276,13 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 				return
 			}
 
-			username, role, tenant, iat, err := VerifyToken(parts[1], secret)
+			payload, err := VerifyTokenPayload(parts[1], secret)
 			if err != nil {
 				metrics.ObserveAuthFailure("invalid_token")
 				http.Error(w, fmt.Sprintf("unauthorized: %v", err), http.StatusUnauthorized)
 				return
 			}
+			username, role, tenant, iat := payload.Sub, payload.Role, payload.Tenant, payload.Iat
 
 			if revokedBefore != nil {
 				if cutoff := revokedBefore(r.Context(), username); cutoff > 0 && iat < cutoff {
@@ -269,6 +295,9 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 			ctx := context.WithValue(r.Context(), UserContextKey, username)
 			ctx = context.WithValue(ctx, RoleContextKey, role)
 			ctx = context.WithValue(ctx, TenantContextKey, tenant)
+			if payload.PermissionGroup != "" {
+				ctx = context.WithValue(ctx, ScopedPermissionsContextKey, permissionSet(payload.Permissions))
+			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -332,16 +361,16 @@ func (a *API) verifyAgentRequest(r *http.Request) bool {
 // caller lacks the role, so reads can stay open while writes are restricted. Returns true
 // when auth is disabled (dev) since the middleware injects an admin context.
 func requireWriteRole(w http.ResponseWriter, r *http.Request) bool {
-	role, _ := r.Context().Value(RoleContextKey).(string)
-	if role != "operator" && role != "admin" {
-		metrics.ObserveAuthFailure("forbidden")
-		http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
-		return false
+	if canWriteRequest(r) {
+		return true
 	}
-	return true
+	metrics.ObserveAuthFailure("forbidden")
+	http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
+	return false
 }
 
 func RequireRole(allowedRoles []string) func(http.Handler) http.Handler {
+	adminOnly := len(allowedRoles) == 1 && allowedRoles[0] == "admin"
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			roleVal := r.Context().Value(RoleContextKey)
@@ -349,7 +378,20 @@ func RequireRole(allowedRoles []string) func(http.Handler) http.Handler {
 				http.Error(w, "forbidden: user context missing", http.StatusForbidden)
 				return
 			}
-			userRole := roleVal.(string)
+			userRole, _ := roleVal.(string)
+
+			// Custom permission groups replace blanket role powers: a scoped
+			// session must carry the explicit permission for this resource/action
+			// and can never satisfy admin-only routes.
+			if _, scoped := scopedPermissions(r.Context()); scoped {
+				if !adminOnly && scopedRequestAllowed(r) {
+					next.ServeHTTP(w, r)
+					return
+				}
+				metrics.ObserveAuthFailure("forbidden")
+				http.Error(w, "forbidden: insufficient permissions", http.StatusForbidden)
+				return
+			}
 
 			matched := false
 			for _, r := range allowedRoles {
@@ -382,8 +424,11 @@ type LoginRequest struct {
 }
 
 type LoginResponse struct {
-	Token string `json:"token"`
-	Role  string `json:"role"`
+	Token           string   `json:"token"`
+	Role            string   `json:"role"`
+	Scoped          bool     `json:"scoped,omitempty"`
+	PermissionGroup string   `json:"permission_group,omitempty"`
+	Permissions     []string `json:"permissions,omitempty"`
 }
 
 func loginAudit(st store.Store, r *http.Request, username, tenant string, success bool, reason string) {
@@ -428,6 +473,8 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 		_ = json.NewDecoder(r.Body).Decode(&req)
 
 		var role, tenant string
+		var permissionGroupID string
+		var permissions []string
 		tenant = config.DefaultTenant
 		if disableAuth {
 			// Auth disabled: any credentials (or none) get admin access.
@@ -507,6 +554,12 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 				if tenant == "" {
 					tenant = config.DefaultTenant
 				}
+				if local.PermissionGroupID != nil && *local.PermissionGroupID != "" {
+					if group, gErr := st.GetPermissionGroup(r.Context(), tenant, *local.PermissionGroupID); gErr == nil && group != nil {
+						permissionGroupID = group.GroupID
+						permissions = group.Permissions
+					}
+				}
 			} else {
 				// Credentials come from config (env), bcrypt-hashed - no compiled-in
 				// passwords (S1). Always run one bcrypt compare (against a dummy hash on
@@ -555,16 +608,19 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 			}
 		}
 
-		token, err := GenerateToken(req.Username, role, tenant, secret)
+		token, err := GenerateTokenScoped(req.Username, role, tenant, permissionGroupID, permissions, secret)
 		if err != nil {
 			writeError(w, err)
 			return
 		}
 
+		resp := LoginResponse{Token: token, Role: role}
+		if permissionGroupID != "" {
+			resp.Scoped = true
+			resp.PermissionGroup = permissionGroupID
+			resp.Permissions = permissions
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(LoginResponse{
-			Token: token,
-			Role:  role,
-		})
+		json.NewEncoder(w).Encode(resp)
 	}
 }

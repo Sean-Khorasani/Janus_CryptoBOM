@@ -100,7 +100,7 @@ func (a *API) policyByVersion(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "profile": p, "tenant": tenant})
 
 	case http.MethodDelete: // admin only
-		if role, _ := r.Context().Value(RoleContextKey).(string); role != "admin" {
+		if !isAdminRequest(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "deleting a policy requires admin role"})
 			return
 		}

@@ -106,6 +106,13 @@ type Store interface {
 	SetLocalUserMFA(ctx context.Context, username, secret string, enabled bool) error
 	DeleteLocalUser(ctx context.Context, username string) error
 	ListLocalUsers(ctx context.Context, tenantID string) ([]LocalUser, error)
+	ListPermissionGroups(ctx context.Context, tenantID string) ([]PermissionGroup, error)
+	GetPermissionGroup(ctx context.Context, tenantID, groupID string) (*PermissionGroup, error)
+	CreatePermissionGroup(ctx context.Context, g *PermissionGroup) (*PermissionGroup, error)
+	UpdatePermissionGroup(ctx context.Context, g *PermissionGroup) (*PermissionGroup, error)
+	DeletePermissionGroup(ctx context.Context, tenantID, groupID string) (bool, error)
+	CountLocalUsersWithPermissionGroup(ctx context.Context, tenantID, groupID string) (int, error)
+	ListLocalUsersByPermissionGroup(ctx context.Context, tenantID, groupID string) ([]LocalUser, error)
 	ListTenantMembershipsForTenant(ctx context.Context, tenantID string) ([]TenantMembership, error)
 	ListTenantMembershipsForUser(ctx context.Context, username string) ([]TenantMembership, error)
 	GetTenantMembership(ctx context.Context, username, tenantID string) (*TenantMembership, error)
@@ -2394,6 +2401,24 @@ CREATE TABLE IF NOT EXISTS case_evidence (
 CREATE INDEX IF NOT EXISTS idx_case_evidence_case
   ON case_evidence(tenant_id, case_id, created_at);
 `},
+	{91, "Tenant permission groups for scoped RBAC", `
+CREATE TABLE IF NOT EXISTS permission_groups (
+  group_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id    TEXT NOT NULL DEFAULT 'default',
+  name         TEXT NOT NULL,
+  description  TEXT NOT NULL DEFAULT '',
+  permissions  TEXT[] NOT NULL DEFAULT '{}',
+  created_by   TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, name)
+);
+ALTER TABLE local_users
+  ADD COLUMN IF NOT EXISTS permission_group_id UUID REFERENCES permission_groups(group_id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_local_users_permission_group
+  ON local_users(permission_group_id)
+  WHERE permission_group_id IS NOT NULL;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4141,19 +4166,34 @@ func (t AgentEnrollmentToken) Status(now time.Time) string {
 // (distinct from env-seeded/config accounts). PasswordHash and MFASecret are
 // never serialized to clients.
 type LocalUser struct {
-	UserID         string     `json:"user_id"`
-	Username       string     `json:"username"`
-	PasswordHash   string     `json:"-"`
-	Role           string     `json:"role"`
-	TenantID       string     `json:"tenant_id"`
-	Status         string     `json:"status"`
-	MFASecret      string     `json:"-"`
-	MFAEnabled     bool       `json:"mfa_enabled"`
-	FailedAttempts int        `json:"failed_attempts,omitempty"`
-	LockedUntil    *time.Time `json:"locked_until,omitempty"`
-	LastLoginAt    *time.Time `json:"last_login_at,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	UserID            string     `json:"user_id"`
+	Username          string     `json:"username"`
+	PasswordHash      string     `json:"-"`
+	Role              string     `json:"role"`
+	TenantID          string     `json:"tenant_id"`
+	Status            string     `json:"status"`
+	MFASecret         string     `json:"-"`
+	MFAEnabled        bool       `json:"mfa_enabled"`
+	PermissionGroupID *string    `json:"permission_group_id,omitempty"`
+	FailedAttempts    int        `json:"failed_attempts,omitempty"`
+	LockedUntil       *time.Time `json:"locked_until,omitempty"`
+	LastLoginAt       *time.Time `json:"last_login_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+// PermissionGroup is a tenant-scoped custom permission set assignable to local
+// users for scoped RBAC. When assigned, JWT sessions carry its permissions and
+// authorization checks require an explicit matching resource:action grant.
+type PermissionGroup struct {
+	GroupID     string    `json:"group_id"`
+	TenantID    string    `json:"tenant_id,omitempty"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Permissions []string  `json:"permissions"`
+	CreatedBy   string    `json:"created_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // TenantMembership grants an existing local user access to an additional
@@ -4623,13 +4663,17 @@ func (p *Postgres) TouchAgentCredential(ctx context.Context, agentID string) err
 // GetLocalUser returns an administrator-managed user by username (pgx.ErrNoRows if absent).
 func (p *Postgres) GetLocalUser(ctx context.Context, username string) (*LocalUser, error) {
 	var u LocalUser
+	var permissionGroupID string
 	err := p.pool.QueryRow(ctx, `SELECT user_id, username, password_hash, role, tenant_id, status, mfa_secret, mfa_enabled,
-  failed_attempts, locked_until, last_login_at, created_at, updated_at
+  COALESCE(permission_group_id::text,''), failed_attempts, locked_until, last_login_at, created_at, updated_at
 FROM local_users WHERE username=$1`, username).Scan(
 		&u.UserID, &u.Username, &u.PasswordHash, &u.Role, &u.TenantID, &u.Status, &u.MFASecret, &u.MFAEnabled,
-		&u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt)
+		&permissionGroupID, &u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return nil, err
+	}
+	if permissionGroupID != "" {
+		u.PermissionGroupID = &permissionGroupID
 	}
 	return &u, nil
 }
@@ -4651,8 +4695,8 @@ func (p *Postgres) UpsertLocalUser(ctx context.Context, u *LocalUser) error {
 	if u.Status == "" {
 		u.Status = "active"
 	}
-	err := p.pool.QueryRow(ctx, `INSERT INTO local_users (user_id, username, password_hash, role, tenant_id, status)
-VALUES ($1,$2,$3,$4,$5,$6)
+	err := p.pool.QueryRow(ctx, `INSERT INTO local_users (user_id, username, password_hash, role, tenant_id, status, permission_group_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
 ON CONFLICT (username) DO UPDATE SET
   password_hash=EXCLUDED.password_hash,
   failed_attempts=CASE WHEN local_users.password_hash IS DISTINCT FROM EXCLUDED.password_hash THEN 0 ELSE local_users.failed_attempts END,
@@ -4660,9 +4704,10 @@ ON CONFLICT (username) DO UPDATE SET
   role=EXCLUDED.role,
   tenant_id=EXCLUDED.tenant_id,
   status=EXCLUDED.status,
+  permission_group_id=EXCLUDED.permission_group_id,
   updated_at=now()
 RETURNING user_id, created_at, updated_at`,
-		u.UserID, u.Username, u.PasswordHash, u.Role, u.TenantID, u.Status).Scan(&u.UserID, &u.CreatedAt, &u.UpdatedAt)
+		u.UserID, u.Username, u.PasswordHash, u.Role, u.TenantID, u.Status, u.PermissionGroupID).Scan(&u.UserID, &u.CreatedAt, &u.UpdatedAt)
 	return err
 }
 
@@ -4744,7 +4789,7 @@ func (p *Postgres) ListLocalUsers(ctx context.Context, tenantID string) ([]Local
 		tenantID = "default"
 	}
 	rows, err := p.pool.Query(ctx, `SELECT user_id, username, password_hash, role, tenant_id, status, mfa_secret, mfa_enabled,
-  failed_attempts, locked_until, last_login_at, created_at, updated_at
+  COALESCE(permission_group_id::text,''), failed_attempts, locked_until, last_login_at, created_at, updated_at
 FROM local_users WHERE tenant_id=$1 ORDER BY username`, tenantID)
 	if err != nil {
 		return nil, err
@@ -4753,9 +4798,13 @@ FROM local_users WHERE tenant_id=$1 ORDER BY username`, tenantID)
 	out := []LocalUser{}
 	for rows.Next() {
 		var u LocalUser
+		var permissionGroupID string
 		if err := rows.Scan(&u.UserID, &u.Username, &u.PasswordHash, &u.Role, &u.TenantID, &u.Status, &u.MFASecret, &u.MFAEnabled,
-			&u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt); err != nil {
+			&permissionGroupID, &u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
+		}
+		if permissionGroupID != "" {
+			u.PermissionGroupID = &permissionGroupID
 		}
 		out = append(out, u)
 	}
@@ -6906,6 +6955,7 @@ type TenantDataExport struct {
 	SocCases               json.RawMessage `json:"soc_cases"`
 	Departments            json.RawMessage `json:"departments"`
 	TenantMemberships      json.RawMessage `json:"tenant_memberships"`
+	PermissionGroups       json.RawMessage `json:"permission_groups"`
 	CaseEvidence           json.RawMessage `json:"case_evidence"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
@@ -7000,6 +7050,7 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.AgentUpdatePolicies, `SELECT * FROM agent_update_policies WHERE tenant_id=$1`, nil},
 		{&out.OIDCConfigs, `SELECT * FROM tenant_oidc_configs WHERE tenant_id=$1`, []string{"client_secret"}},
 		{&out.OIDCIdentities, `SELECT * FROM oidc_identities WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.PermissionGroups, `SELECT * FROM permission_groups WHERE tenant_id=$1 ORDER BY name`, nil},
 		{&out.LocalUsers, `SELECT * FROM local_users WHERE tenant_id=$1 ORDER BY username`, []string{"password_hash", "mfa_secret"}},
 		{&out.SCIMProfiles, `SELECT p.* FROM scim_user_profiles p JOIN local_users u ON u.username=p.username WHERE u.tenant_id=$1 ORDER BY p.username`, nil},
 		{&out.APITokens, `SELECT * FROM api_tokens WHERE tenant_id=$1 ORDER BY created_at`, []string{"token_hash"}},
@@ -7157,6 +7208,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"api_tokens", `DELETE FROM api_tokens WHERE tenant_id=$1`},
 		{"tenant_memberships", `DELETE FROM tenant_memberships WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"local_users", `DELETE FROM local_users WHERE tenant_id=$1`},
+		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},
 	}
 	for _, step := range steps {
 		if err := del(step.name, step.sql); err != nil {

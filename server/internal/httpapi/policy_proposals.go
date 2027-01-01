@@ -137,7 +137,7 @@ func (a *API) policyProposalDecision(w http.ResponseWriter, r *http.Request, ver
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if role, _ := r.Context().Value(RoleContextKey).(string); role != "admin" {
+	if !isAdminRequest(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "approving or rejecting policy proposals requires admin role"})
 		return
 	}

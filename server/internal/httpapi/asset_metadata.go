@@ -20,8 +20,7 @@ var (
 )
 
 func canWriteAssetMetadata(r *http.Request) bool {
-	role, _ := r.Context().Value(RoleContextKey).(string)
-	return role == "operator" || role == "admin"
+	return canWriteRequest(r)
 }
 
 func normalizeAssetTags(raw []string) ([]string, string) {

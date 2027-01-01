@@ -151,8 +151,7 @@ func (a *API) complianceExceptionByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) decideComplianceException(w http.ResponseWriter, r *http.Request, tenant, id string, approve bool) {
-	role, _ := r.Context().Value(RoleContextKey).(string)
-	if role != "admin" {
+	if !isAdminRequest(r) {
 		metrics.ObserveAuthFailure("forbidden")
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin role required to approve or reject exceptions"})
 		return

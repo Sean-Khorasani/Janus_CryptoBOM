@@ -1,8 +1,14 @@
 import { expect, test } from "@playwright/test";
 
 test("settings and admin console manages users, tokens, tenants, audit and diagnostics", async ({ page }) => {
-  const users = [
+  const users: Array<{ username: string; role: string; status: string; mfa_enabled?: boolean; last_login_at?: string; permission_group_id?: string | null }> = [
     { username: "alice", role: "viewer", status: "active", mfa_enabled: false, last_login_at: "2027-01-01T00:00:00Z" },
+  ];
+  const groups: Array<Record<string, unknown>> = [];
+  const permissions = [
+    { name: "cases:read", description: "View SOC cases and evidence" },
+    { name: "cases:write", description: "Manage SOC cases and evidence" },
+    { name: "findings:read", description: "View findings and analytics" },
   ];
   const tokens = [
     { token_id: "tok-existing", name: "existing-ci", prefix: "jn_abc123456", role: "viewer", created_at: "2027-01-01T00:00:00Z" },
@@ -33,13 +39,39 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
     if (path === "/api/admin/release-check") {
       return route.fulfill({ status: 200, json: { release_ready: true, checks: [{ name: "database", status: "pass", detail: "database is reachable" }] } });
     }
+    if (path === "/api/admin/permissions") return route.fulfill({ status: 200, json: { permissions } });
+    if (path === "/api/admin/permission-groups") {
+      if (method === "GET") return route.fulfill({ status: 200, json: groups });
+      if (method === "POST") {
+        captured.group = request.postDataJSON();
+        const body = captured.group as { name: string; description: string; permissions: string[] };
+        const saved = { group_id: "pg-new", name: body.name, description: body.description, permissions: body.permissions };
+        groups.push(saved);
+        return route.fulfill({ status: 201, json: saved });
+      }
+    }
+    if (path.startsWith("/api/admin/permission-groups/")) {
+      const groupID = decodeURIComponent(path.slice("/api/admin/permission-groups/".length));
+      const idx = groups.findIndex(group => group.group_id === groupID);
+      if (method === "PUT") {
+        captured.groupUpdate = request.postDataJSON();
+        const body = captured.groupUpdate as { name: string; description: string; permissions: string[] };
+        if (idx >= 0) groups[idx] = { ...groups[idx], ...body };
+        return route.fulfill({ status: 200, json: groups[idx] });
+      }
+      if (method === "DELETE") {
+        captured.groupDelete = groupID;
+        if (idx >= 0) groups.splice(idx, 1);
+        return route.fulfill({ status: 200, json: { deleted: true, group_id: groupID } });
+      }
+    }
     if (path === "/api/admin/users") {
       if (method === "GET") return route.fulfill({ status: 200, json: users });
       if (method === "POST") {
         captured.user = request.postDataJSON();
-        const body = captured.user as { username: string; role: string; status: string };
-        users.push({ username: body.username, role: body.role, status: body.status, mfa_enabled: false });
-        return route.fulfill({ status: 200, json: { username: body.username, role: body.role, status: body.status } });
+        const body = captured.user as { username: string; role: string; status: string; permission_group_id?: string };
+        users.push({ username: body.username, role: body.role, status: body.status, mfa_enabled: false, permission_group_id: body.permission_group_id || null });
+        return route.fulfill({ status: 200, json: { username: body.username, role: body.role, status: body.status, permission_group_id: body.permission_group_id || null } });
       }
     }
     if (path.startsWith("/api/admin/users/") && path.endsWith("/revoke-sessions") && method === "POST") {
@@ -118,13 +150,36 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await expect(page.getByText("database is reachable")).toBeVisible();
 
   await expect(page.getByRole("cell", { name: "alice", exact: true })).toBeVisible();
+
+  await page.getByLabel("Permission group name").fill("SOC Analyst");
+  await page.getByLabel("Permission group description").fill("Case triage only");
+  await page.getByLabel("Permission cases:read").check();
+  await page.getByLabel("Permission cases:write").check();
+  await page.getByRole("button", { name: "Create permission group" }).click();
+  await expect(page.getByText("Created permission group SOC Analyst")).toBeVisible();
+  expect(captured.group).toEqual({ name: "SOC Analyst", description: "Case triage only", permissions: ["cases:read", "cases:write"] });
+  await expect(page.getByRole("cell", { name: "SOC Analyst", exact: true })).toBeVisible();
+
   await page.getByLabel("User username").fill("bob");
   await page.getByLabel("User password").fill("long-password-123");
   await page.getByLabel("User role").selectOption("operator");
+  await page.getByLabel("User permission group").selectOption("pg-new");
   await page.getByRole("button", { name: "Save user" }).click();
   await expect(page.getByText("Saved user bob (operator/active)")).toBeVisible();
-  expect(captured.user).toMatchObject({ username: "bob", password: "long-password-123", role: "operator", status: "active" });
+  expect(captured.user).toMatchObject({ username: "bob", password: "long-password-123", role: "operator", status: "active", permission_group_id: "pg-new" });
   await expect(page.getByRole("cell", { name: "bob", exact: true })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "bob" })).toContainText("SOC Analyst");
+
+  await page.getByRole("button", { name: "Edit permission group SOC Analyst" }).click();
+  await expect(page.getByText("Editing permission group SOC Analyst")).toBeVisible();
+  await page.getByLabel("Permission cases:write").uncheck();
+  await page.getByLabel("Permission findings:read").check();
+  await page.getByRole("button", { name: "Update permission group" }).click();
+  await expect(page.getByText("Updated permission group SOC Analyst")).toBeVisible();
+  expect(captured.groupUpdate).toEqual({ name: "SOC Analyst", description: "Case triage only", permissions: ["cases:read", "findings:read"] });
+  await page.getByRole("button", { name: "Delete permission group SOC Analyst" }).click();
+  await expect(page.getByText("Deleted permission group SOC Analyst")).toBeVisible();
+  expect(captured.groupDelete).toBe("pg-new");
   await page.getByRole("button", { name: "Revoke sessions for alice" }).click();
   await expect(page.getByText("Revoked sessions for alice")).toBeVisible();
   expect(captured.revokeSessionUser).toBe("alice");

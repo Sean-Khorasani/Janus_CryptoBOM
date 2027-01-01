@@ -259,6 +259,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))
 	mux.Handle("/api/admin/tenant-memberships", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminTenantMemberships)))
 	mux.Handle("/api/admin/tenant-memberships/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminTenantMembershipItem)))
+	mux.Handle("/api/admin/permission-groups", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissionGroups)))
+	mux.Handle("/api/admin/permission-groups/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissionGroupItem)))
+	mux.Handle("/api/admin/permissions", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminPermissions)))
 	mux.HandleFunc("/api/auth/memberships", api.authMemberships)
 	mux.HandleFunc("/api/auth/switch-tenant", api.authSwitchTenant)
 	// SCIM 2.0 provisioning (tenant-scoped admin bearer credential).
@@ -322,7 +325,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// inner is the application stack; the auth-credential endpoints keep their own stricter
 	// 20/min limiter (wired on the mux above). tenantStatusGuard runs after auth so it
 	// can block archived/purged tenant identities before reaching the API mux.
-	var inner http.Handler = drainGuard(api, authWrapper(bodyLimit(api.tenantStatusGuard(mux))))
+	var inner http.Handler = drainGuard(api, authWrapper(bodyLimit(api.tenantStatusGuard(ScopeEnforce(mux)))))
 	// Global per-IP rate limit across the whole REST API (OPS-002). Generous default so
 	// dashboard polling / WS-fallback is unaffected; JANUS_API_RATE_LIMIT_PER_MIN=0 disables.
 	if cfg.APIRateLimitPerMin > 0 {

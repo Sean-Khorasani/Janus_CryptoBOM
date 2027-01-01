@@ -90,7 +90,7 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 		s.TenantID = tenant
 		writeJSON(w, http.StatusOK, s)
 	case http.MethodPut:
-		if role, _ := r.Context().Value(RoleContextKey).(string); role != "admin" {
+		if !isAdminRequest(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "changing tenant settings requires admin role"})
 			return
 		}

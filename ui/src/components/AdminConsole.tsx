@@ -17,9 +17,18 @@ type LocalUser = {
   role: string;
   status: string;
   mfa_enabled?: boolean;
+  permission_group_id?: string | null;
   last_login_at?: string;
   updated_at?: string;
 };
+type PermissionGroup = {
+  group_id: string;
+  name: string;
+  description?: string;
+  permissions: string[];
+  updated_at?: string;
+};
+type PermissionDefinition = { name: string; description: string };
 type APIToken = {
   token_id: string;
   name: string;
@@ -118,7 +127,14 @@ export function AdminConsole() {
   const [users, setUsers] = useState<LocalUser[]>([]);
   const [usersError, setUsersError] = useState("");
   const [userStatus, setUserStatus] = useState("");
-  const [userForm, setUserForm] = useState({ username: "", password: "", role: "viewer", status: "active" });
+  const [userForm, setUserForm] = useState({ username: "", password: "", role: "viewer", status: "active", permission_group_id: "" });
+
+  const [groups, setGroups] = useState<PermissionGroup[]>([]);
+  const [permissionCatalog, setPermissionCatalog] = useState<PermissionDefinition[]>([]);
+  const [groupsError, setGroupsError] = useState("");
+  const [groupStatus, setGroupStatus] = useState("");
+  const [editingGroupID, setEditingGroupID] = useState("");
+  const [groupForm, setGroupForm] = useState({ name: "", description: "", permissions: [] as string[] });
 
   const [tokens, setTokens] = useState<APIToken[]>([]);
   const [tokensError, setTokensError] = useState("");
@@ -176,6 +192,25 @@ export function AdminConsole() {
     }
   }, []);
 
+  const loadPermissionGroups = useCallback(async () => {
+    setGroupsError("");
+    try {
+      const data = await requestJSON<PermissionGroup[]>("/api/admin/permission-groups");
+      setGroups(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setGroupsError(error instanceof Error ? error.message : "Could not load permission groups");
+    }
+  }, []);
+
+  const loadPermissionCatalog = useCallback(async () => {
+    try {
+      const data = await requestJSON<{ permissions?: PermissionDefinition[] }>("/api/admin/permissions");
+      setPermissionCatalog(Array.isArray(data.permissions) ? data.permissions : []);
+    } catch {
+      setPermissionCatalog([]);
+    }
+  }, []);
+
   const loadTokens = useCallback(async () => {
     setTokensError("");
     try {
@@ -221,11 +256,13 @@ export function AdminConsole() {
     if (!isAdmin) return;
     void loadRelease();
     void loadUsers();
+    void loadPermissionGroups();
+    void loadPermissionCatalog();
     void loadTokens();
     void loadTenants();
     void loadAudit();
     void loadEnrollments();
-  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadTokens, loadTenants, loadAudit, loadEnrollments]);
+  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadPermissionGroups, loadPermissionCatalog, loadTokens, loadTenants, loadAudit, loadEnrollments]);
 
   const filteredAudit = useMemo(() => {
     const q = auditFilter.trim().toLowerCase();
@@ -245,11 +282,12 @@ export function AdminConsole() {
           username: userForm.username.trim(),
           password: userForm.password,
           role: userForm.role,
-          status: userForm.status
+          status: userForm.status,
+          permission_group_id: userForm.permission_group_id
         })
       });
       setUserStatus(`Saved user ${created.username} (${created.role}/${created.status})`);
-      setUserForm({ username: "", password: "", role: "viewer", status: "active" });
+      setUserForm({ username: "", password: "", role: "viewer", status: "active", permission_group_id: "" });
       await loadUsers();
     } catch (error) {
       setUserStatus(`User save failed: ${error instanceof Error ? error.message : "request failed"}`);
@@ -274,6 +312,63 @@ export function AdminConsole() {
       setUserStatus(`Revoked sessions for ${username}`);
     } catch (error) {
       setUserStatus(`Session revoke failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const toggleGroupPermission = (permission: string) => {
+    setGroupForm(prev => ({
+      ...prev,
+      permissions: prev.permissions.includes(permission)
+        ? prev.permissions.filter(item => item !== permission)
+        : [...prev.permissions, permission]
+    }));
+  };
+
+  const resetGroupForm = () => {
+    setEditingGroupID("");
+    setGroupForm({ name: "", description: "", permissions: [] });
+  };
+
+  const startEditGroup = (group: PermissionGroup) => {
+    setEditingGroupID(group.group_id);
+    setGroupForm({ name: group.name, description: group.description || "", permissions: [...(group.permissions || [])] });
+    setGroupStatus(`Editing permission group ${group.name}`);
+  };
+
+  const submitGroup = async (event: FormEvent) => {
+    event.preventDefault();
+    setGroupStatus("");
+    setGroupsError("");
+    try {
+      const saved = await requestJSON<PermissionGroup>(
+        editingGroupID ? `/api/admin/permission-groups/${encodeURIComponent(editingGroupID)}` : "/api/admin/permission-groups",
+        {
+          method: editingGroupID ? "PUT" : "POST",
+          body: JSON.stringify({
+            name: groupForm.name.trim(),
+            description: groupForm.description.trim(),
+            permissions: groupForm.permissions
+          })
+        }
+      );
+      setGroupStatus(editingGroupID ? `Updated permission group ${saved.name}` : `Created permission group ${saved.name}`);
+      resetGroupForm();
+      await loadPermissionGroups();
+    } catch (error) {
+      setGroupsError(error instanceof Error ? error.message : "Permission group save failed");
+    }
+  };
+
+  const deleteGroup = async (group: PermissionGroup) => {
+    setGroupStatus("");
+    setGroupsError("");
+    try {
+      await requestJSON(`/api/admin/permission-groups/${encodeURIComponent(group.group_id)}`, { method: "DELETE" });
+      setGroupStatus(`Deleted permission group ${group.name}`);
+      if (editingGroupID === group.group_id) resetGroupForm();
+      await loadPermissionGroups();
+    } catch (error) {
+      setGroupsError(error instanceof Error ? error.message : "Permission group delete failed");
     }
   };
 
@@ -430,6 +525,11 @@ export function AdminConsole() {
     URL.revokeObjectURL(url);
   };
 
+  const permissionGroupName = (id?: string | null) => {
+    if (!id) return "-";
+    return groups.find(group => group.group_id === id)?.name || id;
+  };
+
   return (
     <section aria-labelledby="admin-console-heading" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -527,13 +627,14 @@ export function AdminConsole() {
               <table className="w-full text-left text-xs">
                 <caption className="sr-only">Local users in the caller tenant</caption>
                 <thead className="text-[#697469] dark:text-[#8fa991]">
-                  <tr><th className="py-1">Username</th><th>Role</th><th>Status</th><th>MFA</th><th>Last login</th><th>Actions</th></tr>
+                  <tr><th className="py-1">Username</th><th>Role</th><th>Permission group</th><th>Status</th><th>MFA</th><th>Last login</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {users.map(user => (
                     <tr key={user.username} className="border-t border-[#edf1ea] dark:border-[#22302a]">
                       <td className="py-1.5 font-medium">{user.username}</td>
                       <td>{user.role}</td>
+                      <td>{permissionGroupName(user.permission_group_id)}</td>
                       <td><StatusBadge value={user.status || "active"} /></td>
                       <td>{user.mfa_enabled ? "enabled" : "off"}</td>
                       <td>{formatTime(user.last_login_at)}</td>
@@ -550,12 +651,12 @@ export function AdminConsole() {
                     </tr>
                   ))}
                   {users.length === 0 && (
-                    <tr><td colSpan={6} className="py-2 text-[#697469] dark:text-[#8fa991]">No local users in this tenant.</td></tr>
+                    <tr><td colSpan={7} className="py-2 text-[#697469] dark:text-[#8fa991]">No local users in this tenant.</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
-            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-5" onSubmit={event => void submitUser(event)} aria-label="Create or update local user">
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-6" onSubmit={event => void submitUser(event)} aria-label="Create or update local user">
               <label className="flex flex-col gap-1">
                 <span>Username</span>
                 <input aria-label="User username" className={inputClass} value={userForm.username} onChange={event => setUserForm(prev => ({ ...prev, username: event.target.value }))} required />
@@ -566,10 +667,17 @@ export function AdminConsole() {
               </label>
               <label className="flex flex-col gap-1">
                 <span>Role</span>
-                <select aria-label="User role" className={inputClass} value={userForm.role} onChange={event => setUserForm(prev => ({ ...prev, role: event.target.value }))}>
+                <select aria-label="User role" className={inputClass} value={userForm.role} onChange={event => setUserForm(prev => ({ ...prev, role: event.target.value, permission_group_id: event.target.value === "admin" ? "" : prev.permission_group_id }))}>
                   <option value="viewer">viewer</option>
                   <option value="operator">operator</option>
                   <option value="admin">admin</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Permission group</span>
+                <select aria-label="User permission group" className={inputClass} disabled={userForm.role === "admin"} value={userForm.permission_group_id} onChange={event => setUserForm(prev => ({ ...prev, permission_group_id: event.target.value }))}>
+                  <option value="">none</option>
+                  {groups.map(group => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}
                 </select>
               </label>
               <label className="flex flex-col gap-1">
@@ -584,6 +692,80 @@ export function AdminConsole() {
               </div>
             </form>
             {userStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{userStatus}</div>}
+          </div>
+
+          <div className={cardClass} aria-labelledby="admin-permission-groups-heading">
+            <h3 id="admin-permission-groups-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
+              <Shield size={16} aria-hidden="true" /> Permission groups
+            </h3>
+            <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
+              Tenant-scoped custom roles. Assigning a group to a local user restricts their JWT session to the selected resource permissions; admin routes remain admin-only.
+            </p>
+            {groupsError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{groupsError}</div>}
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">Permission groups in the caller tenant</caption>
+                <thead className="text-[#697469] dark:text-[#8fa991]">
+                  <tr><th className="py-1">Name</th><th>Description</th><th>Permissions</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  {groups.map(group => (
+                    <tr key={group.group_id} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1.5 font-medium">{group.name}</td>
+                      <td>{group.description || "-"}</td>
+                      <td className="font-mono text-[11px]">{(group.permissions || []).join(", ") || "-"}</td>
+                      <td>
+                        <div className="flex flex-wrap gap-1">
+                          <button type="button" className={buttonClass} aria-label={`Edit permission group ${group.name}`} onClick={() => startEditGroup(group)}>
+                            Edit
+                          </button>
+                          <button type="button" className={buttonClass} aria-label={`Delete permission group ${group.name}`} onClick={() => void deleteGroup(group)}>
+                            <Trash2 size={13} aria-hidden="true" /> Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {groups.length === 0 && (
+                    <tr><td colSpan={4} className="py-2 text-[#697469] dark:text-[#8fa991]">No permission groups defined.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void submitGroup(event)} aria-label="Create or update permission group">
+              <label className="flex flex-col gap-1">
+                <span>Name</span>
+                <input aria-label="Permission group name" className={inputClass} required maxLength={64} value={groupForm.name} onChange={event => setGroupForm(prev => ({ ...prev, name: event.target.value }))} placeholder="SOC Analyst" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Description</span>
+                <input aria-label="Permission group description" className={inputClass} maxLength={256} value={groupForm.description} onChange={event => setGroupForm(prev => ({ ...prev, description: event.target.value }))} />
+              </label>
+              <div className="flex items-end gap-2">
+                <button type="submit" className={primaryClass}>{editingGroupID ? "Update permission group" : "Create permission group"}</button>
+                {editingGroupID && <button type="button" className={buttonClass} onClick={resetGroupForm}>Cancel edit</button>}
+              </div>
+              <fieldset className="sm:col-span-3 rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30]">
+                <legend className="px-1 font-semibold">Permissions</legend>
+                <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {permissionCatalog.map(permission => (
+                    <label key={permission.name} className="flex items-start gap-2" title={permission.description}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Permission ${permission.name}`}
+                        checked={groupForm.permissions.includes(permission.name)}
+                        onChange={() => toggleGroupPermission(permission.name)}
+                      />
+                      <span>
+                        <span className="block font-mono text-[11px]">{permission.name}</span>
+                        <span className="block text-[10px] text-[#697469] dark:text-[#8fa991]">{permission.description}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </form>
+            {groupStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{groupStatus}</div>}
           </div>
 
           <div className={cardClass} aria-labelledby="admin-tokens-heading">

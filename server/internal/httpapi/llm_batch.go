@@ -295,7 +295,7 @@ func (a *API) llmBatchAction(w http.ResponseWriter, r *http.Request, batchID, ac
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if role, _ := r.Context().Value(RoleContextKey).(string); role != "operator" && role != "admin" {
+	if !canWriteRequest(r) {
 		http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
 		return
 	}

@@ -244,7 +244,7 @@ func (a *API) reviewVerdict(w http.ResponseWriter, r *http.Request, verdictID st
 	}
 	// The /api/llm/verdicts/ route is not RequireRole-wrapped (GET is read-only for any
 	// user); gate the mutating review action to operator/admin here.
-	if role, _ := r.Context().Value(RoleContextKey).(string); role != "operator" && role != "admin" {
+	if !canWriteRequest(r) {
 		http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
 		return
 	}

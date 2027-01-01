@@ -59,7 +59,7 @@ func (a *API) reviewSuggestion(w http.ResponseWriter, r *http.Request, suggestio
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if role, _ := r.Context().Value(RoleContextKey).(string); role != "operator" && role != "admin" {
+	if !canWriteRequest(r) {
 		http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
 		return
 	}
@@ -119,7 +119,7 @@ func (a *API) applySuggestion(w http.ResponseWriter, r *http.Request, suggestion
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if role, _ := r.Context().Value(RoleContextKey).(string); role != "operator" && role != "admin" {
+	if !canWriteRequest(r) {
 		http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
 		return
 	}

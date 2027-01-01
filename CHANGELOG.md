@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Custom permission groups for scoped RBAC (migration 91): admins manage
+  tenant-scoped permission groups (`GET/POST /api/admin/permission-groups`,
+  `GET/PUT/DELETE /api/admin/permission-groups/{group_id}`) from a validated
+  `resource:read/write` catalog (`GET /api/admin/permissions`), assign one to a
+  local user via `permission_group_id`, and get JWTs carrying `pgroup`/`perms`
+  claims. Scoped sessions require the matching resource/action grant per request
+  path, never satisfy admin-only routes, keep self-service auth endpoints, and
+  have sessions revoked when assignments or group permissions change. Group
+  updates/deletes audit `IAM_PERMISSION_GROUP_*`, assigned groups cannot be
+  deleted (`409`), groups are included in DSAR export/purge, and Settings & Admin
+  adds permission-group CRUD plus user assignment. Handler/store/live Postgres
+  tests and admin-console Playwright coverage added.
 - Microsoft Sentinel and QRadar notification channels: `sentinel` routes POST a
   Log Analytics Data Collector JSON record array with SharedKey HMAC-SHA256
   authorization (`workspace_id` + masked base64 `shared_key`, optional
