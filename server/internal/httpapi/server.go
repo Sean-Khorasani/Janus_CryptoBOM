@@ -227,8 +227,10 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/compliance/exceptions/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.complianceExceptionByID)))
 	mux.HandleFunc("/api/compliance/frameworks", api.complianceFrameworks)
 	mux.HandleFunc("/api/compliance/evidence", api.complianceEvidence)
-	// Tenant administration (WP-020) — admin only.
+	// Tenant administration (WP-020) - admin only.
 	mux.Handle("/api/tenants", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenants)))
+	mux.Handle("/api/tenant/archive", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantArchive)))
+	mux.Handle("/api/tenant/restore", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantRestore)))
 	// /api/ws is authorized by a short-lived single-use ticket (issued below),
 	// not the session JWT in the URL (SEC). serveWS validates ?ticket= then
 	// hands off to the hub. The ticket endpoint is JWT-authed via the header.
@@ -262,8 +264,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	}
 	authWrapper := AuthMiddlewareWithTokens(jwtSecret, cfg.CommandSigningKey, disableAuth, api.revoked.beforeCtx, agentVerify, api.verifyAPIToken)
 	// inner is the application stack; the auth-credential endpoints keep their own stricter
-	// 20/min limiter (wired on the mux above).
-	var inner http.Handler = drainGuard(api, authWrapper(bodyLimit(mux)))
+	// 20/min limiter (wired on the mux above). tenantStatusGuard runs after auth so it
+	// can block archived/purged tenant identities before reaching the API mux.
+	var inner http.Handler = drainGuard(api, authWrapper(bodyLimit(api.tenantStatusGuard(mux))))
 	// Global per-IP rate limit across the whole REST API (OPS-002). Generous default so
 	// dashboard polling / WS-fallback is unaffected; JANUS_API_RATE_LIMIT_PER_MIN=0 disables.
 	if cfg.APIRateLimitPerMin > 0 {

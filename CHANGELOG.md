@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant archive/restore lifecycle: `POST /api/tenant/archive` (admin,
+  explicit confirmation, default/purged/already-archived guards, audit
+  `TENANT_ARCHIVE`) sets `status=archived`; archived/purged tenants are
+  denied normal API/API-token access and new local/OIDC logins while
+  restore, DSAR export and DSAR purge remain reachable; `POST
+  /api/tenant/restore` reactivates archived tenants (`TENANT_RESTORE`
+  audit), purged tenants cannot be restored. Handler tests cover guards,
+  audit, API guard exemptions, login rejection; live Postgres tenant
+  archive -> API/login block -> export allowed -> restore -> re-login
+  verified (TENANT-ARCHIVE-LIVE-OK); docs/OpenAPI/PRIVACY updated.
 - Agent update maintenance windows and rollout UI (schema 62 adds
   `maintenance_start`/`maintenance_end` to `agent_update_policies`):
   admins set an optional UTC `HH:MM` window (both-or-neither, start≠end,

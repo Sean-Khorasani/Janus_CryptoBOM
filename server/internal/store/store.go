@@ -142,6 +142,9 @@ type Store interface {
 	RevokeComplianceExceptionTenant(ctx context.Context, exceptionID, tenantID string) error
 	CreateTenant(ctx context.Context, t *Tenant) error
 	ListTenants(ctx context.Context) ([]Tenant, error)
+	GetTenant(ctx context.Context, tenantID string) (*Tenant, error)
+	SetTenantStatus(ctx context.Context, tenantID, status string) (*Tenant, error)
+	TenantBlocked(ctx context.Context, tenantID string) (bool, error)
 	ExportTenantData(ctx context.Context, tenantID string) (*TenantDataExport, error)
 	PurgeTenantData(ctx context.Context, tenantID string) (map[string]int64, error)
 	GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*AgentUpdatePolicy, error)
@@ -4537,6 +4540,53 @@ func (p *Postgres) CreateTenant(ctx context.Context, t *Tenant) error {
 		 ON CONFLICT (tenant_id) DO UPDATE SET name=EXCLUDED.name, status=EXCLUDED.status`,
 		t.TenantID, t.Name, t.Status)
 	return err
+}
+
+// GetTenant returns one tenant record (pgx.ErrNoRows when missing).
+func (p *Postgres) GetTenant(ctx context.Context, tenantID string) (*Tenant, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var t Tenant
+	err := p.pool.QueryRow(ctx, `SELECT tenant_id, name, status, created_at FROM tenants WHERE tenant_id=$1`, tenantID).
+		Scan(&t.TenantID, &t.Name, &t.Status, &t.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// SetTenantStatus updates a tenant's lifecycle status and returns the row
+// (pgx.ErrNoRows when the tenant does not exist).
+func (p *Postgres) SetTenantStatus(ctx context.Context, tenantID, status string) (*Tenant, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var t Tenant
+	err := p.pool.QueryRow(ctx, `UPDATE tenants SET status=$2 WHERE tenant_id=$1
+RETURNING tenant_id, name, status, created_at`, tenantID, status).
+		Scan(&t.TenantID, &t.Name, &t.Status, &t.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// TenantBlocked reports whether a tenant is archived or purged (access to the
+// normal API should be denied). Unknown tenants are not blocked here.
+func (p *Postgres) TenantBlocked(ctx context.Context, tenantID string) (bool, error) {
+	if tenantID == "" || tenantID == "default" {
+		return false, nil
+	}
+	var status string
+	err := p.pool.QueryRow(ctx, `SELECT status FROM tenants WHERE tenant_id=$1`, tenantID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return status == "archived" || status == "purged", nil
 }
 
 // ListTenants returns all tenants, newest first.

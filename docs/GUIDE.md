@@ -494,7 +494,15 @@ per-table deleted counts and records `TENANT_DATA_PURGE`. The `default` tenant
 and tenants under legal hold cannot be purged (`409`); the tenant row is retained with `status="purged"` and
 the append-only `audit_logs` trail is kept as the tamper-evident compliance
 record so the purge itself remains auditable. Both endpoints require the
-`admin` role and are scoped to the caller's tenant.
+`admin` role and are scoped to the caller's tenant. Tenant lifecycle also
+supports archiving: `POST /api/tenant/archive` (admin, explicit
+`confirm=<tenant_id>` or body) moves a non-default tenant to
+`status="archived"` and audits `TENANT_ARCHIVE`; while archived, normal API
+calls (including API tokens) return `403` and new local/OIDC logins are
+rejected, but `GET /api/tenant/data-export`, `DELETE /api/tenant/data` and
+`POST /api/tenant/restore` remain reachable. `POST /api/tenant/restore`
+reactivates an archived tenant (`TENANT_RESTORE` audit); purged tenants cannot
+be restored, and the default tenant is always active.
 
 **Asset lifecycle metadata.** Operators/admins can organize and retire assets
 via `GET/PUT/DELETE /api/assets/metadata/{host_uuid}` and the tenant-scoped

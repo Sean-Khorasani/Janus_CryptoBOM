@@ -973,6 +973,54 @@ paths:
         '200': { description: Deleted }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /api/tenant/archive:
+    post:
+      tags: [Tenants]
+      summary: Archive the caller tenant after confirmation (admin; audit-logged)
+      parameters:
+        - { name: confirm, in: query, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm: { type: string }
+      responses:
+        '200':
+          description: Archived tenant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Tenant not found }
+        '409': { description: Default, already archived or purged tenant }
+  /api/tenant/restore:
+    post:
+      tags: [Tenants]
+      summary: Restore an archived caller tenant after confirmation (admin; audit-logged)
+      parameters:
+        - { name: confirm, in: query, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm: { type: string }
+      responses:
+        '200':
+          description: Restored tenant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Tenant not found }
+        '409': { description: Tenant is not archived or is purged }
   /api/tenant/settings:
     get:
       tags: [Tenants]

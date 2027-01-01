@@ -284,6 +284,8 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET | `/api/audit-logs` | admin | tenant-scoped operator audit trail (newest 100, each entry hash-chained) |
 | GET | `/api/audit-logs/verify` | admin | verify the global audit-log hash chain → `{valid, entries_checked, broken_at_log_id?, reason?}` |
 | GET/POST | `/api/tenants` | admin | list / create tenants (WP-020); `id` slug-validated `^[a-z0-9][a-z0-9_-]{0,62}$`, audit-logged |
+| POST | `/api/tenant/archive` | admin | archive the caller tenant after explicit confirmation (`?confirm=<tenant_id>` or JSON `{"confirm":"<id>"}`); `409` for default/already-archived/purged, `200` with updated tenant, audit `TENANT_ARCHIVE`. Archived/purged tenants are blocked (`403`) from normal APIs, API tokens and new local/OIDC logins; restore, DSAR export and DSAR purge remain reachable |
+| POST | `/api/tenant/restore` | admin | reactivate an archived caller tenant (`confirm` required); `409` when not archived or purged (`purged` tenants cannot be restored), `200` updated tenant, audit `TENANT_RESTORE` |
 | POST | `/api/admin/release-check` | admin | release-evidence gate check |
 | GET/POST | `/api/admin/users` | admin | list / create-or-update local users in caller tenant (`password_hash`/`mfa_secret` never returned; password reset invalidates sessions; last active admin cannot be demoted/deactivated) |
 | DELETE | `/api/admin/users/{username}` | admin | delete a local user in caller tenant (cannot delete self or last active admin) |

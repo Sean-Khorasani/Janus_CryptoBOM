@@ -408,6 +408,16 @@ func loginAudit(st store.Store, r *http.Request, username, tenant string, succes
 // no user matches so login timing doesn't leak username existence (S1).
 var dummyBcryptHash = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMy.Mrq4kZpaX3y0kF1cV1q1qFp9q1q1q1q")
 
+// tenantLoginBlocked reports whether a tenant is archived/purged and therefore
+// ineligible for new sessions. The default tenant always skips the lookup.
+func tenantLoginBlocked(ctx context.Context, st store.Store, tenant string) bool {
+	if st == nil || tenant == "" || tenant == config.DefaultTenant {
+		return false
+	}
+	blocked, err := st.TenantBlocked(ctx, tenant)
+	return err == nil && blocked
+}
+
 // LoginHandler authenticates against the env-configured credentials, preferring a
 // persisted password override (from a prior /api/auth/change-password) when one
 // exists for the matched user (AUTH-002). st may be nil (no override lookup).
@@ -447,6 +457,12 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 				localTenant := local.TenantID
 				if localTenant == "" {
 					localTenant = config.DefaultTenant
+				}
+				if tenantLoginBlocked(r.Context(), st, localTenant) {
+					loginAudit(st, r, req.Username, localTenant, false, "tenant_archived")
+					metrics.ObserveAuthFailure("login_failed")
+					http.Error(w, "tenant is archived", http.StatusForbidden)
+					return
 				}
 				if local.Status != "active" {
 					loginAudit(st, r, req.Username, localTenant, false, "account_"+local.Status)
@@ -523,6 +539,16 @@ func LoginHandler(secret []byte, disableAuth bool, creds []config.Credential, st
 					loginAudit(st, r, req.Username, envTenant, false, "bad_password")
 					metrics.ObserveAuthFailure("login_failed")
 					http.Error(w, "invalid username or password", http.StatusUnauthorized)
+					return
+				}
+				loginTenant := envTenant
+				if loginTenant == "" {
+					loginTenant = config.DefaultTenant
+				}
+				if tenantLoginBlocked(r.Context(), st, loginTenant) {
+					loginAudit(st, r, req.Username, envTenant, false, "tenant_archived")
+					metrics.ObserveAuthFailure("login_failed")
+					http.Error(w, "tenant is archived", http.StatusForbidden)
 					return
 				}
 				loginAudit(st, r, req.Username, envTenant, true, "env_user")

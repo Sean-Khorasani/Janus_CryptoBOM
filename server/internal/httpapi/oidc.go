@@ -230,6 +230,12 @@ func (a *API) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "email domain is not allowed for this tenant"})
 		return
 	}
+	if tenantLoginBlocked(r.Context(), a.store, tenant) {
+		loginAudit(a.store, r, claims.Subject, tenant, false, "oidc_tenant_archived")
+		metrics.ObserveAuthFailure("login_failed")
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant is archived"})
+		return
+	}
 	role := oidc.RoleForClaims(*cfg, claims)
 	displayName := claims.Name
 	if displayName == "" {

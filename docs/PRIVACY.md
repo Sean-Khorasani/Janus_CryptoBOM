@@ -42,7 +42,10 @@ the tenant's `legal_hold` setting is enabled, which also blocks scheduled and
 manual retention purges). The purge
 removes operational tenant data in one transaction while retaining the tenant
 tombstone (`status="purged"`) and the append-only audit trail, including
-`TENANT_DATA_EXPORT`/`TENANT_DATA_PURGE` records.
+`TENANT_DATA_EXPORT`/`TENANT_DATA_PURGE` records. Tenants can be temporarily
+archived (`POST /api/tenant/archive`, audited) to suspend normal API and login
+access without deleting data, then restored (`POST /api/tenant/restore`) or
+purged while preserving DSAR export access.
 
 ## LLM and evidence snippets
 

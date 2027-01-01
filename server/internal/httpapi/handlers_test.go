@@ -121,6 +121,15 @@ func (m *handlerMockStore) Ping(_ context.Context) error {
 func (m *handlerMockStore) InsertAuditLog(_ context.Context, _ *store.AuditLog) error {
 	return nil
 }
+func (m *handlerMockStore) GetTenant(_ context.Context, tenantID string) (*store.Tenant, error) {
+	return &store.Tenant{TenantID: tenantID, Status: "active"}, nil
+}
+func (m *handlerMockStore) SetTenantStatus(_ context.Context, tenantID, status string) (*store.Tenant, error) {
+	return &store.Tenant{TenantID: tenantID, Status: status}, nil
+}
+func (m *handlerMockStore) TenantBlocked(_ context.Context, _ string) (bool, error) {
+	return false, nil
+}
 func (m *handlerMockStore) VerifyAuditChain(_ context.Context) (*store.AuditChainResult, error) {
 	return &store.AuditChainResult{Valid: true}, nil
 }
