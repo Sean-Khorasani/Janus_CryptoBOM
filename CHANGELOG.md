@@ -7,6 +7,11 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Findings confidence filter: the findings toolbar adds a minimum-confidence
+  selector (Any/50/70/85%) filtering client-visible findings using the
+  reported detection confidence, and saved views now persist/restore it
+  (backward-compatible with existing stored views). Playwright coverage added
+  in `finding-views-undo.spec.ts`; GUIDE/CHANGELOG updated.
 - Pagination contract cleanup (JT-019/JT-020): `/api/components` and
   `/api/findings` now always return `X-Total-Count` including the default
   no-params path, clamp oversized `limit` values to the maximum 500 instead of

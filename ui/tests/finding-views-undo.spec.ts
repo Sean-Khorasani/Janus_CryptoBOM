@@ -11,11 +11,12 @@ test.describe("Findings saved views and triage undo", () => {
     algorithm: string;
     policy_rule_id: string;
     created_at: string;
+    confidence: number;
     status: string;
   };
   const baseFindings: MockFinding[] = [
-    { finding_id: "finding-101", host_uuid: "h1", severity: 4, title: "Weak Key Length", description: "RSA 1024-bit key", asset_ref: "host-prod-01", algorithm: "RSA", policy_rule_id: "JANUS-PQC-002", created_at: "2026-06-03T12:00:00Z", status: "open" },
-    { finding_id: "finding-102", host_uuid: "h1", severity: 5, title: "Deprecated Hash", description: "SHA-1 used", asset_ref: "host-prod-01", algorithm: "SHA-1", policy_rule_id: "JANUS-CLASSICAL-003", created_at: "2026-06-03T12:00:00Z", status: "open" }
+    { finding_id: "finding-101", host_uuid: "h1", severity: 4, title: "Weak Key Length", description: "RSA 1024-bit key", asset_ref: "host-prod-01", algorithm: "RSA", policy_rule_id: "JANUS-PQC-002", created_at: "2026-06-03T12:00:00Z", confidence: 0.95, status: "open" },
+    { finding_id: "finding-102", host_uuid: "h1", severity: 5, title: "Deprecated Hash", description: "SHA-1 used", asset_ref: "host-prod-01", algorithm: "SHA-1", policy_rule_id: "JANUS-CLASSICAL-003", created_at: "2026-06-03T12:00:00Z", confidence: 0.55, status: "open" }
   ];
   let findings: MockFinding[];
   let statusCalls: { id: string; status: string }[];
@@ -88,6 +89,21 @@ test.describe("Findings saved views and triage undo", () => {
     await page.getByRole("button", { name: "Delete view" }).click();
     await expect(page.getByText('Deleted saved view "hash triage"')).toBeVisible();
     await expect(page.getByLabel("Saved views", { exact: true }).locator("option", { hasText: "hash triage" })).toHaveCount(0);
+  });
+
+  test("filters findings by minimum confidence threshold", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: /Open finding Weak Key Length/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Open finding Deprecated Hash/ })).toBeVisible();
+
+    await page.getByLabel("Minimum finding confidence").selectOption("0.85");
+    await expect(page.getByRole("button", { name: /Open finding Weak Key Length/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Open finding Deprecated Hash/ })).toHaveCount(0);
+
+    await page.getByLabel("Minimum finding confidence").selectOption("0.5");
+    await expect(page.getByRole("button", { name: /Open finding Deprecated Hash/ })).toBeVisible();
+    await page.getByLabel("Minimum finding confidence").selectOption("0.7");
+    await expect(page.getByRole("button", { name: /Open finding Deprecated Hash/ })).toHaveCount(0);
   });
 
   test("single triage change shows an undo toast that restores the prior status", async ({ page }) => {

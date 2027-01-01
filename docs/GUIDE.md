@@ -669,9 +669,11 @@ through the normal telemetry/component inventory pipeline and audited as
 `SBOM_IMPORT`. This lets CI or external scanners feed inventory without an
 installed agent.
 
-**Finding triage ergonomics.** The findings table supports named saved views of
-the current search, SLA-breach filter and sort order (stored per tenant in
-browser local storage, with apply/update/delete controls) and an undo toast
+**Finding triage ergonomics.** The findings table supports a minimum-confidence
+filter (Any/50/70/85%) alongside the confidence rating in the finding drawer,
+named saved views of the current search, SLA-breach filter, minimum confidence
+and sort order (stored per tenant in browser local storage, with
+apply/update/delete controls) and an undo toast
 after single-row or bulk status changes that restores the previous status
 within 10 seconds (`data-action="undo-last-triage"`).
 

@@ -191,6 +191,7 @@ type SavedFindingView = {
   name: string;
   search: string;
   slaOnly: boolean;
+  minConfidence: number;
   sortCol: "severity" | "algorithm" | null;
   sortDir: "asc" | "desc" | null;
 };
@@ -218,7 +219,12 @@ function loadSavedViews(): SavedFindingView[] {
         typeof item.slaOnly === "boolean" &&
         (item.sortCol === null || item.sortCol === "severity" || item.sortCol === "algorithm") &&
         (item.sortDir === null || item.sortDir === "asc" || item.sortDir === "desc"))
-      .map(item => ({ ...item, name: item.name.slice(0, 64), search: item.search.slice(0, 200) }));
+      .map(item => ({
+        ...item,
+        name: item.name.slice(0, 64),
+        search: item.search.slice(0, 200),
+        minConfidence: typeof item.minConfidence === "number" && item.minConfidence >= 0 && item.minConfidence <= 1 ? item.minConfidence : 0,
+      }));
   } catch {
     return [];
   }
@@ -243,6 +249,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
   // UX-003: SLA-breach filter — finding_ids past their due date and not closed,
   // sourced from /api/sla/metrics.
   const [slaOnly, setSlaOnly] = useState(false);
+  const [minConfidence, setMinConfidence] = useState(0);
   const [slaBreachIds, setSlaBreachIds] = useState<Set<string>>(new Set());
   const [sortCol, setSortCol] = useState<"severity" | "algorithm" | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc" | null>(null);
@@ -267,7 +274,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
 
   useEffect(() => {
     setPage(1);
-  }, [search, slaOnly]);
+  }, [search, slaOnly, minConfidence]);
 
   // Load SLA-breached finding ids for the breach filter (UX-003).
   useEffect(() => {
@@ -323,7 +330,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     }
     const existing = savedViews.find(v => v.name.toLowerCase() === name.toLowerCase());
     const id = existing?.id || (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `view-${Date.now()}`);
-    const view: SavedFindingView = { id, name: name.slice(0, 64), search, slaOnly, sortCol, sortDir };
+    const view: SavedFindingView = { id, name: name.slice(0, 64), search, slaOnly, minConfidence, sortCol, sortDir };
     const next = existing
       ? savedViews.map(v => (v.id === existing.id ? view : v))
       : [...savedViews, view];
@@ -339,6 +346,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     if (!view) return;
     setSearch(view.search);
     setSlaOnly(view.slaOnly);
+    setMinConfidence(view.minConfidence ?? 0);
     setSortCol(view.sortCol);
     setSortDir(view.sortDir);
     setPage(1);
@@ -444,6 +452,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
   const filteredFindings = useMemo(() => {
     return sortedFindings.filter((f) => {
       if (slaOnly && !slaBreachIds.has(f.finding_id)) return false;
+      if (minConfidence > 0 && (typeof f.confidence === "number" ? f.confidence : 0) < minConfidence) return false;
       if (!search) return true;
       const s = search.toLowerCase();
       return (
@@ -454,7 +463,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
         (f.policy_rule_id && f.policy_rule_id.toLowerCase().includes(s))
       );
     });
-  }, [sortedFindings, search, slaOnly, slaBreachIds]);
+  }, [sortedFindings, search, slaOnly, slaBreachIds, minConfidence]);
 
   const itemsPerPage = 25;
   const totalPages = Math.max(1, Math.ceil(filteredFindings.length / itemsPerPage));
@@ -616,6 +625,20 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
 
         <div className="flex items-center gap-2">
           {/* UX-003 SLA-breach filter */}
+          <label className="flex items-center gap-1 text-xs text-[#4d594f] dark:text-[#8fa991]">
+            Min confidence
+            <select
+              aria-label="Minimum finding confidence"
+              value={minConfidence}
+              onChange={event => setMinConfidence(Number(event.target.value) || 0)}
+              className="h-9 rounded border border-[#dfe5dc] bg-white px-2 text-xs text-[#4d594f] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f]"
+            >
+              <option value={0}>Any</option>
+              <option value={0.5}>50%</option>
+              <option value={0.7}>70%</option>
+              <option value={0.85}>85%</option>
+            </select>
+          </label>
           <button
             type="button"
             onClick={() => setSlaOnly((v) => !v)}
