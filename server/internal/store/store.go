@@ -211,6 +211,12 @@ type Store interface {
 	UpdateCaseTicketLinkSync(ctx context.Context, tenantID, caseID, linkID, status, category, externalURL, syncError string, syncedAt time.Time) (*CaseTicketLink, error)
 	DeleteCaseTicketLink(ctx context.Context, tenantID, caseID, linkID string) (bool, error)
 	ClaimDueCaseTicketLinks(ctx context.Context, olderThan time.Time, limit int) ([]CaseTicketLink, error)
+	GetTenantLDAPConfig(ctx context.Context, tenantID string) (*TenantLDAPConfig, error)
+	UpsertTenantLDAPConfig(ctx context.Context, c *TenantLDAPConfig) (*TenantLDAPConfig, error)
+	DeleteTenantLDAPConfig(ctx context.Context, tenantID string) (bool, error)
+	RecordTenantLDAPSync(ctx context.Context, tenantID, status, errMsg string, created, updated, disabled, skipped, seen int, syncedAt time.Time) error
+	UpsertLDAPUser(ctx context.Context, tenantID string, profile *LDAPUserProfile, role string) (bool, error)
+	DisableLDAPUsersNotIn(ctx context.Context, tenantID string, keep []string) ([]string, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	ListDepartments(ctx context.Context, tenantID string) ([]Department, error)
 	GetDepartment(ctx context.Context, tenantID, departmentID string) (*Department, error)
@@ -2676,6 +2682,45 @@ CREATE TABLE IF NOT EXISTS case_sla_policies (
   updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, priority)
 );
+`},
+	{106, "Tenant LDAP/Active Directory directory connector", `
+CREATE TABLE IF NOT EXISTS tenant_ldap_configs (
+  tenant_id                  TEXT PRIMARY KEY,
+  enabled                    BOOLEAN NOT NULL DEFAULT false,
+  url                        TEXT NOT NULL DEFAULT '',
+  start_tls                  BOOLEAN NOT NULL DEFAULT false,
+  bind_dn                    TEXT NOT NULL DEFAULT '',
+  bind_password_ciphertext   TEXT NOT NULL DEFAULT '',
+  base_dn                    TEXT NOT NULL DEFAULT '',
+  user_filter                TEXT NOT NULL DEFAULT '(|(uid={username})(sAMAccountName={username})(mail={username}))',
+  username_attribute         TEXT NOT NULL DEFAULT 'uid',
+  email_attribute            TEXT NOT NULL DEFAULT 'mail',
+  display_name_attribute     TEXT NOT NULL DEFAULT 'cn',
+  group_attribute            TEXT NOT NULL DEFAULT 'memberOf',
+  default_role               TEXT NOT NULL DEFAULT 'viewer',
+  group_role_mappings        JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_by                 TEXT NOT NULL DEFAULT '',
+  updated_at                 TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_sync_at               TIMESTAMPTZ,
+  last_sync_status           TEXT NOT NULL DEFAULT '',
+  last_sync_error            TEXT NOT NULL DEFAULT '',
+  last_sync_created          INTEGER NOT NULL DEFAULT 0,
+  last_sync_updated          INTEGER NOT NULL DEFAULT 0,
+  last_sync_disabled         INTEGER NOT NULL DEFAULT 0,
+  last_sync_skipped          INTEGER NOT NULL DEFAULT 0,
+  last_sync_seen             INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS ldap_user_profiles (
+  username      TEXT PRIMARY KEY REFERENCES local_users(username) ON DELETE CASCADE,
+  tenant_id     TEXT NOT NULL DEFAULT 'default',
+  directory_dn  TEXT NOT NULL DEFAULT '',
+  email         TEXT NOT NULL DEFAULT '',
+  display_name  TEXT NOT NULL DEFAULT '',
+  groups        JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ldap_user_profiles_tenant
+  ON ldap_user_profiles(tenant_id);
 `},
 }
 
@@ -7244,6 +7289,8 @@ type TenantDataExport struct {
 	TenantSettings         json.RawMessage `json:"tenant_settings"`
 	TenantFeatureFlags     json.RawMessage `json:"tenant_feature_flags"`
 	TenantPolicyGitConfigs json.RawMessage `json:"tenant_policy_git_configs"`
+	TenantLDAPConfigs      json.RawMessage `json:"tenant_ldap_configs"`
+	LDAPUserProfiles       json.RawMessage `json:"ldap_user_profiles"`
 	TenantCMDBConfigs      json.RawMessage `json:"tenant_cmdb_configs"`
 	TenantPKIConfigs       json.RawMessage `json:"tenant_pki_configs"`
 	TenantPKICertificates  json.RawMessage `json:"tenant_pki_certificates"`
@@ -7349,6 +7396,8 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.TenantSettings, `SELECT * FROM tenant_settings WHERE tenant_id=$1`, nil},
 		{&out.TenantFeatureFlags, `SELECT * FROM tenant_feature_flags WHERE tenant_id=$1`, nil},
 		{&out.TenantPolicyGitConfigs, `SELECT * FROM tenant_policy_git_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
+		{&out.TenantLDAPConfigs, `SELECT * FROM tenant_ldap_configs WHERE tenant_id=$1`, []string{"bind_password_ciphertext"}},
+		{&out.LDAPUserProfiles, `SELECT * FROM ldap_user_profiles WHERE tenant_id=$1 ORDER BY username`, nil},
 		{&out.TenantCMDBConfigs, `SELECT * FROM tenant_cmdb_configs WHERE tenant_id=$1`, []string{"password_ciphertext"}},
 		{&out.TenantPKIConfigs, `SELECT * FROM tenant_pki_configs WHERE tenant_id=$1`, []string{"token_ciphertext"}},
 		{&out.TenantPKICertificates, `SELECT * FROM tenant_pki_certificates WHERE tenant_id=$1 ORDER BY not_after`, nil},
@@ -7521,6 +7570,8 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"tenant_feature_flags", `DELETE FROM tenant_feature_flags WHERE tenant_id=$1`},
 		{"tenant_settings", `DELETE FROM tenant_settings WHERE tenant_id=$1`},
 		{"tenant_policy_git_configs", `DELETE FROM tenant_policy_git_configs WHERE tenant_id=$1`},
+		{"tenant_ldap_configs", `DELETE FROM tenant_ldap_configs WHERE tenant_id=$1`},
+		{"ldap_user_profiles", `DELETE FROM ldap_user_profiles WHERE tenant_id=$1`},
 		{"tenant_cmdb_configs", `DELETE FROM tenant_cmdb_configs WHERE tenant_id=$1`},
 		{"tenant_pki_certificates", `DELETE FROM tenant_pki_certificates WHERE tenant_id=$1`},
 		{"tenant_pki_configs", `DELETE FROM tenant_pki_configs WHERE tenant_id=$1`},

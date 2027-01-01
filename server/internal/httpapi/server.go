@@ -23,6 +23,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/certmanager"
 	"github.com/janus-cbom/janus/server/internal/config"
 	"github.com/janus-cbom/janus/server/internal/hsm"
+	"github.com/janus-cbom/janus/server/internal/ldapdir"
 	"github.com/janus-cbom/janus/server/internal/llm"
 	"github.com/janus-cbom/janus/server/internal/metrics"
 	"github.com/janus-cbom/janus/server/internal/netguard"
@@ -54,6 +55,7 @@ type API struct {
 	pkiClient       *http.Client
 	kmsClient       *http.Client
 	itsmClient      *http.Client
+	ldapClient      ldapdir.Client
 	creds           []config.Credential
 	revoked         *revocationCache // session invalidation on password change (AUTH-002)
 	tracer          *telemetry.Tracer
@@ -295,6 +297,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/api-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokens)))
 	mux.Handle("/api/admin/api-tokens/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokenByID)))
 	mux.Handle("/api/admin/oidc-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOIDCConfig)))
+	mux.Handle("/api/admin/ldap-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminLDAPConfig)))
+	mux.Handle("/api/admin/ldap/sync", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminLDAPSync)))
+	mux.Handle("/api/auth/ldap/login", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.ldapLogin)))
 	mux.Handle("/api/admin/enrollment-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminEnrollmentTokens)))
 	mux.HandleFunc("/api/tenant/settings", api.tenantSettings)
 	mux.HandleFunc("/api/tenant/update-policy", api.tenantUpdatePolicy)

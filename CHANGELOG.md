@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- LDAP / Active Directory authentication and directory sync (migration 106):
+  adds `tenant_ldap_configs` and `ldap_user_profiles`. Admins configure
+  `GET/PUT/DELETE /api/admin/ldap-config` (`enabled`, `url` with `ldaps://` or
+  localhost/StartTLS `ldap://`, `bind_dn`, encrypted/masked/preserved
+  `bind_password`, `base_dn`, `user_filter` with `{username}`, attribute
+  defaults, `default_role`, `group_role_mappings` by group DN/CN) with
+  `LDAP_CONFIG_UPDATE`/`DELETE` audits. `POST /api/auth/ldap/login` authenticates
+  via service-account search + user bind, JIT-provisions/updates LDAP-managed
+  local accounts (`!ldap` hash, local-account collisions rejected), maps the
+  highest group role, and issues a Janus JWT with login audit reasons.
+  `POST /api/admin/ldap/sync` pages directory entries, creates/updates LDAP
+  users/profiles, skips invalid usernames and local-account collisions, disables
+  absent LDAP users with session revocation, records last-sync counts and audits
+  `LDAP_SYNC`. LDAP configs/profiles participate in DSAR export (bind password
+  stripped) and purge. Settings & Admin adds an LDAP / Active Directory panel.
+  Handler/directory/live Postgres tests and Playwright `ldap-sync` coverage
+  added; `github.com/go-ldap/ldap/v3` dependency added.
 - Tenant SOC case SLA policies (migration 105): `case_sla_policies` stores
   per-priority `resolution_hours` (1-720) and
   `escalation_cooldown_minutes` (5-1440). `GET /api/cases/sla-policies` returns

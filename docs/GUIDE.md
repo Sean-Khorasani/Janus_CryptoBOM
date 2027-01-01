@@ -648,8 +648,31 @@ scopes, allowed email domains, group claim and admin/operator group mappings).
 `GET /api/auth/oidc/login?tenant=…` starts authorization-code + PKCE; the callback
 verifies the ID token against the provider JWKS, JIT-provisions a local user on
 first login, refreshes role on later logins, and returns a Janus JWT. Client
-secrets are masked on reads. LDAP/AD sync is not yet implemented; SCIM 2.0
-provisioning is available under `/scim/v2` (see below).
+secrets are masked on reads. SCIM 2.0 provisioning is available under
+`/scim/v2` (see below).
+
+**LDAP / Active Directory login and directory sync.** Migration 106 adds
+tenant-scoped `tenant_ldap_configs` and `ldap_user_profiles`. Admins configure
+via `GET/PUT/DELETE /api/admin/ldap-config` (`enabled`, `url` using `ldaps://`
+or localhost/StartTLS-protected `ldap://`, `start_tls`, `bind_dn`,
+encrypted/masked/preserved `bind_password`, `base_dn`, `user_filter` containing
+`{username}`, attribute defaults `uid`/`mail`/`cn`/`memberOf`, `default_role` and
+`group_role_mappings` keyed by group DN or CN). `POST /api/auth/ldap/login`
+(`{tenant?, username, password}`) searches with the service account, verifies
+the user password by binding as the matched DN, JIT-provisions or updates an
+LDAP-managed local user (password hash `!ldap`; existing non-LDAP local accounts
+are never overwritten and return `403`), maps the highest matching group role
+(`admin` > `operator` > `viewer`, default role fallback), and issues a scoped
+Janus JWT with `LOGIN_SUCCESS`/`LOGIN_FAILED` audit reasons (`ldap`,
+`ldap_invalid`, `ldap_unavailable`, `ldap_local_conflict`, `account_disabled`).
+`POST /api/admin/ldap/sync` (admin) pages directory entries, creates/updates
+LDAP users and profiles, skips invalid usernames and local-account collisions,
+disables LDAP-managed users missing from the directory (revoking their sessions
+and advancing the shared revocation cutoff), records `last_sync_*` counts and
+audits `LDAP_SYNC`. LDAP configs/profiles are included in DSAR export (bind
+password ciphertext stripped) and purge. Settings & Admin adds an LDAP / Active
+Directory panel for config, mapping, save/delete, sync and last-sync
+visibility.
 
 Admins can mint tenant-scoped service-account tokens via
 `POST /api/admin/api-tokens` (`name`, `role`, optional `expires_in_hours`) and

@@ -6,6 +6,7 @@ import { isStepUpRequiredResponse, requestStepUpToken } from "../stepUp";
 import { uiVersion } from "../version";
 import { StepUpForm } from "./StepUpForm";
 import { AdminOIDCPanel } from "./AdminOIDCPanel";
+import { AdminLDAPPanel } from "./AdminLDAPPanel";
 import { AdminDataLifecyclePanel } from "./AdminDataLifecyclePanel";
 import { AdminSecurityHealthPanel } from "./AdminSecurityHealthPanel";
 import { AdminSetupPanel } from "./AdminSetupPanel";
@@ -1254,6 +1255,7 @@ export function AdminConsole() {
           </div>
 
           <AdminOIDCPanel />
+          <AdminLDAPPanel />
 
           <div className={cardClass} aria-labelledby="admin-help-heading">
             <h3 id="admin-help-heading" className="text-sm font-semibold dark:text-[#e8ede9]">Documentation and setup</h3>

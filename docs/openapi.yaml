@@ -225,6 +225,29 @@ paths:
         '401': { description: Token exchange or ID-token verification failed }
         '403': { description: Email domain not allowed }
         '502': { description: OIDC discovery or JWKS unavailable }
+  /api/auth/ldap/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate against the tenant LDAP/AD directory, JIT-provision local user and issue JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                tenant: { type: string, default: default }
+                username: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: Authenticated (token, role and optional scoped permission group fields) }
+        '400': { description: Missing username/password or invalid JSON }
+        '401': { description: Invalid LDAP credentials or invalid directory user record }
+        '403': { description: Local-account conflict, disabled/archived account }
+        '404': { description: Tenant has no enabled LDAP configuration }
+        '502': { description: LDAP directory unavailable }
 
   /api/health:
     get:
@@ -2037,6 +2060,50 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Active non-expired token not found in caller tenant }
         '405': { description: Method not allowed }
+  /api/admin/ldap-config:
+    get:
+      tags: [Admin & governance]
+      summary: Get caller-tenant LDAP/AD configuration (admin; bind password masked)
+      responses:
+        '200':
+          description: LDAP configuration view with configured flag and last sync metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LDAPConfig' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Admin & governance]
+      summary: Save caller-tenant LDAP/AD configuration (admin; bind password encrypted/masked; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LDAPConfig' }
+      responses:
+        '200':
+          description: Saved configuration view (bind_password masked)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LDAPConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Admin & governance]
+      summary: Delete caller-tenant LDAP/AD configuration (admin; audit-logged)
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Configuration not found }
+  /api/admin/ldap/sync:
+    post:
+      tags: [Admin & governance]
+      summary: Sync LDAP/AD directory users into LDAP-managed local accounts (admin; audit-logged)
+      responses:
+        '200': { description: Sync counts (seen, created, updated, disabled, skipped) and synced_at }
+        '400': { description: LDAP not configured, disabled or invalid stored config }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { description: Stored bind password undecryptable or store failure }
+        '502': { description: LDAP directory error (recorded on config) }
   /api/admin/oidc-config:
     get:
       tags: [Admin & governance]
@@ -4138,6 +4205,38 @@ components:
         used_by_agent_id: { type: string }
         revoked_at: { type: string, format: date-time, nullable: true }
         status: { type: string, enum: [active, used, expired, revoked] }
+    LDAPConfig:
+      type: object
+      properties:
+        configured: { type: boolean }
+        tenant_id: { type: string }
+        enabled: { type: boolean }
+        url: { type: string, description: ldaps:// URL, or ldap:// for localhost/StartTLS }
+        start_tls: { type: boolean }
+        bind_dn: { type: string }
+        bind_password: { type: string, description: Encrypted at rest; masked on responses; blank/masked echo preserves stored password }
+        bind_password_configured: { type: boolean }
+        base_dn: { type: string }
+        user_filter: { type: string, description: 'Must include {username}; list sync substitutes *' }
+        username_attribute: { type: string, default: uid }
+        email_attribute: { type: string, default: mail }
+        display_name_attribute: { type: string, default: cn }
+        group_attribute: { type: string, default: memberOf }
+        default_role: { type: string, enum: [viewer, operator, admin], default: viewer }
+        group_role_mappings:
+          type: object
+          additionalProperties: { type: string, enum: [viewer, operator, admin] }
+          description: Group DN or CN keys mapped to roles (highest privilege wins)
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        last_sync_at: { type: string, format: date-time, nullable: true }
+        last_sync_status: { type: string }
+        last_sync_error: { type: string }
+        last_sync_created: { type: integer }
+        last_sync_updated: { type: integer }
+        last_sync_disabled: { type: integer }
+        last_sync_skipped: { type: integer }
+        last_sync_seen: { type: integer }
     OIDCConfig:
       type: object
       properties:
