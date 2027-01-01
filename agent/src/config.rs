@@ -740,7 +740,7 @@ mod tests {
     use std::{ffi::OsString, sync::MutexGuard};
     use uuid::Uuid;
 
-    const OVERRIDE_ENVIRONMENT: [&str; 13] = [
+    const OVERRIDE_ENVIRONMENT: [&str; 16] = [
         ENV_CONTROLLER_ENDPOINT,
         ENV_HTTP_CONTROLLER_ENDPOINT,
         ENV_CACHE_PATH,
@@ -754,6 +754,9 @@ mod tests {
         ENV_ENROLLMENT_TOKEN,
         ENV_ENROLLMENT_TOKEN_FILE,
         ENV_AGENT_CREDENTIALS_FILE,
+        ENV_AUTO_UPDATE,
+        ENV_UPDATE_CHECK_INTERVAL_SECONDS,
+        ENV_UPDATE_CHANNEL,
     ];
     struct EnvironmentGuard {
         _lock: MutexGuard<'static, ()>,
