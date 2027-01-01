@@ -21,7 +21,7 @@ import { SkipLink } from "./a11y/SkipLink";
 import { useI18n } from "./i18n";
 import { useToast } from "./hooks/useToast";
 import { authChangedEvent, hasSession } from "./auth";
-import { isTriagedStatus, normalizeFindingStatus } from "./findingStatus";
+import { normalizeFindingStatus } from "./findingStatus";
 
 function TabButton({ active, onClick, icon, label, id }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; id: string }) {
   return (
@@ -95,7 +95,6 @@ function App() {
   }, [findings]);
 
   const updateStatus = async (findingId: string, status: string) => {
-    if (!isTriagedStatus(status)) return;
     const canonical = normalizeFindingStatus(status);
     const previous = statuses[findingId] || "open";
 

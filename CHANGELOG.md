@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Findings saved views and triage undo: findings table adds a Saved views bar
+  to save/update, apply and delete named views of search text, SLA-breach
+  filter and sort order (tenant-scoped browser local storage, survives
+  reload), plus a 10-second undo toast after single-row or bulk status changes
+  that restores the previous status (`undo-last-triage`; bulk undo replays the
+  original statuses through `/api/findings/bulk-update`). App status updates
+  now allow reopening findings (`open`) so undo works end to end; Playwright
+  `finding-views-undo.spec.ts` covers persistence/apply/delete, single undo and
+  bulk undo, and existing finding-lifecycle/polish specs pass. GUIDE/CHANGELOG
+  updated.
 - Admin guided setup checklist: `GET /api/admin/onboarding-status`
   (admin-only, caller tenant) computes steps for database reachability, secret
   hygiene (command signing/JWT/tenant KEK), TLS/mTLS enforcement, optional

@@ -657,6 +657,12 @@ sha256=<HMAC-SHA256(raw body, secret_token)>`. Last run time/status/error are
 recorded on the schedule; create/update/delete/run actions are audit-logged
 without secret material.
 
+**Finding triage ergonomics.** The findings table supports named saved views of
+the current search, SLA-breach filter and sort order (stored per tenant in
+browser local storage, with apply/update/delete controls) and an undo toast
+after single-row or bulk status changes that restores the previous status
+within 10 seconds (`data-action="undo-last-triage"`).
+
 **Dashboard tabs (eleven):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +

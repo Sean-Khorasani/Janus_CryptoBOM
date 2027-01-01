@@ -186,6 +186,47 @@ SSLCipherSuite HIGH:!aNULL:!MD5`
   }
 }
 
+type SavedFindingView = {
+  id: string;
+  name: string;
+  search: string;
+  slaOnly: boolean;
+  sortCol: "severity" | "algorithm" | null;
+  sortDir: "asc" | "desc" | null;
+};
+
+function savedViewsStorageKey(): string {
+  try {
+    const token = localStorage.getItem("janus_token");
+    if (!token) return "janus_finding_views:default";
+    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return `janus_finding_views:${typeof payload.tenant === "string" && payload.tenant ? payload.tenant : "default"}`;
+  } catch {
+    return "janus_finding_views:default";
+  }
+}
+
+function loadSavedViews(): SavedFindingView[] {
+  try {
+    const raw = localStorage.getItem(savedViewsStorageKey());
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is SavedFindingView =>
+        item && typeof item.id === "string" && typeof item.name === "string" && typeof item.search === "string" &&
+        typeof item.slaOnly === "boolean" &&
+        (item.sortCol === null || item.sortCol === "severity" || item.sortCol === "algorithm") &&
+        (item.sortDir === null || item.sortDir === "asc" || item.sortDir === "desc"))
+      .map(item => ({ ...item, name: item.name.slice(0, 64), search: item.search.slice(0, 200) }));
+  } catch {
+    return [];
+  }
+}
+
+type UndoEntry = { findingId: string; title: string; previous: string; next: string };
+type UndoState = { label: string; bulk: boolean; entries: UndoEntry[] };
+
 interface FindingTableProps {
   findings: Finding[];
   components: ComponentRecord[];
@@ -218,6 +259,11 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
   const [analyzing, setAnalyzing] = useState(false);
   const [bulkMsg, setBulkMsg] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [savedViews, setSavedViews] = useState<SavedFindingView[]>(() => loadSavedViews());
+  const [viewName, setViewName] = useState("");
+  const [selectedViewId, setSelectedViewId] = useState("");
+  const [viewMsg, setViewMsg] = useState("");
+  const [undoState, setUndoState] = useState<UndoState | null>(null);
 
   useEffect(() => {
     setPage(1);
@@ -253,6 +299,102 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!undoState) return;
+    const timer = window.setTimeout(() => setUndoState(null), 10000);
+    return () => window.clearTimeout(timer);
+  }, [undoState]);
+
+  const persistSavedViews = (next: SavedFindingView[]) => {
+    setSavedViews(next);
+    try {
+      localStorage.setItem(savedViewsStorageKey(), JSON.stringify(next));
+    } catch {
+      // storage may be unavailable (private mode/quota); in-memory state still applies
+    }
+  };
+
+  const saveCurrentView = () => {
+    const name = viewName.trim();
+    if (!name) {
+      setViewMsg("Enter a view name before saving");
+      return;
+    }
+    const existing = savedViews.find(v => v.name.toLowerCase() === name.toLowerCase());
+    const id = existing?.id || (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `view-${Date.now()}`);
+    const view: SavedFindingView = { id, name: name.slice(0, 64), search, slaOnly, sortCol, sortDir };
+    const next = existing
+      ? savedViews.map(v => (v.id === existing.id ? view : v))
+      : [...savedViews, view];
+    persistSavedViews(next);
+    setSelectedViewId(id);
+    setViewName("");
+    setViewMsg(existing ? `Updated saved view "${view.name}"` : `Saved view "${view.name}"`);
+  };
+
+  const applySavedView = (id: string) => {
+    setSelectedViewId(id);
+    const view = savedViews.find(v => v.id === id);
+    if (!view) return;
+    setSearch(view.search);
+    setSlaOnly(view.slaOnly);
+    setSortCol(view.sortCol);
+    setSortDir(view.sortDir);
+    setPage(1);
+    setViewMsg(`Applied saved view "${view.name}"`);
+  };
+
+  const deleteSavedView = () => {
+    const view = savedViews.find(v => v.id === selectedViewId);
+    if (!view) return;
+    persistSavedViews(savedViews.filter(v => v.id !== view.id));
+    setSelectedViewId("");
+    setViewMsg(`Deleted saved view "${view.name}"`);
+  };
+
+  const recordUndo = (entries: UndoEntry[], bulk: boolean) => {
+    if (entries.length === 0) return;
+    setUndoState({
+      label: bulk
+        ? `Updated ${entries.length} finding${entries.length === 1 ? "" : "s"}`
+        : `Updated "${entries[0].title}"`,
+      bulk,
+      entries,
+    });
+  };
+
+  const applyStatus = (finding: Finding, next: string) => {
+    const previous = statuses[finding.finding_id] || finding.status || "open";
+    if (previous !== next) {
+      updateStatus(finding.finding_id, next);
+      recordUndo([{ findingId: finding.finding_id, title: finding.title, previous, next }], false);
+    }
+    setSelected(null);
+  };
+
+  const undoLastTriage = async () => {
+    const state = undoState;
+    if (!state) return;
+    setUndoState(null);
+    if (state.bulk) {
+      try {
+        const res = await fetch("/api/findings/bulk-update", {
+          method: "POST",
+          headers: llmHeaders(),
+          body: JSON.stringify(state.entries.map(e => ({ finding_id: e.findingId, status: e.previous }))),
+        });
+        if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+        setBulkMsg(`Restored previous status for ${state.entries.length} finding${state.entries.length === 1 ? "" : "s"}.`);
+      } catch (e) {
+        setBulkMsg(`Undo failed: ${e instanceof Error ? e.message : "request failed"}`);
+      }
+      return;
+    }
+    const entry = state.entries[0];
+    updateStatus(entry.findingId, entry.previous);
+    setViewMsg(`Restored "${entry.title}" to ${entry.previous.replace(/_/g, " ")}`);
+  };
 
   const currentSelected = useMemo(() => {
     if (!selected) return null;
@@ -353,6 +495,15 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
   const bulkSetStatus = async (status: string) => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0 || bulkBusy) return;
+    const previousEntries: UndoEntry[] = ids.map(id => {
+      const finding = findings.find(f => f.finding_id === id);
+      return {
+        findingId: id,
+        title: finding?.title || id,
+        previous: statuses[id] || finding?.status || "open",
+        next: status,
+      };
+    });
     setBulkBusy(true);
     setBulkMsg(`Applying “${status.replace("-", " ")}” to ${ids.length} finding${ids.length === 1 ? "" : "s"}…`);
     try {
@@ -367,6 +518,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
       // The endpoint persists + broadcasts a finding_status WS event per item;
       // the dashboard reconciles from that / the next poll (no double write here).
       setBulkMsg(`Updated ${out.updated} finding${out.updated === 1 ? "" : "s"}${out.failed ? `, ${out.failed} failed` : ""}.`);
+      if (out.updated > 0) recordUndo(previousEntries, true);
       setSelectedIds(new Set());
     } catch (e) {
       setBulkMsg(`Bulk update failed: ${e instanceof Error ? e.message : "request failed"}`);
@@ -507,6 +659,51 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             Open HTML Report
           </button>
         </div>
+      </div>
+
+      <div
+        className="flex flex-wrap items-center gap-2 rounded-md border border-[#dfe5dc] bg-white px-3 py-2 text-xs dark:border-[#2a3a30] dark:bg-[#1a2620]"
+        role="region"
+        aria-label="Saved finding views"
+      >
+        <label className="font-medium" htmlFor="saved-view-select">Saved views</label>
+        <select
+          id="saved-view-select"
+          aria-label="Saved views"
+          value={selectedViewId}
+          onChange={event => applySavedView(event.target.value)}
+          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+        >
+          <option value="">Select a saved view...</option>
+          {savedViews.map(view => (
+            <option key={view.id} value={view.id}>{view.name}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={deleteSavedView}
+          disabled={!selectedViewId}
+          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]"
+        >
+          Delete view
+        </button>
+        <span className="mx-1 h-4 w-px bg-[#dfe5dc] dark:bg-[#2a3a30]" aria-hidden="true" />
+        <input
+          aria-label="Saved view name"
+          value={viewName}
+          maxLength={64}
+          onChange={event => setViewName(event.target.value)}
+          placeholder="View name"
+          className="h-8 w-40 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+        />
+        <button
+          type="button"
+          onClick={saveCurrentView}
+          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 font-medium hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]"
+        >
+          Save current view
+        </button>
+        {viewMsg && <span role="status" className="text-[#4d594f] dark:text-[#8fa991]">{viewMsg}</span>}
       </div>
 
       {/* Bulk triage toolbar. Selection + status actions are available to
@@ -811,10 +1008,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
               <div className="border-t border-[#dfe5dc] pt-4 mt-6 flex flex-wrap gap-2 justify-between items-center dark:border-[#2a3a30]">
                 <div className="flex gap-2">
                   <button
-                    onClick={() => {
-                      updateStatus(currentSelected.finding_id, "accepted_risk");
-                      setSelected(null);
-                    }}
+                    onClick={() => applyStatus(currentSelected, "accepted_risk")}
                     data-action="accept-risk"
                     className="h-9 px-3 rounded bg-amber-500 text-white text-xs font-medium hover:bg-amber-600"
                     type="button"
@@ -823,10 +1017,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                     Accept Risk
                   </button>
                   <button
-                    onClick={() => {
-                      updateStatus(currentSelected.finding_id, "false_positive");
-                      setSelected(null);
-                    }}
+                    onClick={() => applyStatus(currentSelected, "false_positive")}
                     data-action="false-positive"
                     className="h-9 px-3 rounded bg-blue-500 text-white text-xs font-medium hover:bg-blue-600"
                     type="button"
@@ -835,10 +1026,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                     Mark False Positive
                   </button>
                   <button
-                    onClick={() => {
-                      updateStatus(currentSelected.finding_id, "remediated");
-                      setSelected(null);
-                    }}
+                    onClick={() => applyStatus(currentSelected, "remediated")}
                     data-action="remediated"
                     className="h-9 px-3 rounded bg-[#11845b] text-white text-xs font-medium hover:bg-[#159a6b] dark:bg-[#0e6b4a] dark:hover:bg-[#0d8055]"
                     type="button"
@@ -859,6 +1047,24 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             </div>
           </div>
         </FocusTrap>
+      )}
+
+      {undoState && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-[60] flex items-center gap-3 rounded-md border border-[#dfe5dc] bg-white px-3 py-2 text-xs shadow-lg dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#e8ede9]"
+        >
+          <span>{undoState.label}</span>
+          <button
+            type="button"
+            onClick={() => void undoLastTriage()}
+            data-action="undo-last-triage"
+            className="rounded border border-[#dfe5dc] bg-[#f7f8f5] px-2 py-1 font-semibold hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:hover:bg-[#22302a]"
+          >
+            Undo
+          </button>
+        </div>
       )}
     </div>
   );
