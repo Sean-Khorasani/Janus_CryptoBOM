@@ -1624,6 +1624,8 @@ paths:
                 base_url: { type: string, description: Optional HTTPS (or localhost HTTP) API base URL }
                 token: { type: string, description: Optional access token; encrypted at rest; blank preserves existing }
                 clear_token: { type: boolean, default: false }
+                write_back_status: { type: boolean, default: false, description: Post commit status after each policy sync (GitHub/GitLab) }
+                status_context: { type: string, default: janus/policy-sync, description: Commit status context/check name (letters, digits, space, ._/-) }
       responses:
         '200':
           description: Saved configuration view (token masked)
@@ -1644,7 +1646,7 @@ paths:
       summary: Fetch configured Git policy file and stage a pending maker-checker policy proposal (admin; audit-logged)
       responses:
         '201':
-          description: Pending proposal staged with Git revision metadata; includes status, proposal and git fields
+          description: Pending proposal staged with Git revision metadata; includes status, proposal, git and optional writeback fields
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Pending policy proposal limit reached (50) }
@@ -3808,6 +3810,13 @@ components:
         last_sync_error: { type: string }
         last_commit_sha: { type: string }
         last_proposal_id: { type: string }
+        write_back_status: { type: boolean }
+        status_context: { type: string }
+        last_writeback_at: { type: string, format: date-time, nullable: true }
+        last_writeback_state: { type: string }
+        last_writeback_context: { type: string }
+        last_writeback_sha: { type: string }
+        last_writeback_error: { type: string }
     BreakGlassAccount:
       type: object
       properties:

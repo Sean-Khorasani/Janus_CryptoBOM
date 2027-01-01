@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Policy Git commit-status write-back (migration 99): `POST
+  /api/admin/policy-git` gains `write_back_status` and configurable
+  `status_context` (default `janus/policy-sync`). After each sync, Janus
+  resolves the branch head commit and posts a best-effort GitHub/GitLab commit
+  status (`success`/`failure` with proposal/error description), returning a
+  `writeback` object, recording `last_writeback_*` metadata on the config and
+  auditing `POLICY_GIT_WRITEBACK`; write-back failures never fail the policy
+  sync. Settings & Admin Policy Git panel exposes the toggle/context and last
+  write-back metadata. Handler/store/live Postgres tests and Playwright
+  `policy-git` coverage extended.
 - Vault PKI certificate inventory sync (migration 98): `POST
   /api/admin/pki/sync` lists certificates from the tenant's Vault PKI mount
   (`/v1/{mount}/certs?list=true`, optional limit 1–500 default 200), fetches

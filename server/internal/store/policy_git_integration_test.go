@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,17 +57,33 @@ func TestPolicyGitConfigStoreLive(t *testing.T) {
 	saved, err = pg.UpsertTenantPolicyGitConfig(ctx, &TenantPolicyGitConfig{
 		TenantID: tenant, Provider: "gitlab", BaseURL: "https://gitlab.example", Repository: "group/policies",
 		Branch: "dev", Path: "crypto/policy.json", TokenCiphertext: "v1:ciphertext-2", UpdatedBy: "admin2",
+		WriteBackStatus: true, StatusContext: "ci/janus-policy",
 	})
 	if err != nil || saved.Provider != "gitlab" || saved.BaseURL != "https://gitlab.example" || saved.TokenCiphertext != "v1:ciphertext-2" ||
-		saved.LastSyncStatus != "error" || saved.LastSyncError != "upstream HTTP 500" || saved.LastSyncedAt == nil || !saved.LastSyncedAt.Equal(synced) {
+		saved.LastSyncStatus != "error" || saved.LastSyncError != "upstream HTTP 500" || saved.LastSyncedAt == nil || !saved.LastSyncedAt.Equal(synced) ||
+		!saved.WriteBackStatus || saved.StatusContext != "ci/janus-policy" {
 		t.Fatalf("updated config = %+v err=%v", saved, err)
 	}
 	if err := pg.RecordTenantPolicyGitSync(ctx, tenant, "pending_approval", "", "sha-abc", "prop-123", synced.Add(time.Second)); err != nil {
 		t.Fatalf("record success: %v", err)
 	}
+	writebackAt := synced.Add(2 * time.Second)
+	if err := pg.RecordTenantPolicyGitWriteback(ctx, tenant, "success", "ci/janus-policy", "commit-sha-1", "", writebackAt); err != nil {
+		t.Fatalf("record writeback: %v", err)
+	}
 	loaded, err = pg.GetTenantPolicyGitConfig(ctx, tenant)
-	if err != nil || loaded.LastSyncStatus != "pending_approval" || loaded.LastCommitSHA != "sha-abc" || loaded.LastProposalID != "prop-123" {
+	if err != nil || loaded.LastSyncStatus != "pending_approval" || loaded.LastCommitSHA != "sha-abc" || loaded.LastProposalID != "prop-123" ||
+		loaded.LastWritebackState != "success" || loaded.LastWritebackContext != "ci/janus-policy" ||
+		loaded.LastWritebackSHA != "commit-sha-1" || loaded.LastWritebackError != "" ||
+		loaded.LastWritebackAt == nil || !loaded.LastWritebackAt.Equal(writebackAt) {
 		t.Fatalf("loaded after sync = %+v err=%v", loaded, err)
+	}
+	if err := pg.RecordTenantPolicyGitWriteback(ctx, tenant, "failure", "ci/janus-policy", "", "status write returned HTTP 500", writebackAt.Add(time.Second)); err != nil {
+		t.Fatalf("record writeback failure: %v", err)
+	}
+	loaded, err = pg.GetTenantPolicyGitConfig(ctx, tenant)
+	if err != nil || loaded.LastWritebackState != "failure" || !strings.Contains(loaded.LastWritebackError, "HTTP 500") {
+		t.Fatalf("loaded after writeback failure = %+v err=%v", loaded, err)
 	}
 
 	// DSAR export strips token ciphertext; purge removes the config without touching other tenants.

@@ -18,6 +18,13 @@ type PolicyGitConfig = {
   last_sync_error?: string;
   last_commit_sha?: string;
   last_proposal_id?: string;
+  write_back_status?: boolean;
+  status_context?: string;
+  last_writeback_at?: string;
+  last_writeback_state?: string;
+  last_writeback_context?: string;
+  last_writeback_sha?: string;
+  last_writeback_error?: string;
 };
 
 type PolicyGitSyncResponse = {
@@ -56,13 +63,15 @@ export function AdminPolicyGitPanel() {
     branch: "main",
     path: "",
     token: "",
-    clear_token: false
+    clear_token: false,
+    write_back_status: false,
+    status_context: "janus/policy-sync"
   });
 
   const applyConfig = useCallback((view: PolicyGitConfig) => {
     setConfig(view);
     if (!view.configured) {
-      setForm({ provider: "github", base_url: "", repository: "", branch: "main", path: "", token: "", clear_token: false });
+      setForm({ provider: "github", base_url: "", repository: "", branch: "main", path: "", token: "", clear_token: false, write_back_status: false, status_context: "janus/policy-sync" });
       return;
     }
     setForm({
@@ -72,7 +81,9 @@ export function AdminPolicyGitPanel() {
       branch: view.branch || "main",
       path: view.path || "",
       token: "",
-      clear_token: false
+      clear_token: false,
+      write_back_status: Boolean(view.write_back_status),
+      status_context: view.status_context || "janus/policy-sync"
     });
   }, []);
 
@@ -115,7 +126,9 @@ export function AdminPolicyGitPanel() {
           branch: form.branch.trim() || "main",
           path: form.path.trim(),
           token: form.token,
-          clear_token: form.clear_token
+          clear_token: form.clear_token,
+          write_back_status: form.write_back_status,
+          status_context: form.status_context.trim() || "janus/policy-sync"
         })
       });
       if (!response.ok) throw new Error(await errorMessage(response));
@@ -208,7 +221,15 @@ export function AdminPolicyGitPanel() {
               <div>Revision: <span className="font-mono">{config.last_commit_sha || "-"}</span></div>
               <div>Proposal: <span className="font-mono">{config.last_proposal_id || "-"}</span></div>
               <div>Token: {config.token_configured ? "configured (masked)" : "not set"}</div>
+              <div>Commit status write-back: {config.write_back_status ? `enabled (${config.status_context || "janus/policy-sync"})` : "disabled"}</div>
+              <div>
+                Last write-back: {config.last_writeback_state || "-"}
+                {config.last_writeback_sha ? ` · ${config.last_writeback_sha.slice(0, 12)}` : ""}
+                {config.last_writeback_context ? ` (${config.last_writeback_context})` : ""}
+                {config.last_writeback_at ? ` · ${formatTime(config.last_writeback_at)}` : ""}
+              </div>
               {config.last_sync_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">Last error: {config.last_sync_error}</div>}
+              {config.last_writeback_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">Write-back error: {config.last_writeback_error}</div>}
             </div>
           )}
           <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void save(event)} aria-label="Policy Git sync configuration">
@@ -245,6 +266,16 @@ export function AdminPolicyGitPanel() {
                 <span>Clear stored access token</span>
               </label>
             )}
+            <div className="grid gap-2 rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30] sm:col-span-3 sm:grid-cols-2">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" aria-label="Policy Git write-back status" checked={form.write_back_status} onChange={event => setForm({ ...form, write_back_status: event.target.checked })} />
+                <span>Write commit status after policy sync (GitHub/GitLab)</span>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Status context / check name</span>
+                <input aria-label="Policy Git status context" className={inputClass} maxLength={100} value={form.status_context} onChange={event => setForm({ ...form, status_context: event.target.value })} placeholder="janus/policy-sync" />
+              </label>
+            </div>
             <div className="flex flex-wrap items-end gap-2 sm:col-span-3">
               <button type="submit" className={primaryClass} disabled={saving}>
                 <Save size={13} aria-hidden="true" /> {saving ? "Saving..." : "Save policy Git config"}

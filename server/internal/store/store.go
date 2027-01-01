@@ -146,6 +146,7 @@ type Store interface {
 	UpsertTenantPolicyGitConfig(ctx context.Context, c *TenantPolicyGitConfig) (*TenantPolicyGitConfig, error)
 	DeleteTenantPolicyGitConfig(ctx context.Context, tenantID string) (bool, error)
 	RecordTenantPolicyGitSync(ctx context.Context, tenantID, status, errMsg, commitSHA, proposalID string, syncedAt time.Time) error
+	RecordTenantPolicyGitWriteback(ctx context.Context, tenantID, state, contextName, sha, errMsg string, at time.Time) error
 	GetTenantCMDBConfig(ctx context.Context, tenantID string) (*TenantCMDBConfig, error)
 	UpsertTenantCMDBConfig(ctx context.Context, c *TenantCMDBConfig) (*TenantCMDBConfig, error)
 	DeleteTenantCMDBConfig(ctx context.Context, tenantID string) (bool, error)
@@ -2564,6 +2565,16 @@ CREATE TABLE IF NOT EXISTS tenant_pki_certificates (
 );
 CREATE INDEX IF NOT EXISTS idx_tenant_pki_certificates_expiry
   ON tenant_pki_certificates(tenant_id, not_after);
+`},
+	{99, "Policy Git commit status write-back configuration", `
+ALTER TABLE tenant_policy_git_configs
+  ADD COLUMN IF NOT EXISTS write_back_status BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS status_context TEXT NOT NULL DEFAULT 'janus/policy-sync',
+  ADD COLUMN IF NOT EXISTS last_writeback_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS last_writeback_state TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS last_writeback_context TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS last_writeback_sha TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS last_writeback_error TEXT NOT NULL DEFAULT '';
 `},
 }
 

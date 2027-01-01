@@ -1187,7 +1187,18 @@ and proposal id (`GET /api/admin/policy-git`), audits `POLICY_GIT_SYNC`, handles
 upstream/parse errors, and enforces the 50-pending-proposal limit. Policy Git
 configs are included in DSAR export with ciphertext stripped and purged with the
 tenant; Settings & Admin adds a Policy Git sync panel for config, sync,
-last-sync visibility and deletion.
+last-sync visibility and deletion. Optional commit-status write-back
+(`write_back_status:true`, `status_context` default `janus/policy-sync`) resolves
+the branch head commit (GitHub `GET /repos/{repo}/commits/{branch}`, GitLab
+`GET /api/v4/projects/{project}/repository/branches/{branch}`) and posts a commit
+status (GitHub `POST /repos/{repo}/statuses/{sha}`, GitLab `POST
+/api/v4/projects/{project}/statuses/{sha}`) with `success`/`failure` state and a
+short proposal/error description after each sync. Write-back is best-effort:
+failures do not fail the policy sync, and the result is returned in the sync
+response `writeback` object, stored as `last_writeback_state`/`context`/`sha`/
+`error`/`at` on the config and audited as `POLICY_GIT_WRITEBACK`. The Settings &
+Admin Policy Git panel exposes the write-back toggle/context and last write-back
+metadata. Writing back Git PRs/checks beyond commit status remains future work.
 
 **Signed policy bundles.** Policy profiles can be exported as Ed25519-signed
 JSON bundles via `GET /api/policies/{version}/bundle` (also available from

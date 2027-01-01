@@ -31,9 +31,16 @@ test("settings and admin configures policy Git sync and stages a proposal", asyn
           branch: body.branch,
           path: body.path,
           token_configured: Boolean(body.token) || Boolean((config as { token_configured?: boolean }).token_configured),
+          write_back_status: Boolean(body.write_back_status),
+          status_context: body.status_context || "janus/policy-sync",
           last_sync_status: (config as { last_sync_status?: string }).last_sync_status || "",
           last_commit_sha: (config as { last_commit_sha?: string }).last_commit_sha || "",
-          last_proposal_id: (config as { last_proposal_id?: string }).last_proposal_id || ""
+          last_proposal_id: (config as { last_proposal_id?: string }).last_proposal_id || "",
+          last_writeback_state: (config as { last_writeback_state?: string }).last_writeback_state || "",
+          last_writeback_context: (config as { last_writeback_context?: string }).last_writeback_context || "",
+          last_writeback_sha: (config as { last_writeback_sha?: string }).last_writeback_sha || "",
+          last_writeback_at: (config as { last_writeback_at?: string }).last_writeback_at || "",
+          last_writeback_error: ""
         };
         return route.fulfill({ status: 200, json: config });
       }
@@ -51,7 +58,14 @@ test("settings and admin configures policy Git sync and stages a proposal", asyn
         last_synced_at: "2027-01-01T01:00:00Z",
         last_commit_sha: "abc123def456",
         last_proposal_id: "prop-1",
-        last_sync_error: ""
+        last_sync_error: "",
+        ...((config as { write_back_status?: boolean }).write_back_status ? {
+          last_writeback_state: "success",
+          last_writeback_context: (config as { status_context?: string }).status_context || "janus/policy-sync",
+          last_writeback_sha: "commit-sha-123456",
+          last_writeback_at: "2027-01-01T01:00:01Z",
+          last_writeback_error: ""
+        } : {})
       };
       return route.fulfill({
         status: 201,
@@ -61,7 +75,10 @@ test("settings and admin configures policy Git sync and stages a proposal", asyn
           git: {
             provider: "github", repository: "acme/policies", branch: "main",
             path: "policies/security.yaml", revision: "abc123def456", synced_at: "2027-01-01T01:00:00Z"
-          }
+          },
+          ...((config as { write_back_status?: boolean }).write_back_status ? {
+            writeback: { attempted: true, posted: true, state: "success", context: "ci/janus-policy", sha: "commit-sha-123456" }
+          } : {})
         }
       });
     }
@@ -79,6 +96,8 @@ test("settings and admin configures policy Git sync and stages a proposal", asyn
   await page.getByLabel("Policy Git path").fill("policies/security.yaml");
   await page.getByLabel("Policy Git base URL").fill("https://api.github.com");
   await page.getByLabel("Policy Git token", { exact: true }).fill(gitToken);
+  await page.getByLabel("Policy Git write-back status").check();
+  await page.getByLabel("Policy Git status context").fill("ci/janus-policy");
   await page.getByRole("button", { name: "Save policy Git config" }).click();
   await expect(page.getByText("Policy Git sync configuration saved.")).toBeVisible();
   expect(captured.config).toEqual({
@@ -88,9 +107,12 @@ test("settings and admin configures policy Git sync and stages a proposal", asyn
     branch: "main",
     path: "policies/security.yaml",
     token: gitToken,
-    clear_token: false
+    clear_token: false,
+    write_back_status: true,
+    status_context: "ci/janus-policy"
   });
   await expect(page.getByText("Token: configured (masked)")).toBeVisible();
+  await expect(page.getByText("Commit status write-back: enabled (ci/janus-policy)")).toBeVisible();
   await expect(page.getByLabel("Policy Git token", { exact: true })).toHaveValue("");
 
   await page.getByRole("button", { name: "Sync policy Git now" }).click();
@@ -98,6 +120,7 @@ test("settings and admin configures policy Git sync and stages a proposal", asyn
   expect(captured.sync).toBe(true);
   await expect(page.getByText(/Last sync: pending_approval/)).toBeVisible();
   await expect(page.getByText("Proposal: prop-1")).toBeVisible();
+  await expect(page.getByText(/Last write-back: success.*ci\/janus-policy/)).toBeVisible();
 
   await page.getByRole("button", { name: "Delete policy Git config" }).click();
   await expect(page.getByText("Policy Git sync configuration deleted.")).toBeVisible();
