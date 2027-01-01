@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Cross-version schema upgrade integration tests: `make test-postgres` and
+  CI `postgres-integration` (`go test ./internal/store/...` with
+  `JANUS_TEST_DATABASE_URL`) now create isolated temporary PostgreSQL
+  databases (`CREATE DATABASE`), apply contiguous historical migrations up
+  to schema v1, v68 and v104 inside transactions, seed pre-upgrade rows using
+  historical columns only, upgrade via `EnsureSchema()` to the latest schema
+  and verify `schema_version` completeness/idempotency, data preservation,
+  new-column defaults (report delivery channel, tenant maintenance setting,
+  SOC approval defaults, permission-group department scope), post-upgrade
+  features and DSAR export/purge. Temporary databases are dropped with
+  `WITH (FORCE)` during cleanup; roles lacking CREATEDB/superuser skip
+  cleanly. Full live store suite also remains rerunnable across consecutive
+  runs on the same database.
 - Migration command m-of-n approval policies (migration 114): adds
   `migration_approval_policies` (`required_approvals` 1-10 per tenant),
   `migration_approvals` (distinct-approver votes) and

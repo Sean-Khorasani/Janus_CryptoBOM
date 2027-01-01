@@ -38,9 +38,12 @@ race:
 	cd server && go test -race -count=1 ./...
 	cd agent && cargo test -- --test-threads=1
 
-# Live PostgreSQL integration tests (schema/migrations, cross-replica command
-# and NOTIFY flows, tenant reads, wave plans, policy revisions/telemetry).
+# Live PostgreSQL integration tests (schema/migrations, cross-version schema
+# upgrades from historical baselines in temporary databases, cross-replica
+# command and NOTIFY flows, tenant reads, wave plans, policy revisions/telemetry).
 # Requires JANUS_TEST_DATABASE_URL pointing at a disposable PostgreSQL database.
+# Cross-version upgrade tests create/drop temporary databases when the role has
+# CREATEDB (or superuser) privilege and skip cleanly otherwise.
 test-postgres:
 	@test -n "$$JANUS_TEST_DATABASE_URL" || { echo "error: set JANUS_TEST_DATABASE_URL to run Postgres integration tests" >&2; exit 1; }
 	cd server && go test -mod=readonly -count=1 ./internal/store/...
