@@ -1059,6 +1059,13 @@ paths:
       responses:
         '200': { description: Checks, warnings and rotation guide }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/demo-data:
+    post:
+      tags: [Admin & governance]
+      summary: Seed or refresh labelled sample asset, findings and components in the caller tenant (admin; audit-logged)
+      responses:
+        '201': { description: Sample dataset seeded with host_uuid and counts }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/admin/onboarding-status:
     get:
       tags: [Admin & governance]

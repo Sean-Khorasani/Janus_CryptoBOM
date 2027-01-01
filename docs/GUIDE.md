@@ -700,7 +700,9 @@ warnings and a rotation-procedure reference), tenant feature flags
 feature_disabled`), guided setup checklist
 (`GET /api/admin/onboarding-status` covering database, secret hygiene,
 TLS/mTLS, optional OIDC, enrolled agents and audit-chain verification with
-section anchors), OIDC SSO provider configuration,
+section anchors), demo/sample data seeding (`POST /api/admin/demo-data`,
+labelled deterministic sample asset with findings/components for exploration),
+OIDC SSO provider configuration,
 audit-log filter/verify/export,
 agent enrollment tokens, documentation/setup links, and tenant-scoped agent
 diagnostics download; admin-only sections are hidden with an access notice for

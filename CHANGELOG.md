@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Admin demo/sample-data seeding: `POST /api/admin/demo-data` (admin-only,
+  caller tenant) upserts a deterministic labelled sample host
+  (`janus-demo-<tenant-hash>`) through `UpsertAgent`/`InsertTelemetry` with 2
+  components (RSA/SHA-1/ECDSA/AES/X25519), 3 representative findings and one
+  TLS 1.2 network observation, audits `DEMO_DATA_SEED`, and returns the
+  host/component/finding counts. Settings & Admin adds a Demo and sample data
+  panel with a seed action; Go handler/RBAC/error tests and Playwright
+  `admin-demo-data.spec.ts` pass; API_REFERENCE/OpenAPI/GUIDE/ARCHITECTURE
+  updated.
 - LLM evidence DLP guard (`server/internal/llm/dlp.go`): outbound evidence is
   recursively sanitized before verdict/remediation provider calls and prompt
   dry-run rendering, redacting PEM private-key blocks, bearer tokens, common
