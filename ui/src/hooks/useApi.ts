@@ -208,7 +208,10 @@ export function useApi(enabled = true) {
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
 
+  const loadSeq = useRef(0);
+
   const load = async () => {
+    const seq = ++loadSeq.current;
     try {
       const [healthRes, overviewRes, assetsRes, componentsRes, findingsRes, migrationsRes, policiesRes] = await Promise.all([
         fetchWithTimeout("/api/health").catch(() => null),
@@ -258,16 +261,23 @@ export function useApi(enabled = true) {
           setPolicies(p.available || []);
         } catch (e) {}
       }
-      // Distinguish a fully unreachable controller from a partial outage so the
-      // status surface can say something useful (B5).
-      if (!healthRes || !healthRes.ok) {
-        setError("Controller unreachable; showing last known data.");
-      } else {
-        setError(failed.length > 0 ? `${failed.length} dashboard request${failed.length === 1 ? "" : "s"} failed; showing last known data.` : "");
+      // Only the most recently started load may update the status surface;
+      // overlapping mounts/refetches must not clear a newer failure (or show a
+      // stale one) after the other request settles.
+      if (seq === loadSeq.current) {
+        // Distinguish a fully unreachable controller from a partial outage so the
+        // status surface can say something useful (B5).
+        if (!healthRes || !healthRes.ok) {
+          setError("Controller unreachable; showing last known data.");
+        } else {
+          setError(failed.length > 0 ? `${failed.length} dashboard request${failed.length === 1 ? "" : "s"} failed; showing last known data.` : "");
+        }
+        setLastUpdated(Date.now());
       }
-      setLastUpdated(Date.now());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "API unavailable");
+      if (seq === loadSeq.current) {
+        setError(err instanceof Error ? err.message : "API unavailable");
+      }
     } finally {
       setLoading(false);
     }
