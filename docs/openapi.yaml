@@ -232,23 +232,31 @@ paths:
   /api/assets:
     get:
       tags: [Fleet & inventory]
-      summary: Managed agents + latest heartbeat (tenant-scoped)
+      summary: Managed agents + latest heartbeat (tenant-scoped; offset or keyset cursor pagination)
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/Sort'
         - $ref: '#/components/parameters/Order'
+        - { name: status, in: query, schema: { type: string }, description: Derived offline/Idle/scanning or stored status filter }
+        - { name: os_name, in: query, schema: { type: string }, description: Exact OS name filter }
+        - { name: severity, in: query, schema: { type: integer, minimum: 0, maximum: 5 }, description: Minimum latest scan severity }
+        - { name: date_from, in: query, schema: { type: string, format: date-time }, description: Minimum last_seen }
+        - { name: date_to, in: query, schema: { type: string, format: date-time }, description: Maximum last_seen }
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque keyset cursor for default last_seen desc, host_uuid asc ordering; requires offset=0 and compatible sort/order }
       responses:
         '200':
           description: Asset list
           headers:
             X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+            X-Next-Cursor: { description: Cursor for the next page when the page is full, schema: { type: string } }
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Asset' }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/agents/{id}:
     get:
       tags: [Fleet & inventory]

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/janus-cbom/janus/server/internal/store"
 )
@@ -13,6 +14,14 @@ type paginationMockStore struct {
 	*handlerMockStore
 	compParams    store.QueryParams
 	findingParams store.QueryParams
+	assetParams   store.FleetQueryParams
+	assetResult   []store.Asset
+	assetTotal    int64
+}
+
+func (m *paginationMockStore) AssetsPaginated(_ context.Context, params store.FleetQueryParams) ([]store.Asset, int64, error) {
+	m.assetParams = params
+	return m.assetResult, m.assetTotal, nil
 }
 
 func (m *paginationMockStore) ComponentsPaginated(_ context.Context, params store.QueryParams) ([]store.Component, int64, error) {
@@ -90,6 +99,67 @@ func TestComponentsAndFindingsAlwaysReturnTotalAndClampLimits(t *testing.T) {
 		api.findings(w, req)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("invalid query %q: status=%d body=%s", bad, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestAssetsCursorPaginationContract(t *testing.T) {
+	now := time.Date(2027, 1, 2, 3, 4, 5, 123456000, time.UTC)
+	st := &paginationMockStore{
+		handlerMockStore: &handlerMockStore{},
+		assetTotal:       3,
+		assetResult: []store.Asset{
+			{HostUUID: "host-1", LastSeen: now},
+			{HostUUID: "host-2", LastSeen: now.Add(-time.Minute)},
+		},
+	}
+	api := &API{store: st}
+
+	w := httptest.NewRecorder()
+	api.assets(w, iamCtxRequest(http.MethodGet, "/api/assets?limit=2", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "3" {
+		t.Fatalf("assets page: status=%d total=%q body=%s", w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
+	}
+	next := w.Header().Get("X-Next-Cursor")
+	if next == "" {
+		t.Fatal("missing X-Next-Cursor on full cursor-compatible page")
+	}
+	if st.assetParams.Limit != 2 || st.assetParams.Offset != 0 || st.assetParams.CursorLastSeen != nil || st.assetParams.TenantID != "tenant-a" {
+		t.Fatalf("initial asset params: %+v", st.assetParams)
+	}
+	decodedTime, decodedHost, err := decodeAssetCursor(next)
+	if err != nil || decodedHost != "host-2" || !decodedTime.Equal(st.assetResult[1].LastSeen) {
+		t.Fatalf("decoded cursor = %v %q err=%v", decodedTime, decodedHost, err)
+	}
+
+	// Following the cursor passes the keyset boundary to the store.
+	w = httptest.NewRecorder()
+	api.assets(w, iamCtxRequest(http.MethodGet, "/api/assets?limit=2&cursor="+next, "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("cursor page: %d %s", w.Code, w.Body.String())
+	}
+	if st.assetParams.CursorLastSeen == nil || !st.assetParams.CursorLastSeen.Equal(st.assetResult[1].LastSeen) ||
+		st.assetParams.CursorHostUUID != "host-2" || st.assetParams.Offset != 0 {
+		t.Fatalf("cursor asset params: %+v", st.assetParams)
+	}
+
+	// Explicit equivalent ordering is allowed; incompatible ordering/offset/cursor rejected.
+	w = httptest.NewRecorder()
+	api.assets(w, iamCtxRequest(http.MethodGet, "/api/assets?limit=2&sort=last_seen&order=desc&cursor="+next, "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("explicit cursor ordering: %d %s", w.Code, w.Body.String())
+	}
+	for _, bad := range []string{
+		"limit=2&cursor=" + next + "&sort=hostname",
+		"limit=2&cursor=" + next + "&order=asc",
+		"limit=2&offset=1&cursor=" + next,
+		"limit=2&cursor=not-base64!",
+		"limit=2&cursor=bm90LWEtY3Vyc29y",
+	} {
+		w = httptest.NewRecorder()
+		api.assets(w, iamCtxRequest(http.MethodGet, "/api/assets?"+bad, "", "viewer", "viewer", "tenant-a"))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid cursor query %q: %d %s", bad, w.Code, w.Body.String())
 		}
 	}
 }

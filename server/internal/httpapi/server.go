@@ -466,6 +466,7 @@ func (a *API) assets(w http.ResponseWriter, r *http.Request) {
 	if limit > 5000 {
 		limit = 5000
 	}
+	tenantID := TenantFromContext(r.Context())
 	params := store.FleetQueryParams{
 		QueryParams: store.QueryParams{
 			Limit:    limit,
@@ -473,11 +474,12 @@ func (a *API) assets(w http.ResponseWriter, r *http.Request) {
 			Sort:     q.Get("sort"),
 			Order:    q.Get("order"),
 			Search:   q.Get("search"),
-			TenantID: TenantFromContext(r.Context()),
+			TenantID: tenantID,
 		},
 		Status:   q.Get("status"),
 		OSName:   q.Get("os_name"),
 		Severity: intParam(r, "severity", 0),
+		TenantID: tenantID,
 	}
 	if raw := q.Get("date_from"); raw != "" {
 		if ts, err := time.Parse(time.RFC3339, raw); err == nil {
@@ -489,12 +491,31 @@ func (a *API) assets(w http.ResponseWriter, r *http.Request) {
 			params.DateTo = &ts
 		}
 	}
+	cursorCompatible := (params.Sort == "" || params.Sort == "last_seen") &&
+		(params.Order == "" || strings.EqualFold(params.Order, "desc"))
+	if cursorRaw := strings.TrimSpace(q.Get("cursor")); cursorRaw != "" {
+		if !cursorCompatible || params.Offset != 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cursor pagination requires the default last_seen desc ordering and offset=0"})
+			return
+		}
+		lastSeen, hostUUID, err := decodeAssetCursor(cursorRaw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		params.CursorLastSeen = &lastSeen
+		params.CursorHostUUID = hostUUID
+	}
 	out, total, err := a.store.AssetsPaginated(r.Context(), params)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
+	if cursorCompatible && len(out) == limit {
+		last := out[len(out)-1]
+		w.Header().Set("X-Next-Cursor", encodeAssetCursor(last.LastSeen, last.HostUUID))
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -1322,6 +1343,7 @@ func cors(allowedOrigins string, next http.Handler) http.Handler {
 		w.Header().Add("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Headers", "content-type, authorization")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS, PUT, DELETE")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Total-Count, X-Next-Cursor")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

@@ -703,6 +703,14 @@ through the normal telemetry/component inventory pipeline and audited as
 `SBOM_IMPORT`. This lets CI or external scanners feed inventory without an
 installed agent.
 
+**Agent inventory cursor pagination.** `GET /api/assets` supports offset paging
+plus opaque keyset cursors for the default `last_seen desc, host_uuid asc`
+ordering: full pages return `X-Next-Cursor` and callers pass it as `cursor`
+with `offset=0` (incompatible sort/order or malformed cursors return `400`).
+`X-Total-Count` always reports all matching rows, and newer assets inserted
+before the cursor do not shift subsequent pages. This is intended for very
+large inventories alongside the Fleet Command 50-row paginated table.
+
 **Component catalog pagination.** The CBOM component table is server-paginated
 in 12-row pages against `GET /api/components`, sending `limit`/`offset`,
 search (`name`, `file_path`, `bom_ref`) and name/type/path sort order to the

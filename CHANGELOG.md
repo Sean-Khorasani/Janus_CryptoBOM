@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Asset keyset cursor pagination and 50k load coverage: `GET /api/assets`
+  accepts an opaque `cursor` for the default `last_seen desc, host_uuid asc`
+  ordering, returns `X-Next-Cursor` on full pages, rejects incompatible
+  sort/order/offset/cursor values with `400`, and keeps `X-Total-Count` as the
+  filtered total. Fixed shadowed tenant filtering on `AssetsPaginated` so the
+  fleet inventory query and count are actually tenant-scoped. Added handler
+  contract tests and a live Postgres tie-break + 50,000-asset cursor-walk test
+  (inserting a newer asset mid-walk verifies no shifts/duplicates); CORS now
+  exposes `X-Total-Count`/`X-Next-Cursor`. API_REFERENCE/OpenAPI/GUIDE updated.
 - Agent `.janusbaseline` CLI workflow: `janus-agent baseline [PATH]` prints
   stable side-channel fingerprints, `--write` merges generated entries into
   `PATH/.janusbaseline` while preserving existing notes/entries, and

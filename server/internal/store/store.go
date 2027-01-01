@@ -658,6 +658,10 @@ type FleetQueryParams struct {
 	Severity int
 	DateFrom *time.Time
 	DateTo   *time.Time
+	// CursorLastSeen/CursorHostUUID implement keyset pagination for the default
+	// last_seen DESC, host_uuid ASC asset ordering.
+	CursorLastSeen *time.Time
+	CursorHostUUID string
 	// TenantID, when non-empty, restricts results to assets in that tenant (WP-020
 	// row-level scoping). Empty means no tenant filter (callers that don't scope).
 	TenantID string
@@ -2781,8 +2785,13 @@ func (p *Postgres) AssetsPaginated(ctx context.Context, params FleetQueryParams)
 		where += clause + "$" + fmt.Sprint(len(args))
 	}
 	// Row-level tenant scoping (WP-020): restrict to the caller's tenant when set.
-	if params.TenantID != "" {
-		add(" AND a.tenant_id = ", params.TenantID)
+	// Accept the embedded QueryParams.TenantID as a fallback for internal callers.
+	tenantID := params.TenantID
+	if tenantID == "" {
+		tenantID = params.QueryParams.TenantID
+	}
+	if tenantID != "" {
+		add(" AND a.tenant_id = ", tenantID)
 	}
 	if params.Search != "" {
 		args = append(args, "%"+params.Search+"%")
@@ -2818,7 +2827,21 @@ func (p *Postgres) AssetsPaginated(ctx context.Context, params FleetQueryParams)
 	if params.DateTo != nil {
 		add(" AND a.last_seen<=", *params.DateTo)
 	}
+	// Count total matching filters (not the remaining rows after a keyset cursor).
+	countWhere := where
 	countArgs := append([]any(nil), args...)
+	if params.CursorLastSeen != nil {
+		// Stable keyset cursor for default ordering (last_seen DESC, host_uuid ASC);
+		// new/recent rows before the cursor do not shift subsequent pages.
+		sortCol = "a.last_seen"
+		order = "DESC"
+		params.Offset = 0
+		args = append(args, *params.CursorLastSeen)
+		timeArg := len(args)
+		args = append(args, params.CursorHostUUID)
+		hostArg := len(args)
+		where += fmt.Sprintf(" AND (a.last_seen < $%d OR (a.last_seen = $%d AND a.host_uuid > $%d))", timeArg, timeArg, hostArg)
+	}
 	args = append(args, params.Limit, params.Offset)
 	limitPlaceholder, offsetPlaceholder := "$"+fmt.Sprint(len(args)-1), "$"+fmt.Sprint(len(args))
 	rows, err := p.pool.Query(ctx, p.assetSelect()+where+" ORDER BY "+sortCol+" "+order+", a.host_uuid ASC LIMIT "+limitPlaceholder+" OFFSET "+offsetPlaceholder, args...)
@@ -2831,7 +2854,7 @@ func (p *Postgres) AssetsPaginated(ctx context.Context, params FleetQueryParams)
 		return nil, 0, err
 	}
 	var total int64
-	if err := p.pool.QueryRow(ctx, "SELECT count(*) FROM ("+p.assetSelect()+where+") fleet", countArgs...).Scan(&total); err != nil {
+	if err := p.pool.QueryRow(ctx, "SELECT count(*) FROM ("+p.assetSelect()+countWhere+") fleet", countArgs...).Scan(&total); err != nil {
 		total = int64(len(assets))
 	}
 	return assets, total, nil
