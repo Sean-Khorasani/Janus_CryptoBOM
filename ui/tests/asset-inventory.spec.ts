@@ -102,10 +102,11 @@ test("asset metadata panel edits tags/lifecycle and shows history", async ({ pag
   await page.waitForFunction(() => document.getElementById("tab-fleet") !== null);
   await page.evaluate(() => document.getElementById("tab-fleet")?.click());
   await expect(page.getByText("Agent Inventory")).toBeVisible();
-  // Wait for both the server-paginated inventory and the dashboard-level
-  // asset snapshot to settle so the first click cannot race a parent re-render.
+  // Wait for the server-paginated AgentFleetInventory row and target it
+  // directly instead of matching the first row with the hostname (which can be
+  // the dashboard-level FleetManagement row before the inventory row loads).
   await expect(page.getByTestId("host-row-agent-1")).toBeVisible();
-  const agentRow = page.getByRole("row").filter({ hasText: "finance-linux-01" }).first();
+  const agentRow = page.getByTestId("fleet-inventory-row-agent-1");
   await expect(agentRow).toBeVisible();
   await agentRow.click();
 

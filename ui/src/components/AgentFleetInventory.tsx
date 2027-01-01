@@ -232,7 +232,7 @@ export function AgentFleetInventory() {
               </th>
             ))}
           </tr></thead>
-          <tbody>{agents.map(agent => <tr key={agent.host_uuid} onClick={() => openAgent(agent)} className="cursor-pointer border-b border-[#edf1ea] hover:bg-[#edf1ea]/40 dark:border-[#2a3a30]">
+          <tbody>{agents.map(agent => <tr key={agent.host_uuid} data-testid={`fleet-inventory-row-${agent.host_uuid}`} onClick={() => openAgent(agent)} className="cursor-pointer border-b border-[#edf1ea] hover:bg-[#edf1ea]/40 dark:border-[#2a3a30]">
             <td className="p-2" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${agent.hostname}`} checked={selectedAgents.has(agent.host_uuid)} onChange={e => setSelectedAgents(previous => { const next=new Set(previous); e.target.checked ? next.add(agent.host_uuid) : next.delete(agent.host_uuid); return next; })} /></td>
             <td className="p-2"><strong>{agent.hostname}</strong><div className="font-mono text-[10px] text-[#697469]">{agent.host_uuid}</div></td>
             <td className="p-2">{agent.os_name} {agent.os_version}<div>{agent.arch}</div></td>
