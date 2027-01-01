@@ -337,6 +337,16 @@ func SendRoute(ctx context.Context, route store.NotificationRoute, alert Alert, 
 			return fmt.Errorf("elastic route has no URL target")
 		}
 		return postElasticEvent(ctx, client, target, route.Config, alert)
+	case "sentinel":
+		if target == "" {
+			return fmt.Errorf("sentinel route has no workspace URL target")
+		}
+		return postSentinelEvent(ctx, client, target, route.Config, alert)
+	case "qradar":
+		if target == "" {
+			return fmt.Errorf("qradar route has no console URL target")
+		}
+		return postQRadarOffense(ctx, client, target, route.Config, alert)
 	case "email":
 		return sendEmailRoute(route, alert, smtpSend)
 	default:
@@ -543,6 +553,101 @@ func postElasticEvent(ctx context.Context, client *http.Client, url string, cfg 
 	headers := map[string]string{"Content-Type": "application/json"}
 	if key := strings.TrimSpace(cfg["api_key"]); key != "" {
 		headers["Authorization"] = "ApiKey " + key
+	}
+	return postWithHeaders(ctx, client, url, body, headers, func(code int) bool { return code >= 200 && code < 300 })
+}
+
+func severityMarker(sev int) string {
+	switch {
+	case sev >= 5:
+		return "critical"
+	case sev == 4:
+		return "high"
+	case sev == 3:
+		return "medium"
+	case sev == 2:
+		return "low"
+	default:
+		return "info"
+	}
+}
+
+// postSentinelEvent sends a finding to the Microsoft Sentinel / Log Analytics
+// Data Collector API using SharedKey HMAC-SHA256 authorization.
+func postSentinelEvent(ctx context.Context, client *http.Client, endpoint string, cfg map[string]string, a Alert) error {
+	workspaceID := strings.TrimSpace(cfg["workspace_id"])
+	sharedKey := strings.TrimSpace(cfg["shared_key"])
+	if workspaceID == "" || sharedKey == "" {
+		return fmt.Errorf("sentinel route requires workspace_id and shared_key")
+	}
+	keyBytes, err := base64.StdEncoding.DecodeString(sharedKey)
+	if err != nil || len(keyBytes) == 0 {
+		return fmt.Errorf("sentinel shared_key must be valid base64")
+	}
+	logType := strings.TrimSpace(cfg["log_type"])
+	if logType == "" {
+		logType = "JanusFindings"
+	}
+	record := map[string]any{
+		"TimeGenerated": time.Now().UTC().Format(time.RFC3339),
+		"FindingId":     a.FindingID,
+		"TenantId":      a.TenantID,
+		"Title":         a.Title,
+		"Hostname":      firstNonEmpty(a.Hostname, a.HostUUID, "unknown"),
+		"HostUUID":      a.HostUUID,
+		"Algorithm":     a.Algorithm,
+		"PolicyRule":    a.PolicyRule,
+		"Description":   a.Description,
+		"Severity":      a.Severity,
+		"SeverityTag":   severityMarker(a.Severity),
+		"DedupKey":      a.dedupKey(),
+	}
+	body, _ := json.Marshal([]map[string]any{record})
+	date := time.Now().UTC().Format(http.TimeFormat)
+	stringToSign := fmt.Sprintf("POST\n%d\napplication/json\nx-ms-date:%s\n/api/logs", len(body), date)
+	mac := hmac.New(sha256.New, keyBytes)
+	mac.Write([]byte(stringToSign))
+	signature := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	headers := map[string]string{
+		"Content-Type":         "application/json",
+		"Authorization":        "SharedKey " + workspaceID + ":" + signature,
+		"Log-Type":             logType,
+		"x-ms-date":            date,
+		"time-generated-field": "TimeGenerated",
+	}
+	return postWithHeaders(ctx, client, endpoint, body, headers, func(code int) bool { return code >= 200 && code < 300 })
+}
+
+// postQRadarOffense creates a QRadar offense through the REST API using the
+// SEC token header.
+func postQRadarOffense(ctx context.Context, client *http.Client, baseURL string, cfg map[string]string, a Alert) error {
+	token := strings.TrimSpace(cfg["sec_token"])
+	if token == "" {
+		return fmt.Errorf("qradar route has no SEC token")
+	}
+	sev := a.Severity
+	if sev < 1 {
+		sev = 1
+	}
+	if sev > 5 {
+		sev = 5
+	}
+	scaled := sev * 2
+	payload := map[string]any{
+		"description": a.summary(),
+		"severity":    scaled,
+		"magnitude":   scaled,
+		"credibility": scaled,
+		"relevance":   scaled,
+		"source":      firstNonEmpty(a.Hostname, a.HostUUID, "janus"),
+		"event_count": 1,
+		"flow_count":  0,
+	}
+	body, _ := json.Marshal(payload)
+	url := strings.TrimRight(baseURL, "/") + "/api/siem/offenses"
+	headers := map[string]string{
+		"Content-Type": "application/json",
+		"SEC":          token,
 	}
 	return postWithHeaders(ctx, client, url, body, headers, func(code int) bool { return code >= 200 && code < 300 })
 }

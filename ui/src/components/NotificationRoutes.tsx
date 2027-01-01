@@ -54,6 +54,10 @@ type FormState = {
   servicenow_category: string;
   elastic_api_key: string;
   elastic_dataset: string;
+  sentinel_workspace_id: string;
+  sentinel_shared_key: string;
+  sentinel_log_type: string;
+  qradar_sec_token: string;
   region: string;
   min_severity: number;
   dedup_minutes: number;
@@ -84,6 +88,10 @@ const emptyForm: FormState = {
   servicenow_category: "",
   elastic_api_key: "",
   elastic_dataset: "",
+  sentinel_workspace_id: "",
+  sentinel_shared_key: "",
+  sentinel_log_type: "",
+  qradar_sec_token: "",
   region: "us",
   min_severity: 5,
   dedup_minutes: 60,
@@ -92,7 +100,7 @@ const emptyForm: FormState = {
   enabled: true
 };
 
-const channels = ["slack", "teams", "webhook", "email", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow", "elastic"];
+const channels = ["slack", "teams", "webhook", "email", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow", "elastic", "sentinel", "qradar"];
 
 function authHeaders(extra: Record<string, string> = {}) {
   const token = localStorage.getItem("janus_token");
@@ -165,6 +173,10 @@ export function NotificationRoutes() {
       servicenow_category: cfg.category || "",
       elastic_api_key: cfg.api_key || "",
       elastic_dataset: cfg.dataset || "",
+      sentinel_workspace_id: cfg.workspace_id || "",
+      sentinel_shared_key: cfg.shared_key || "",
+      sentinel_log_type: cfg.log_type || "",
+      qradar_sec_token: cfg.sec_token || "",
       region: cfg.region || "us",
       min_severity: route.min_severity || 5,
       dedup_minutes: route.dedup_minutes ?? 60,
@@ -208,6 +220,12 @@ export function NotificationRoutes() {
     } else if (form.channel === "elastic") {
       if (form.elastic_api_key) config.api_key = form.elastic_api_key;
       if (form.elastic_dataset.trim()) config.dataset = form.elastic_dataset.trim();
+    } else if (form.channel === "sentinel") {
+      config.workspace_id = form.sentinel_workspace_id.trim();
+      if (form.sentinel_shared_key) config.shared_key = form.sentinel_shared_key;
+      if (form.sentinel_log_type.trim()) config.log_type = form.sentinel_log_type.trim();
+    } else if (form.channel === "qradar") {
+      if (form.qradar_sec_token) config.sec_token = form.qradar_sec_token;
     }
     const body = {
       name: form.name,
@@ -312,8 +330,8 @@ export function NotificationRoutes() {
             </select>
           </label>
           <label className="md:col-span-2">
-            {form.channel === "email" ? "Recipient emails (comma-separated)" : form.channel === "pagerduty" ? "PagerDuty routing key" : form.channel === "opsgenie" ? "Opsgenie API key" : form.channel === "splunk_hec" ? "Splunk HEC URL (https; http localhost only)" : form.channel === "jira" ? "Jira base URL (https; http localhost only)" : form.channel === "servicenow" ? "ServiceNow instance URL (https; http localhost only)" : form.channel === "elastic" ? "Elastic webhook URL (https; http localhost only)" : "Webhook URL (https; http localhost only)"}
-            <input aria-label="Route target" required value={form.target} onChange={e => setForm({ ...form, target: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder={form.channel === "email" ? "soc@example.com" : form.channel === "slack" || form.channel === "teams" || form.channel === "webhook" ? "https://hooks.example.com/..." : form.channel === "splunk_hec" ? "https://splunk.example:8088/services/collector/event" : form.channel === "jira" ? "https://your-domain.atlassian.net" : form.channel === "servicenow" ? "https://your-instance.service-now.com" : form.channel === "elastic" ? "https://elastic.example/_doc" : "routing-key"} />
+            {form.channel === "email" ? "Recipient emails (comma-separated)" : form.channel === "pagerduty" ? "PagerDuty routing key" : form.channel === "opsgenie" ? "Opsgenie API key" : form.channel === "splunk_hec" ? "Splunk HEC URL (https; http localhost only)" : form.channel === "jira" ? "Jira base URL (https; http localhost only)" : form.channel === "servicenow" ? "ServiceNow instance URL (https; http localhost only)" : form.channel === "elastic" ? "Elastic webhook URL (https; http localhost only)" : form.channel === "sentinel" ? "Sentinel Data Collector URL (https; http localhost only)" : form.channel === "qradar" ? "QRadar console URL (https; http localhost only)" : "Webhook URL (https; http localhost only)"}
+            <input aria-label="Route target" required value={form.target} onChange={e => setForm({ ...form, target: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder={form.channel === "email" ? "soc@example.com" : form.channel === "slack" || form.channel === "teams" || form.channel === "webhook" ? "https://hooks.example.com/..." : form.channel === "splunk_hec" ? "https://splunk.example:8088/services/collector/event" : form.channel === "jira" ? "https://your-domain.atlassian.net" : form.channel === "servicenow" ? "https://your-instance.service-now.com" : form.channel === "elastic" ? "https://elastic.example/_doc" : form.channel === "sentinel" ? "https://<workspace>.ods.opinsights.azure.com/api/logs?api-version=2016-04-01" : form.channel === "qradar" ? "https://qradar.example" : "routing-key"} />
           </label>
           {form.channel === "splunk_hec" && (
             <>
@@ -348,6 +366,28 @@ export function NotificationRoutes() {
                 <input aria-label="Elastic dataset" value={form.elastic_dataset} onChange={e => setForm({ ...form, elastic_dataset: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="janus.finding" />
               </label>
             </>
+          )}
+          {form.channel === "sentinel" && (
+            <>
+              <label>
+                Workspace ID
+                <input aria-label="Sentinel workspace ID" required value={form.sentinel_workspace_id} onChange={e => setForm({ ...form, sentinel_workspace_id: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" placeholder="00000000-0000-0000-0000-000000000000" />
+              </label>
+              <label>
+                Shared key (base64, masked)
+                <input aria-label="Sentinel shared key" required value={form.sentinel_shared_key} onChange={e => setForm({ ...form, sentinel_shared_key: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" type="password" autoComplete="new-password" />
+              </label>
+              <label>
+                Log type (optional)
+                <input aria-label="Sentinel log type" value={form.sentinel_log_type} onChange={e => setForm({ ...form, sentinel_log_type: e.target.value })} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" placeholder="JanusFindings" />
+              </label>
+            </>
+          )}
+          {form.channel === "qradar" && (
+            <label>
+              SEC token (masked)
+              <input aria-label="QRadar SEC token" required value={form.qradar_sec_token} onChange={e => setForm({ ...form, qradar_sec_token: e.target.value })} className="mt-1 w-full rounded border p-2 font-mono dark:bg-[#0d1210]" type="password" autoComplete="new-password" />
+            </label>
           )}
           {form.channel === "jira" && (
             <>

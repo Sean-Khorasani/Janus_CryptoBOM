@@ -272,7 +272,18 @@ document (`@timestamp`, `event.kind/category/action/dataset/severity/id`,
 `rule`, `host`, `message` and a `janus` object) to the validated HTTPS (or
 localhost HTTP) target, sending `Authorization: ApiKey <config.api_key>` when an
 `api_key` is configured and supporting an optional `dataset` (default
-`janus.finding`); `api_key` is masked/preserved on updates. These channels require HTTPS (or localhost HTTP) target
+`janus.finding`); `api_key` is masked/preserved on updates. The `sentinel` channel POSTs a
+JSON array record (`TimeGenerated`, `FindingId`, `Title`, `Hostname`,
+`Algorithm`, `PolicyRule`, `Description`, `Severity`, `SeverityTag`, `DedupKey`)
+to the Log Analytics Data Collector endpoint using `Authorization: SharedKey
+<workspace_id>:<signature>` (HMAC-SHA256 over the canonical string-to-sign),
+`Log-Type` (config `log_type`, default `JanusFindings`), `x-ms-date` and
+`time-generated-field: TimeGenerated`; `config.workspace_id` and base64
+`config.shared_key` are required, `shared_key` is masked/preserved. The
+`qradar` channel POSTs an offense to `<target>/api/siem/offenses` with the
+`SEC: <config.sec_token>` header, offense description, severity/magnitude/
+credibility/relevance scaled from the finding severity (1-5 → 2-10), source and
+event counts; `config.sec_token` is required and masked/preserved. These channels require HTTPS (or localhost HTTP) target
 base URLs, validate config, mask targets/secrets on reads and preserve masked
 secrets on updates; existing test sends and delivery retries apply.
 Failed deliveries retry with exponential backoff

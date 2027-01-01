@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Microsoft Sentinel and QRadar notification channels: `sentinel` routes POST a
+  Log Analytics Data Collector JSON record array with SharedKey HMAC-SHA256
+  authorization (`workspace_id` + masked base64 `shared_key`, optional
+  `log_type`, default `JanusFindings`); `qradar` routes POST a severity-scaled
+  offense to `<target>/api/siem/offenses` using the masked `sec_token` `SEC`
+  header. Both channels validate URLs/configs, mask target/secrets on reads,
+  preserve masked secrets on updates, and add Notification Routes UI fields.
+  Notify/handler tests and Playwright `notification-siem` coverage added.
 - Elastic notification channel: `elastic` routes POST an ECS-style alert document
   (`@timestamp`, `event.*`, `rule`, `host`, `message`, `janus` metadata) to a
   validated target URL, with optional masked `api_key` (`Authorization: ApiKey

@@ -1119,7 +1119,7 @@ paths:
       responses: { '200': { description: Routes } }
     post:
       tags: [Admin & governance]
-      summary: Create a notification route (slack|teams|webhook|email|pagerduty|opsgenie|splunk_hec|jira|servicenow|elastic; operator/admin)
+      summary: Create a notification route (slack|teams|webhook|email|pagerduty|opsgenie|splunk_hec|jira|servicenow|elastic|sentinel|qradar; operator/admin)
       responses: { '201': { description: Created (masked) }, '400': { $ref: '#/components/responses/BadRequest' }, '403': { $ref: '#/components/responses/Forbidden' } }
   /api/notifications/routes/{id}:
     get:

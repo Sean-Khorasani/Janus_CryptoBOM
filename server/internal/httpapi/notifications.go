@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -236,7 +237,7 @@ func (a *API) notificationTest(w http.ResponseWriter, r *http.Request, tenant st
 
 func maskNotificationRoute(route store.NotificationRoute) store.NotificationRoute {
 	switch strings.ToLower(route.Channel) {
-	case "slack", "teams", "webhook", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow", "elastic":
+	case "slack", "teams", "webhook", "pagerduty", "opsgenie", "splunk_hec", "jira", "servicenow", "elastic", "sentinel", "qradar":
 		if route.Target != "" {
 			route.Target = maskedSecret
 		}
@@ -321,11 +322,13 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		"jira":       {"email": true, "api_token": true, "project_key": true, "issue_type": true},
 		"servicenow": {"username": true, "password": true, "urgency": true, "category": true},
 		"elastic":    {"api_key": true, "dataset": true},
+		"sentinel":   {"workspace_id": true, "shared_key": true, "log_type": true},
+		"qradar":     {"sec_token": true},
 		"email":      {"smtp_addr": true, "smtp_from": true, "smtp_username": true, "smtp_password": true, "to": true},
 	}
 	keys, ok := allowedKeys[route.Channel]
 	if !ok {
-		return fmt.Errorf("unsupported channel %q (expected slack, teams, webhook, email, pagerduty, opsgenie, splunk_hec, jira, servicenow or elastic)", route.Channel)
+		return fmt.Errorf("unsupported channel %q (expected slack, teams, webhook, email, pagerduty, opsgenie, splunk_hec, jira, servicenow, elastic, sentinel or qradar)", route.Channel)
 	}
 	for k, v := range route.Config {
 		if !keys[k] {
@@ -336,7 +339,7 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		}
 	}
 	switch route.Channel {
-	case "slack", "teams", "webhook", "splunk_hec", "jira", "servicenow", "elastic":
+	case "slack", "teams", "webhook", "splunk_hec", "jira", "servicenow", "elastic", "sentinel", "qradar":
 		if route.Target == "" {
 			return fmt.Errorf("target URL is required for %s", route.Channel)
 		}
@@ -371,6 +374,24 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 				return fmt.Errorf("servicenow urgency must be 1, 2 or 3")
 			}
 		}
+		if route.Channel == "sentinel" {
+			if strings.TrimSpace(route.Config["workspace_id"]) == "" {
+				return fmt.Errorf("sentinel route requires config workspace_id")
+			}
+			sharedKey := strings.TrimSpace(route.Config["shared_key"])
+			if sharedKey == "" {
+				return fmt.Errorf("sentinel route requires config shared_key")
+			}
+			if decoded, err := base64.StdEncoding.DecodeString(sharedKey); err != nil || len(decoded) == 0 {
+				return fmt.Errorf("sentinel shared_key must be valid base64")
+			}
+			if logType := strings.TrimSpace(route.Config["log_type"]); logType != "" && !validSentinelLogType(logType) {
+				return fmt.Errorf("sentinel log_type must be 1-100 letters/digits/underscores")
+			}
+		}
+		if route.Channel == "qradar" && strings.TrimSpace(route.Config["sec_token"]) == "" {
+			return fmt.Errorf("qradar route requires config sec_token")
+		}
 	case "pagerduty", "opsgenie":
 		if route.Target == "" {
 			return fmt.Errorf("target routing/API key is required for %s", route.Channel)
@@ -387,6 +408,19 @@ func validateNotificationRoute(route *store.NotificationRoute) error {
 		}
 	}
 	return nil
+}
+
+func validSentinelLogType(logType string) bool {
+	if len(logType) < 1 || len(logType) > 100 {
+		return false
+	}
+	for i := 0; i < len(logType); i++ {
+		c := logType[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func validJiraProjectKey(key string) bool {
