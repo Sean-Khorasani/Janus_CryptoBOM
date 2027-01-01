@@ -144,6 +144,7 @@ type Store interface {
 	PurgeTenantData(ctx context.Context, tenantID string) (map[string]int64, error)
 	GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*AgentUpdatePolicy, error)
 	UpsertAgentUpdatePolicy(ctx context.Context, tenantID string, p *AgentUpdatePolicy, updatedBy string) error
+	SearchTenant(ctx context.Context, tenantID, query string, limit int) (*SearchResults, error)
 	GetAssetMetadata(ctx context.Context, hostUUID string) (*AssetMetadata, error)
 	UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, updatedBy string) error
 	DeleteAssetMetadata(ctx context.Context, hostUUID string) (bool, error)
@@ -4281,6 +4282,185 @@ func (p *Postgres) CreateTenant(ctx context.Context, t *Tenant) error {
 }
 
 // ListTenants returns all tenants, newest first.
+// SearchHit is one tenant-scoped global search result.
+type SearchHit struct {
+	Type            string     `json:"type"`
+	ID              string     `json:"id"`
+	Title           string     `json:"title"`
+	Subtitle        string     `json:"subtitle,omitempty"`
+	HostUUID        string     `json:"host_uuid,omitempty"`
+	Hostname        string     `json:"hostname,omitempty"`
+	Severity        int        `json:"severity,omitempty"`
+	Status          string     `json:"status,omitempty"`
+	LifecycleStatus string     `json:"lifecycle_status,omitempty"`
+	Tags            []string   `json:"tags,omitempty"`
+	NotAfter        *time.Time `json:"not_after,omitempty"`
+}
+
+// SearchResults groups tenant-scoped search hits by resource type.
+type SearchResults struct {
+	Query        string      `json:"query"`
+	Limit        int         `json:"limit"`
+	Assets       []SearchHit `json:"assets"`
+	Findings     []SearchHit `json:"findings"`
+	Components   []SearchHit `json:"components"`
+	Certificates []SearchHit `json:"certificates"`
+	Total        int         `json:"total"`
+}
+
+func likeContains(q string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(q) + "%"
+}
+
+// SearchTenant searches tenant assets (including lifecycle metadata owner/
+// service/tags), findings, latest-scan components and TLS certificates using
+// case-insensitive substring matching, capped at limit hits per category.
+func (p *Postgres) SearchTenant(ctx context.Context, tenantID, query string, limit int) (*SearchResults, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	pattern := likeContains(query)
+	out := &SearchResults{
+		Query: query, Limit: limit,
+		Assets: []SearchHit{}, Findings: []SearchHit{},
+		Components: []SearchHit{}, Certificates: []SearchHit{},
+	}
+	// Assets (with metadata owner/business service/tags).
+	rows, err := p.pool.Query(ctx, `SELECT a.host_uuid, a.hostname, a.os_name, a.os_version, a.observed_ip,
+  COALESCE(m.owner,''), COALESCE(m.business_service,''), COALESCE(m.lifecycle_status,'active'),
+  COALESCE(m.tags, '{}'::text[])
+FROM assets a LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
+WHERE a.tenant_id=$1 AND (
+  a.hostname ILIKE $2 ESCAPE '\' OR a.host_uuid ILIKE $2 ESCAPE '\' OR
+  a.os_name ILIKE $2 ESCAPE '\' OR a.os_version ILIKE $2 ESCAPE '\' OR
+  a.observed_ip ILIKE $2 ESCAPE '\' OR a.dns_name ILIKE $2 ESCAPE '\' OR
+  COALESCE(m.owner,'') ILIKE $2 ESCAPE '\' OR
+  COALESCE(m.business_service,'') ILIKE $2 ESCAPE '\' OR
+  EXISTS (SELECT 1 FROM unnest(COALESCE(m.tags, '{}'::text[])) tag WHERE tag ILIKE $2 ESCAPE '\')
+)
+ORDER BY a.hostname, a.host_uuid LIMIT $3`, tenantID, pattern, limit)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var h SearchHit
+		var osName, osVer, ip, owner, service string
+		if err := rows.Scan(&h.ID, &h.Title, &osName, &osVer, &ip, &owner, &service, &h.LifecycleStatus, &h.Tags); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		h.Type = "asset"
+		h.HostUUID = h.ID
+		h.Hostname = h.Title
+		h.Subtitle = strings.TrimSpace(osName + " " + osVer + " " + ip + " " + owner + " " + service)
+		out.Assets = append(out.Assets, h)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	// Findings.
+	rows, err = p.pool.Query(ctx, `SELECT cf.finding_id, cf.title, cf.severity, COALESCE(cf.status,'open'),
+  cf.algorithm, cf.asset_ref, cf.host_uuid, a.hostname
+FROM crypto_findings cf JOIN assets a ON a.host_uuid = cf.host_uuid
+WHERE a.tenant_id=$1 AND (
+  cf.title ILIKE $2 ESCAPE '\' OR cf.description ILIKE $2 ESCAPE '\' OR
+  cf.algorithm ILIKE $2 ESCAPE '\' OR cf.asset_ref ILIKE $2 ESCAPE '\' OR
+  cf.policy_rule_id ILIKE $2 ESCAPE '\' OR cf.host_uuid ILIKE $2 ESCAPE '\' OR
+  cf.migration_profile ILIKE $2 ESCAPE '\'
+)
+ORDER BY cf.severity DESC, cf.created_at DESC LIMIT $3`, tenantID, pattern, limit)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var h SearchHit
+		var algorithm, assetRef string
+		if err := rows.Scan(&h.ID, &h.Title, &h.Severity, &h.Status, &algorithm, &assetRef, &h.HostUUID, &h.Hostname); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		h.Type = "finding"
+		h.Subtitle = strings.TrimSpace(algorithm + " " + assetRef)
+		out.Findings = append(out.Findings, h)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	// Components from each host's latest scan.
+	rows, err = p.pool.Query(ctx, `SELECT sc.bom_ref, sc.name, sc.version, sc.component_type, sc.language,
+  sc.host_uuid, a.hostname
+FROM scan_components sc JOIN assets a ON a.host_uuid = sc.host_uuid
+WHERE a.tenant_id=$1 AND sc.scan_id IN (
+  SELECT DISTINCT ON (host_uuid) scan_id FROM scan_runs ORDER BY host_uuid, scan_finished DESC
+) AND (
+  sc.name ILIKE $2 ESCAPE '\' OR sc.version ILIKE $2 ESCAPE '\' OR
+  sc.component_type ILIKE $2 ESCAPE '\' OR sc.file_path ILIKE $2 ESCAPE '\' OR
+  sc.bom_ref ILIKE $2 ESCAPE '\'
+)
+ORDER BY sc.name, sc.version LIMIT $3`, tenantID, pattern, limit)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var h SearchHit
+		var version, ctype, language string
+		if err := rows.Scan(&h.ID, &h.Title, &version, &ctype, &language, &h.HostUUID, &h.Hostname); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		h.Type = "component"
+		h.Subtitle = strings.TrimSpace(version + " " + ctype + " " + language)
+		out.Components = append(out.Components, h)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	// TLS certificates.
+	rows, err = p.pool.Query(ctx, `SELECT tc.cert_id, COALESCE(tc.subject, tc.target), tc.issuer, tc.target,
+  tc.host_uuid, a.hostname, tc.not_after
+FROM tls_certificates tc JOIN assets a ON a.host_uuid = tc.host_uuid
+WHERE a.tenant_id=$1 AND (
+  tc.subject ILIKE $2 ESCAPE '\' OR tc.issuer ILIKE $2 ESCAPE '\' OR
+  tc.target ILIKE $2 ESCAPE '\' OR tc.host_uuid ILIKE $2 ESCAPE '\' OR
+  tc.cipher_suite ILIKE $2 ESCAPE '\'
+)
+ORDER BY tc.not_after ASC NULLS LAST LIMIT $3`, tenantID, pattern, limit)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var h SearchHit
+		var issuer string
+		if err := rows.Scan(&h.ID, &h.Title, &issuer, &h.Subtitle, &h.HostUUID, &h.Hostname, &h.NotAfter); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		h.Type = "certificate"
+		h.Status = issuer
+		out.Certificates = append(out.Certificates, h)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	out.Total = len(out.Assets) + len(out.Findings) + len(out.Components) + len(out.Certificates)
+	return out, nil
+}
+
 // AssetMetadata holds tenant-scoped inventory/lifecycle attributes for an
 // asset: ownership, business service, criticality, free-form tags and
 // lifecycle status (active | quarantined | decommissioned). Decommissioned

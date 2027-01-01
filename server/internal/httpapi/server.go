@@ -121,6 +121,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/auth/mfa/verify", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaVerify)))
 	mux.Handle("/api/auth/mfa/disable", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaDisable)))
 	mux.HandleFunc("/api/overview", api.overview)
+	mux.HandleFunc("/api/search", api.search)
 	mux.HandleFunc("/api/readiness/config", api.readinessConfig)
 	mux.HandleFunc("/api/assets", api.assets)
 	mux.HandleFunc("/api/assets/metadata", api.assetMetadataList)

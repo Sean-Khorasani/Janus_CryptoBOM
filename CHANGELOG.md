@@ -7,6 +7,11 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant-scoped global search: `GET /api/search?q=&limit=&type=` returns
+  grouped assets (including lifecycle owner/service/tags), findings, latest
+  scan components and TLS certificates with case-insensitive matching,
+  validation, per-category limits (1–50, default 20), optional type filtering
+  and cross-tenant isolation; handler tests and live Postgres query verified.
 - Asset lifecycle metadata (schema 57 `asset_metadata`): tenant-scoped
   `GET /api/assets/metadata` list with lifecycle/criticality/owner/service/tag/
   full-text filters and `GET/PUT/DELETE /api/assets/metadata/{host_uuid}` for

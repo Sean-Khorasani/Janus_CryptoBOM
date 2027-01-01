@@ -503,6 +503,16 @@ an active/quarantined state. Decommissioned assets are excluded from
 `/api/overview` fleet counts and readiness scoring, and asset metadata is
 included in tenant DSAR exports and purges.
 
+**Global search.** `GET /api/search?q=<term>` (viewer and above) searches the
+caller's tenant across assets (hostname, UUID, OS, observed IP, DNS name,
+owner, business service and tags), findings (title, description, algorithm,
+asset ref, policy rule, migration profile), components from each host's latest
+scan (name, version, type, path, BOM ref) and TLS certificates (subject,
+issuer, target, cipher suite). Substring matching is case-insensitive. `limit`
+(1–50, default 20) caps results per category; `type` optionally narrows to
+`asset`, `finding`, `component` and/or `certificate`. The response groups hits
+by category with `total`; other tenants' records are never included.
+
 **Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +

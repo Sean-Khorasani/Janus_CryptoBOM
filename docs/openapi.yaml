@@ -178,6 +178,21 @@ paths:
                 properties:
                   status: { type: string, enum: [ok, draining] }
                   api_version: { type: string }
+  /api/search:
+    get:
+      tags: [Fleet & inventory]
+      summary: Tenant-scoped global search across assets, findings, components and certificates
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: type, in: query, schema: { type: string }, description: Comma-separated filter of asset, finding, component, certificate }
+      responses:
+        '200':
+          description: Grouped search hits
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResults' }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/overview:
     get:
       tags: [Fleet & inventory]
@@ -1817,6 +1832,30 @@ components:
         id: { type: string }
         name: { type: string }
         created_at: { type: string, format: date-time }
+    SearchHit:
+      type: object
+      properties:
+        type: { type: string, enum: [asset, finding, component, certificate] }
+        id: { type: string }
+        title: { type: string }
+        subtitle: { type: string }
+        host_uuid: { type: string }
+        hostname: { type: string }
+        severity: { type: integer }
+        status: { type: string }
+        lifecycle_status: { type: string }
+        tags: { type: array, items: { type: string } }
+        not_after: { type: string, format: date-time }
+    SearchResults:
+      type: object
+      properties:
+        query: { type: string }
+        limit: { type: integer }
+        total: { type: integer }
+        assets: { type: array, items: { $ref: '#/components/schemas/SearchHit' } }
+        findings: { type: array, items: { $ref: '#/components/schemas/SearchHit' } }
+        components: { type: array, items: { $ref: '#/components/schemas/SearchHit' } }
+        certificates: { type: array, items: { $ref: '#/components/schemas/SearchHit' } }
     AssetMetadata:
       type: object
       properties:

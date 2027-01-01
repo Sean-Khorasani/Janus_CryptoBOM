@@ -35,6 +35,13 @@ type handlerMockStore struct {
 func (m *handlerMockStore) Findings(_ context.Context, _ int, _ string) ([]store.Finding, error) {
 	return m.findings, nil
 }
+func (m *handlerMockStore) SearchTenant(_ context.Context, _ string, query string, limit int) (*store.SearchResults, error) {
+	return &store.SearchResults{
+		Query: query, Limit: limit,
+		Assets: []store.SearchHit{}, Findings: []store.SearchHit{},
+		Components: []store.SearchHit{}, Certificates: []store.SearchHit{},
+	}, nil
+}
 func (m *handlerMockStore) AssetTenant(_ context.Context, hostUUID string) (string, error) {
 	if t := m.hostTenants[hostUUID]; t != "" {
 		return t, nil
