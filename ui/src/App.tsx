@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, BarChart3, FileSearch, Gauge, TerminalSquare, Shield, Sliders, Activity, Brain, TrendingUp, Layers, Settings, ClipboardList } from "lucide-react";
+import { AlertTriangle, BarChart3, FileSearch, Gauge, TerminalSquare, Shield, Sliders, Activity, Brain, TrendingUp, Layers, Settings, ClipboardList, Building2 } from "lucide-react";
 import { useApi } from "./hooks/useApi";
 import { Header } from "./components/Header";
 import type { SearchHit } from "./components/GlobalSearch";
@@ -9,6 +9,7 @@ import { MigrationConsole } from "./components/MigrationConsole";
 import { ComplianceMatrix } from "./components/ComplianceMatrix";
 import { ComplianceExceptions } from "./components/ComplianceExceptions";
 import { CasesPanel } from "./components/CasesPanel";
+import { DepartmentsPanel } from "./components/DepartmentsPanel";
 import { FindingBaselinesPanel } from "./components/FindingBaselinesPanel";
 import { PolicyStudio } from "./components/PolicyStudio";
 import { FleetManagement } from "./components/FleetManagement";
@@ -73,7 +74,7 @@ function App() {
     fetchAgentDiagnostics,
     updateFindingStatus,
   } = useApi(authenticated);
-  const [tab, setTab] = useState<"overview" | "cbom" | "compliance" | "cases" | "policy" | "migrations" | "fleet" | "llm" | "agility" | "analytics" | "waves" | "admin">("overview");
+  const [tab, setTab] = useState<"overview" | "cbom" | "compliance" | "cases" | "org" | "policy" | "migrations" | "fleet" | "llm" | "agility" | "analytics" | "waves" | "admin">("overview");
   const { t } = useI18n();
   const { notify } = useToast();
 
@@ -134,6 +135,7 @@ function App() {
     { id: "cbom" as const, label: t("nav.cbom"), icon: <FileSearch size={16} /> },
     { id: "compliance" as const, label: t("nav.compliance"), icon: <Shield size={16} /> },
     { id: "cases" as const, label: t("nav.cases", "Cases"), icon: <ClipboardList size={16} /> },
+    { id: "org" as const, label: t("nav.organization", "Organization"), icon: <Building2 size={16} /> },
     { id: "policy" as const, label: t("nav.policy_studio"), icon: <Sliders size={16} /> },
     { id: "migrations" as const, label: t("nav.migrations"), icon: <TerminalSquare size={16} /> },
     { id: "fleet" as const, label: t("nav.fleet_command"), icon: <Activity size={16} /> },
@@ -263,6 +265,11 @@ function App() {
             {tab === "cases" && (
               <div role="tabpanel" id="tabpanel-cases" aria-labelledby="tab-cases">
                 <CasesPanel />
+              </div>
+            )}
+            {tab === "org" && (
+              <div role="tabpanel" id="tabpanel-org" aria-labelledby="tab-org">
+                <DepartmentsPanel />
               </div>
             )}
             {tab === "policy" && (

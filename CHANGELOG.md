@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant organization hierarchy (migration 85): `GET/POST /api/departments`
+  and `GET/PUT/DELETE /api/departments/{department_id}` add tenant-scoped
+  department/business-unit nodes with unique lowercase code, name, description,
+  manager, cost center and parent reference; lists return depth-first hierarchy
+  order with computed depth and path, writes require admin, validate
+  same-tenant parents, prevent cycles and limit depth to 8, reject duplicate
+  codes (`409`) and deleting departments with children (`409`), audit
+  `DEPARTMENT_CREATE`/`UPDATE`/`DELETE`, and participate in DSAR export/purge.
+  Adds an Organization tab with hierarchy table and admin create/edit/delete
+  form (read-only for non-admins). Handler/store/live Postgres tests,
+  Playwright `departments.spec.ts` and API_REFERENCE/OpenAPI/GUIDE updates
+  included.
 - SOC case SLA escalation worker (migration 84): adds `escalated_at` and
   `escalation_count` to `soc_cases` with a partial due index;
   `ClaimOverdueSOCCases` atomically claims overdue open cases past the 4-hour

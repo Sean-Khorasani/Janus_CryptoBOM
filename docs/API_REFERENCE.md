@@ -387,6 +387,11 @@ default floor), and all SCIM operations emit `SCIM_*` audit entries.
 | GET | `/api/cases/{case_id}` | - | get a caller-tenant SOC case; `404` for unknown/cross-tenant cases |
 | PUT | `/api/cases/{case_id}` | op/admin | replace a caller-tenant SOC case (requires valid status/priority/queue, validates linked findings, recomputes overdue); `200`, audit `CASE_UPDATE`, `400`/`404` validation or missing case |
 | DELETE | `/api/cases/{case_id}` | op/admin | delete a caller-tenant SOC case; `200`, audit `CASE_DELETE`, `404` for unknown/cross-tenant cases |
+| GET | `/api/departments` | - | list tenant departments in depth-first hierarchy order with computed `depth` and `path` (`Parent / Child`), array and `X-Total-Count` |
+| POST | `/api/departments` | admin | create a department (`code` 1-32 lowercase letters/digits/underscore/hyphen unique per tenant, `name` 1-120, optional `description` <=500, `manager` <=120, `cost_center` <=64, `parent_id` same-tenant existing with max hierarchy depth 8); `201`, audit `DEPARTMENT_CREATE`, `400` validation/unknown parent/depth, `409` duplicate code |
+| GET | `/api/departments/{department_id}` | - | get a caller-tenant department with computed `depth`/`path`; `404` for unknown/cross-tenant departments |
+| PUT | `/api/departments/{department_id}` | admin | update a caller-tenant department (validates unique code, same-tenant parent, cycle prevention and depth limit); `200`, audit `DEPARTMENT_UPDATE`, `400`/`404`/`409` validation, missing or duplicate code |
+| DELETE | `/api/departments/{department_id}` | admin | delete a leaf caller-tenant department; `200`, audit `DEPARTMENT_DELETE`, `409` when the department has child departments, `404` for unknown/cross-tenant departments |
 
 ## Agent ingest
 

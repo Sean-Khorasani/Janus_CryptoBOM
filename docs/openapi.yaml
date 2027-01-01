@@ -2428,6 +2428,96 @@ paths:
         '200': { description: Deleted SOC case }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Case not found in caller tenant }
+  /api/departments:
+    get:
+      tags: [Fleet & inventory]
+      summary: List tenant departments in hierarchy order with computed depth and path
+      responses:
+        '200':
+          description: Departments (X-Total-Count header)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Department' }
+    post:
+      tags: [Fleet & inventory]
+      summary: Create a tenant department (admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, maxLength: 32, description: Lowercase letters, digits, underscores or hyphens }
+                name: { type: string, maxLength: 120 }
+                description: { type: string, maxLength: 500 }
+                manager: { type: string, maxLength: 120 }
+                cost_center: { type: string, maxLength: 64 }
+                parent_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Created department
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Department' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Duplicate department code in caller tenant }
+  /api/departments/{department_id}:
+    get:
+      tags: [Fleet & inventory]
+      summary: Get a caller-tenant department with computed path/depth
+      parameters:
+        - { name: department_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Department
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Department' }
+        '404': { description: Department not found in caller tenant }
+    put:
+      tags: [Fleet & inventory]
+      summary: Update a caller-tenant department (admin; cycle/depth validated; audit-logged)
+      parameters:
+        - { name: department_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, maxLength: 32 }
+                name: { type: string, maxLength: 120 }
+                description: { type: string, maxLength: 500 }
+                manager: { type: string, maxLength: 120 }
+                cost_center: { type: string, maxLength: 64 }
+                parent_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated department
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Department' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Department not found in caller tenant }
+        '409': { description: Duplicate department code in caller tenant }
+    delete:
+      tags: [Fleet & inventory]
+      summary: Delete a leaf department (admin; audit-logged)
+      parameters:
+        - { name: department_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted department }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Department not found in caller tenant }
+        '409': { description: Department has child departments }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -3152,6 +3242,23 @@ components:
         finding_ids:
           type: array
           items: { type: string }
+        created_by: { type: string }
+        updated_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Department:
+      type: object
+      properties:
+        department_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        parent_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        description: { type: string }
+        manager: { type: string }
+        cost_center: { type: string }
+        depth: { type: integer, minimum: 0 }
+        path: { type: string }
         created_by: { type: string }
         updated_by: { type: string }
         created_at: { type: string, format: date-time }

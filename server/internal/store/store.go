@@ -156,6 +156,11 @@ type Store interface {
 	DeleteSOCCase(ctx context.Context, tenantID, caseID string) (bool, error)
 	ClaimOverdueSOCCases(ctx context.Context, now, olderThan time.Time, limit int) ([]SOCCase, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
+	ListDepartments(ctx context.Context, tenantID string) ([]Department, error)
+	GetDepartment(ctx context.Context, tenantID, departmentID string) (*Department, error)
+	CreateDepartment(ctx context.Context, d *Department) (*Department, error)
+	UpdateDepartment(ctx context.Context, d *Department) (*Department, error)
+	DeleteDepartment(ctx context.Context, tenantID, departmentID string) (bool, error)
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
 	ListAgentEnrollmentTokensForTenant(ctx context.Context, tenantID string) ([]AgentEnrollmentToken, error)
@@ -2312,6 +2317,25 @@ ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS escalation_count INTEGER NOT NULL
 CREATE INDEX IF NOT EXISTS idx_soc_cases_sla_escalation
   ON soc_cases(due_at)
   WHERE status NOT IN ('resolved','closed') AND due_at IS NOT NULL;
+`},
+	{85, "Tenant department and business-unit hierarchy", `
+CREATE TABLE IF NOT EXISTS departments (
+  department_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     TEXT NOT NULL DEFAULT 'default',
+  parent_id     UUID REFERENCES departments(department_id),
+  code          TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  manager       TEXT NOT NULL DEFAULT '',
+  cost_center   TEXT NOT NULL DEFAULT '',
+  created_by    TEXT NOT NULL DEFAULT '',
+  updated_by    TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, code)
+);
+CREATE INDEX IF NOT EXISTS idx_departments_tenant_parent
+  ON departments(tenant_id, parent_id, name);
 `},
 }
 
@@ -6745,6 +6769,7 @@ type TenantDataExport struct {
 	RiskRegister           json.RawMessage `json:"risk_register"`
 	CustomDashboards       json.RawMessage `json:"custom_dashboards"`
 	SocCases               json.RawMessage `json:"soc_cases"`
+	Departments            json.RawMessage `json:"departments"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -6859,6 +6884,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.RiskRegister, `SELECT * FROM risk_register_entries WHERE tenant_id=$1 ORDER BY score DESC, updated_at DESC`, nil},
 		{&out.CustomDashboards, `SELECT * FROM custom_dashboards WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.SocCases, `SELECT * FROM soc_cases WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.Departments, `SELECT * FROM departments WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
 		{&out.FindingComments, `SELECT * FROM finding_comments WHERE finding_id IN (` + findingTenant + `) ORDER BY created_at`, nil},
 		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
@@ -6976,6 +7002,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"risk_register_entries", `DELETE FROM risk_register_entries WHERE tenant_id=$1`},
 		{"custom_dashboards", `DELETE FROM custom_dashboards WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
+		{"departments", `DELETE FROM departments WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
 		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},

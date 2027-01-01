@@ -32,7 +32,7 @@ technical/architecture reference, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 Janus CryptoBOM has four components connected by one protobuf contract:
 
 - **Go server** (`janus-server`) — gRPC ingest (:9443) + HTTP/REST/WS API (:8080), PostgreSQL-backed, policy engine, orchestrator, HSM, sandbox simulator.
-- **React dashboard** (`ui/`) - static SPA built to `ui/dist`; twelve tabs (Overview, CBOM, Compliance, Cases, Policy Studio, Migrations, Fleet Command, Agility, Analytics, Wave Plans, LLM Analysis, Settings & Admin); header global search (`Ctrl/Cmd+K`) queries tenant-scoped `/api/search` across assets, findings, components and certificates with grouped results and tab navigation; dark mode, accessibility scaffolding with Playwright axe-core critical-flow scans, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
+- **React dashboard** (`ui/`) - static SPA built to `ui/dist`; thirteen tabs (Overview, CBOM, Compliance, Cases, Organization, Policy Studio, Migrations, Fleet Command, Agility, Analytics, Wave Plans, LLM Analysis, Settings & Admin); header global search (`Ctrl/Cmd+K`) queries tenant-scoped `/api/search` across assets, findings, components and certificates with grouped results and tab navigation; dark mode, accessibility scaffolding with Playwright axe-core critical-flow scans, and English-only UI (localization is locked to English while translation/RTL coverage is completed). Served by the server itself when `JANUS_UI_DIR` is set, or by any SPA-capable static server/reverse proxy (for example Arremon).
 - **Rust agent** (`janus-agent`) — endpoint scanner + active migration engine; passive by default; CLI `--once`, daemon, `check` (CI gate) and `baseline` (`.janusbaseline` generation) modes.
 - **Interceptor** (`janus_interceptor`) — optional OpenSSL hook cdylib.
 
@@ -722,6 +722,19 @@ each tenant's enabled notification routes using finding id
 `case-sla:<case_id>:<escalation_count>`, and appends `CASE_SLA_ESCALATE` audit
 entries. Cases display an `Escalated <n>x` badge when escalated.
 
+**Organization hierarchy.** `GET/POST /api/departments` and
+`GET/PUT/DELETE /api/departments/{department_id}` manage tenant-scoped
+departments (migration 85 `departments`) with unique lowercase `code`,
+`name`, optional description, manager, cost center and self-referencing
+`parent_id`. Lists are returned depth-first with computed `depth` and
+`path` (`Parent / Child`); writes require admin, validate same-tenant parents,
+reject cycles and hierarchy deeper than 8 levels, conflict on duplicate codes,
+refuse deleting departments that have children (`409`), audit
+`DEPARTMENT_CREATE`/`UPDATE`/`DELETE`, and participate in DSAR export/purge.
+The **Organization** tab renders a hierarchy table with indented department
+names, code/path/manager/cost-center columns and an admin create/edit/delete
+form (read-only for non-admin roles).
+
 **Async export jobs.** Beside the synchronous `/api/export/*` endpoints,
 `POST /api/exports` with `{"format":"cyclonedx|csv|sarif|siem"}` queues a
 tenant-scoped export job (schema 61 `export_jobs`, `202`, audit
@@ -830,12 +843,14 @@ bulk status changes that restores the previous status within 10 seconds
 (`data-action="undo-last-triage"`). CSV export uses the active filters (up to
 500 findings).
 
-**Dashboard tabs (twelve):** **Overview** (fleet stats, quantum-readiness score,
+**Dashboard tabs (thirteen):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix + finding-baseline management +
 exception workflow), **Cases** (SOC case queue with priorities, assignees, SLA
 due/overdue indicators, linked tenant findings and create/edit/inline status
-controls), **Policy Studio** (profile authoring + activation, offline impact preview, revision history/diff and rollback, maker-checker proposals),
+controls), **Organization** (hierarchy table for tenant departments/business
+units with depth indentation, path/manager/cost-center columns and admin
+create/edit/delete form), **Policy Studio** (profile authoring + activation, offline impact preview, revision history/diff and rollback, maker-checker proposals),
 **Migrations** (enqueue, simulate, history), **Fleet Command** (agent inventory,
 per-agent scan config, diagnostics, tenant settings, rollout policy,
 notification routes), **Agility** (crypto-agility scorecard - hardcode index,
