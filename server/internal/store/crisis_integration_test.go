@@ -142,11 +142,15 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 			},
 			{
 				FindingID: tenant + "-f2", HostUUID: host, Hostname: "crisis-" + host, BusinessService: "Payments", Owner: "alice",
-				Criticality: "critical", Title: "RSA app", Algorithm: "RSA-2048", TargetAlgorithm: "ML-KEM-768/1024 + ML-DSA-65/87",
-				Severity: 4, AssetRef: "src/app.go", MigrationProfile: "hybrid", Automation: crisis.AutomationManual,
-				AutomationReason: "source change", PriorityScore: 65, PriorityRank: 2, PriorityLevel: "P1", PriorityLabel: "high",
+				Criticality: "critical", Title: "Legacy TLS protocol", Algorithm: "TLSv1.1", TargetAlgorithm: "ML-KEM-768/1024 + ML-DSA-65/87",
+				Severity: 4, AssetRef: "/etc/nginx/nginx.conf:8", ConfigPath: "/etc/nginx/nginx.conf", Service: "nginx",
+				MigrationProfile: "hybrid", Automation: crisis.AutomationAuto,
+				AutomationReason: "deterministic recipe nginx.tls_protocols v1", PriorityScore: 65, PriorityRank: 2, PriorityLevel: "P1", PriorityLabel: "high",
+				RecipeID: "nginx.tls_protocols", RecipeVersion: 1, RecipeTitle: "Nginx TLS 1.3 protocols",
+				RecipeSummary:    "replace ssl_protocols directives with TLSv1.3",
+				RecipePayload:    json.RawMessage(`{"schema":"janus-recipe-v1","recipe_id":"nginx.tls_protocols","version":1,"parameters":{"protocols":["TLSv1.3"]}}`),
 				PriorityFactors:  []crisis.PriorityFactor{{Code: "finding_severity", Points: 25, Detail: "high"}},
-				RecommendedSteps: []string{"manual change"},
+				RecommendedSteps: []string{"run deterministic recipe"},
 				Status:           crisis.ActionStatusOpen,
 			},
 		},
@@ -167,6 +171,10 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 		loaded.Actions[0].FindingID != findingID || loaded.Actions[0].Automation != crisis.AutomationAuto ||
 		loaded.Actions[0].SuggestionID != sugID || len(loaded.Actions[0].PriorityFactors) == 0 ||
 		loaded.Actions[0].RecommendedSteps[0] != "dry-run" ||
+		loaded.Actions[1].RecipeID != "nginx.tls_protocols" || loaded.Actions[1].RecipeVersion != 1 ||
+		loaded.Actions[1].RecipeTitle != "Nginx TLS 1.3 protocols" ||
+		loaded.Actions[1].RecipeSummary != "replace ssl_protocols directives with TLSv1.3" ||
+		string(loaded.Actions[1].RecipePayload) != `{"schema":"janus-recipe-v1","recipe_id":"nginx.tls_protocols","version":1,"parameters":{"protocols":["TLSv1.3"]}}` ||
 		loaded.Summary.PriorityCounts["P0"] != 1 || loaded.Progress.Open != 2 ||
 		len(loaded.BusinessServices) != 1 || loaded.BusinessServices[0].BusinessService != "Payments" {
 		t.Fatalf("loaded plan = %+v", loaded)

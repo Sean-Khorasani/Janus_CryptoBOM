@@ -3023,6 +3023,14 @@ CREATE INDEX IF NOT EXISTS idx_crisis_actions_plan
 CREATE INDEX IF NOT EXISTS idx_crisis_actions_tenant
   ON crisis_actions(tenant_id, status);
 `},
+	{120, "Deterministic remediation recipe metadata on crisis actions", `
+ALTER TABLE crisis_actions
+  ADD COLUMN IF NOT EXISTS recipe_id TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS recipe_version INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS recipe_title TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS recipe_summary TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS recipe_payload TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.

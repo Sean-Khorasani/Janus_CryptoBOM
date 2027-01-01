@@ -1,0 +1,278 @@
+// Package recipes implements the deterministic remediation recipe catalog:
+// versioned, LLM-free config transformations that produce signed migration
+// payloads the agent can apply with backup/validate/reload/rollback semantics.
+package recipes
+
+import (
+	"encoding/json"
+	"path"
+	"strings"
+
+	"github.com/janus-cbom/janus/server/internal/agentcfg"
+)
+
+// SchemaV1 identifies the JSON recipe document understood by the agent.
+const SchemaV1 = "janus-recipe-v1"
+
+// Recipe IDs and versions.
+const (
+	IDNginxTLSProtocols  = "nginx.tls_protocols"
+	IDNginxTLSCiphers    = "nginx.tls_ciphers"
+	IDApacheTLSProtocols = "apache.tls_protocols"
+	IDSSHHardening       = "ssh.sshd_crypto_hardening"
+	IDWindowsSchannel    = "windows.schannel_disable_legacy"
+	recipeVersionV1      = 1
+	SchannelRegistryRoot = `HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL`
+)
+
+const (
+	nginxHardenedCiphers   = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1"
+	apacheHardenedProtocol = "all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1"
+	sshKexAlgorithms       = "mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512"
+	sshCiphers             = "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr"
+	sshMACs                = "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512,hmac-sha2-256"
+	sshHostKeyAlgorithms   = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
+	sshPubkeyAlgorithms    = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
+)
+
+// RecipeInfo is machine-readable catalog metadata for one deterministic recipe.
+type RecipeInfo struct {
+	ID            string `json:"id"`
+	Version       int    `json:"version"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	Service       string `json:"service"`
+	PayloadSchema string `json:"payload_schema"`
+	AppliesWhen   string `json:"applies_when"`
+}
+
+// Finding is the finding context used for deterministic recipe matching.
+type Finding struct {
+	AssetRef     string
+	ConfigPath   string
+	Service      string
+	Algorithm    string
+	PolicyRuleID string
+	Title        string
+}
+
+// Plan is a matched deterministic recipe with the exact payload to persist and
+// later enqueue as a signed migration command.
+type Plan struct {
+	RecipeID   string
+	Version    int
+	Title      string
+	Service    string
+	ConfigPath string
+	Summary    string
+	Payload    string
+}
+
+type recipeDocument struct {
+	Schema     string         `json:"schema"`
+	RecipeID   string         `json:"recipe_id"`
+	Version    int            `json:"version"`
+	Parameters map[string]any `json:"parameters"`
+}
+
+type schannelChange struct {
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Value uint32 `json:"value"`
+}
+
+// Catalog returns the deterministic recipe catalog in stable order.
+func Catalog() []RecipeInfo {
+	return []RecipeInfo{
+		{
+			ID: IDNginxTLSProtocols, Version: recipeVersionV1, Title: "Nginx TLS 1.3 protocols",
+			Description: "Replace ssl_protocols directives with TLSv1.3 in nginx server configs.",
+			Service:     "nginx", PayloadSchema: SchemaV1,
+			AppliesWhen: "nginx config file with a TLS protocol/version finding",
+		},
+		{
+			ID: IDNginxTLSCiphers, Version: recipeVersionV1, Title: "Nginx AEAD cipher suite",
+			Description: "Replace ssl_ciphers directives with an AEAD-only cipher list without RC4/3DES/SHA1.",
+			Service:     "nginx", PayloadSchema: SchemaV1,
+			AppliesWhen: "nginx config file with a legacy cipher finding",
+		},
+		{
+			ID: IDApacheTLSProtocols, Version: recipeVersionV1, Title: "Apache TLS 1.2/1.3 protocols",
+			Description: "Replace SSLProtocol directives with all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1.",
+			Service:     "apache", PayloadSchema: SchemaV1,
+			AppliesWhen: "Apache config file with a TLS protocol/version finding",
+		},
+		{
+			ID: IDSSHHardening, Version: recipeVersionV1, Title: "OpenSSH crypto hardening",
+			Description: "Update or add global KexAlgorithms, Ciphers, MACs, HostKeyAlgorithms and PubkeyAcceptedAlgorithms directives (hybrid PQ KEX, no SHA-1/CBC/3DES/DSA/ssh-rsa).",
+			Service:     "ssh", PayloadSchema: SchemaV1,
+			AppliesWhen: "sshd_config/ssh_config file with a legacy SSH algorithm or key finding",
+		},
+		{
+			ID: IDWindowsSchannel, Version: recipeVersionV1, Title: "Windows Schannel legacy protocol/cipher disable",
+			Description: "Apply Schannel registry policy changes disabling SSL 2.0/3.0, TLS 1.0/1.1, RC4, 3DES and DES while enabling TLS 1.2.",
+			Service:     "windows-schannel-policy", PayloadSchema: "janus-schannel-json-v1",
+			AppliesWhen: "Windows Schannel registry finding for legacy protocol or cipher",
+		},
+	}
+}
+
+func buildRecipeDocument(recipeID string, parameters map[string]any) string {
+	raw, _ := json.Marshal(recipeDocument{
+		Schema: SchemaV1, RecipeID: recipeID, Version: recipeVersionV1, Parameters: parameters,
+	})
+	return string(raw)
+}
+
+func safeAlgorithm(algorithm string) bool {
+	alg := strings.ToUpper(strings.TrimSpace(algorithm))
+	if alg == "" {
+		return false
+	}
+	for _, token := range []string{"ML-KEM", "ML-DSA", "SLH-DSA", "X25519MLKEM", "MLKEM"} {
+		if strings.Contains(alg, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAny(text string, tokens ...string) bool {
+	for _, token := range tokens {
+		if strings.Contains(text, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizePath(p string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
+}
+
+func sshParameters() map[string]any {
+	return map[string]any{
+		"kex_algorithms":      sshKexAlgorithms,
+		"ciphers":             sshCiphers,
+		"macs":                sshMACs,
+		"host_key_algorithms": sshHostKeyAlgorithms,
+		"pubkey_algorithms":   sshPubkeyAlgorithms,
+	}
+}
+
+func schannelPayload() string {
+	root := SchannelRegistryRoot
+	changes := []schannelChange{}
+	disableProtocol := func(proto string) {
+		for _, side := range []string{"Server", "Client"} {
+			base := root + `\Protocols\` + proto + `\` + side
+			changes = append(changes,
+				schannelChange{Path: base, Name: "Enabled", Value: 0},
+				schannelChange{Path: base, Name: "DisabledByDefault", Value: 1},
+			)
+		}
+	}
+	for _, proto := range []string{"SSL 2.0", "SSL 3.0", "TLS 1.0", "TLS 1.1"} {
+		disableProtocol(proto)
+	}
+	for _, side := range []string{"Server", "Client"} {
+		base := root + `\Protocols\TLS 1.2\` + side
+		changes = append(changes,
+			schannelChange{Path: base, Name: "Enabled", Value: 1},
+			schannelChange{Path: base, Name: "DisabledByDefault", Value: 0},
+		)
+	}
+	for _, cipher := range []string{"RC4 128/128", "RC4 64/128", "RC4 56/128", "RC4 40/128", "Triple DES 168", "DES 56/56"} {
+		changes = append(changes, schannelChange{
+			Path: root + `\Ciphers\` + cipher, Name: "Enabled", Value: 0,
+		})
+	}
+	raw, _ := json.Marshal(changes)
+	return string(raw)
+}
+
+// Match returns the deterministic remediation recipe for a finding, if any.
+// Safe PQC algorithms never match, and only agent-mutable config files (or the
+// Schannel registry policy) are eligible.
+func Match(f Finding) (Plan, bool) {
+	if safeAlgorithm(f.Algorithm) {
+		return Plan{}, false
+	}
+	keywords := strings.ToUpper(strings.Join([]string{f.Algorithm, f.PolicyRuleID, f.Title}, " "))
+	assetLower := normalizePath(f.AssetRef)
+	configPath := strings.TrimSpace(f.ConfigPath)
+	pathLower := normalizePath(configPath)
+
+	// Windows Schannel policy (structured registry changes handled by the agent).
+	if strings.Contains(assetLower, "schannel") || strings.Contains(pathLower, "schannel") {
+		if hasAny(keywords, "TLSV1.0", "TLSV1.1", "TLS 1.0", "TLS 1.1", "SSLV2", "SSLV3", "SSL 2", "SSL 3", "RC4", "3DES", "DES", "CIPHER", "PROTOCOL", "DOWNGRADE") {
+			return Plan{
+				RecipeID: IDWindowsSchannel, Version: recipeVersionV1,
+				Title: "Windows Schannel legacy protocol/cipher disable", Service: "windows-schannel-policy",
+				ConfigPath: SchannelRegistryRoot,
+				Summary:    "disable SSL 2.0/3.0, TLS 1.0/1.1 and RC4/3DES/DES; enable TLS 1.2 in Schannel registry policy",
+				Payload:    schannelPayload(),
+			}, true
+		}
+		return Plan{}, false
+	}
+
+	if configPath == "" {
+		return Plan{}, false
+	}
+	if ok, _ := agentcfg.WillApplyPath(configPath); !ok {
+		return Plan{}, false
+	}
+	normalized := strings.ReplaceAll(configPath, "\\", "/")
+	base := strings.ToLower(path.Base(normalized))
+
+	// OpenSSH sshd_config / ssh_config.
+	if base == "sshd_config" || base == "ssh_config" || strings.Contains(pathLower, "/ssh/") || f.Service == "ssh" {
+		if hasAny(keywords, "SSH", "RSA", "DSA", "ECDSA", "SHA-1", "SHA1", "MD5", "3DES", "CBC", "DIFFIE-HELLMAN", "HMAC", "RC4") {
+			return Plan{
+				RecipeID: IDSSHHardening, Version: recipeVersionV1,
+				Title: "OpenSSH crypto hardening", Service: "ssh", ConfigPath: configPath,
+				Summary: "update or add global KexAlgorithms/Ciphers/MACs/HostKeyAlgorithms/PubkeyAcceptedAlgorithms hardening directives",
+				Payload: buildRecipeDocument(IDSSHHardening, sshParameters()),
+			}, true
+		}
+		return Plan{}, false
+	}
+
+	protocolKeywords := []string{"TLSV1.0", "TLSV1.1", "TLS 1.0", "TLS 1.1", "SSLV2", "SSLV3", "SSL 2", "SSL 3", "PROTOCOL", "DOWNGRADE"}
+	cipherKeywords := []string{"RC4", "3DES", "CBC", "EXPORT", "NULL CIPHER", "WEAK CIPHER", "CIPHER"}
+
+	// Nginx.
+	if strings.Contains(base, "nginx") || strings.Contains(pathLower, "/nginx/") || f.Service == "nginx" {
+		if hasAny(keywords, protocolKeywords...) {
+			return Plan{
+				RecipeID: IDNginxTLSProtocols, Version: recipeVersionV1,
+				Title: "Nginx TLS 1.3 protocols", Service: "nginx", ConfigPath: configPath,
+				Summary: "replace ssl_protocols directives with TLSv1.3",
+				Payload: buildRecipeDocument(IDNginxTLSProtocols, map[string]any{"protocols": []string{"TLSv1.3"}}),
+			}, true
+		}
+		if hasAny(keywords, cipherKeywords...) {
+			return Plan{
+				RecipeID: IDNginxTLSCiphers, Version: recipeVersionV1,
+				Title: "Nginx AEAD cipher suite", Service: "nginx", ConfigPath: configPath,
+				Summary: "replace ssl_ciphers directives with an AEAD-only cipher list",
+				Payload: buildRecipeDocument(IDNginxTLSCiphers, map[string]any{"ciphers": nginxHardenedCiphers}),
+			}, true
+		}
+		return Plan{}, false
+	}
+
+	// Apache.
+	if strings.Contains(base, "apache") || strings.Contains(base, "httpd") || strings.Contains(pathLower, "/apache2/") || f.Service == "apache" {
+		if hasAny(keywords, protocolKeywords...) {
+			return Plan{
+				RecipeID: IDApacheTLSProtocols, Version: recipeVersionV1,
+				Title: "Apache TLS 1.2/1.3 protocols", Service: "apache", ConfigPath: configPath,
+				Summary: "replace SSLProtocol directives with all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1",
+				Payload: buildRecipeDocument(IDApacheTLSProtocols, map[string]any{"protocol": apacheHardenedProtocol}),
+			}, true
+		}
+	}
+	return Plan{}, false
+}

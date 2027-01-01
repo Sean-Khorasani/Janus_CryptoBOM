@@ -142,8 +142,39 @@ impl MutationEngine {
             }
         }
 
-        let patch = Patch::from_str(&cmd.patch_unified_diff).context("parse unified diff")?;
-        let patched = apply(&original, &patch).context("apply unified diff")?;
+        let (patched, recipe_note) = if let Some(outcome) =
+            crate::recipe::apply_if_recipe(&original, &cmd.patch_unified_diff)?
+        {
+            if cmd.dry_run {
+                return Ok(format!(
+                        "dry-run accepted: service={} config={} profile={} target_kem={} target_signature={} recipe={} version={} changes={}",
+                        cmd.target_service,
+                        config_path.display(),
+                        cmd.migration_profile,
+                        cmd.target_kem,
+                        cmd.target_signature,
+                        outcome.recipe_id,
+                        outcome.version,
+                        outcome.changed
+                    ));
+            }
+            if !outcome.changed {
+                return Ok(format!(
+                    "recipe {} v{} already compliant: {}",
+                    outcome.recipe_id, outcome.version, outcome.summary
+                ));
+            }
+            (
+                outcome.content,
+                format!(" recipe={} version={}", outcome.recipe_id, outcome.version),
+            )
+        } else {
+            let patch = Patch::from_str(&cmd.patch_unified_diff).context("parse unified diff")?;
+            (
+                apply(&original, &patch).context("apply unified diff")?,
+                String::new(),
+            )
+        };
 
         if cmd.dry_run {
             return Ok(format!(
@@ -194,10 +225,11 @@ impl MutationEngine {
         }
 
         Ok(format!(
-            "migration applied: service={} config={} backup={}",
+            "migration applied: service={} config={} backup={}{}",
             cmd.target_service,
             config_path.display(),
-            backup_path.display()
+            backup_path.display(),
+            recipe_note
         ))
     }
 
@@ -1154,6 +1186,16 @@ mod tests {
         service: &str,
         config: &std::path::Path,
     ) -> MigrationCommand {
+        signed_command_with_payload(engine, service, config, PATCH, false)
+    }
+
+    fn signed_command_with_payload(
+        engine: &MutationEngine,
+        service: &str,
+        config: &std::path::Path,
+        payload: &str,
+        dry_run: bool,
+    ) -> MigrationCommand {
         let mut cmd = MigrationCommand {
             command_id: format!("test-{}", uuid::Uuid::new_v4()),
             host_uuid: "test-host".to_string(),
@@ -1164,16 +1206,127 @@ mod tests {
             config_path: config.display().to_string(),
             validation_checklist: vec![],
             rollback_window_seconds: 60,
-            patch_unified_diff: PATCH.to_string(),
+            patch_unified_diff: payload.to_string(),
             signed_directive: vec![],
             issued_at_unix: 1,
-            dry_run: false,
+            dry_run,
         };
         let mut mac = Hmac::<Sha256>::new_from_slice(engine.cfg.command_signing_key.as_bytes())
             .expect("create test HMAC");
         mac.update(canonical_command(&cmd).as_bytes());
         cmd.signed_directive = hex::encode(mac.finalize().into_bytes()).into_bytes();
         cmd
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn deterministic_recipe_dry_run_apply_and_idempotency() {
+        let dir = TestDir::new();
+        let config = dir.0.join("nginx.conf");
+        let original = "server {\n    ssl_protocols TLSv1.1;\n}\n";
+        fs::write(&config, original).expect("write original config");
+        install_fake(&dir, "nginx", "success", &config);
+        fs::write(
+            dir.0.join("bin").join("nginx.expected"),
+            "server {\n    ssl_protocols TLSv1.3;\n}\n",
+        )
+        .expect("write expected validation content");
+        let engine = active_engine(&dir, "nginx");
+        let payload = r#"{"schema":"janus-recipe-v1","recipe_id":"nginx.tls_protocols","version":1,"parameters":{"protocols":["TLSv1.3"]}}"#;
+
+        let dry = engine
+            .execute(signed_command_with_payload(
+                &engine, "nginx", &config, payload, true,
+            ))
+            .await;
+        assert_eq!(
+            dry.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            dry.error_vector
+        );
+        assert!(dry
+            .output
+            .contains("recipe=nginx.tls_protocols version=1 changes=true"));
+        assert_eq!(
+            fs::read_to_string(&config).expect("read config"),
+            original,
+            "dry-run must not modify config"
+        );
+        assert!(
+            !dir.0.join("backups").exists(),
+            "dry-run must not create backups"
+        );
+
+        let active = engine
+            .execute(signed_command_with_payload(
+                &engine, "nginx", &config, payload, false,
+            ))
+            .await;
+        assert_eq!(
+            active.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            active.error_vector
+        );
+        assert!(active.output.contains("migration applied: service=nginx"));
+        assert!(active
+            .output
+            .contains("recipe=nginx.tls_protocols version=1"));
+        assert_eq!(
+            fs::read_to_string(&config).expect("read updated config"),
+            "server {\n    ssl_protocols TLSv1.3;\n}\n"
+        );
+        let backup_dir = dir.0.join("backups");
+        assert_eq!(
+            fs::read_dir(&backup_dir).expect("backups dir").count(),
+            1,
+            "active apply must write one backup"
+        );
+
+        let idempotent = engine
+            .execute(signed_command_with_payload(
+                &engine, "nginx", &config, payload, false,
+            ))
+            .await;
+        assert_eq!(
+            idempotent.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            idempotent.error_vector
+        );
+        assert!(idempotent.output.contains("already compliant"));
+        assert_eq!(
+            fs::read_dir(&backup_dir).expect("backups dir").count(),
+            1,
+            "already-compliant recipe must not write another backup"
+        );
+
+        // Missing directive is a precondition failure before any write.
+        let missing_config = dir.0.join("missing.conf");
+        let missing_original = "server {\n    listen 443 ssl;\n}\n";
+        fs::write(&missing_config, missing_original).expect("write missing config");
+        let missing_payload = r#"{"schema":"janus-recipe-v1","recipe_id":"nginx.tls_protocols","version":1,"parameters":{}}"#;
+        let missing = engine
+            .execute(signed_command_with_payload(
+                &engine,
+                "nginx",
+                &missing_config,
+                missing_payload,
+                false,
+            ))
+            .await;
+        assert_eq!(missing.state, MigrationState::Failed as i32);
+        assert!(missing.error_vector.contains("precondition failed"));
+        assert_eq!(
+            fs::read_to_string(&missing_config).expect("read config after failed recipe"),
+            missing_original
+        );
+        assert_eq!(
+            fs::read_dir(&backup_dir).expect("backups dir").count(),
+            1,
+            "precondition failure must not write a backup"
+        );
     }
 
     #[test]

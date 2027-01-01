@@ -72,12 +72,15 @@ rollback.
    from business criticality, finding severity and confidence, with explicit
    factor points and P0-P3 labels; service score adds breadth bonus.
 5. **Automation classification:**
-   - `auto`: an approved, validation-passed remediation suggestion exists and
-     the patch target is agent-mutable (config file extension allowlist mirrored
-     from the agent).
-   - `assisted`: an agent-mutable config file without an approved validated
-     suggestion yet (generate/validate/review a patch first), or a validated
-     suggestion awaiting human approval.
+   - `auto` (deterministic recipe): a versioned, LLM-free recipe matches the
+     finding's config class and algorithm/protocol keywords. Deterministic
+     recipes take precedence over LLM suggestions.
+   - `auto` (approved suggestion): otherwise, an approved, validation-passed
+     remediation suggestion exists and the patch target is agent-mutable
+     (config file extension allowlist mirrored from the agent).
+   - `assisted`: an agent-mutable config file without a recipe or approved
+     validated suggestion yet (generate/validate/review a patch first), or a
+     validated suggestion awaiting human approval.
    - `manual`: source code, unsupported targets, rejected/failed suggestions or
      non-mutable assets.
 6. **Persisted action plans:** save assessment snapshot and actions with status
@@ -133,10 +136,42 @@ P0-P3 thresholds. Services are ordered by score, open findings then name;
 actions by score, severity, host and finding ID.
 
 Automation classification is a safety decision, not just a convenience hint:
-`auto` is reserved for findings that already have a validated, human-approved
-suggestion with a patch the agent is allowed to apply. Everything else lands
-in `assisted` (config-file path supported) or `manual`, and no automatic
-command is generated for it.
+`auto` is reserved for findings with a matched deterministic recipe or an
+already validated, human-approved suggestion with a patch the agent is allowed
+to apply. Everything else lands in `assisted` (config-file path supported) or
+`manual`, and no automatic command is generated for it.
+
+### Deterministic remediation recipes
+
+Versioned recipes remove the LLM-suggestion dependency for well-understood
+config classes. Recipe metadata is returned with `GET /api/crisis/scenarios`
+(`recipes[]`) and the exact matched recipe payload is persisted on the action
+(`recipe_id`, `recipe_version`, `recipe_title`, `recipe_summary`,
+`recipe_payload`). Supported recipes (v1):
+
+| Recipe ID | Service | Transformation |
+|---|---|---|
+| `nginx.tls_protocols` | nginx | Replace active `ssl_protocols` directives with `TLSv1.3` (or supplied `protocols` from TLSv1.2/TLSv1.3), preserving indentation, CRLF/LF and trailing comments |
+| `nginx.tls_ciphers` | nginx | Replace active `ssl_ciphers` directives with an AEAD-only cipher list (`ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1`) |
+| `apache.tls_protocols` | apache | Replace active `SSLProtocol` directives with `all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1` |
+| `ssh.sshd_crypto_hardening` | ssh | Update existing global `KexAlgorithms`, `Ciphers`, `MACs`, `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms` directives or add missing ones before the first `Match` block (hybrid `mlkem768x25519-sha256`/`sntrup761x25519-sha512@openssh.com` KEX; no SHA-1/CBC/3DES/DSA/ssh-rsa); refuses partial hardening when a targeted directive appears inside a `Match` block |
+| `windows.schannel_disable_legacy` | windows-schannel-policy | Emit Schannel registry DWORD changes disabling SSL 2.0/3.0, TLS 1.0/1.1 and RC4/3DES/DES, enabling TLS 1.2 (uses the existing agent Schannel JSON applier) |
+
+Nginx/Apache/OpenSSH recipe payloads are `janus-recipe-v1` JSON documents
+(`{"schema":"janus-recipe-v1","recipe_id":"...","version":1,"parameters":{...}}`)
+embedded in the signed migration command payload. The agent detects the recipe
+document instead of a unified diff, applies the deterministic transformation,
+and uses the same backup → atomic write → config validation (`nginx -t` /
+`apachectl configtest` / `sshd -t`) → reload → post-migration TLS verification →
+rollback-on-failure path as diff-based commands. Precondition failures (missing
+or multi-line directive, unsupported protocol, invalid characters, Match-block
+conflict) fail before writing and never create a backup. Already-compliant
+configs succeed as idempotent no-ops. Active recipe commands still pass
+through maintenance/blackout windows, ITSM change-ticket policy, m-of-n
+approvals and step-up authentication; dry-run is never gated. Recipe matching
+never matches safe PQC algorithm strings, source files or unrelated findings on
+mutable config files (for example an RSA certificate finding on `nginx.conf`
+does not trigger the TLS-protocol recipe).
 
 ## 5. API and data model
 
@@ -155,7 +190,7 @@ Endpoints (all tenant-scoped):
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/api/crisis/scenarios` | any authenticated | Built-in scenario catalog + `schema_version` |
+| GET | `/api/crisis/scenarios` | any authenticated | Built-in scenario catalog, deterministic recipe catalog (`recipes[]`) and `schema_version` |
 | POST | `/api/crisis/assess` | operator/admin | Read-only assessment and draft action plan from `scenario_id` or custom `affected_algorithms`/`title` |
 | GET | `/api/crisis/plans` | operator/admin | List tenant crisis plans with progress counters (`X-Total-Count`) |
 | POST | `/api/crisis/plans` | operator/admin | Assess and persist a crisis plan (optional `title`, `change_ticket`); audit `CRISIS_PLAN_CREATE` |
@@ -169,7 +204,9 @@ The response JSON carries `schema_version: "janus-crisis-plan-v1"`. Plans
 include scenario, summary, business services, actions, and progress
 (`open`, `in_progress`, `blocked`, `done`, `dismissed`, `auto_with_command`,
 `with_case`). Action rows include `priority_level`, `priority_label`,
-`priority_factors`, `automation`, `automation_reason`, `recommended_steps`,
+`priority_factors`, `automation`, `automation_reason`, optional
+`suggestion_id`, deterministic recipe metadata (`recipe_id`, `recipe_version`,
+`recipe_title`, `recipe_summary`, `recipe_payload`), `recommended_steps`,
 `status`, `command_id`, `case_id` and `last_error`.
 
 ### Execution semantics
@@ -177,10 +214,14 @@ include scenario, summary, business services, actions, and progress
 - `dry_run` defaults to `true`; active execution (`dry_run:false`) requires a
   valid `X-Janus-Step-Up` token (disabled only in development when auth is
   disabled).
-- Each `auto` action re-reads the latest suggestion and calls the shared
-  suggestion-apply path. The executor must differ from the approving reviewer
-  and the suggestion must still be approved and validated; otherwise the action
-  is marked `blocked` with the HTTP status/reason recorded.
+- Each `auto` action with `recipe_id` is enqueued as a signed migration command
+  carrying its persisted deterministic recipe payload (`CRISIS_RECIPE_ENQUEUE`
+  audit with recipe id/version/host/service/config/command/dry-run/change
+  ticket/approval status). Other `auto` actions re-read the latest suggestion
+  and call the shared suggestion-apply path. The executor must differ from the
+  approving reviewer and the suggestion must still be approved and validated;
+  otherwise the action is marked `blocked` with the HTTP status/reason
+  recorded.
 - Maintenance/blackout windows, tenant change-ticket policy and m-of-n approval
   policy apply unchanged; blocked actions stay auditable and can be retried.
 - Re-running execution skips actions that already have a command in progress
@@ -201,21 +242,27 @@ Implemented in this slice:
   handling.
 - Persisted plans/actions with status/progress tracking, audit events, DSAR
   export/purge and cross-tenant isolation.
-- Gate-aware automatic execution of approved suggestions and SOC case
-  materialization for manual/assisted actions.
+- Deterministic remediation recipes (v1: nginx TLS protocols/ciphers, Apache
+  TLS protocols, OpenSSH crypto hardening, Windows Schannel legacy
+  disable) with payload validation, preconditions, idempotent no-ops and
+  agent-side backup/validate/reload/rollback; recipe actions classify as `auto`
+  without an LLM suggestion.
+- Gate-aware automatic execution of recipe actions and approved suggestions,
+  plus SOC case materialization for manual/assisted actions.
 - Operator UI tab (Crisis Response) with assessment form, containment steps,
-  summary cards, service/action tables, plan lifecycle, dry-run/active
-  execution with step-up, case creation, JSON API and tests.
+  summary cards, service/action tables (including recipe metadata), plan
+  lifecycle, dry-run/active execution with step-up, case creation, JSON API
+  and tests.
 
 Next phases (not yet automated):
 
 1. **Containment actions executed by agents/policy:** emergency policy profile
    activation (deny/disable broken algorithms) and broader agent-side
    containment commands beyond config patch application.
-2. **Deterministic remediation recipes and patch generation:** remove dependence
-   on an existing LLM suggestion for common config classes (nginx, Apache,
-   OpenSSH, Java, Schannel, OpenSSL) with preconditions, golden fixtures and
-   rollback tests.
+2. **Additional deterministic recipe classes:** Apache cipher directives,
+   Java security properties, OpenSSL config, Windows trust store and
+   certificate rotation, broader SSH PQC signature support, and separately
+   signed/distributed recipe catalog manifests.
 3. **Verification loop:** re-scan and automatically mark actions `done` when
    findings close and post-change TLS/PQC verification passes; link canary
    promotion/auto-rollback results to crisis actions.

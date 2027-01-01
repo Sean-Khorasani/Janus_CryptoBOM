@@ -67,6 +67,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 | `internal/agility/` | Crypto-agility scorecard + per-adapter negotiation harness (GUIDE §8) |
 | `internal/waveplan/` | Migration wave-plan state machine + readiness checklist |
 | `internal/crisis/` | Crypto-crisis scenario catalog, business-service exposure assessment and prioritized auto/manual action plan engine |
+| `internal/recipes/` | Deterministic versioned remediation recipe catalog/matcher (nginx/apache/OpenSSH config transforms, Windows Schannel policy payloads) |
 | `internal/agentcfg/` | Shared config-file mutability policy mirrored from the agent's migration allowlist |
 | `internal/scanconfig/` | Canonical scan-parameter schema (defaults + min/max limits) |
 | `internal/certmanager/` | PQC CSR generation (ML-DSA, SLH-DSA, ECDSA-P384) |

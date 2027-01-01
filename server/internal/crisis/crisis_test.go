@@ -1,6 +1,7 @@
 package crisis
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -142,7 +143,7 @@ func TestAssessPrioritizationAutomationAndRollups(t *testing.T) {
 		Findings: []FindingInput{
 			{FindingID: "f1", HostUUID: "h1", Severity: 5, Title: "RSA TLS key exchange", AssetRef: "/etc/nginx/nginx.conf:12", Algorithm: "RSA-2048", MigrationProfile: "hybrid", Status: "open", Confidence: 1.0},
 			{FindingID: "f2", HostUUID: "h3", Severity: 4, Title: "ECDSA source key", AssetRef: "src/auth.go:10", Algorithm: "ECDSA-P256", Status: "open", Confidence: 0.8},
-			{FindingID: "f3", HostUUID: "h4", Severity: 3, Title: "RSA in sshd", AssetRef: "/etc/ssh/sshd_config:5", Algorithm: "RSA-2048", Status: "open", Confidence: 0.4},
+			{FindingID: "f3", HostUUID: "h4", Severity: 3, Title: "RSA in nginx config", AssetRef: "/etc/nginx/nginx.conf:5", Algorithm: "RSA-2048", Status: "open", Confidence: 0.4},
 			{FindingID: "f4", HostUUID: "h4", Severity: 4, Title: "RSA in apache", AssetRef: "/etc/apache2/apache2.conf:9", Algorithm: "RSA-3072", Status: "open", Confidence: 0.2},
 			{FindingID: "f5", HostUUID: "h2", Severity: 5, Title: "RSA on retired db", AssetRef: "/etc/db.conf", Algorithm: "RSA-2048", Status: "open"},
 			{FindingID: "f6", HostUUID: "h1", Severity: 5, Title: "Already fixed", AssetRef: "/etc/nginx/nginx.conf", Algorithm: "RSA-2048", Status: "remediated"},
@@ -153,7 +154,7 @@ func TestAssessPrioritizationAutomationAndRollups(t *testing.T) {
 		},
 		Suggestions: []SuggestionInput{
 			{SuggestionID: "s1", FindingID: "f1", RecommendationType: "config_change", ValidationStatus: "passed", ReviewDecision: "approved", ReviewedBy: "reviewer-1", CandidatePatch: validPatch("/etc/nginx/nginx.conf"), CreatedAt: created},
-			{SuggestionID: "s3", FindingID: "f3", RecommendationType: "config_change", ValidationStatus: "passed", CandidatePatch: validPatch("/etc/ssh/sshd_config"), CreatedAt: created},
+			{SuggestionID: "s3", FindingID: "f3", RecommendationType: "config_change", ValidationStatus: "passed", CandidatePatch: validPatch("/etc/nginx/nginx.conf"), CreatedAt: created},
 			{SuggestionID: "s9", FindingID: "f9", RecommendationType: "config_change", ValidationStatus: "failed", CandidatePatch: validPatch("/etc/nginx/nginx.conf"), CreatedAt: created},
 			{SuggestionID: "s10", FindingID: "f10", RecommendationType: "config_change", ValidationStatus: "passed", ReviewDecision: "approved", ReviewedBy: "reviewer-2", CandidatePatch: validPatch("/src/app.go"), CreatedAt: created},
 		},
@@ -218,7 +219,7 @@ func TestAssessPrioritizationAutomationAndRollups(t *testing.T) {
 		t.Fatalf("f10 action = %+v", a10)
 	}
 	a3 := assessment.Actions[5]
-	if a3.PriorityScore != 37 || a3.Automation != AutomationAssisted || a3.SuggestionID != "s3" || a3.Service != "ssh" ||
+	if a3.PriorityScore != 37 || a3.Automation != AutomationAssisted || a3.SuggestionID != "s3" || a3.Service != "nginx" ||
 		!strings.Contains(a3.AutomationReason, "awaiting human approval") {
 		t.Fatalf("f3 action = %+v", a3)
 	}
@@ -239,6 +240,77 @@ func TestAssessPrioritizationAutomationAndRollups(t *testing.T) {
 		internal.OpenFindings != 1 || internal.HighFindings != 1 || internal.ManualActions != 1 ||
 		internal.InFlightMigrations != 1 || len(internal.Owners) != 1 || internal.Owners[0] != "bob" {
 		t.Fatalf("Internal rollup = %+v", internal)
+	}
+}
+
+func TestAssessDeterministicRecipesAndSuggestionPrecedence(t *testing.T) {
+	now := time.Date(2027, 7, 2, 9, 0, 0, 0, time.UTC)
+	scenario, err := ResolveScenario("", []string{"TLSV1.0", "TLSV1.1", "RC4", "RSA"}, "Mixed crypto break")
+	if err != nil {
+		t.Fatalf("resolve scenario: %v", err)
+	}
+	schannelPath := `HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Server`
+	in := Input{
+		Assets: []AssetInput{{HostUUID: "h1", Hostname: "web-1"}},
+		Metadata: []MetadataInput{
+			{HostUUID: "h1", Owner: "alice", BusinessService: "Payments", Criticality: "critical", LifecycleStatus: "active"},
+		},
+		Findings: []FindingInput{
+			{FindingID: "r1", HostUUID: "h1", Severity: 4, Title: "Legacy TLS protocol", AssetRef: "/etc/nginx/nginx.conf:8", Algorithm: "TLSv1.1", Status: "open", Confidence: 0.9},
+			{FindingID: "r2", HostUUID: "h1", Severity: 3, Title: "Weak RC4 cipher", AssetRef: "/etc/nginx/nginx.conf:9", Algorithm: "RC4", Status: "open"},
+			{FindingID: "r3", HostUUID: "h1", Severity: 4, Title: "Schannel TLS 1.0", AssetRef: schannelPath, Algorithm: "TLSv1.0", Status: "open"},
+			{FindingID: "r4", HostUUID: "h1", Severity: 4, Title: "RSA source", AssetRef: "src/app.go", Algorithm: "RSA-2048", Status: "open"},
+			{FindingID: "r5", HostUUID: "h1", Severity: 4, Title: "RSA certificate in nginx", AssetRef: "/etc/nginx/nginx.conf:20", Algorithm: "RSA-2048", Status: "open"},
+		},
+		Suggestions: []SuggestionInput{
+			{SuggestionID: "s-r1", FindingID: "r1", ValidationStatus: "passed", ReviewDecision: "approved", ReviewedBy: "reviewer-1",
+				CandidatePatch: "--- a/etc/nginx/nginx.conf\n+++ b/etc/nginx/nginx.conf\n@@ -1 +1 @@\n-a\n+b\n", CreatedAt: now},
+		},
+	}
+	assessment := Assess(scenario, in, now)
+	if assessment.Summary.OpenFindings != 5 || assessment.Summary.AutoActions != 3 ||
+		assessment.Summary.AssistedActions != 1 || assessment.Summary.ManualActions != 1 {
+		t.Fatalf("summary = %+v", assessment.Summary)
+	}
+	byID := map[string]Action{}
+	for _, a := range assessment.Actions {
+		byID[a.FindingID] = a
+	}
+	r1 := byID["r1"]
+	if r1.Automation != AutomationAuto || r1.RecipeID != "nginx.tls_protocols" || r1.RecipeVersion != 1 ||
+		r1.RecipeTitle != "Nginx TLS 1.3 protocols" || r1.Service != "nginx" || r1.ConfigPath != "/etc/nginx/nginx.conf" ||
+		r1.SuggestionID != "" || !strings.Contains(r1.AutomationReason, "deterministic recipe nginx.tls_protocols v1") ||
+		len(r1.RecommendedSteps) != 3 || !strings.Contains(r1.RecommendedSteps[0], "deterministic recipe nginx.tls_protocols") {
+		t.Fatalf("r1 action = %+v", r1)
+	}
+	var payload struct {
+		Schema     string         `json:"schema"`
+		RecipeID   string         `json:"recipe_id"`
+		Version    int            `json:"version"`
+		Parameters map[string]any `json:"parameters"`
+	}
+	if err := json.Unmarshal(r1.RecipePayload, &payload); err != nil || payload.Schema != "janus-recipe-v1" ||
+		payload.RecipeID != "nginx.tls_protocols" || payload.Version != 1 || payload.Parameters["protocols"] == nil {
+		t.Fatalf("r1 payload = %s err=%v", string(r1.RecipePayload), err)
+	}
+	r2 := byID["r2"]
+	if r2.Automation != AutomationAuto || r2.RecipeID != "nginx.tls_ciphers" || r2.Service != "nginx" ||
+		!strings.Contains(string(r2.RecipePayload), `"ciphers"`) {
+		t.Fatalf("r2 action = %+v payload=%s", r2, string(r2.RecipePayload))
+	}
+	r3 := byID["r3"]
+	if r3.Automation != AutomationAuto || r3.RecipeID != "windows.schannel_disable_legacy" ||
+		r3.Service != "windows-schannel-policy" || r3.ConfigPath != `HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL` ||
+		!strings.HasPrefix(string(r3.RecipePayload), "[") || !strings.Contains(string(r3.RecipePayload), "TLS 1.0") {
+		t.Fatalf("r3 action = %+v payload=%s", r3, string(r3.RecipePayload))
+	}
+	r4 := byID["r4"]
+	if r4.Automation != AutomationManual || r4.RecipeID != "" {
+		t.Fatalf("r4 action = %+v", r4)
+	}
+	r5 := byID["r5"]
+	if r5.Automation != AutomationAssisted || r5.RecipeID != "" || !strings.Contains(r5.AutomationReason, "agent-mutable config file") {
+		t.Fatalf("r5 action = %+v", r5)
 	}
 }
 

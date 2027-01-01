@@ -8,10 +8,14 @@ reload_observed_file="${0}.reload-observed"
 mode="$(cat "$mode_file")"
 config_path="$(cat "$config_path_file")"
 config_content="$(cat "$config_path")"
+expected="mutated"
+if [ -f "${0}.expected" ]; then
+    expected="$(cat "${0}.expected")"
+fi
 
 case "${1:-}" in
     -t|configtest)
-        if [ "$config_content" != "mutated" ]; then
+        if [ "$config_content" != "$expected" ]; then
             exit 90
         fi
         : > "${0}.validation-observed"
@@ -31,7 +35,7 @@ if [ "$mode" = "reload-fail-once" ]; then
     printf '%s\n' "$count" > "$reload_count_file"
     printf '%s\n' "$config_content" >> "$reload_observed_file"
     if [ "$count" -eq 1 ]; then
-        [ "$config_content" = "mutated" ] || exit 91
+        [ "$config_content" = "$expected" ] || exit 91
         exit 43
     fi
     [ "$config_content" = "original" ] || exit 92

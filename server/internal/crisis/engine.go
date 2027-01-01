@@ -1,6 +1,7 @@
 package crisis
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"path"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/janus-cbom/janus/server/internal/agentcfg"
+	"github.com/janus-cbom/janus/server/internal/recipes"
 )
 
 func isOpenFinding(status string) bool {
@@ -158,30 +160,36 @@ func latestSuggestions(suggestions []SuggestionInput) map[string]SuggestionInput
 	return out
 }
 
-func classifyAutomation(finding FindingInput, suggestion *SuggestionInput, configPath string) (automation, reason, suggestionID string) {
+func classifyAutomation(finding FindingInput, suggestion *SuggestionInput, configPath string) (automation, reason, suggestionID string, recipe *recipes.Plan) {
+	if plan, ok := recipes.Match(recipes.Finding{
+		AssetRef: finding.AssetRef, ConfigPath: configPath, Service: deriveService(configPath),
+		Algorithm: finding.Algorithm, PolicyRuleID: finding.PolicyRuleID, Title: finding.Title,
+	}); ok {
+		return AutomationAuto, fmt.Sprintf("deterministic recipe %s v%d (%s): %s", plan.RecipeID, plan.Version, plan.Title, plan.Summary), "", &plan
+	}
 	if suggestion != nil {
 		suggestionID = suggestion.SuggestionID
 		if strings.EqualFold(suggestion.ReviewDecision, "rejected") {
-			return AutomationManual, "latest remediation suggestion was rejected by review", suggestionID
+			return AutomationManual, "latest remediation suggestion was rejected by review", suggestionID, nil
 		}
 		if !strings.EqualFold(suggestion.ValidationStatus, "passed") || strings.TrimSpace(suggestion.CandidatePatch) == "" {
-			return AutomationManual, "latest remediation suggestion has no validated patch", suggestionID
+			return AutomationManual, "latest remediation suggestion has no validated patch", suggestionID, nil
 		}
 		target, ok, why := agentcfg.WillApplyPatch(suggestion.CandidatePatch)
 		if !ok {
-			return AutomationManual, "candidate patch target is not agent-mutable: " + why, suggestionID
+			return AutomationManual, "candidate patch target is not agent-mutable: " + why, suggestionID, nil
 		}
 		if strings.EqualFold(suggestion.ReviewDecision, "approved") && strings.TrimSpace(suggestion.ReviewedBy) != "" {
-			return AutomationAuto, "approved validated suggestion ready for signed agent migration command (target " + target + ")", suggestionID
+			return AutomationAuto, "approved validated suggestion ready for signed agent migration command (target " + target + ")", suggestionID, nil
 		}
-		return AutomationAssisted, "validated suggestion awaiting human approval (target " + target + ")", suggestionID
+		return AutomationAssisted, "validated suggestion awaiting human approval (target " + target + ")", suggestionID, nil
 	}
 	if configPath != "" {
 		if ok, _ := agentcfg.WillApplyPath(configPath); ok {
-			return AutomationAssisted, "agent-mutable config file; generate and approve a validated remediation suggestion", ""
+			return AutomationAssisted, "agent-mutable config file; generate and approve a validated remediation suggestion", "", nil
 		}
 	}
-	return AutomationManual, "not an agent-mutable config file; requires manual code/config/vendor change", ""
+	return AutomationManual, "not an agent-mutable config file; requires manual code/config/vendor change", "", nil
 }
 
 // Assess builds the prioritized crisis assessment and action plan.
@@ -262,8 +270,13 @@ func Assess(scenario Scenario, in Input, now time.Time) Assessment {
 			cp := sug
 			sugPtr = &cp
 		}
-		automation, reason, suggestionID := classifyAutomation(f, sugPtr, configPath)
+		automation, reason, suggestionID, recipe := classifyAutomation(f, sugPtr, configPath)
 		target := ReplacementForAlgorithm(f.Algorithm, scenario)
+		serviceLabelForAction := serviceLabel
+		if recipe != nil {
+			configPath = recipe.ConfigPath
+			serviceLabelForAction = recipe.Service
+		}
 
 		factors := []PriorityFactor{
 			{Code: "business_criticality", Points: criticalityWeight(crit),
@@ -291,6 +304,14 @@ func Assess(scenario Scenario, in Input, now time.Time) Assessment {
 		if profile == "" {
 			profile = scenario.RecommendedProfile
 		}
+		steps := recommendedSteps(automation, svc, meta.Owner, f.HostUUID, f.FindingID, f.AssetRef, f.Algorithm, target, configPath, suggestionID)
+		if recipe != nil {
+			steps = []string{
+				fmt.Sprintf("Run deterministic recipe %s v%d (%s) via signed migration command (dry-run first; active requires step-up and tenant gates)", recipe.RecipeID, recipe.Version, recipe.Title),
+				"Agent backs up the config, applies the recipe, validates and reloads the service; rollback restores the backup on failure",
+				fmt.Sprintf("Verify %s no longer exposes %s and close finding %s; re-scan to confirm", f.HostUUID, f.Algorithm, f.FindingID),
+			}
+		}
 		action := Action{
 			FindingID:        f.FindingID,
 			HostUUID:         f.HostUUID,
@@ -304,7 +325,7 @@ func Assess(scenario Scenario, in Input, now time.Time) Assessment {
 			Severity:         f.Severity,
 			AssetRef:         f.AssetRef,
 			ConfigPath:       configPath,
-			Service:          serviceLabel,
+			Service:          serviceLabelForAction,
 			MigrationProfile: profile,
 			Automation:       automation,
 			AutomationReason: reason,
@@ -313,8 +334,15 @@ func Assess(scenario Scenario, in Input, now time.Time) Assessment {
 			PriorityLevel:    level,
 			PriorityLabel:    PriorityLabelForLevel(level),
 			PriorityFactors:  factors,
-			RecommendedSteps: recommendedSteps(automation, svc, meta.Owner, f.HostUUID, f.FindingID, f.AssetRef, f.Algorithm, target, configPath, suggestionID),
+			RecommendedSteps: steps,
 			Status:           ActionStatusOpen,
+		}
+		if recipe != nil {
+			action.RecipeID = recipe.RecipeID
+			action.RecipeVersion = recipe.Version
+			action.RecipeTitle = recipe.Title
+			action.RecipeSummary = recipe.Summary
+			action.RecipePayload = json.RawMessage(recipe.Payload)
 		}
 		actions = append(actions, action)
 		affectedHosts[f.HostUUID] = true

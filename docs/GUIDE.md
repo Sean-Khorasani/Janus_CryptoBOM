@@ -1158,11 +1158,24 @@ owners/criticality/finding/automation counts, and prioritized actions
 (`P0` immediate ≥75, `P1` high ≥55, `P2` medium ≥35, `P3` low) scored from
 business criticality (40/30/20/10), finding severity (35/25/15/8/3) and finding
 confidence (up to 5), with explicit `priority_factors`, `target_algorithm` and
-`recommended_steps`. Each action is classified `auto` (approved, validated
-suggestion whose patch target is on the agent's config-file allowlist),
-`assisted` (agent-mutable config file needing a reviewed suggestion, or a
-validated suggestion awaiting approval) or `manual` (source/unsupported/rejected
-changes); decommissioned assets and non-open findings are excluded (reported in
+`recommended_steps`. Deterministic recipes (`recipes[]` in the scenarios
+response) classify matching config findings as `auto` before LLM suggestions:
+`nginx.tls_protocols`, `nginx.tls_ciphers`, `apache.tls_protocols`,
+`ssh.sshd_crypto_hardening` (global `KexAlgorithms`/`Ciphers`/`MACs`/
+`HostKeyAlgorithms`/`PubkeyAcceptedAlgorithms` with hybrid PQ KEX, refusing
+Match-block partial edits) and `windows.schannel_disable_legacy` (legacy
+protocol/cipher disable, TLS 1.2 enable via existing Schannel JSON applier).
+Recipe payloads are `janus-recipe-v1` JSON documents (or the Schannel JSON
+array) stored on actions as `recipe_id`/`recipe_version`/`recipe_title`/
+`recipe_summary`/`recipe_payload`; the agent detects recipe payloads instead of
+a unified diff and applies them through the same backup → validate → reload →
+post-TLS verification → rollback path, failing preconditions before writing and
+returning idempotent success for already-compliant configs. Remaining actions
+are `auto` only when an approved, validated suggestion has an agent-mutable
+patch target; `assisted` when an agent-mutable config file needs a reviewed
+suggestion or a validated suggestion awaits approval; `manual` for
+source/unsupported/rejected changes. Decommissioned assets and non-open
+findings are excluded (reported in
 `summary.decommissioned_assets_excluded`). `POST /api/crisis/plans` persists a
 plan snapshot plus actions (`CRISIS_PLAN_CREATE`); `GET /api/crisis/plans`
 (`X-Total-Count`) and `GET /api/crisis/plans/{plan_id}` read plans with progress
@@ -1170,11 +1183,13 @@ counters; `PUT /api/crisis/plans/{plan_id}` updates status
 (`active`/`mitigating`/`resolved`, audit `CRISIS_PLAN_STATUS`) and `PUT
 /api/crisis/plans/{plan_id}/actions/{action_id}` updates an action status
 (`CRISIS_ACTION_STATUS`). `POST /api/crisis/plans/{plan_id}/execute` executes
-`auto` actions through the existing suggestion-apply path (`dry_run` default
-true; active `dry_run:false` requires `X-Janus-Step-Up`; approval separation,
-maintenance/blackout windows, m-of-n approvals and tenant change-ticket policy
-all still apply; blocked actions record their reason; audit
-`CRISIS_PLAN_EXECUTE`). `POST /api/crisis/plans/{plan_id}/cases` materializes
+`auto` actions: recipe actions are enqueued as signed migration commands with
+their persisted deterministic payload (audit `CRISIS_RECIPE_ENQUEUE`) and
+suggestion-backed actions use the existing suggestion-apply path (`dry_run`
+default true; active `dry_run:false` requires `X-Janus-Step-Up`; approval
+separation, maintenance/blackout windows, m-of-n approvals and tenant
+change-ticket policy all still apply; blocked actions record their reason;
+audit `CRISIS_PLAN_EXECUTE`). `POST /api/crisis/plans/{plan_id}/cases` materializes
 non-auto actions into SOC cases grouped per business service (50-finding chunks,
 priority P0→critical/P1→high/P2→medium/P3→low, queue `incident`, audit
 `CRISIS_PLAN_CASES_CREATE`). Plans/actions are tenant-scoped, included in DSAR

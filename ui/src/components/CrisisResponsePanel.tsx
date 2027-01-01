@@ -38,6 +38,10 @@ type CrisisAction = {
   automation: string;
   automation_reason: string;
   suggestion_id?: string;
+  recipe_id?: string;
+  recipe_version?: number;
+  recipe_title?: string;
+  recipe_summary?: string;
   priority_score: number;
   priority_rank: number;
   priority_level: string;
@@ -895,6 +899,12 @@ export function CrisisResponsePanel() {
                       <div className="mt-0.5 text-[10px] text-[#697469] dark:text-[#8fa991]">{action.automation_reason}</div>
                       {action.suggestion_id && (
                         <div className="text-[10px] text-[#697469] dark:text-[#8fa991]">Suggestion {action.suggestion_id}</div>
+                      )}
+                      {action.recipe_id && (
+                        <div className="text-[10px] text-[#697469] dark:text-[#8fa991]">
+                          Recipe {action.recipe_id} v{action.recipe_version}
+                          {action.recipe_title ? ` · ${action.recipe_title}` : ""}
+                        </div>
                       )}
                     </td>
                     <td className="p-2">{action.owner || "unassigned"}</td>

@@ -1,6 +1,9 @@
 package crisis
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Input records are the minimal tenant-scoped data needed by Assess.
 type AssetInput struct {
@@ -89,6 +92,11 @@ type Action struct {
 	Automation       string           `json:"automation"`
 	AutomationReason string           `json:"automation_reason"`
 	SuggestionID     string           `json:"suggestion_id,omitempty"`
+	RecipeID         string           `json:"recipe_id,omitempty"`
+	RecipeVersion    int              `json:"recipe_version,omitempty"`
+	RecipeTitle      string           `json:"recipe_title,omitempty"`
+	RecipeSummary    string           `json:"recipe_summary,omitempty"`
+	RecipePayload    json.RawMessage  `json:"recipe_payload,omitempty"`
 	PriorityScore    int              `json:"priority_score"`
 	PriorityRank     int              `json:"priority_rank"`
 	PriorityLevel    string           `json:"priority_level"`

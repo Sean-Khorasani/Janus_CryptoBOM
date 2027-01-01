@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/janus-cbom/janus/server/internal/crisis"
+	"github.com/janus-cbom/janus/server/internal/pb"
+	"github.com/janus-cbom/janus/server/internal/recipes"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
@@ -153,6 +155,7 @@ func (a *API) crisisScenarios(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"schema_version": crisis.SchemaVersion,
 		"scenarios":      crisis.Scenarios(),
+		"recipes":        recipes.Catalog(),
 	})
 }
 
@@ -492,25 +495,32 @@ func (a *API) crisisPlanExecute(w http.ResponseWriter, r *http.Request, tenant, 
 			continue
 		}
 		resp.Attempted++
-		suggestion, err := a.store.GetSuggestionByFinding(r.Context(), action.FindingID)
-		if err != nil {
-			reason := "remediation suggestion not found"
-			if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, store.ErrSuggestionNotFound) {
-				writeError(w, err)
-				return
+		var cmd *pb.MigrationCommand
+		var status int
+		var reason string
+		if action.RecipeID != "" {
+			cmd, status, reason = a.enqueueRecipeCommand(r.Context(), action, dryRun, ticket, actor)
+		} else {
+			suggestion, err := a.store.GetSuggestionByFinding(r.Context(), action.FindingID)
+			if err != nil {
+				reason = "remediation suggestion not found"
+				if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, store.ErrSuggestionNotFound) {
+					writeError(w, err)
+					return
+				}
+				if _, uerr := a.store.UpdateCrisisAction(r.Context(), tenant, planID, action.ActionID, crisis.ActionStatusBlocked, "", "", reason); uerr != nil {
+					writeError(w, uerr)
+					return
+				}
+				resp.Blocked++
+				resp.Results = append(resp.Results, crisisExecuteResult{
+					ActionID: action.ActionID, FindingID: action.FindingID,
+					Status: crisis.ActionStatusBlocked, HTTPStatus: http.StatusConflict, Reason: reason,
+				})
+				continue
 			}
-			if _, uerr := a.store.UpdateCrisisAction(r.Context(), tenant, planID, action.ActionID, crisis.ActionStatusBlocked, "", "", reason); uerr != nil {
-				writeError(w, uerr)
-				return
-			}
-			resp.Blocked++
-			resp.Results = append(resp.Results, crisisExecuteResult{
-				ActionID: action.ActionID, FindingID: action.FindingID,
-				Status: crisis.ActionStatusBlocked, HTTPStatus: http.StatusConflict, Reason: reason,
-			})
-			continue
+			cmd, status, reason = a.enqueueSuggestionCommand(r.Context(), suggestion, action.Service, &dryRun, ticket, "manual", actor)
 		}
-		cmd, status, reason := a.enqueueSuggestionCommand(r.Context(), suggestion, action.Service, &dryRun, ticket, "manual", actor)
 		if cmd == nil {
 			if _, uerr := a.store.UpdateCrisisAction(r.Context(), tenant, planID, action.ActionID, crisis.ActionStatusBlocked, "", "", reason); uerr != nil {
 				writeError(w, uerr)

@@ -18,8 +18,9 @@ const crisisPlanColumns = `plan_id::text, tenant_id, title, scenario_id, severit
 
 const crisisActionColumns = `action_id::text, finding_id, host_uuid, hostname, business_service,
   owner, criticality, title, algorithm, target_algorithm, severity, asset_ref, config_path,
-  service, migration_profile, automation, automation_reason, suggestion_id, priority_score,
-  priority_rank, priority_level, priority_factors::text, recommended_steps::text, status,
+  service, migration_profile, automation, automation_reason, suggestion_id,
+  recipe_id, recipe_version, recipe_title, recipe_summary, recipe_payload,
+  priority_score, priority_rank, priority_level, priority_factors::text, recommended_steps::text, status,
   command_id, case_id, last_error, created_at, updated_at`
 
 func scanCrisisPlan(row interface{ Scan(...any) error }) (*crisis.Plan, error) {
@@ -47,16 +48,21 @@ func scanCrisisPlan(row interface{ Scan(...any) error }) (*crisis.Plan, error) {
 
 func scanCrisisAction(row interface{ Scan(...any) error }) (crisis.Action, error) {
 	var a crisis.Action
-	var factorsRaw, stepsRaw string
+	var factorsRaw, stepsRaw, recipePayload string
 	if err := row.Scan(
 		&a.ActionID, &a.FindingID, &a.HostUUID, &a.Hostname, &a.BusinessService,
 		&a.Owner, &a.Criticality, &a.Title, &a.Algorithm, &a.TargetAlgorithm, &a.Severity,
 		&a.AssetRef, &a.ConfigPath, &a.Service, &a.MigrationProfile, &a.Automation,
-		&a.AutomationReason, &a.SuggestionID, &a.PriorityScore, &a.PriorityRank,
+		&a.AutomationReason, &a.SuggestionID,
+		&a.RecipeID, &a.RecipeVersion, &a.RecipeTitle, &a.RecipeSummary, &recipePayload,
+		&a.PriorityScore, &a.PriorityRank,
 		&a.PriorityLevel, &factorsRaw, &stepsRaw, &a.Status, &a.CommandID, &a.CaseID,
 		&a.LastError, &a.CreatedAt, &a.UpdatedAt,
 	); err != nil {
 		return a, err
+	}
+	if recipePayload != "" {
+		a.RecipePayload = json.RawMessage(recipePayload)
 	}
 	_ = json.Unmarshal([]byte(factorsRaw), &a.PriorityFactors)
 	if a.PriorityFactors == nil {
@@ -167,12 +173,14 @@ VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::
 		if _, err := tx.Exec(ctx, `INSERT INTO crisis_actions
 (action_id, plan_id, tenant_id, finding_id, host_uuid, hostname, business_service, owner, criticality, title,
  algorithm, target_algorithm, severity, asset_ref, config_path, service, migration_profile, automation,
- automation_reason, suggestion_id, priority_score, priority_rank, priority_level, priority_factors,
+ automation_reason, suggestion_id, recipe_id, recipe_version, recipe_title, recipe_summary, recipe_payload,
+ priority_score, priority_rank, priority_level, priority_factors,
  recommended_steps, status, command_id, case_id, last_error, created_at, updated_at)
-VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::jsonb,$25::jsonb,$26,$27,$28,$29,$30,$31)`,
+VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29::jsonb,$30::jsonb,$31,$32,$33,$34,$35,$36)`,
 			a.ActionID, plan.PlanID, plan.TenantID, a.FindingID, a.HostUUID, a.Hostname, a.BusinessService,
 			a.Owner, a.Criticality, a.Title, a.Algorithm, a.TargetAlgorithm, a.Severity, a.AssetRef,
 			a.ConfigPath, a.Service, a.MigrationProfile, a.Automation, a.AutomationReason, a.SuggestionID,
+			a.RecipeID, a.RecipeVersion, a.RecipeTitle, a.RecipeSummary, string(a.RecipePayload),
 			a.PriorityScore, a.PriorityRank, a.PriorityLevel, string(factorsRaw), string(stepsRaw),
 			a.Status, a.CommandID, a.CaseID, a.LastError, a.CreatedAt, a.UpdatedAt); err != nil {
 			return err

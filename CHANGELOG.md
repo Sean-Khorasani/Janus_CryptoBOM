@@ -7,6 +7,28 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Deterministic remediation recipes for crisis response (JT-048/JT-083):
+  migration 120 adds `recipe_id`, `recipe_version`, `recipe_title`,
+  `recipe_summary` and `recipe_payload` to `crisis_actions`. The new
+  `internal/recipes` catalog matches config findings without an LLM:
+  `nginx.tls_protocols`, `nginx.tls_ciphers`, `apache.tls_protocols`,
+  `ssh.sshd_crypto_hardening` (global KexAlgorithms/Ciphers/MACs/
+  HostKeyAlgorithms/PubkeyAcceptedAlgorithms hardening with hybrid PQ KEX and
+  Match-block safety) and `windows.schannel_disable_legacy` (Schannel registry
+  DWORD policy payload). Matching actions classify as `auto` with recipe
+  metadata/payload taking precedence over suggestions, and recipes are exposed
+  in `GET /api/crisis/scenarios` (`recipes[]`). `POST
+  /api/crisis/plans/{id}/execute` enqueues recipe actions as signed migration
+  commands carrying the persisted payload (audit `CRISIS_RECIPE_ENQUEUE`),
+  preserving dry-run default, step-up for active runs, approval policy,
+  maintenance/blackout windows, change-ticket policy and separation rules.
+  The agent detects `janus-recipe-v1` payloads instead of unified diffs and
+  applies them through the existing backup/validate/reload/post-TLS/rollback
+  path, failing preconditions before writing and returning idempotent success
+  for already-compliant configs. The Crisis Response UI shows recipe
+  id/title/version on action rows. Added unit and handler tests, live Postgres
+  recipe field round-trip and Rust recipe/mutation tests; OpenAPI, API
+  reference, GUIDE, ARCHITECTURE and `docs/CRISIS_RESPONSE.md` updated.
 - Crypto crisis response action plans (JT-047): migration 119 adds
   `crisis_plans` and `crisis_actions`; `GET /api/crisis/scenarios` exposes
   built-in break scenarios (`qday_public_key`, `rsa_broken`, `sha1_broken`,

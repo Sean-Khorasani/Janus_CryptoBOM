@@ -963,7 +963,7 @@ paths:
       summary: Built-in crypto crisis scenario catalog (any authenticated role)
       responses:
         '200':
-          description: Scenario catalog and JSON schema version
+          description: Scenario catalog, deterministic recipe catalog and JSON schema version
           content:
             application/json:
               schema:
@@ -973,6 +973,9 @@ paths:
                   scenarios:
                     type: array
                     items: { $ref: '#/components/schemas/CrisisScenario' }
+                  recipes:
+                    type: array
+                    items: { $ref: '#/components/schemas/CrisisRecipe' }
   /api/crisis/assess:
     post:
       tags: [Crisis response]
@@ -5281,6 +5284,17 @@ components:
         default_replacement: { type: string }
         recommended_profile: { type: string }
         containment_steps: { type: array, items: { type: string } }
+    CrisisRecipe:
+      type: object
+      description: Deterministic, versioned remediation recipe metadata
+      properties:
+        id: { type: string }
+        version: { type: integer }
+        title: { type: string }
+        description: { type: string }
+        service: { type: string }
+        payload_schema: { type: string, enum: [janus-recipe-v1, janus-schannel-json-v1] }
+        applies_when: { type: string }
     CrisisPriorityFactor:
       type: object
       properties:
@@ -5308,6 +5322,15 @@ components:
         automation: { type: string, enum: [auto, assisted, manual] }
         automation_reason: { type: string }
         suggestion_id: { type: string }
+        recipe_id: { type: string, description: Matched deterministic recipe ID (takes precedence over suggestions) }
+        recipe_version: { type: integer }
+        recipe_title: { type: string }
+        recipe_summary: { type: string }
+        recipe_payload:
+          description: Persisted deterministic payload (janus-recipe-v1 object or Schannel JSON array) enqueued at execution
+          oneOf:
+            - { type: object }
+            - { type: array, items: { type: object } }
         priority_score: { type: integer, minimum: 0, maximum: 100 }
         priority_rank: { type: integer }
         priority_level: { type: string, enum: [P0, P1, P2, P3] }

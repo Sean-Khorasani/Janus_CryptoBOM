@@ -314,11 +314,16 @@ func TestCrisisScenariosAndAssessHandler(t *testing.T) {
 	var scenariosResp struct {
 		SchemaVersion string            `json:"schema_version"`
 		Scenarios     []crisis.Scenario `json:"scenarios"`
+		Recipes       []struct {
+			ID      string `json:"id"`
+			Version int    `json:"version"`
+		} `json:"recipes"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &scenariosResp); err != nil {
 		t.Fatal(err)
 	}
-	if scenariosResp.SchemaVersion != crisis.SchemaVersion || len(scenariosResp.Scenarios) != 4 {
+	if scenariosResp.SchemaVersion != crisis.SchemaVersion || len(scenariosResp.Scenarios) != 4 ||
+		len(scenariosResp.Recipes) != 5 || scenariosResp.Recipes[0].ID != "nginx.tls_protocols" || scenariosResp.Recipes[0].Version != 1 {
 		t.Fatalf("scenarios response = %+v", scenariosResp)
 	}
 	rec = httptest.NewRecorder()
@@ -676,6 +681,147 @@ func TestCrisisPlanExecuteAutoActions(t *testing.T) {
 	}
 	if resp.DryRun || resp.Enqueued != 1 || len(st.commands) != 2 || st.commands[1].DryRun {
 		t.Fatalf("active execute response = %+v commands=%+v", resp, st.commands)
+	}
+}
+
+func TestCrisisRecipeAutoClassificationAndExecution(t *testing.T) {
+	st := newCrisisMockStore()
+	st.findings = []store.Finding{
+		{
+			FindingID: "f-rec", HostUUID: "h1", Hostname: "web-1", Severity: 4, Title: "Legacy TLS protocol",
+			AssetRef: "/etc/nginx/nginx.conf:8", Algorithm: "TLSv1.1", MigrationProfile: "hybrid", Status: "open", Confidence: 0.9,
+		},
+	}
+	st.suggestions = nil
+	api := newCrisisTestAPI(st)
+	createPlan := func(body string) crisis.Plan {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", body, "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+		}
+		var p crisis.Plan
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	execute := func(planID, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+planID+"/execute", body, "op-a", "operator", "tenant-a"))
+		return rec
+	}
+
+	plan := createPlan(`{"scenario_id":"tls_downgrade","change_ticket":"CHG-R"}`)
+	if len(plan.Actions) != 1 {
+		t.Fatalf("plan actions = %+v", plan.Actions)
+	}
+	action := plan.Actions[0]
+	if action.FindingID != "f-rec" || action.Automation != crisis.AutomationAuto || action.RecipeID != "nginx.tls_protocols" ||
+		action.RecipeVersion != 1 || action.RecipeTitle != "Nginx TLS 1.3 protocols" || action.SuggestionID != "" ||
+		action.Service != "nginx" || action.ConfigPath != "/etc/nginx/nginx.conf" ||
+		!strings.Contains(action.AutomationReason, "deterministic recipe nginx.tls_protocols v1") ||
+		len(action.RecommendedSteps) != 3 || !strings.Contains(action.RecommendedSteps[0], "deterministic recipe") ||
+		!strings.Contains(string(action.RecipePayload), `"schema":"janus-recipe-v1"`) ||
+		!strings.Contains(string(action.RecipePayload), `"recipe_id":"nginx.tls_protocols"`) {
+		t.Fatalf("recipe action = %+v payload=%s", action, string(action.RecipePayload))
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_CREATE" || !strings.Contains(last.Details, "auto=1") {
+		t.Fatalf("plan create audit = %+v", last)
+	}
+
+	// Dry-run execution enqueues the deterministic recipe payload as a signed
+	// migration command without needing an LLM suggestion.
+	rec := execute(plan.PlanID, `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute recipe dry-run = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp crisisExecuteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Enqueued != 1 || resp.Blocked != 0 || len(resp.Results) != 1 || resp.Results[0].Status != "enqueued" {
+		t.Fatalf("recipe execute response = %+v", resp)
+	}
+	if len(st.commands) != 1 || !st.commands[0].DryRun || st.commands[0].TargetService != "nginx" ||
+		st.commands[0].ConfigPath != "/etc/nginx/nginx.conf" ||
+		st.commands[0].PatchUnifiedDiff != string(action.RecipePayload) || st.lastChangeTicket != "CHG-R" {
+		t.Fatalf("recipe command = %+v ticket=%q", st.commands, st.lastChangeTicket)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_EXECUTE" {
+		// CRISIS_RECIPE_ENQUEUE is written before the outer execute audit.
+		t.Fatalf("last audit = %+v", last)
+	}
+	sawRecipeAudit := false
+	for _, al := range st.audits {
+		if al.Action == "CRISIS_RECIPE_ENQUEUE" && strings.Contains(al.Details, "recipe_id=nginx.tls_protocols recipe_version=1") &&
+			strings.Contains(al.Details, "host=h1 service=nginx config=/etc/nginx/nginx.conf") &&
+			strings.Contains(al.Details, "dry_run=true change_ticket=CHG-R") {
+			sawRecipeAudit = true
+		}
+	}
+	if !sawRecipeAudit {
+		t.Fatalf("missing CRISIS_RECIPE_ENQUEUE audit in %+v", st.audits)
+	}
+
+	// Active execution applies approval policy and records pending approval.
+	st.approvalPolicy = &store.MigrationApprovalPolicy{RequiredApprovals: 2}
+	api.disableAuth = true
+	plan2 := createPlan(`{"scenario_id":"tls_downgrade","change_ticket":"CHG-R2"}`)
+	rec = execute(plan2.PlanID, `{"dry_run":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute recipe active = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.DryRun || resp.Enqueued != 1 || len(st.commands) != 2 || st.commands[1].DryRun || st.lastChangeTicket != "CHG-R2" {
+		t.Fatalf("active recipe execute = %+v commands=%+v", resp, st.commands)
+	}
+	sawApprovalAudit := false
+	for _, al := range st.audits {
+		if al.Action == "CRISIS_RECIPE_ENQUEUE" && strings.Contains(al.Details, "dry_run=false change_ticket=CHG-R2") &&
+			strings.Contains(al.Details, "approval_status=pending approval_required=2") {
+			sawApprovalAudit = true
+		}
+	}
+	if !sawApprovalAudit {
+		t.Fatalf("missing active recipe approval audit in %+v", st.audits)
+	}
+
+	// Active recipe execution obeys maintenance/blackout and change-ticket gates.
+	st.approvalPolicy = nil
+	now := time.Now().UTC()
+	st.windows = []store.MitigationWindow{{WindowID: "wb", Label: "Freeze", Kind: "blackout", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour)}}
+	plan3 := createPlan(`{"scenario_id":"tls_downgrade"}`)
+	rec = execute(plan3.PlanID, `{"dry_run":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute recipe blackout = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Enqueued != 0 || resp.Blocked != 1 || len(resp.Results) != 1 || resp.Results[0].Status != crisis.ActionStatusBlocked ||
+		resp.Results[0].HTTPStatus != http.StatusConflict || !strings.Contains(resp.Results[0].Reason, "blackout window") || len(st.commands) != 2 {
+		t.Fatalf("blackout recipe execute = %+v commands=%d", resp, len(st.commands))
+	}
+	stored3, _ := st.GetCrisisPlan(context.Background(), "tenant-a", plan3.PlanID)
+	if stored3.Actions[0].Status != crisis.ActionStatusBlocked || !strings.Contains(stored3.Actions[0].LastError, "blackout window") {
+		t.Fatalf("stored blackout plan = %+v", stored3.Actions[0])
+	}
+	st.windows = nil
+	st.settings = &store.TenantSettings{RequireChangeTicket: true}
+	plan4 := createPlan(`{"scenario_id":"tls_downgrade"}`)
+	rec = execute(plan4.PlanID, `{"dry_run":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute recipe ticket gate = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Enqueued != 0 || resp.Blocked != 1 || len(resp.Results) != 1 || !strings.Contains(resp.Results[0].Reason, "change ticket") || len(st.commands) != 2 {
+		t.Fatalf("ticket gate recipe execute = %+v commands=%d", resp, len(st.commands))
 	}
 }
 

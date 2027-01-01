@@ -45,8 +45,10 @@ const baseActions = [
     target_algorithm: "ML-KEM-768/1024 for key establishment and ML-DSA-65/87 for signatures", severity: 5,
     asset_ref: "/etc/nginx/nginx.conf:12", config_path: "/etc/nginx/nginx.conf", service: "nginx",
     migration_profile: "hybrid", automation: "auto",
-    automation_reason: "approved validated suggestion ready for signed agent migration command (target /etc/nginx/nginx.conf)",
-    suggestion_id: "s1", priority_score: 80, priority_rank: 1, priority_level: "P0", priority_label: "immediate",
+    automation_reason: "deterministic recipe nginx.tls_protocols v1 (Nginx TLS 1.3 protocols): replace ssl_protocols directives with TLSv1.3",
+    recipe_id: "nginx.tls_protocols", recipe_version: 1, recipe_title: "Nginx TLS 1.3 protocols",
+    recipe_summary: "replace ssl_protocols directives with TLSv1.3",
+    priority_score: 80, priority_rank: 1, priority_level: "P0", priority_label: "immediate",
     priority_factors: [
       { code: "business_criticality", points: 40, detail: "business service Payments criticality critical" },
       { code: "finding_severity", points: 35, detail: "finding severity critical" },
@@ -267,7 +269,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(action1).toContainText("web-1");
   await expect(action1).toContainText("RSA-2048 → ML-KEM-768/1024");
   await expect(action1).toContainText("auto");
-  await expect(action1).toContainText("Suggestion s1");
+  await expect(action1).toContainText("Recipe nginx.tls_protocols v1 · Nginx TLS 1.3 protocols");
   await expect(action1).toContainText("open");
   await expect(page.getByTestId("crisis-action-f2")).toContainText("assisted");
   await expect(page.getByTestId("crisis-action-f3")).toContainText("manual");

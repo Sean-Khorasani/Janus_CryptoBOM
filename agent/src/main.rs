@@ -11,6 +11,7 @@ mod logging;
 mod mutation;
 mod policy;
 mod proto;
+mod recipe;
 mod report;
 mod revocation;
 mod service;
