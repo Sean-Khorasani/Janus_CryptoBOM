@@ -15,6 +15,8 @@ const ENV_COMMAND_SIGNING_KEY_FILE: &str = "JANUS_COMMAND_SIGNING_KEY_FILE";
 const ENV_ENROLLMENT_TOKEN: &str = "JANUS_ENROLLMENT_TOKEN";
 const ENV_ENROLLMENT_TOKEN_FILE: &str = "JANUS_ENROLLMENT_TOKEN_FILE";
 const ENV_AGENT_CREDENTIALS_FILE: &str = "JANUS_AGENT_CREDENTIALS_FILE";
+const ENV_AUTO_UPDATE: &str = "JANUS_AUTO_UPDATE";
+const ENV_UPDATE_CHECK_INTERVAL_SECONDS: &str = "JANUS_UPDATE_CHECK_INTERVAL_SECONDS";
 
 pub const DEFAULT_SCAN_INTERVAL_SECONDS: u64 = 15 * 60;
 pub const MIN_SCAN_INTERVAL_SECONDS: u64 = 10;
@@ -96,6 +98,14 @@ pub struct AgentConfig {
     /// `agent-credentials.json` beside cache_path (inside the writable state dir).
     #[serde(default)]
     pub agent_credentials_path: Option<String>,
+    /// Opt-in signed auto-update: when true the agent verifies the server's
+    /// HMAC-signed update manifest, enforces artifact SHA-256, atomically swaps
+    /// its binary with backup/rollback and re-execs on Unix. Off by default.
+    #[serde(default)]
+    pub auto_update: bool,
+    /// How often (seconds) the agent checks for a signed update while idling.
+    #[serde(default = "default_update_check_interval_seconds")]
+    pub update_check_interval_seconds: u64,
     pub scan_roots: Vec<String>,
     pub exclude_dirs: Vec<String>,
     #[serde(default)]
@@ -216,6 +226,10 @@ fn default_max_cache_age_hours() -> u64 {
     24
 }
 
+fn default_update_check_interval_seconds() -> u64 {
+    crate::update::DEFAULT_UPDATE_CHECK_INTERVAL_SECONDS
+}
+
 fn default_prompts_dir() -> String {
     std::env::var("JANUS_PROMPTS_DIR").unwrap_or_else(|_| "config/prompts".to_string())
 }
@@ -263,6 +277,8 @@ impl Default for AgentConfig {
             enrollment_token: None,
             enrollment_token_file: None,
             agent_credentials_path: None,
+            auto_update: false,
+            update_check_interval_seconds: default_update_check_interval_seconds(),
             scan_roots: vec![".".to_string()],
             exclude_dirs: vec![],
             include_extensions: vec![],
@@ -442,6 +458,16 @@ impl AgentConfig {
                 MAX_SCAN_INTERVAL_SECONDS
             );
         }
+        if !(crate::update::MIN_UPDATE_CHECK_INTERVAL_SECONDS
+            ..=crate::update::MAX_UPDATE_CHECK_INTERVAL_SECONDS)
+            .contains(&self.update_check_interval_seconds)
+        {
+            anyhow::bail!(
+                "update_check_interval_seconds must be between {} and {}",
+                crate::update::MIN_UPDATE_CHECK_INTERVAL_SECONDS,
+                crate::update::MAX_UPDATE_CHECK_INTERVAL_SECONDS
+            );
+        }
         if !(MIN_SCAN_BYTES..=MAX_SCAN_BYTES).contains(&self.max_file_bytes)
             || !(MIN_SCAN_BYTES..=MAX_SCAN_BYTES).contains(&self.max_binary_bytes)
         {
@@ -572,6 +598,20 @@ impl AgentConfig {
         if let Some(path) = environment_value(ENV_AGENT_CREDENTIALS_FILE)? {
             if !path.trim().is_empty() {
                 self.agent_credentials_path = Some(path);
+            }
+        }
+        if let Some(value) = environment_value(ENV_AUTO_UPDATE)? {
+            let trimmed = value.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() {
+                self.auto_update = matches!(trimmed.as_str(), "1" | "true" | "yes" | "on");
+            }
+        }
+        if let Some(value) = environment_value(ENV_UPDATE_CHECK_INTERVAL_SECONDS)? {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                self.update_check_interval_seconds = trimmed
+                    .parse::<u64>()
+                    .with_context(|| format!("parse {ENV_UPDATE_CHECK_INTERVAL_SECONDS}"))?;
             }
         }
         Ok(())
@@ -865,6 +905,8 @@ backup_dir = ".janus-backups"
         env.set(ENV_EXECUTION_MODE, "active");
         env.set(ENV_SCAN_ROOTS, " /srv/one, /srv/two ,,/srv/three ");
         env.set(ENV_COMMAND_SIGNING_KEY, "environment-signing-key");
+        env.set(ENV_AUTO_UPDATE, "true");
+        env.set(ENV_UPDATE_CHECK_INTERVAL_SECONDS, "300");
 
         let cfg = AgentConfig::load(config_path).expect("load overridden config");
 
@@ -880,6 +922,27 @@ backup_dir = ".janus-backups"
         assert_eq!(cfg.execution_mode, "active");
         assert_eq!(cfg.scan_roots, ["/srv/one", "/srv/two", "/srv/three"]);
         assert_eq!(cfg.command_signing_key, "environment-signing-key");
+        assert!(cfg.auto_update);
+        assert_eq!(cfg.update_check_interval_seconds, 300);
+    }
+
+    #[test]
+    fn auto_update_defaults_off_and_invalid_interval_is_rejected() {
+        let _env = EnvironmentGuard::clean();
+        let files = TestFiles::new();
+        let config_path = files.config(valid_config());
+        let cfg = AgentConfig::load(&config_path).expect("default config");
+        assert!(!cfg.auto_update);
+        assert_eq!(
+            cfg.update_check_interval_seconds,
+            crate::update::DEFAULT_UPDATE_CHECK_INTERVAL_SECONDS
+        );
+
+        let mut bad = valid_config();
+        bad.update_check_interval_seconds = 5;
+        let bad_path = files.config(bad);
+        let err = AgentConfig::load(&bad_path).expect_err("interval below minimum must fail");
+        assert!(err.to_string().contains("update_check_interval_seconds"));
     }
 
     #[test]

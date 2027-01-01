@@ -14,6 +14,14 @@ command_signing_key = "local-development-command-signing-key"
 # resolve against this config file's directory; env overrides still take precedence):
 # command_signing_key_file = "/run/secrets/command-signing.key"
 
+# Optional signed auto-update (off by default). When enabled, the agent verifies the
+# server's HMAC-signed update manifest, downloads the artifact for its OS/arch over
+# host-bound agent auth, enforces the signed SHA-256, swaps its binary with a .prev
+# backup and health check, rolls back on failure, and re-execs on Unix.
+# auto_update = true
+# update_check_interval_seconds = 21600
+# Or set JANUS_AUTO_UPDATE=true / JANUS_UPDATE_CHECK_INTERVAL_SECONDS.
+
 # Optional: hex SHA-256 fingerprint of the server's ML-DSA command-signing public key.
 # When set, migration commands must ALSO carry a valid ML-DSA (FIPS 204) signature from
 # the key with this fingerprint (additional layer; downgrade-resistant). Obtain it from

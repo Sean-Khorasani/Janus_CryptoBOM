@@ -136,6 +136,50 @@ func TestAgentUpgradeSignedManifestAndArtifacts(t *testing.T) {
 	if rec.Code != http.StatusOK || !contains(rec.Body.String(), `"auto_upgrade_available":false`) {
 		t.Fatalf("plain upgrade info: %d %s", rec.Code, rec.Body.String())
 	}
+
+	// The agent-version query path must not overwrite the signed recommended
+	// version with the server version.
+	rec = httptest.NewRecorder()
+	api.agentUpgradeInfo(rec, httptest.NewRequest(http.MethodGet, "/api/agent/upgrade?agent_version=0.14.0&agent_protocol=1", nil))
+	var queried map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &queried); err != nil {
+		t.Fatal(err)
+	}
+	if queried["recommended_version"] != "0.15.0" {
+		t.Fatalf("recommended_version overridden by query path: %v", queried["recommended_version"])
+	}
+}
+
+func TestAgentUpgradeManifestAllowsAgentAuthWithHostUUID(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	api := &API{store: &handlerMockStore{}, cfg: config.Config{CommandSigningKey: key}}
+	hit := false
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		api.agentUpgradeInfo(w, r)
+	})
+	h := AuthMiddleware(key, key, false, nil, nil)(inner)
+	hostUUID := "host-1"
+	token := sharedAgentTokenForTest(key, hostUUID)
+
+	// Agent auth + host_uuid is accepted for the signed manifest.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/agent/upgrade?host_uuid="+hostUUID, nil)
+	req.Header.Set("X-Janus-Agent-Token", token)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !hit {
+		t.Fatalf("agent-auth upgrade manifest: got %d hit=%v (%s)", rec.Code, hit, rec.Body.String())
+	}
+	// An unauthenticated caller is still rejected unless it has a JWT; an
+	// agent token with a bad signature must fail.
+	hit = false
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/agent/upgrade?host_uuid="+hostUUID, nil)
+	req.Header.Set("X-Janus-Agent-Token", "deadbeef")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || hit {
+		t.Fatalf("bad agent token on manifest: got %d hit=%v", rec.Code, hit)
+	}
 }
 
 func contains(s, sub string) bool {

@@ -203,7 +203,7 @@ pub fn apply_remote_scan_config(
     Ok(())
 }
 
-fn agent_token(host_uuid: &str, key: &str) -> Result<String> {
+pub(crate) fn agent_token(host_uuid: &str, key: &str) -> Result<String> {
     let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes())?;
     mac.update(host_uuid.as_bytes());
     Ok(hex::encode(mac.finalize().into_bytes()))
@@ -226,7 +226,7 @@ fn per_agent_token(
 
 // with_per_agent_auth attaches the X-Janus-Agent-{Id,Ts,Auth} headers when a per-agent
 // identity is configured; otherwise the request is returned unchanged (legacy shared mode).
-fn with_per_agent_auth(
+pub(crate) fn with_per_agent_auth(
     req: reqwest::RequestBuilder,
     agent_id: Option<&str>,
     agent_key: Option<&str>,
@@ -285,7 +285,7 @@ fn with_grpc_agent_auth<T>(
 // served with a private PQC/ECDSA PKI over one-way TLS (WP-029 P2). Falls back to a default
 // client if the CA file is missing/unreadable/unparseable — plain-HTTP and publicly-trusted
 // deployments keep working unchanged.
-fn http_client(ca_cert: Option<&str>) -> reqwest::Client {
+pub(crate) fn http_client(ca_cert: Option<&str>) -> reqwest::Client {
     if let Some(path) = ca_cert {
         if let Ok(pem) = std::fs::read(path) {
             if let Ok(cert) = reqwest::Certificate::from_pem(&pem) {

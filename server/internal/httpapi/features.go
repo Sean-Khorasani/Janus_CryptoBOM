@@ -388,7 +388,6 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 		}
 		resp["agent_outdated"] = outdated
 		resp["upgrade_recommended"] = outdated
-		resp["recommended_version"] = version.Version
 		if reason != "" {
 			resp["reason"] = reason
 		}

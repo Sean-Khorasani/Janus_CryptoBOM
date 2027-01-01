@@ -13,6 +13,7 @@ mod report;
 mod revocation;
 mod service;
 mod storage;
+mod update;
 mod version;
 
 use anyhow::{Context, Result};
@@ -301,6 +302,7 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     )
     .await;
 
+    let mut last_update_check_unix: i64 = 0;
     loop {
         if service::shutdown_requested() {
             logging::info("shutdown requested; stopping agent loop");
@@ -427,6 +429,15 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
                 ca_cert: cfg.tls_ca_cert.clone(),
             };
             refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
+            if cfg.auto_update {
+                let now = unix_now_secs();
+                if last_update_check_unix == 0
+                    || now - last_update_check_unix >= cfg.update_check_interval_seconds as i64
+                {
+                    last_update_check_unix = now;
+                    maybe_apply_signed_update(&cfg, &reg.host_uuid, &db, args.once).await;
+                }
+            }
             if waited >= cfg.scan_interval_seconds && !discovery::status::is_paused() {
                 break;
             }
@@ -438,6 +449,107 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Check for a signed agent update when `auto_update` is enabled. Verification
+/// failures and rollbacks are logged, never fatal; successful installs
+/// re-exec the updated binary on Unix (unless `--once` was requested).
+async fn maybe_apply_signed_update(
+    cfg: &AgentConfig,
+    host_uuid: &str,
+    db: &storage::OfflineStore,
+    once: bool,
+) {
+    let floor = db.get_stat("update_manifest_floor_unix").unwrap_or(0) as i64;
+    let exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(err) => {
+            logging::warn(format!(
+                "signed update check skipped: cannot resolve current executable: {err}"
+            ));
+            return;
+        }
+    };
+    match update::check_and_install_update(cfg, host_uuid, true, unix_now_secs(), floor, &exe).await
+    {
+        Ok((outcome, new_floor)) => {
+            if new_floor > floor {
+                if let Err(err) = db.set_stat("update_manifest_floor_unix", new_floor as usize) {
+                    logging::warn(format!("persist update manifest watermark failed: {err}"));
+                }
+            }
+            match outcome {
+                update::UpdateOutcome::UpToDate { recommended } => {
+                    logging::info(format!(
+                        "update check: up to date (recommended {recommended})"
+                    ));
+                }
+                update::UpdateOutcome::Unavailable {
+                    recommended,
+                    reason,
+                } => {
+                    logging::info(format!(
+                        "update check: {reason} (recommended {recommended})"
+                    ));
+                }
+                update::UpdateOutcome::Available {
+                    recommended,
+                    artifact,
+                } => {
+                    logging::info(format!(
+                        "update check: {recommended} available ({})",
+                        artifact.filename
+                    ));
+                }
+                update::UpdateOutcome::Applied { from, to, backup } => {
+                    logging::info(format!(
+                        "applied signed agent update {from} -> {to}; previous binary kept at {}",
+                        backup.display()
+                    ));
+                    if !once {
+                        #[cfg(unix)]
+                        restart_into_updated_binary();
+                        #[cfg(not(unix))]
+                        logging::warn(
+                            "restart the Janus agent service to activate the updated binary",
+                        );
+                    }
+                }
+            }
+        }
+        Err(err) => logging::warn(format!("signed update check failed: {err:#}")),
+    }
+}
+
+#[cfg(unix)]
+fn restart_into_updated_binary() -> ! {
+    use std::os::unix::process::CommandExt;
+    let exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(err) => {
+            logging::warn(format!(
+                "updated binary installed but re-exec path is unknown: {err}; exiting"
+            ));
+            std::process::exit(0);
+        }
+    };
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    logging::info(format!(
+        "re-executing updated agent binary {}",
+        exe.display()
+    ));
+    let err = std::process::Command::new(&exe).args(&args).exec();
+    logging::warn(format!(
+        "re-exec of updated agent failed: {err}; exiting for service restart"
+    ));
+    std::process::exit(0);
 }
 
 struct RemoteConfigContext {

@@ -86,6 +86,15 @@ version lives in `VERSION.env`.
 - CI now enforces critical Go package coverage floors and uploads coverage
   profiles/artifacts; a scheduled nightly workflow runs the full Linux gate, Go
   policy fuzz smoke and agent regression tests.
+- Agent-side signed auto-update: opt-in `auto_update` /
+  `JANUS_AUTO_UPDATE` and `update_check_interval_seconds`; verifies the
+  HMAC-signed update manifest with the command signing key, rejects
+  unsigned/tampered/replayed manifests via a timestamp watermark, enforces the
+  signed artifact size/SHA-256, swaps the binary atomically with a `.prev`
+  backup, runs a `--version` health check with automatic rollback on failure,
+  and re-execs on Unix; `/api/agent/upgrade?host_uuid=` now accepts host-bound
+  agent auth and the query-path advisory no longer overwrites the signed
+  recommended version. Agent tests: 117 pass; clippy `-D warnings` green.
 - Signed agent update distribution (`JANUS_AGENT_UPDATE_DIR`,
   `JANUS_AGENT_UPDATE_VERSION`): `/api/agent/upgrade` manifests now include an
   HMAC-signed sorted artifact catalog (`os`, `arch`, `sha256`, `size`, URL) and

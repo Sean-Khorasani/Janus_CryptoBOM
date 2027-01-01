@@ -182,10 +182,15 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 				return
 			}
 
+			// The upgrade advisory is readable with a JWT (dashboard) or, when
+			// ?host_uuid= is supplied, with host-bound agent auth (agents
+			// checking for signed updates).
+			upgradeAgentPath := r.URL.Path == "/api/agent/upgrade" && r.URL.Query().Get("host_uuid") != ""
 			agentPath := r.URL.Path == "/api/agent/config" || r.URL.Path == "/api/agent/config-ack" ||
 				r.URL.Path == "/api/agent/scan-command" || r.URL.Path == "/api/agent/command-ack" ||
 				r.URL.Path == "/api/agent/heartbeat" ||
 				strings.HasPrefix(r.URL.Path, "/api/agent/upgrade/artifact/") ||
+				upgradeAgentPath ||
 				(r.URL.Path == "/api/agent/diagnostics" && r.Method == http.MethodPost)
 			if agentPath {
 				hostUUID := r.URL.Query().Get("host_uuid")
