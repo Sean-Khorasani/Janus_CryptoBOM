@@ -2621,6 +2621,20 @@ CREATE TABLE IF NOT EXISTS tenant_kms_keys (
 CREATE INDEX IF NOT EXISTS idx_tenant_kms_keys_state
   ON tenant_kms_keys(tenant_id, key_state);
 `},
+	{101, "Vault Transit KMS key inventory provider and key versions", `
+ALTER TABLE tenant_kms_configs
+  DROP CONSTRAINT IF EXISTS tenant_kms_configs_provider_check;
+ALTER TABLE tenant_kms_configs
+  ADD CONSTRAINT tenant_kms_configs_provider_check CHECK (provider IN ('aws_kms', 'vault_transit'));
+ALTER TABLE tenant_kms_configs
+  ADD COLUMN IF NOT EXISTS mount TEXT NOT NULL DEFAULT 'transit',
+  ADD COLUMN IF NOT EXISTS namespace TEXT NOT NULL DEFAULT '';
+ALTER TABLE tenant_kms_configs
+  ALTER COLUMN region SET DEFAULT '',
+  ALTER COLUMN access_key_id SET DEFAULT '';
+ALTER TABLE tenant_kms_keys
+  ADD COLUMN IF NOT EXISTS latest_version INTEGER NOT NULL DEFAULT 0;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.

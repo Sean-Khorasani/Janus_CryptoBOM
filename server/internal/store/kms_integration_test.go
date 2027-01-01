@@ -40,7 +40,8 @@ func TestKMSInventoryStoreLive(t *testing.T) {
 	})
 	if err != nil || saved.Provider != "aws_kms" || saved.Region != "us-east-1" ||
 		saved.AccessKeyID != "AKIA12345678" || saved.SecretCiphertext != "v1:secret-1" ||
-		saved.SessionTokenCiphertext != "v1:session-1" || saved.UpdatedAt.IsZero() {
+		saved.SessionTokenCiphertext != "v1:session-1" || saved.Mount != "" || saved.Namespace != "" ||
+		saved.UpdatedAt.IsZero() {
 		t.Fatalf("upsert KMS config = %+v err=%v", saved, err)
 	}
 	loaded, err := pg.GetTenantKMSConfig(ctx, tenant)
@@ -83,7 +84,7 @@ func TestKMSInventoryStoreLive(t *testing.T) {
 		{KeyID: "key-a", ARN: "arn:aws:kms:us-west-2:123456789012:key/key-a", AccountID: "123456789012",
 			Description: "primary key", KeyManager: "AWS", KeyState: "Enabled",
 			KeySpec: "SYMMETRIC_DEFAULT", KeyUsage: "ENCRYPT_DECRYPT", Origin: "AWS_KMS",
-			Enabled: true, CreationDate: &created},
+			Enabled: true, LatestVersion: 7, CreationDate: &created},
 	}, syncedAt)
 	if err != nil {
 		t.Fatalf("replace KMS keys: %v", err)
@@ -93,7 +94,7 @@ func TestKMSInventoryStoreLive(t *testing.T) {
 		t.Fatalf("listed KMS keys = %+v err=%v", list, err)
 	}
 	if list[0].ARN != "arn:aws:kms:us-west-2:123456789012:key/key-a" || !list[0].Enabled ||
-		list[0].KeySpec != "SYMMETRIC_DEFAULT" || list[0].CreationDate == nil ||
+		list[0].KeySpec != "SYMMETRIC_DEFAULT" || list[0].LatestVersion != 7 || list[0].CreationDate == nil ||
 		!list[0].CreationDate.Equal(created) || !list[0].SyncedAt.Equal(syncedAt) {
 		t.Fatalf("key-a fields = %+v", list[0])
 	}
@@ -117,10 +118,22 @@ func TestKMSInventoryStoreLive(t *testing.T) {
 	}
 
 	if _, err := pg.UpsertTenantKMSConfig(ctx, &TenantKMSConfig{
-		TenantID: other, Provider: "aws_kms", Region: "eu-west-1",
-		AccessKeyID: "AKIA99999999", SecretCiphertext: "v1:other-secret", UpdatedBy: "other-admin",
+		TenantID: other, Provider: "vault_transit", BaseURL: "https://vault-other.example:8200",
+		Mount: "transit-prod", Namespace: "team-a",
+		SecretCiphertext: "v1:other-vault-token", UpdatedBy: "other-admin",
 	}); err != nil {
 		t.Fatalf("other KMS config: %v", err)
+	}
+	if err := pg.ReplaceTenantKMSKeys(ctx, other, "vault_transit", []TenantKMSKey{
+		{KeyID: "vault-key", KeySpec: "aes256-gcm96", KeyUsage: "ENCRYPT_DECRYPT",
+			KeyManager: "vault_transit", KeyState: "Enabled", Origin: "vault",
+			Enabled: true, LatestVersion: 4},
+	}, syncedAt); err != nil {
+		t.Fatalf("other Vault transit keys: %v", err)
+	}
+	if otherKeys, err := pg.ListTenantKMSKeys(ctx, other, "vault_transit"); err != nil || len(otherKeys) != 1 ||
+		otherKeys[0].KeyID != "vault-key" || otherKeys[0].LatestVersion != 4 {
+		t.Fatalf("other Vault transit keys = %+v err=%v", otherKeys, err)
 	}
 	exp, err := pg.ExportTenantData(ctx, tenant)
 	if err != nil {
@@ -156,8 +169,13 @@ func TestKMSInventoryStoreLive(t *testing.T) {
 	if remaining, err := pg.ListTenantKMSKeys(ctx, tenant, ""); err != nil || len(remaining) != 0 {
 		t.Fatalf("KMS keys after purge = %+v err=%v", remaining, err)
 	}
-	if remaining, err := pg.GetTenantKMSConfig(ctx, other); err != nil || remaining.Region != "eu-west-1" {
+	if remaining, err := pg.GetTenantKMSConfig(ctx, other); err != nil ||
+		remaining.Provider != "vault_transit" || remaining.Mount != "transit-prod" || remaining.Namespace != "team-a" ||
+		remaining.BaseURL != "https://vault-other.example:8200" || remaining.SecretCiphertext != "v1:other-vault-token" {
 		t.Fatalf("other KMS config after purge = %+v err=%v", remaining, err)
+	}
+	if otherKeys, err := pg.ListTenantKMSKeys(ctx, other, "vault_transit"); err != nil || len(otherKeys) != 1 {
+		t.Fatalf("other Vault transit keys after purge = %+v err=%v", otherKeys, err)
 	}
 	if deleted, err := pg.DeleteTenantKMSConfig(ctx, other); err != nil || !deleted {
 		t.Fatalf("delete KMS config = %v err=%v", deleted, err)

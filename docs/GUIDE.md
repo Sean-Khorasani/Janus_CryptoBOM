@@ -768,25 +768,34 @@ authenticated tenant users via `GET /api/pki/certificates` (`X-Total-Count`,
 ordered by expiry), is included in DSAR export/purge, and is displayed in the
 Settings & Admin PKI panel with a **Sync PKI inventory** action.
 
-**External KMS key inventory (AWS KMS).** Admins configure tenant-scoped AWS
-KMS read-only credentials via `GET/PUT/DELETE /api/admin/kms` (`provider:
-aws_kms`, `region`, optional `base_url` for custom endpoints, `access_key_id`,
-encrypted `secret_access_key` and optional STS `session_token` masked as
-`secret_configured`/`session_token_configured`, preserved when blank and
-removable with `clear_secret`/`clear_session_token`). `POST
-/api/admin/kms/sync` (admin, optional `{limit}` 1-500 default 200) paginates
-`ListKeys`, calls `DescribeKey` per key through the SSRF-safe client with each
-request signed using AWS Signature Version 4 (service `kms`), maps key
+**External KMS key inventory (AWS KMS and Vault Transit).** Admins configure
+tenant-scoped read-only credentials via `GET/PUT/DELETE /api/admin/kms`.
+For AWS KMS (`provider: aws_kms`) they supply `region`, optional `base_url`
+for custom endpoints, `access_key_id`, encrypted `secret_access_key` and
+optional STS `session_token` masked as `secret_configured`/`session_token_configured`,
+preserved when blank and removable with `clear_secret`/`clear_session_token`.
+For Vault Transit (`provider: vault_transit`) they supply HTTPS or
+localhost-HTTP `base_url`, `mount` (default `transit`), optional Vault
+`namespace`, and encrypted `token` masked as `token_configured`, preserved
+when blank and removable with `clear_token`; switching providers requires
+entering the new provider's credential. `POST /api/admin/kms/sync` (admin,
+optional `{limit}` 1-500 default 200) paginates AWS `ListKeys` and calls
+`DescribeKey` per key through the SSRF-safe client with each request signed
+using AWS Signature Version 4 (service `kms`), or lists Vault Transit keys
+(`GET /v1/{mount}/keys?list=true`) and reads each key (`GET
+/v1/{mount}/keys/{name}`) with `X-Vault-Token` and optional
+`X-Vault-Namespace`. Key metadata is mapped into `tenant_kms_keys` (AWS key
 ID/ARN/account/description/manager/state/spec/usage/origin/enabled/multi-region
-and creation/deletion timestamps into `tenant_kms_keys`, atomically replaces
-the tenant's cached keys (failures preserve the last good inventory), records
-`last_sync_status`/`error`/`count`/`at` on the config and audits
-`KMS_INVENTORY_SYNC`. Authenticated tenant users can read the cached inventory
-via `GET /api/kms/keys` (`X-Total-Count`); secrets are stripped from DSAR
-exports and configs/keys are purged with the tenant. Settings & Admin adds an
-**External KMS key inventory (AWS KMS)** panel for configuration, sync, last-sync
-visibility, deletion and the synced key table. Keyfactor/Venafi connectors and
-Vault Transit key inventory remain future work.
+and dates; Vault key name/type/latest version/usage/creation date), the
+tenant's cached keys are atomically replaced (failures preserve the last good
+inventory), `last_sync_status`/`error`/`count`/`at` is recorded on the config
+and `KMS_INVENTORY_SYNC` is audited. Authenticated tenant users can read the
+cached inventory via `GET /api/kms/keys` (`X-Total-Count`); secrets are
+stripped from DSAR exports and configs/keys are purged with the tenant.
+Settings & Admin adds an **External KMS key inventory (AWS KMS / Vault
+Transit)** panel for provider/config selection, sync, last-sync visibility,
+deletion and the synced key table. Keyfactor/Venafi connectors remain future
+work.
 
 In the dashboard, opening an agent from **Fleet Command → Agent Inventory**
 shows an **Asset Metadata** panel (owner, business service, criticality, comma-

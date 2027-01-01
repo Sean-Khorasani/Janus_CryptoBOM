@@ -33,8 +33,12 @@ type kmsConfigRequest struct {
 	AccessKeyID       string `json:"access_key_id"`
 	SecretAccessKey   string `json:"secret_access_key"`
 	SessionToken      string `json:"session_token"`
+	Mount             string `json:"mount"`
+	Namespace         string `json:"namespace"`
+	Token             string `json:"token"`
 	ClearSecret       bool   `json:"clear_secret"`
 	ClearSessionToken bool   `json:"clear_session_token"`
+	ClearToken        bool   `json:"clear_token"`
 }
 
 type kmsConfigView struct {
@@ -44,7 +48,10 @@ type kmsConfigView struct {
 	BaseURL                string     `json:"base_url,omitempty"`
 	Region                 string     `json:"region,omitempty"`
 	AccessKeyID            string     `json:"access_key_id,omitempty"`
+	Mount                  string     `json:"mount,omitempty"`
+	Namespace              string     `json:"namespace,omitempty"`
 	SecretConfigured       bool       `json:"secret_configured"`
+	TokenConfigured        bool       `json:"token_configured"`
 	SessionTokenConfigured bool       `json:"session_token_configured"`
 	UpdatedBy              string     `json:"updated_by,omitempty"`
 	UpdatedAt              *time.Time `json:"updated_at,omitempty"`
@@ -61,9 +68,11 @@ func kmsConfigViewFor(c *store.TenantKMSConfig) kmsConfigView {
 	updated := c.UpdatedAt
 	return kmsConfigView{
 		Configured: true, TenantID: c.TenantID, Provider: c.Provider, BaseURL: c.BaseURL,
-		Region: c.Region, AccessKeyID: c.AccessKeyID,
-		SecretConfigured: c.SecretCiphertext != "", SessionTokenConfigured: c.SessionTokenCiphertext != "",
-		UpdatedBy: c.UpdatedBy, UpdatedAt: &updated,
+		Region: c.Region, AccessKeyID: c.AccessKeyID, Mount: c.Mount, Namespace: c.Namespace,
+		SecretConfigured:       c.SecretCiphertext != "" && c.Provider == "aws_kms",
+		TokenConfigured:        c.SecretCiphertext != "" && c.Provider == "vault_transit",
+		SessionTokenConfigured: c.SessionTokenCiphertext != "",
+		UpdatedBy:              c.UpdatedBy, UpdatedAt: &updated,
 		LastSyncAt: c.LastSyncAt, LastSyncStatus: c.LastSyncStatus,
 		LastSyncError: c.LastSyncError, LastSyncCount: c.LastSyncCount,
 	}
@@ -92,77 +101,130 @@ func (a *API) adminKMS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
-		if req.Provider != "aws_kms" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider must be aws_kms"})
+		if req.Provider != "aws_kms" && req.Provider != "vault_transit" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "provider must be aws_kms or vault_transit"})
 			return
 		}
 		baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
-		if baseURL != "" {
+		switch req.Provider {
+		case "aws_kms":
+			if baseURL != "" {
+				validated, problem := validatePKIBaseURL(baseURL)
+				if problem != "" {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
+					return
+				}
+				baseURL = validated
+			}
+			req.Region = strings.ToLower(strings.TrimSpace(req.Region))
+			if !kmsRegionRE.MatchString(req.Region) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "region is required (for example us-east-1)"})
+				return
+			}
+			req.AccessKeyID = strings.TrimSpace(req.AccessKeyID)
+			if !kmsAccessKeyRE.MatchString(req.AccessKeyID) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "access_key_id must be 8-128 letters, digits, '_' or '-'"})
+				return
+			}
+			req.SecretAccessKey = strings.TrimSpace(req.SecretAccessKey)
+			if len(req.SecretAccessKey) > 256 || strings.ContainsAny(req.SecretAccessKey, "\r\n") {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "secret_access_key must be at most 256 characters without control characters"})
+				return
+			}
+			req.SessionToken = strings.TrimSpace(req.SessionToken)
+			if len(req.SessionToken) > 2048 || strings.ContainsAny(req.SessionToken, "\r\n") {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "session_token must be at most 2048 characters without control characters"})
+				return
+			}
+		case "vault_transit":
 			validated, problem := validatePKIBaseURL(baseURL)
 			if problem != "" {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 				return
 			}
 			baseURL = validated
-		}
-		req.Region = strings.ToLower(strings.TrimSpace(req.Region))
-		if !kmsRegionRE.MatchString(req.Region) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "region is required (for example us-east-1)"})
-			return
-		}
-		req.AccessKeyID = strings.TrimSpace(req.AccessKeyID)
-		if !kmsAccessKeyRE.MatchString(req.AccessKeyID) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "access_key_id must be 8-128 letters, digits, '_' or '-'"})
-			return
-		}
-		req.SecretAccessKey = strings.TrimSpace(req.SecretAccessKey)
-		if len(req.SecretAccessKey) > 256 || strings.ContainsAny(req.SecretAccessKey, "\r\n") {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "secret_access_key must be at most 256 characters without control characters"})
-			return
-		}
-		req.SessionToken = strings.TrimSpace(req.SessionToken)
-		if len(req.SessionToken) > 2048 || strings.ContainsAny(req.SessionToken, "\r\n") {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "session_token must be at most 2048 characters without control characters"})
-			return
+			req.Mount = strings.Trim(strings.TrimSpace(req.Mount), "/")
+			if req.Mount == "" {
+				req.Mount = "transit"
+			}
+			if !validPKIPath(req.Mount) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mount must be a safe Vault mount path (letters, digits, '.', '_', '-', '/')"})
+				return
+			}
+			req.Namespace = strings.Trim(strings.TrimSpace(req.Namespace), "/")
+			if req.Namespace != "" && !validPKIPath(req.Namespace) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "namespace must be a safe Vault namespace path"})
+				return
+			}
+			req.Token = strings.TrimSpace(req.Token)
+			if len(req.Token) > 512 || strings.ContainsAny(req.Token, "\r\n") {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "token must be at most 512 characters without control characters"})
+				return
+			}
 		}
 		existing, err := a.store.GetTenantKMSConfig(r.Context(), tenant)
 		if err != nil && !errorsIsNoRows(err) {
 			writeError(w, err)
 			return
 		}
+		sameProvider := existing != nil && existing.Provider == req.Provider
 		cfg := &store.TenantKMSConfig{
 			TenantID: tenant, Provider: req.Provider, BaseURL: baseURL,
 			Region: req.Region, AccessKeyID: req.AccessKeyID, UpdatedBy: actor,
 		}
-		switch {
-		case req.ClearSecret:
-			cfg.SecretCiphertext = ""
-		case req.SecretAccessKey != "":
-			encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.SecretAccessKey)
-			if err != nil {
-				writeError(w, err)
+		if req.Provider == "aws_kms" {
+			switch {
+			case req.ClearSecret:
+				cfg.SecretCiphertext = ""
+			case req.SecretAccessKey != "":
+				encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.SecretAccessKey)
+				if err != nil {
+					writeError(w, err)
+					return
+				}
+				cfg.SecretCiphertext = encrypted
+			case sameProvider:
+				cfg.SecretCiphertext = existing.SecretCiphertext
+			}
+			if !sameProvider && cfg.SecretCiphertext == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "secret_access_key is required when creating a KMS configuration"})
 				return
 			}
-			cfg.SecretCiphertext = encrypted
-		case existing != nil:
-			cfg.SecretCiphertext = existing.SecretCiphertext
-		}
-		if existing == nil && cfg.SecretCiphertext == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "secret_access_key is required when creating a KMS configuration"})
-			return
-		}
-		switch {
-		case req.ClearSessionToken:
-			cfg.SessionTokenCiphertext = ""
-		case req.SessionToken != "":
-			encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.SessionToken)
-			if err != nil {
-				writeError(w, err)
+			switch {
+			case req.ClearSessionToken:
+				cfg.SessionTokenCiphertext = ""
+			case req.SessionToken != "":
+				encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.SessionToken)
+				if err != nil {
+					writeError(w, err)
+					return
+				}
+				cfg.SessionTokenCiphertext = encrypted
+			case sameProvider:
+				cfg.SessionTokenCiphertext = existing.SessionTokenCiphertext
+			}
+		} else {
+			cfg.Region = ""
+			cfg.AccessKeyID = ""
+			cfg.Mount = req.Mount
+			cfg.Namespace = req.Namespace
+			switch {
+			case req.ClearToken:
+				cfg.SecretCiphertext = ""
+			case req.Token != "":
+				encrypted, err := encryptTenantSecret(a.tenantSecretKey(), req.Token)
+				if err != nil {
+					writeError(w, err)
+					return
+				}
+				cfg.SecretCiphertext = encrypted
+			case sameProvider:
+				cfg.SecretCiphertext = existing.SecretCiphertext
+			}
+			if !sameProvider && cfg.SecretCiphertext == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "token is required when creating a Vault Transit KMS configuration"})
 				return
 			}
-			cfg.SessionTokenCiphertext = encrypted
-		case existing != nil:
-			cfg.SessionTokenCiphertext = existing.SessionTokenCiphertext
 		}
 		saved, err := a.store.UpsertTenantKMSConfig(r.Context(), cfg)
 		if err != nil {
@@ -171,9 +233,11 @@ func (a *API) adminKMS(w http.ResponseWriter, r *http.Request) {
 		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor, Action: "KMS_CONFIG_UPDATE",
-			Details: fmt.Sprintf("provider=%s region=%s base_url=%s access_key_id=%s secret_configured=%t session_token_configured=%t tenant=%s",
-				saved.Provider, saved.Region, saved.BaseURL, saved.AccessKeyID,
-				saved.SecretCiphertext != "", saved.SessionTokenCiphertext != "", tenant),
+			Details: fmt.Sprintf("provider=%s region=%s base_url=%s access_key_id=%s mount=%s namespace=%s secret_configured=%t token_configured=%t session_token_configured=%t tenant=%s",
+				saved.Provider, saved.Region, saved.BaseURL, saved.AccessKeyID, saved.Mount, saved.Namespace,
+				saved.SecretCiphertext != "" && saved.Provider == "aws_kms",
+				saved.SecretCiphertext != "" && saved.Provider == "vault_transit",
+				saved.SessionTokenCiphertext != "", tenant),
 		})
 		writeJSON(w, http.StatusOK, kmsConfigViewFor(saved))
 	case http.MethodDelete:
@@ -357,6 +421,15 @@ func (a *API) adminKMSSync(w http.ResponseWriter, r *http.Request) {
 	}
 	if reqBody.Limit < 1 || reqBody.Limit > 500 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be 1-500"})
+		return
+	}
+	if cfg.Provider == "vault_transit" {
+		a.syncVaultTransitKMS(w, r, tenant, actor, cfg, reqBody.Limit)
+		return
+	}
+	if cfg.Provider != "aws_kms" {
+		a.recordKMSFailure(r.Context(), r, tenant, "unsupported KMS provider")
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported KMS provider"})
 		return
 	}
 	if len(cfg.SecretCiphertext) == 0 {

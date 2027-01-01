@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Vault Transit KMS key inventory provider (migration 101): `tenant_kms_configs`
+  adds `mount`/`namespace` and allows `provider: vault_transit`;
+  `GET/PUT/DELETE /api/admin/kms` validates Vault base URL/mount/namespace/token,
+  encrypts/masks/preserves/clears the Vault token (`token_configured`) and
+  audits `KMS_CONFIG_UPDATE`/`DELETE` (switching providers requires new
+  credentials). `POST /api/admin/kms/sync` lists Vault Transit keys
+  (`/v1/{mount}/keys?list=true`) and reads each key
+  (`/v1/{mount}/keys/{name}`) with token/namespace headers through the
+  SSRF-safe client, maps key type, latest version, usage, manager/state/origin
+  and earliest creation date into `tenant_kms_keys`, atomically replaces the
+  tenant cache, records last-sync metadata and audits `KMS_INVENTORY_SYNC`;
+  `GET /api/kms/keys` exposes `latest_version`. Settings & Admin KMS panel adds
+  a provider selector and Vault Transit config fields/clear-token flow.
+  Handler tests (validation/masking/preserve/clear/provider switch, list/read
+  mapping, limit/truncation, upstream/parse/decrypt failures preserving
+  inventory, tenant isolation), live Postgres schema/DSAR test and Playwright
+  `kms-inventory` coverage added.
 - AWS KMS key inventory connector (migration 100): `GET/PUT/DELETE
   /api/admin/kms` stores tenant-scoped AWS KMS read-only credentials (region,
   optional endpoint override, access key ID, encrypted secret access key and

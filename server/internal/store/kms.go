@@ -10,14 +10,17 @@ import (
 )
 
 // TenantKMSConfig stores a tenant's external KMS inventory connector
-// configuration (AWS KMS). SecretCiphertext and SessionTokenCiphertext are
-// encrypted at rest and never serialized.
+// configuration (AWS KMS or Vault Transit). SecretCiphertext (AWS secret access
+// key or Vault token) and SessionTokenCiphertext are encrypted at rest and
+// never serialized.
 type TenantKMSConfig struct {
 	TenantID               string     `json:"tenant_id"`
 	Provider               string     `json:"provider"`
 	BaseURL                string     `json:"base_url,omitempty"`
 	Region                 string     `json:"region"`
 	AccessKeyID            string     `json:"access_key_id"`
+	Mount                  string     `json:"mount,omitempty"`
+	Namespace              string     `json:"namespace,omitempty"`
 	SecretCiphertext       string     `json:"-"`
 	SessionTokenCiphertext string     `json:"-"`
 	UpdatedBy              string     `json:"updated_by,omitempty"`
@@ -28,15 +31,16 @@ type TenantKMSConfig struct {
 	LastSyncCount          int        `json:"last_sync_count"`
 }
 
-const kmsColumns = `tenant_id, provider, base_url, region, access_key_id,
+const kmsColumns = `tenant_id, provider, base_url, region, access_key_id, mount, namespace,
   secret_ciphertext, session_token_ciphertext, updated_by, updated_at,
   last_sync_at, last_sync_status, last_sync_error, last_sync_count`
 
 func scanKMSConfig(row pgx.Row) (*TenantKMSConfig, error) {
 	var c TenantKMSConfig
 	if err := row.Scan(&c.TenantID, &c.Provider, &c.BaseURL, &c.Region, &c.AccessKeyID,
-		&c.SecretCiphertext, &c.SessionTokenCiphertext, &c.UpdatedBy, &c.UpdatedAt,
-		&c.LastSyncAt, &c.LastSyncStatus, &c.LastSyncError, &c.LastSyncCount); err != nil {
+		&c.Mount, &c.Namespace, &c.SecretCiphertext, &c.SessionTokenCiphertext,
+		&c.UpdatedBy, &c.UpdatedAt, &c.LastSyncAt, &c.LastSyncStatus, &c.LastSyncError,
+		&c.LastSyncCount); err != nil {
 		return nil, err
 	}
 	return &c, nil
@@ -61,19 +65,21 @@ func (p *Postgres) UpsertTenantKMSConfig(ctx context.Context, c *TenantKMSConfig
 		c.TenantID = "default"
 	}
 	row := p.pool.QueryRow(ctx, `INSERT INTO tenant_kms_configs
-(tenant_id, provider, base_url, region, access_key_id, secret_ciphertext, session_token_ciphertext, updated_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+(tenant_id, provider, base_url, region, access_key_id, mount, namespace, secret_ciphertext, session_token_ciphertext, updated_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT (tenant_id) DO UPDATE SET
   provider=EXCLUDED.provider,
   base_url=EXCLUDED.base_url,
   region=EXCLUDED.region,
   access_key_id=EXCLUDED.access_key_id,
+  mount=EXCLUDED.mount,
+  namespace=EXCLUDED.namespace,
   secret_ciphertext=EXCLUDED.secret_ciphertext,
   session_token_ciphertext=EXCLUDED.session_token_ciphertext,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING `+kmsColumns,
-		c.TenantID, c.Provider, c.BaseURL, c.Region, c.AccessKeyID,
+		c.TenantID, c.Provider, c.BaseURL, c.Region, c.AccessKeyID, c.Mount, c.Namespace,
 		c.SecretCiphertext, c.SessionTokenCiphertext, c.UpdatedBy)
 	return scanKMSConfig(row)
 }
@@ -103,27 +109,28 @@ WHERE tenant_id=$1`, tenantID, syncedAt, status, errMsg, count)
 
 // TenantKMSKey is one key cached from an external KMS inventory sync.
 type TenantKMSKey struct {
-	TenantID     string     `json:"tenant_id,omitempty"`
-	Provider     string     `json:"provider"`
-	KeyID        string     `json:"key_id"`
-	ARN          string     `json:"arn,omitempty"`
-	AccountID    string     `json:"account_id,omitempty"`
-	Description  string     `json:"description,omitempty"`
-	KeyManager   string     `json:"key_manager,omitempty"`
-	KeyState     string     `json:"key_state,omitempty"`
-	KeySpec      string     `json:"key_spec,omitempty"`
-	KeyUsage     string     `json:"key_usage,omitempty"`
-	Origin       string     `json:"origin,omitempty"`
-	Enabled      bool       `json:"enabled"`
-	MultiRegion  bool       `json:"multi_region"`
-	CreationDate *time.Time `json:"creation_date,omitempty"`
-	DeletionDate *time.Time `json:"deletion_date,omitempty"`
-	SyncedAt     time.Time  `json:"synced_at"`
+	TenantID      string     `json:"tenant_id,omitempty"`
+	Provider      string     `json:"provider"`
+	KeyID         string     `json:"key_id"`
+	ARN           string     `json:"arn,omitempty"`
+	AccountID     string     `json:"account_id,omitempty"`
+	Description   string     `json:"description,omitempty"`
+	KeyManager    string     `json:"key_manager,omitempty"`
+	KeyState      string     `json:"key_state,omitempty"`
+	KeySpec       string     `json:"key_spec,omitempty"`
+	KeyUsage      string     `json:"key_usage,omitempty"`
+	Origin        string     `json:"origin,omitempty"`
+	Enabled       bool       `json:"enabled"`
+	MultiRegion   bool       `json:"multi_region"`
+	LatestVersion int        `json:"latest_version"`
+	CreationDate  *time.Time `json:"creation_date,omitempty"`
+	DeletionDate  *time.Time `json:"deletion_date,omitempty"`
+	SyncedAt      time.Time  `json:"synced_at"`
 }
 
 const kmsKeyColumns = `tenant_id, provider, key_id, arn, account_id, description,
   key_manager, key_state, key_spec, key_usage, origin, enabled, multi_region,
-  creation_date, deletion_date, synced_at`
+  latest_version, creation_date, deletion_date, synced_at`
 
 // ReplaceTenantKMSKeys replaces a tenant/provider KMS key inventory in one
 // transaction (removing rows no longer present upstream).
@@ -149,8 +156,9 @@ func (p *Postgres) ReplaceTenantKMSKeys(ctx context.Context, tenantID, provider 
 		seen = append(seen, k.KeyID)
 		if _, err := tx.Exec(ctx, `INSERT INTO tenant_kms_keys
 (tenant_id, provider, key_id, arn, account_id, description, key_manager, key_state,
- key_spec, key_usage, origin, enabled, multi_region, creation_date, deletion_date, synced_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+ key_spec, key_usage, origin, enabled, multi_region, latest_version,
+ creation_date, deletion_date, synced_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 ON CONFLICT (tenant_id, provider, key_id) DO UPDATE SET
   arn=EXCLUDED.arn,
   account_id=EXCLUDED.account_id,
@@ -162,12 +170,13 @@ ON CONFLICT (tenant_id, provider, key_id) DO UPDATE SET
   origin=EXCLUDED.origin,
   enabled=EXCLUDED.enabled,
   multi_region=EXCLUDED.multi_region,
+  latest_version=EXCLUDED.latest_version,
   creation_date=EXCLUDED.creation_date,
   deletion_date=EXCLUDED.deletion_date,
   synced_at=EXCLUDED.synced_at`,
 			k.TenantID, k.Provider, k.KeyID, k.ARN, k.AccountID, k.Description, k.KeyManager,
 			k.KeyState, k.KeySpec, k.KeyUsage, k.Origin, k.Enabled, k.MultiRegion,
-			k.CreationDate, k.DeletionDate, k.SyncedAt); err != nil {
+			k.LatestVersion, k.CreationDate, k.DeletionDate, k.SyncedAt); err != nil {
 			return err
 		}
 	}
@@ -200,7 +209,8 @@ ORDER BY key_id ASC`, tenantID, provider)
 		var k TenantKMSKey
 		if err := rows.Scan(&k.TenantID, &k.Provider, &k.KeyID, &k.ARN, &k.AccountID,
 			&k.Description, &k.KeyManager, &k.KeyState, &k.KeySpec, &k.KeyUsage, &k.Origin,
-			&k.Enabled, &k.MultiRegion, &k.CreationDate, &k.DeletionDate, &k.SyncedAt); err != nil {
+			&k.Enabled, &k.MultiRegion, &k.LatestVersion, &k.CreationDate, &k.DeletionDate,
+			&k.SyncedAt); err != nil {
 			return nil, fmt.Errorf("scan kms key: %w", err)
 		}
 		out = append(out, k)

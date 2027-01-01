@@ -1559,16 +1559,20 @@ paths:
           application/json:
             schema:
               type: object
-              required: [provider, region, access_key_id]
+              required: [provider]
               properties:
-                provider: { type: string, enum: [aws_kms] }
-                region: { type: string, description: AWS region such as us-east-1 }
-                base_url: { type: string, description: Optional HTTPS or localhost HTTP endpoint override }
-                access_key_id: { type: string }
-                secret_access_key: { type: string, description: Encrypted at rest; required when creating; blank preserves existing }
-                session_token: { type: string, description: Optional STS session token; encrypted at rest; blank preserves existing }
+                provider: { type: string, enum: [aws_kms, vault_transit] }
+                region: { type: string, description: AWS KMS region such as us-east-1 (required when provider is aws_kms) }
+                base_url: { type: string, description: Optional AWS endpoint override, or Vault base URL (required for vault_transit); HTTPS or localhost HTTP without query/fragment }
+                access_key_id: { type: string, description: AWS access key ID (required when provider is aws_kms) }
+                secret_access_key: { type: string, description: AWS secret access key; encrypted at rest; required when creating/switching provider; blank preserves existing for the same provider }
+                session_token: { type: string, description: Optional AWS STS session token; encrypted at rest; blank preserves existing for the same provider }
+                mount: { type: string, default: transit, description: Vault Transit mount path (provider vault_transit) }
+                namespace: { type: string, description: Optional Vault namespace (provider vault_transit) }
+                token: { type: string, description: Vault token (provider vault_transit); encrypted at rest; required when creating/switching provider; blank preserves existing for the same provider }
                 clear_secret: { type: boolean, default: false }
                 clear_session_token: { type: boolean, default: false }
+                clear_token: { type: boolean, default: false }
       responses:
         '200':
           description: Saved configuration view (secrets masked)
@@ -1587,7 +1591,7 @@ paths:
   /api/admin/kms/sync:
     post:
       tags: [Admin & governance]
-      summary: Sync AWS KMS key metadata into the tenant cache (admin; SigV4-signed read-only calls; audit-logged)
+      summary: Sync AWS KMS or Vault Transit key metadata into the tenant cache (admin; read-only provider calls; audit-logged)
       requestBody:
         required: false
         content:
@@ -1598,9 +1602,9 @@ paths:
                 limit: { type: integer, minimum: 1, maximum: 500, default: 200 }
       responses:
         '200': { description: Synced inventory with status, provider, count, total_keys, truncated and synced_at }
-        '400': { description: KMS not configured or invalid limit }
+        '400': { description: KMS not configured, unsupported provider or invalid limit }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '502': { description: AWS KMS list/describe/parse error (last good inventory preserved) }
+        '502': { description: AWS KMS or Vault Transit list/describe/read/parse error (last good inventory preserved) }
   /api/kms/keys:
     get:
       tags: [Certificates]
@@ -3863,11 +3867,14 @@ components:
       properties:
         configured: { type: boolean }
         tenant_id: { type: string }
-        provider: { type: string, enum: [aws_kms] }
+        provider: { type: string, enum: [aws_kms, vault_transit] }
         base_url: { type: string }
         region: { type: string }
         access_key_id: { type: string }
+        mount: { type: string }
+        namespace: { type: string }
         secret_configured: { type: boolean }
+        token_configured: { type: boolean }
         session_token_configured: { type: boolean }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
@@ -3891,6 +3898,7 @@ components:
         origin: { type: string }
         enabled: { type: boolean }
         multi_region: { type: boolean }
+        latest_version: { type: integer }
         creation_date: { type: string, format: date-time, nullable: true }
         deletion_date: { type: string, format: date-time, nullable: true }
         synced_at: { type: string, format: date-time }
