@@ -743,7 +743,9 @@ unexpired baselines suppress matching findings from `GET /api/findings` and
 Overview counts and scoring; pass `include_baselined=true` to inspect them.
 Writes are validated, capped, audited (`FINDING_BASELINE_SAVE`/
 `FINDING_BASELINE_REVOKE`), included in DSAR export and removed by tenant
-purge.
+purge. The Compliance tab includes a Finding Baselines & Suppression panel
+for operators/admins to add baselines with optional TTL and revoke them,
+while viewers can inspect the list read-only.
 
 **Finding triage ergonomics.** The findings table is server-paginated in
 25-row pages against `GET /api/findings`, sending `limit`/`offset`, search,
@@ -762,7 +764,7 @@ bulk status changes that restores the previous status within 10 seconds
 
 **Dashboard tabs (eleven):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
-CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +
+CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix + finding-baseline management +
 exception workflow), **Policy Studio** (profile authoring + activation, offline impact preview, revision history/diff and rollback),
 **Migrations** (enqueue, simulate, history), **Fleet Command** (agent inventory,
 per-agent scan config, diagnostics, tenant settings, rollout policy,

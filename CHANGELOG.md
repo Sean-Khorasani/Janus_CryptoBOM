@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Finding baselines management UI: the Compliance tab now includes a
+  Finding Baselines & Suppression panel backed by `/api/finding-baselines`,
+  listing scope/rule/algorithm/status/expiry/creator, allowing operators and
+  admins to create baselines with optional TTL and revoke them, and showing
+  viewers a read-only view. Playwright `finding-baselines.spec.ts` covers
+  list/create/revoke and viewer restrictions; GUIDE/CHANGELOG updated.
 - Keyset cursor pagination for findings and components: `GET /api/findings`
   accepts an opaque `cursor` for default `severity desc, finding_id asc`
   ordering and `GET /api/components` for default `scan_finished desc,

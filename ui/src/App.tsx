@@ -8,6 +8,7 @@ import { CbomViewer } from "./components/CbomViewer";
 import { MigrationConsole } from "./components/MigrationConsole";
 import { ComplianceMatrix } from "./components/ComplianceMatrix";
 import { ComplianceExceptions } from "./components/ComplianceExceptions";
+import { FindingBaselinesPanel } from "./components/FindingBaselinesPanel";
 import { PolicyStudio } from "./components/PolicyStudio";
 import { FleetManagement } from "./components/FleetManagement";
 import { LLMAnalysis } from "./components/LLMAnalysis";
@@ -251,6 +252,7 @@ function App() {
               <div role="tabpanel" id="tabpanel-compliance" aria-labelledby="tab-compliance">
                 <ComplianceMatrix assets={assets} findings={findings} statuses={statuses} />
                 <div className="mt-4"><ComplianceExceptions findings={findings} /></div>
+                <div className="mt-4"><FindingBaselinesPanel /></div>
               </div>
             )}
             {tab === "policy" && (
