@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case SLA escalation worker (migration 84): adds `escalated_at` and
+  `escalation_count` to `soc_cases` with a partial due index;
+  `ClaimOverdueSOCCases` atomically claims overdue open cases past the 4-hour
+  cooldown using `FOR UPDATE SKIP LOCKED`; `JANUS_CASE_SLA_INTERVAL` (default
+  5m, `0` disables) drives `RunCaseSLAWorker`, which dispatches
+  priority-mapped alerts through tenant notification routes with per-escalation
+  finding ids and audits `CASE_SLA_ESCALATE`. Cases tab shows `Escalated Nx`
+  badges. Config/notify/store live tests and UI/GUIDE/API_REFERENCE/OpenAPI
+  updates included.
 - Tenant SOC cases (migration 83): `GET/POST /api/cases` and
   `GET/PUT/DELETE /api/cases/{case_id}` manage titles, summaries, queue,
   priority, status workflow, assignee, RFC3339 SLA due time with computed

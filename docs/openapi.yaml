@@ -3147,6 +3147,8 @@ components:
         assignee: { type: string }
         due_at: { type: string, format: date-time }
         overdue: { type: boolean }
+        escalated_at: { type: string, format: date-time }
+        escalation_count: { type: integer, minimum: 0 }
         finding_ids:
           type: array
           items: { type: string }

@@ -312,6 +312,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_WEBHOOK_RETRY_BASE` | `5s` | Base delay for exponential webhook retry backoff (attempts 1-4, capped at 1h; 5th failure moves to DLQ) |
 | `JANUS_REPORT_WORKER_INTERVAL` | `60s` | Poll interval for the tenant scheduled-report delivery worker (`<=0` disables automatic delivery; manual `/run` still works) |
 | `JANUS_POLICY_SCHEDULE_WORKER_INTERVAL` | `15s` | Poll interval for the scheduled tenant policy activation worker (`<=0` disables automatic activation) |
+| `JANUS_CASE_SLA_INTERVAL` | `5m` | Poll interval for the SOC case SLA escalation worker, which atomically claims overdue open cases (4h per-case cooldown), dispatches priority-mapped alerts through tenant notification routes and audits `CASE_SLA_ESCALATE` (`<=0` disables) |
 
 ### 4.2 Agent configuration (`janus-agent.toml`)
 
@@ -712,7 +713,14 @@ due time and recency. Reads are authenticated; writes require operator/admin,
 audit `CASE_CREATE`/`UPDATE`/`DELETE`, and cases participate in DSAR
 export/purge. The **Cases** tab provides create/edit/delete, inline status
 updates, server-side status/priority filters, viewer read-only mode and
-overdue indicators.
+overdue indicators. The background SLA escalation worker
+(`JANUS_CASE_SLA_INTERVAL`, default 5m; `0` disables) atomically claims overdue
+open cases past a 4-hour per-case cooldown with `FOR UPDATE SKIP LOCKED`,
+increments `escalation_count`, records `escalated_at`, dispatches
+priority-mapped alerts (`critical`=5, `high`=4, `medium`=3, `low`=2) through
+each tenant's enabled notification routes using finding id
+`case-sla:<case_id>:<escalation_count>`, and appends `CASE_SLA_ESCALATE` audit
+entries. Cases display an `Escalated <n>x` badge when escalated.
 
 **Async export jobs.** Beside the synchronous `/api/export/*` endpoints,
 `POST /api/exports` with `{"format":"cyclonedx|csv|sarif|siem"}` queues a

@@ -56,6 +56,27 @@ func TestCertAlertIntervalConfig(t *testing.T) {
 	}
 }
 
+func TestCaseSLAIntervalConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+	t.Setenv("JANUS_CASE_SLA_INTERVAL", "")
+	if got := FromEnv().CaseSLAInterval; got != DefaultCaseSLAInterval {
+		t.Fatalf("default CaseSLAInterval = %v, want %v", got, DefaultCaseSLAInterval)
+	}
+	t.Setenv("JANUS_CASE_SLA_INTERVAL", "30s")
+	if got := FromEnv().CaseSLAInterval; got != 30*time.Second {
+		t.Fatalf("explicit CaseSLAInterval = %v, want 30s", got)
+	}
+	t.Setenv("JANUS_CASE_SLA_INTERVAL", "0s")
+	if got := FromEnv().CaseSLAInterval; got != 0 {
+		t.Fatalf("disabled CaseSLAInterval = %v, want 0", got)
+	}
+	t.Setenv("JANUS_CASE_SLA_INTERVAL", "not-a-duration")
+	if got := FromEnv().CaseSLAInterval; got != DefaultCaseSLAInterval {
+		t.Fatalf("invalid CaseSLAInterval = %v, want default %v", got, DefaultCaseSLAInterval)
+	}
+}
+
 func TestExportWorkerIntervalConfig(t *testing.T) {
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")

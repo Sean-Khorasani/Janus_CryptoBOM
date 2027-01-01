@@ -40,6 +40,7 @@ const (
 	DefaultWebhookRetryBase         = 5 * time.Second
 	DefaultReportWorkerInterval     = 60 * time.Second
 	DefaultPolicyScheduleInterval   = 15 * time.Second
+	DefaultCaseSLAInterval          = 5 * time.Minute
 	DefaultGRPCMaxRecvBytes         = 32 * 1024 * 1024
 	DefaultGRPCMaxConcurrentStreams = 256
 	DefaultGRPCMaxConnectionIdle    = 15 * time.Minute
@@ -208,6 +209,10 @@ type Config struct {
 	// PolicyScheduleWorkerInterval controls how often due scheduled tenant
 	// policy activations are applied (JANUS_POLICY_SCHEDULE_WORKER_INTERVAL; <=0 disables).
 	PolicyScheduleWorkerInterval time.Duration
+	// CaseSLAInterval controls how often overdue open SOC cases are claimed
+	// and escalated through tenant notification routes
+	// (JANUS_CASE_SLA_INTERVAL; <=0 disables).
+	CaseSLAInterval time.Duration
 	// AgentUpdateDir optionally holds signed-update artifacts named
 	// janus-agent-<linux|windows>-<amd64|arm64>[.exe]; its hashes/sizes are
 	// advertised in the signed update manifest and downloadable by agents.
@@ -458,6 +463,7 @@ func FromEnv() Config {
 		WebhookRetryBase:             durationEnv("JANUS_WEBHOOK_RETRY_BASE", DefaultWebhookRetryBase),
 		ReportWorkerInterval:         durationEnv("JANUS_REPORT_WORKER_INTERVAL", DefaultReportWorkerInterval),
 		PolicyScheduleWorkerInterval: durationEnv("JANUS_POLICY_SCHEDULE_WORKER_INTERVAL", DefaultPolicyScheduleInterval),
+		CaseSLAInterval:              durationEnv("JANUS_CASE_SLA_INTERVAL", DefaultCaseSLAInterval),
 		AgentUpdateDir:               getStr("JANUS_AGENT_UPDATE_DIR"),
 		AgentUpdateVersion:           getStr("JANUS_AGENT_UPDATE_VERSION"),
 		AgentAuthMode:                env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),

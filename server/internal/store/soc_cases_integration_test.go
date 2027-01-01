@@ -169,3 +169,79 @@ VALUES ($1,$2,$3,4,'Test case finding','desc',$4,'RSA','JANUS-1','pqc','open')`,
 		t.Fatalf("delete other = %v err=%v", deleted, err)
 	}
 }
+
+// Live-DB check for migration 84 atomic overdue-case escalation claiming.
+func TestClaimOverdueSOCCasesLive(t *testing.T) {
+	ctx := context.Background()
+	pg := liveTestPostgres(t, ctx)
+	tenant := fmt.Sprintf("case-claim-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM soc_cases WHERE tenant_id=$1`, tenant)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id=$1`, tenant)
+	})
+	if err := pg.CreateTenant(ctx, &Tenant{TenantID: tenant, Name: tenant}); err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
+	now := time.Now().UTC()
+	past := now.Add(-2 * time.Hour)
+	future := now.Add(1 * time.Hour)
+	mk := func(title, status string, due *time.Time) *SOCCase {
+		c, err := pg.CreateSOCCase(ctx, &SOCCase{
+			TenantID: tenant, Title: title, Status: status, Priority: "high",
+			Queue: "triage", DueAt: due, FindingIDs: []string{},
+			CreatedBy: "alice", UpdatedBy: "alice",
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", title, err)
+		}
+		return c
+	}
+	dueOpen := mk("Due open", "new", &past)
+	_ = mk("Future open", "new", &future)
+	_ = mk("Resolved past due", "resolved", &past)
+	_ = mk("Closed past due", "closed", &past)
+	recent := mk("Recently escalated", "in_progress", &past)
+	old := mk("Previously escalated", "in_progress", &past)
+	if _, err := pg.pool.Exec(ctx,
+		`UPDATE soc_cases SET escalated_at=$2, escalation_count=1 WHERE case_id::text=$1`,
+		recent.CaseID, now.Add(-1*time.Hour)); err != nil {
+		t.Fatalf("seed recent escalation: %v", err)
+	}
+	if _, err := pg.pool.Exec(ctx,
+		`UPDATE soc_cases SET escalated_at=$2, escalation_count=1 WHERE case_id::text=$1`,
+		old.CaseID, now.Add(-5*time.Hour)); err != nil {
+		t.Fatalf("seed old escalation: %v", err)
+	}
+
+	claimed, err := pg.ClaimOverdueSOCCases(ctx, now, now.Add(-4*time.Hour), 10)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if len(claimed) != 2 {
+		t.Fatalf("claimed %d cases, want 2: %+v", len(claimed), claimed)
+	}
+	byLetter := map[string]SOCCase{}
+	for _, c := range claimed {
+		byLetter[c.CaseID] = c
+		if c.EscalatedAt == nil || c.EscalatedAt.Before(now.Add(-time.Minute)) {
+			t.Fatalf("claimed case escalated_at = %v", c.EscalatedAt)
+		}
+	}
+	first, ok1 := byLetter[dueOpen.CaseID]
+	second, ok2 := byLetter[old.CaseID]
+	if !ok1 || first.EscalationCount != 1 || !ok2 || second.EscalationCount != 2 {
+		t.Fatalf("claimed escalation counts = %+v", claimed)
+	}
+	again, err := pg.ClaimOverdueSOCCases(ctx, now, now.Add(-4*time.Hour), 10)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second claim = %+v err=%v", again, err)
+	}
+	unchanged, err := pg.GetSOCCase(ctx, tenant, recent.CaseID)
+	if err != nil || unchanged.EscalationCount != 1 {
+		t.Fatalf("recently escalated case = %+v err=%v", unchanged, err)
+	}
+	reloaded, err := pg.GetSOCCase(ctx, tenant, dueOpen.CaseID)
+	if err != nil || reloaded.EscalationCount != 1 || reloaded.EscalatedAt == nil {
+		t.Fatalf("reloaded claimed case = %+v err=%v", reloaded, err)
+	}
+}

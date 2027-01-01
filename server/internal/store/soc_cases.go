@@ -15,21 +15,23 @@ import (
 // SOCCase is a tenant-scoped security operations case with queue, priority,
 // optional SLA due time and linked finding IDs.
 type SOCCase struct {
-	CaseID     string     `json:"case_id"`
-	TenantID   string     `json:"tenant_id,omitempty"`
-	Title      string     `json:"title"`
-	Summary    string     `json:"summary,omitempty"`
-	Status     string     `json:"status"`
-	Priority   string     `json:"priority"`
-	Queue      string     `json:"queue"`
-	Assignee   string     `json:"assignee,omitempty"`
-	DueAt      *time.Time `json:"due_at,omitempty"`
-	Overdue    bool       `json:"overdue"`
-	FindingIDs []string   `json:"finding_ids"`
-	CreatedBy  string     `json:"created_by,omitempty"`
-	UpdatedBy  string     `json:"updated_by,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	CaseID          string     `json:"case_id"`
+	TenantID        string     `json:"tenant_id,omitempty"`
+	Title           string     `json:"title"`
+	Summary         string     `json:"summary,omitempty"`
+	Status          string     `json:"status"`
+	Priority        string     `json:"priority"`
+	Queue           string     `json:"queue"`
+	Assignee        string     `json:"assignee,omitempty"`
+	DueAt           *time.Time `json:"due_at,omitempty"`
+	Overdue         bool       `json:"overdue"`
+	FindingIDs      []string   `json:"finding_ids"`
+	EscalatedAt     *time.Time `json:"escalated_at,omitempty"`
+	EscalationCount int        `json:"escalation_count"`
+	CreatedBy       string     `json:"created_by,omitempty"`
+	UpdatedBy       string     `json:"updated_by,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 // SOCCaseFilter narrows tenant case listings.
@@ -44,7 +46,7 @@ type SOCCaseFilter struct {
 
 const socCaseColumns = `case_id::text, tenant_id, title, summary, status, priority,
 	queue, assignee, due_at, finding_ids::text, created_by, updated_by,
-	created_at, updated_at`
+	created_at, updated_at, escalated_at, escalation_count`
 
 func socCaseOverdue(status string, dueAt *time.Time, now time.Time) bool {
 	return dueAt != nil && status != "resolved" && status != "closed" && dueAt.Before(now)
@@ -55,7 +57,8 @@ func scanSOCCase(row pgx.Row) (*SOCCase, error) {
 	var raw string
 	if err := row.Scan(&c.CaseID, &c.TenantID, &c.Title, &c.Summary,
 		&c.Status, &c.Priority, &c.Queue, &c.Assignee, &c.DueAt, &raw,
-		&c.CreatedBy, &c.UpdatedBy, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		&c.CreatedBy, &c.UpdatedBy, &c.CreatedAt, &c.UpdatedAt,
+		&c.EscalatedAt, &c.EscalationCount); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(raw) == "" {
@@ -205,6 +208,45 @@ func (p *Postgres) DeleteSOCCase(ctx context.Context, tenantID, caseID string) (
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// ClaimOverdueSOCCases atomically marks up to limit overdue open cases for SLA
+// escalation, skipping cases escalated after olderThan. Rows are locked with
+// FOR UPDATE SKIP LOCKED so concurrent replicas claim disjoint batches.
+func (p *Postgres) ClaimOverdueSOCCases(ctx context.Context, now, olderThan time.Time, limit int) ([]SOCCase, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := p.pool.Query(ctx, `
+WITH due AS (
+  SELECT case_id FROM soc_cases
+  WHERE status NOT IN ('resolved','closed')
+    AND due_at IS NOT NULL AND due_at <= $1
+    AND (escalated_at IS NULL OR escalated_at <= $2)
+  ORDER BY due_at ASC, case_id ASC
+  LIMIT $3
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE soc_cases c SET
+  escalated_at = $1, escalation_count = c.escalation_count + 1, updated_at = now()
+FROM due WHERE c.case_id = due.case_id
+RETURNING c.case_id::text, c.tenant_id, c.title, c.summary, c.status, c.priority,
+  c.queue, c.assignee, c.due_at, c.finding_ids::text, c.created_by, c.updated_by,
+  c.created_at, c.updated_at, c.escalated_at, c.escalation_count`,
+		now, olderThan, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SOCCase
+	for rows.Next() {
+		c, err := scanSOCCase(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *c)
+	}
+	return out, rows.Err()
 }
 
 // FindMissingTenantFindingIDs returns the input IDs that are not findings in

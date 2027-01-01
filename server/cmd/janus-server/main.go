@@ -189,6 +189,10 @@ func main() {
 		go notify.RunCertificateExpiryWorker(ctx, pg, cfg.CertAlertInterval)
 		slog.Info("certificate expiry alert worker enabled", "interval", cfg.CertAlertInterval.String(), "window_days", notify.CertificateExpiryWindowDays)
 	}
+	if cfg.CaseSLAInterval > 0 {
+		go notify.RunCaseSLAWorker(ctx, pg, cfg.CaseSLAInterval)
+		slog.Info("SOC case SLA escalation worker enabled", "interval", cfg.CaseSLAInterval.String())
+	}
 	if notifier.Enabled() {
 		slog.Info("operator notifications enabled", "channels", notifier.Channels())
 	}

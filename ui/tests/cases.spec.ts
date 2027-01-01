@@ -13,6 +13,8 @@ test("Cases tab triages, edits and deletes SOC cases", async ({ page }) => {
       assignee: "alice",
       due_at: "2020-01-01T00:00:00Z",
       overdue: true,
+      escalated_at: "2027-01-11T00:00:00Z",
+      escalation_count: 2,
       finding_ids: ["f-1"],
       created_by: "alice",
       updated_by: "alice",
@@ -54,6 +56,7 @@ test("Cases tab triages, edits and deletes SOC cases", async ({ page }) => {
         assignee: String(body.assignee || ""),
         due_at: body.due_at ? String(body.due_at) : undefined,
         overdue: false,
+        escalation_count: 0,
         finding_ids: body.finding_ids as string[],
         created_by: "admin",
         updated_by: "admin",
@@ -99,6 +102,7 @@ test("Cases tab triages, edits and deletes SOC cases", async ({ page }) => {
   const existing = page.getByTestId("case-case-1");
   await expect(existing).toContainText("Legacy RSA exposure");
   await expect(existing).toContainText("Overdue");
+  await expect(existing).toContainText("Escalated 2x");
   await expect(existing).toContainText("triage");
 
   await page.getByLabel("Filter cases by priority").selectOption("critical");

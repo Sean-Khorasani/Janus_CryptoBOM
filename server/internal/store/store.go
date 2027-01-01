@@ -154,6 +154,7 @@ type Store interface {
 	CreateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	DeleteSOCCase(ctx context.Context, tenantID, caseID string) (bool, error)
+	ClaimOverdueSOCCases(ctx context.Context, now, olderThan time.Time, limit int) ([]SOCCase, error)
 	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
@@ -2304,6 +2305,13 @@ CREATE TABLE IF NOT EXISTS soc_cases (
 );
 CREATE INDEX IF NOT EXISTS idx_soc_cases_tenant
   ON soc_cases(tenant_id, status, priority, due_at);
+`},
+	{84, "SOC case SLA escalation tracking", `
+ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS escalated_at TIMESTAMPTZ;
+ALTER TABLE soc_cases ADD COLUMN IF NOT EXISTS escalation_count INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_soc_cases_sla_escalation
+  ON soc_cases(due_at)
+  WHERE status NOT IN ('resolved','closed') AND due_at IS NOT NULL;
 `},
 }
 

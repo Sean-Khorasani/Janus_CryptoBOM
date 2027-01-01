@@ -10,6 +10,8 @@ type SOCCase = {
   assignee?: string;
   due_at?: string;
   overdue: boolean;
+  escalated_at?: string;
+  escalation_count?: number;
   finding_ids: string[];
   created_by?: string;
   updated_by?: string;
@@ -359,6 +361,14 @@ export function CasesPanel() {
                 <td className="p-2 whitespace-nowrap">
                   {entry.due_at ? new Date(entry.due_at).toLocaleString() : "-"}
                   {entry.overdue && <span className="ml-1 rounded bg-[#fff4ee] px-1.5 py-0.5 text-[10px] font-semibold text-[#b42318] dark:bg-[#2a1512] dark:text-[#f87171]">Overdue</span>}
+                  {(entry.escalation_count ?? 0) > 0 && (
+                    <span
+                      className="ml-1 rounded bg-[#fff7e6] px-1.5 py-0.5 text-[10px] font-semibold text-[#9a5b00] dark:bg-[#2a2112] dark:text-[#fbbf24]"
+                      title={entry.escalated_at ? `Last escalated ${new Date(entry.escalated_at).toLocaleString()}` : undefined}
+                    >
+                      Escalated {entry.escalation_count}x
+                    </span>
+                  )}
                 </td>
                 <td className="p-2">{entry.finding_ids?.length ?? 0}</td>
                 {canManage && (
