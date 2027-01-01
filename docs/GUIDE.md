@@ -667,6 +667,8 @@ sent for an evidence payload (max 64 KiB) and reports `injection_detected` and
 markers without calling any provider. The LLM Analysis tab exposes these in the
 **Prompt Registry & Offline Eval** panel.
 
+**Human review and maker-checker apply.** LLM verdict and remediation-suggestion reviews are advisory and audit-logged; applying an approved suggestion (`POST /api/llm/suggestions/{id}/apply`) requires a deterministically validated candidate patch and enforces separation of duties: the reviewer recorded in `reviewed_by` cannot also apply that suggestion (`409` conflict), and approvals without a recorded reviewer are rejected. The LLM Analysis panel hides the apply action for the reviewer and explains that another operator or admin must apply the approved patch.
+
 **Durable LLM analysis batches.** `POST /api/llm/analyze/batch` persists a
 tenant-scoped batch and one queued item per finding (schema migration 63:
 `llm_batches`/`llm_batch_items`) instead of keeping progress only in process

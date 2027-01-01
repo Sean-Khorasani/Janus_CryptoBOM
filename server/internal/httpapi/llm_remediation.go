@@ -159,8 +159,18 @@ func (a *API) applySuggestion(w http.ResponseWriter, r *http.Request, suggestion
 // governor is the authority — approval is not required, controls gate it upstream).
 // Returns (nil, httpStatus, reason) on refusal; (cmd, 202, "") on success.
 func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggestion, targetService string, dryRunReq *bool, mode, actor string) (*pb.MigrationCommand, int, string) {
-	if mode == "manual" && s.ReviewDecision != "approved" {
-		return nil, http.StatusConflict, "suggestion must be approved before it can be applied"
+	if mode == "manual" {
+		if s.ReviewDecision != "approved" {
+			return nil, http.StatusConflict, "suggestion must be approved before it can be applied"
+		}
+		// Maker-checker separation of duties: the user who approved the
+		// suggestion may not also apply it.
+		if s.ReviewedBy == "" {
+			return nil, http.StatusConflict, "suggestion approval has no recorded reviewer; re-review before applying"
+		}
+		if actor == "" || s.ReviewedBy == actor {
+			return nil, http.StatusConflict, "separation of duties: the reviewer who approved this suggestion cannot apply it; a different operator or admin must apply"
+		}
 	}
 	if s.ValidationStatus != "passed" || s.CandidatePatch == "" {
 		return nil, http.StatusUnprocessableEntity, "suggestion has no deterministically-validated candidate patch to apply"

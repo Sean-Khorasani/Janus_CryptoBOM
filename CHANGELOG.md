@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- LLM remediation maker-checker enforcement: `POST /api/llm/suggestions/{id}/apply`
+  now refuses (`409`) approvals without a recorded reviewer and rejects
+  same-user approve+apply, recording the separation-of-duties error; the LLM
+  Analysis suggestion panel hides the apply action for the approving user and
+  explains that another operator/admin must apply. Backend refusal/allowance
+  tests added; API reference/GUIDE/CHANGELOG updated.
 - Settings & Admin data-lifecycle panel: tenant retention days/auto-purge
   editing (`POST /api/retention`), confirmation-gated manual purge reporting
   purged records, legal-hold status and purge disable state (`/api/tenant/settings`),

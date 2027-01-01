@@ -213,6 +213,7 @@ func approvedConfigSuggestion() *store.LLMSuggestion {
 		ValidationStatus:      "passed",
 		HumanApprovalRequired: true,
 		ReviewDecision:        "approved",
+		ReviewedBy:            "reviewer1",
 		CandidatePatch:        "--- a/etc/nginx/nginx.conf\n+++ b/etc/nginx/nginx.conf\n@@ -1 +1 @@\n-ssl_protocols TLSv1.2;\n+ssl_protocols TLSv1.3;\n",
 	}
 }
@@ -261,6 +262,48 @@ func TestApplySuggestion_Refusals(t *testing.T) {
 		api := applyTestAPI(&suggestionMockStore{sug: s})
 		if rr := applyReq(api, "operator"); rr.Code != http.StatusConflict {
 			t.Fatalf("got %d", rr.Code)
+		}
+	})
+	t.Run("same reviewer cannot apply", func(t *testing.T) {
+		s := approvedConfigSuggestion()
+		s.ReviewedBy = "op1"
+		mock := &suggestionMockStore{sug: s}
+		api := applyTestAPI(mock)
+		rr := applyReq(api, "operator")
+		if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "separation of duties") {
+			t.Fatalf("got %d body=%s", rr.Code, rr.Body.String())
+		}
+		if len(mock.commands) != 0 {
+			t.Fatal("same-user approve+apply must not enqueue a command")
+		}
+	})
+	t.Run("approved without reviewer rejected", func(t *testing.T) {
+		s := approvedConfigSuggestion()
+		s.ReviewedBy = ""
+		mock := &suggestionMockStore{sug: s}
+		api := applyTestAPI(mock)
+		rr := applyReq(api, "admin")
+		if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "no recorded reviewer") {
+			t.Fatalf("got %d body=%s", rr.Code, rr.Body.String())
+		}
+		if len(mock.commands) != 0 {
+			t.Fatal("approval without reviewer must not enqueue a command")
+		}
+	})
+	t.Run("different admin can apply", func(t *testing.T) {
+		s := approvedConfigSuggestion()
+		s.ReviewedBy = "operator-a"
+		mock := &suggestionMockStore{
+			sug:      s,
+			findings: []store.Finding{{FindingID: "f1", HostUUID: "h1", AssetRef: "etc/nginx/nginx.conf:10"}},
+		}
+		api := applyTestAPI(mock)
+		rr := applyReq(api, "admin")
+		if rr.Code != http.StatusAccepted {
+			t.Fatalf("got %d body=%s", rr.Code, rr.Body.String())
+		}
+		if len(mock.commands) != 1 {
+			t.Fatalf("expected 1 enqueued command, got %d", len(mock.commands))
 		}
 	})
 	t.Run("validation not passed", func(t *testing.T) {

@@ -429,6 +429,8 @@ function SuggestionPanel({ suggestion, onReviewed }: { suggestion: LLMSuggestion
   };
 
   const passed = suggestion.validation_status === "passed";
+  const currentUser = typeof localStorage !== "undefined" ? localStorage.getItem("janus_user") || "" : "";
+  const sameReviewer = Boolean(suggestion.reviewed_by && currentUser && suggestion.reviewed_by === currentUser);
   return (
     <div className="mt-2 rounded border border-[#dfe5dc] bg-[#f7f8f5] p-3 text-xs space-y-2 dark:border-[#2a3a30] dark:bg-[#0d1210]">
       <div className="flex flex-wrap items-center gap-2">
@@ -503,15 +505,21 @@ function SuggestionPanel({ suggestion, onReviewed }: { suggestion: LLMSuggestion
           <span className="text-[#697469] dark:text-[#8fa991]">by {suggestion.reviewed_by || "—"}</span>
           {suggestion.review_note && <span className="italic text-[#4d594f] dark:text-[#6b7e6f]">&ldquo;{suggestion.review_note}&rdquo;</span>}
           {suggestion.review_decision === "approved" && suggestion.validation_status === "passed" && suggestion.candidate_patch && (
-            <button
-              type="button"
-              onClick={() => void applyDryRun()}
-              disabled={applying}
-              className="ml-auto rounded border border-[#bcd5c2] bg-[#edf7ef] px-2 py-0.5 text-[10px] font-bold text-[#2f6638] hover:bg-[#e0f0e4] disabled:opacity-50 dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]"
-              title="Enqueue this patch as a dry-run signed migration command"
-            >
-              {applying ? "Enqueuing…" : "Apply (dry-run)"}
-            </button>
+            sameReviewer ? (
+              <span className="ml-auto text-[10px] text-[#8a6d3b] dark:text-[#d9b566]">
+                Separation of duties: another operator or admin must apply this approved patch.
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void applyDryRun()}
+                disabled={applying}
+                className="ml-auto rounded border border-[#bcd5c2] bg-[#edf7ef] px-2 py-0.5 text-[10px] font-bold text-[#2f6638] hover:bg-[#e0f0e4] disabled:opacity-50 dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]"
+                title="Enqueue this patch as a dry-run signed migration command"
+              >
+                {applying ? "Enqueuing…" : "Apply (dry-run)"}
+              </button>
+            )
           )}
           {applyMsg && (
             <span className={`w-full text-[10px] ${applyMsg.ok ? "text-[#3a7d44] dark:text-[#4ade80]" : "text-[#8b2d16] dark:text-[#f87171]"}`} role="status">
