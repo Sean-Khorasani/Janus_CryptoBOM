@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { PolicyProfile } from "../hooks/useApi";
+import { PolicyProposalsPanel } from "./PolicyProposalsPanel";
 import { errorMessage } from "../apiError";
 import { Shield, CheckCircle, AlertCircle, ChevronDown, ChevronUp } from "lucide-react";
 import { SeverityBadge, Empty } from "./FindingsGrid";
@@ -997,6 +998,7 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
           </button>
         </form>
       </div>
+      <PolicyProposalsPanel activePolicy={activePolicy} policies={policies} onPolicyChanged={onPolicyChanged} />
     </div>
   );
 }

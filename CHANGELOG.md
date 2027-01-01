@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Policy Studio maker-checker proposal UI: adds a Policy Change Proposals
+  panel with policy-version selector, JSON profile draft editor prefilled from
+  the selected profile, note and propose action, pending/decided list, and
+  admin-only approve/reject controls (hidden from operators and disabled for
+  the requester). Playwright `policy-proposals.spec.ts` covers propose,
+  approve, reject and operator read-only controls; GUIDE/CHANGELOG updated.
 - Maker-checker policy change proposals (migration 78): `GET/POST
   /api/policies/{version}/proposals` and `POST
   /api/policies/{version}/proposals/{id}/approve|reject` stage tenant policy
