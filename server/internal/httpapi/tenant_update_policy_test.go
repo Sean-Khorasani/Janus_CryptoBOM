@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/janus-cbom/janus/server/internal/config"
 	"github.com/janus-cbom/janus/server/internal/store"
@@ -97,6 +98,11 @@ func TestTenantUpdatePolicyAPIValidationIsolationAudit(t *testing.T) {
 		`{"channel":""}`,
 		`{"rollout_percent":-1}`,
 		`{"rollout_percent":101}`,
+		`{"maintenance_start":"02:00"}`,
+		`{"maintenance_end":"04:00"}`,
+		`{"maintenance_start":"24:00","maintenance_end":"04:00"}`,
+		`{"maintenance_start":"2:00","maintenance_end":"04:00"}`,
+		`{"maintenance_start":"02:00","maintenance_end":"02:00"}`,
 		`not-json`,
 	} {
 		rec = httptest.NewRecorder()
@@ -107,13 +113,25 @@ func TestTenantUpdatePolicyAPIValidationIsolationAudit(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	api.tenantUpdatePolicy(rec, iamCtxRequest(http.MethodPut, "/api/tenant/update-policy",
-		`{"channel":"canary","paused":true}`, "admin-a", "admin", "tenant-a"))
+		`{"channel":"canary","paused":true,"maintenance_start":"22:00","maintenance_end":"02:00"}`, "admin-a", "admin", "tenant-a"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("canary update: %d %s", rec.Code, rec.Body.String())
 	}
 	pol = decodeJSONMap(t, rec)
-	if pol["channel"] != "canary" || pol["paused"] != true || pol["rollout_percent"] != float64(25) {
+	if pol["channel"] != "canary" || pol["paused"] != true || pol["rollout_percent"] != float64(25) ||
+		pol["maintenance_start"] != "22:00" || pol["maintenance_end"] != "02:00" {
 		t.Fatalf("canary policy = %v", pol)
+	}
+	// Window can be cleared by sending both fields empty.
+	rec = httptest.NewRecorder()
+	api.tenantUpdatePolicy(rec, iamCtxRequest(http.MethodPut, "/api/tenant/update-policy",
+		`{"maintenance_start":"","maintenance_end":""}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear maintenance window: %d %s", rec.Code, rec.Body.String())
+	}
+	cleared := decodeJSONMap(t, rec)
+	if _, ok := cleared["maintenance_start"]; ok {
+		t.Fatalf("maintenance window was not cleared: %v", cleared)
 	}
 	// Tenant isolation: tenant-b remains default.
 	rec = httptest.NewRecorder()
@@ -133,7 +151,8 @@ func TestTenantUpdatePolicyAPIValidationIsolationAudit(t *testing.T) {
 		if al.Action == "AGENT_UPDATE_POLICY_UPDATE" && al.Username == "admin-a" && al.TenantID == "tenant-a" &&
 			containsStr(al.Details, "channel=canary") &&
 			containsStr(al.Details, "rollout_percent=25") &&
-			containsStr(al.Details, "paused=true") {
+			containsStr(al.Details, "paused=true") &&
+			containsStr(al.Details, "maintenance=22:00-02:00") {
 			found = true
 		}
 	}
@@ -187,6 +206,51 @@ func TestAgentUpdateRolloutHelper(t *testing.T) {
 		if agentUpdateRolloutEligible(pol, "host-42", "stable", "0.15.0") != first {
 			t.Fatal("rollout eligibility must be deterministic")
 		}
+	}
+	// Maintenance windows are evaluated in UTC and may wrap midnight.
+	at := func(h, m int) time.Time {
+		return time.Date(2027, 1, 1, h, m, 0, 0, time.UTC)
+	}
+	windowed := &store.AgentUpdatePolicy{
+		Channel: "stable", RolloutPercent: 100,
+		MaintenanceStart: "02:00", MaintenanceEnd: "04:00",
+	}
+	for _, tc := range []struct {
+		when time.Time
+		open bool
+	}{
+		{at(1, 59), false}, {at(2, 0), true}, {at(3, 59), true}, {at(4, 0), false}, {at(12, 0), false},
+	} {
+		if got := agentMaintenanceWindowOpen(windowed, tc.when); got != tc.open {
+			t.Fatalf("window 02:00-04:00 at %s open=%v want %v", tc.when.Format("15:04"), got, tc.open)
+		}
+		if got := agentUpdateRolloutEligibleAt(windowed, "host-1", "stable", "0.15.0", tc.when); got != tc.open {
+			t.Fatalf("eligibility window 02:00-04:00 at %s = %v want %v", tc.when.Format("15:04"), got, tc.open)
+		}
+	}
+	overnight := &store.AgentUpdatePolicy{
+		Channel: "stable", RolloutPercent: 100,
+		MaintenanceStart: "22:00", MaintenanceEnd: "02:00",
+	}
+	for _, tc := range []struct {
+		when time.Time
+		open bool
+	}{
+		{at(21, 59), false}, {at(22, 0), true}, {at(0, 30), true}, {at(1, 59), true}, {at(2, 0), false}, {at(12, 0), false},
+	} {
+		if got := agentMaintenanceWindowOpen(overnight, tc.when); got != tc.open {
+			t.Fatalf("overnight window at %s open=%v want %v", tc.when.Format("15:04"), got, tc.open)
+		}
+	}
+	pausedWindowed := *windowed
+	pausedWindowed.Paused = true
+	if agentUpdateRolloutEligibleAt(&pausedWindowed, "host-1", "stable", "0.15.0", at(3, 0)) {
+		t.Fatal("paused policy must override an open maintenance window")
+	}
+	// Malformed windows fail open (eligibility is still bounded by rollout rules).
+	badWindow := &store.AgentUpdatePolicy{Channel: "stable", RolloutPercent: 100, MaintenanceStart: "bad", MaintenanceEnd: "04:00"}
+	if !agentMaintenanceWindowOpen(badWindow, at(12, 0)) {
+		t.Fatal("malformed maintenance window should not block updates")
 	}
 }
 
@@ -265,6 +329,25 @@ func TestAgentUpgradeRespectsTenantRolloutPolicyAndAudit(t *testing.T) {
 	paused := request("host_uuid=host-a&channel=canary&agent_version=0.14.0")
 	if paused["auto_upgrade_available"] != false {
 		t.Fatalf("paused policy should withhold updates: %v", paused)
+	}
+	// Outside the maintenance window the update is withheld and the response
+	// reports the window state; clearing the window restores eligibility.
+	nowUTC := time.Now().UTC()
+	st.policies["tenant-a"] = &store.AgentUpdatePolicy{
+		TenantID: "tenant-a", Channel: "canary", RolloutPercent: 100,
+		MaintenanceStart: nowUTC.Add(2 * time.Hour).Format("15:04"),
+		MaintenanceEnd:   nowUTC.Add(3 * time.Hour).Format("15:04"),
+	}
+	closed := request("host_uuid=host-a&channel=canary&agent_version=0.14.0")
+	crp, _ := closed["rollout_policy"].(map[string]any)
+	if closed["auto_upgrade_available"] != false || crp["eligible"] != false || crp["maintenance_open"] != false {
+		t.Fatalf("maintenance window should withhold update: %v", closed)
+	}
+	st.policies["tenant-a"] = &store.AgentUpdatePolicy{TenantID: "tenant-a", Channel: "canary", RolloutPercent: 100}
+	open := request("host_uuid=host-a&channel=canary&agent_version=0.14.0")
+	orp, _ := open["rollout_policy"].(map[string]any)
+	if open["auto_upgrade_available"] != true || orp["eligible"] != true || orp["maintenance_open"] != true {
+		t.Fatalf("cleared maintenance window should allow update: %v", open)
 	}
 	// Unknown host falls back to default tenant policy (stable, 100%) and is eligible.
 	unknown := request("host_uuid=unknown-host&channel=stable")

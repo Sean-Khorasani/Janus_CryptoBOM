@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agent update maintenance windows and rollout UI (schema 62 adds
+  `maintenance_start`/`maintenance_end` to `agent_update_policies`):
+  admins set an optional UTC `HH:MM` window (both-or-neither, start≠end,
+  wrapping midnight supported); `/api/agent/upgrade` gates agents outside
+  the window and includes `maintenance_start`/`maintenance_end`/
+  `maintenance_open` in `rollout_policy`; validation, audit details,
+  eligibility-at-time tests and live Postgres policy/window reporting
+  verified. The Fleet
+  Command dashboard adds an **Agent Update Rollout** panel (channel,
+  rollout percent, pause, maintenance window, agent version inventory)
+  with Playwright coverage.
 - Asynchronous export jobs (schema 61 `export_jobs`): `POST /api/exports`
   queues tenant-scoped `cyclonedx`/`csv`/`sarif`/`siem` artifacts (`202`,
   audit `EXPORT_JOB_CREATE`); background worker (`JANUS_EXPORT_WORKER_INTERVAL`,

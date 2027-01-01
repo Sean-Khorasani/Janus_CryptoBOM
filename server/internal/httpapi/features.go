@@ -366,7 +366,7 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 	if autoUpgrade {
 		note = "Signed agent update artifacts are available for the listed platforms; agents must verify the manifest signature and artifact SHA-256 before swapping binaries."
 	} else if !eligible {
-		note = "Agent update withheld by the tenant rollout policy (channel mismatch, paused rollout, or host outside the rollout percentage)."
+		note = "Agent update withheld by the tenant rollout policy (channel mismatch, paused rollout, outside the rollout percentage, or outside the maintenance window)."
 	}
 	resp := map[string]interface{}{
 		"server_version":         version.Version,
@@ -378,10 +378,13 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 		"signed_manifest":        manifest,
 		"manifest_signature":     manifestSig,
 		"rollout_policy": map[string]interface{}{
-			"channel":         policy.Channel,
-			"rollout_percent": policy.RolloutPercent,
-			"paused":          policy.Paused,
-			"eligible":        eligible,
+			"channel":           policy.Channel,
+			"rollout_percent":   policy.RolloutPercent,
+			"paused":            policy.Paused,
+			"maintenance_start": policy.MaintenanceStart,
+			"maintenance_end":   policy.MaintenanceEnd,
+			"maintenance_open":  agentMaintenanceWindowOpen(policy, time.Now().UTC()),
+			"eligible":          eligible,
 		},
 	}
 	agentProto := strings.TrimSpace(r.URL.Query().Get("agent_protocol"))

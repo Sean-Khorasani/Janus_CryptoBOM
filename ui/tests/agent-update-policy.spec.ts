@@ -1,0 +1,69 @@
+import { expect, test } from "@playwright/test";
+
+const agents = [
+  {
+    host_uuid: "agent-1", hostname: "finance-01", os_name: "Linux", os_version: "24.04",
+    arch: "x86_64", execution_mode: 1, last_seen: "2026-06-11T00:00:00Z", scan_progress: 0,
+    current_scan_path: "", cpu_usage: 0, mem_usage: 0, status: "Idle", total_files_scanned: 0,
+    agent_version: "1.2.3", observed_ip: "10.0.0.7", dns_name: "finance-01.example.test",
+    first_registered_at: "2026-01-01T00:00:00Z", last_registered_at: "2026-06-11T00:00:00Z",
+    last_scan_id: "", last_scan_severity: 0, open_findings: 0,
+  },
+  {
+    host_uuid: "agent-2", hostname: "finance-02", os_name: "Linux", os_version: "24.04",
+    arch: "x86_64", execution_mode: 1, last_seen: "2026-06-11T00:00:00Z", scan_progress: 0,
+    current_scan_path: "", cpu_usage: 0, mem_usage: 0, status: "Idle", total_files_scanned: 0,
+    agent_version: "1.2.3", observed_ip: "10.0.0.8", dns_name: "finance-02.example.test",
+    first_registered_at: "2026-01-01T00:00:00Z", last_registered_at: "2026-06-11T00:00:00Z",
+    last_scan_id: "", last_scan_severity: 0, open_findings: 0,
+  },
+];
+
+test("agent update rollout panel loads, saves and shows version inventory", async ({ page }) => {
+  let saved: Record<string, unknown> | null = null;
+  let policy = { tenant_id: "default", channel: "stable", rollout_percent: 100, paused: false, updated_by: "admin" };
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 2, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "2" }, json: agents });
+    if (path === "/api/tenant/update-policy" && request.method() === "GET") {
+      return route.fulfill({ status: 200, json: policy });
+    }
+    if (path === "/api/tenant/update-policy" && request.method() === "PUT") {
+      saved = request.postDataJSON() as Record<string, unknown>;
+      policy = { ...policy, ...(saved as typeof policy), updated_by: "admin" };
+      return route.fulfill({ status: 200, json: policy });
+    }
+    if (path === "/api/fleet/config") return route.fulfill({ status: 200, json: { exclude_dirs: "", min_key_size: 2048, scan_schedule: "daily" } });
+    if (path === "/api/retention") return route.fulfill({ status: 200, json: { retention_days: 90, auto_purge: true } });
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  await page.waitForFunction(() => document.getElementById("tab-fleet") !== null);
+  await page.evaluate(() => document.getElementById("tab-fleet")?.click());
+  await expect(page.getByRole("heading", { name: "Agent Update Rollout" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Agent version inventory" })).toContainText("1.2.3: 2");
+  await expect(page.getByLabel("Update channel")).toHaveValue("stable");
+  await expect(page.getByLabel("Rollout percent")).toHaveValue("100");
+
+  await page.getByLabel("Update channel").fill("canary");
+  await page.getByLabel("Rollout percent").fill("25");
+  await page.getByLabel("Pause agent updates").check();
+  await page.getByLabel("Maintenance start (UTC)").fill("22:00");
+  await page.getByLabel("Maintenance end (UTC)").fill("02:00");
+  await page.getByRole("button", { name: "Save update policy" }).click();
+  await expect(page.getByText("Update policy saved")).toBeVisible();
+  expect(saved).toMatchObject({
+    channel: "canary", rollout_percent: 25, paused: true,
+    maintenance_start: "22:00", maintenance_end: "02:00",
+  });
+  await expect(page.getByLabel("Update channel")).toHaveValue("canary");
+  await expect(page.getByLabel("Rollout percent")).toHaveValue("25");
+  await expect(page.getByLabel("Pause agent updates")).toBeChecked();
+});

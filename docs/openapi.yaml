@@ -1044,7 +1044,7 @@ paths:
   /api/tenant/update-policy:
     get:
       tags: [Tenants]
-      summary: Get caller-tenant agent update rollout policy (channel, rollout_percent, paused)
+      summary: Get caller-tenant agent update rollout policy (channel, rollout_percent, paused, maintenance window)
       responses:
         '200':
           description: Agent update policy (defaults stable/100/false when unset)
@@ -2223,6 +2223,8 @@ components:
         channel: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', default: stable }
         rollout_percent: { type: integer, minimum: 0, maximum: 100, default: 100 }
         paused: { type: boolean, default: false }
+        maintenance_start: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: UTC HH:MM start; set with maintenance_end }
+        maintenance_end: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: UTC HH:MM end; may wrap midnight }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     TenantDataExport:

@@ -6,11 +6,15 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
-var updateChannelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+var (
+	updateChannelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	utcClockPattern      = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+)
 
 // tenantUpdatePolicy handles GET/PUT /api/tenant/update-policy: per-tenant
 // agent auto-update rollout policy (channel, rollout percentage, pause).
@@ -51,9 +55,11 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 			current.Channel = "stable"
 		}
 		var body struct {
-			Channel        *string `json:"channel"`
-			RolloutPercent *int    `json:"rollout_percent"`
-			Paused         *bool   `json:"paused"`
+			Channel          *string `json:"channel"`
+			RolloutPercent   *int    `json:"rollout_percent"`
+			Paused           *bool   `json:"paused"`
+			MaintenanceStart *string `json:"maintenance_start"`
+			MaintenanceEnd   *string `json:"maintenance_end"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -77,6 +83,27 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		if body.Paused != nil {
 			current.Paused = *body.Paused
 		}
+		if body.MaintenanceStart != nil {
+			current.MaintenanceStart = strings.TrimSpace(*body.MaintenanceStart)
+		}
+		if body.MaintenanceEnd != nil {
+			current.MaintenanceEnd = strings.TrimSpace(*body.MaintenanceEnd)
+		}
+		if current.MaintenanceStart == "" || current.MaintenanceEnd == "" {
+			if current.MaintenanceStart != "" || current.MaintenanceEnd != "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "maintenance_start and maintenance_end must be set together (or both empty)"})
+				return
+			}
+		} else {
+			if !utcClockPattern.MatchString(current.MaintenanceStart) || !utcClockPattern.MatchString(current.MaintenanceEnd) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "maintenance_start and maintenance_end must be UTC HH:MM (00:00-23:59)"})
+				return
+			}
+			if current.MaintenanceStart == current.MaintenanceEnd {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "maintenance_start and maintenance_end must differ"})
+				return
+			}
+		}
 		if err := a.store.UpsertAgentUpdatePolicy(ctx, tenant, current, actor); err != nil {
 			writeError(w, err)
 			return
@@ -88,7 +115,8 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 			Action:   "AGENT_UPDATE_POLICY_UPDATE",
 			Details: "tenant=" + tenant + " channel=" + current.Channel +
 				" rollout_percent=" + intStr(int64(current.RolloutPercent)) +
-				" paused=" + boolStr(current.Paused),
+				" paused=" + boolStr(current.Paused) +
+				" maintenance=" + current.MaintenanceStart + "-" + current.MaintenanceEnd,
 		})
 		writeJSON(w, http.StatusOK, current)
 	default:
@@ -135,10 +163,43 @@ func (a *API) agentUpdatePolicyForRequest(r *http.Request) *store.AgentUpdatePol
 // "stable") denies, 0% denies, 100% allows, and intermediate percentages use
 // a deterministic host_uuid + version + channel bucket (0..99).
 func agentUpdateRolloutEligible(pol *store.AgentUpdatePolicy, hostUUID, requestedChannel, recommendedVersion string) bool {
+	return agentUpdateRolloutEligibleAt(pol, hostUUID, requestedChannel, recommendedVersion, time.Now().UTC())
+}
+
+// agentMaintenanceWindowOpen reports whether nowUTC falls inside the policy's
+// optional UTC maintenance window. Windows may wrap midnight (start > end).
+// An unset/empty window is always open.
+func agentMaintenanceWindowOpen(pol *store.AgentUpdatePolicy, nowUTC time.Time) bool {
+	if pol == nil || pol.MaintenanceStart == "" || pol.MaintenanceEnd == "" {
+		return true
+	}
+	if !utcClockPattern.MatchString(pol.MaintenanceStart) || !utcClockPattern.MatchString(pol.MaintenanceEnd) {
+		return true
+	}
+	parse := func(s string) int {
+		h := int(s[0]-'0')*10 + int(s[1]-'0')
+		m := int(s[3]-'0')*10 + int(s[4]-'0')
+		return h*60 + m
+	}
+	start, end := parse(pol.MaintenanceStart), parse(pol.MaintenanceEnd)
+	if start == end {
+		return true
+	}
+	cur := nowUTC.UTC().Hour()*60 + nowUTC.UTC().Minute()
+	if start < end {
+		return cur >= start && cur < end
+	}
+	return cur >= start || cur < end
+}
+
+func agentUpdateRolloutEligibleAt(pol *store.AgentUpdatePolicy, hostUUID, requestedChannel, recommendedVersion string, nowUTC time.Time) bool {
 	if pol == nil {
 		return true
 	}
 	if pol.Paused {
+		return false
+	}
+	if !agentMaintenanceWindowOpen(pol, nowUTC) {
 		return false
 	}
 	channel := strings.ToLower(strings.TrimSpace(requestedChannel))

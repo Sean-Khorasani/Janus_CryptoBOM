@@ -1802,6 +1802,10 @@ CREATE TABLE IF NOT EXISTS export_jobs (
 CREATE INDEX IF NOT EXISTS idx_export_jobs_tenant_created ON export_jobs(tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_export_jobs_status ON export_jobs(status, created_at);
 `},
+	{62, "Agent update policy maintenance windows (UTC HH:MM start/end)", `
+ALTER TABLE agent_update_policies ADD COLUMN IF NOT EXISTS maintenance_start TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_update_policies ADD COLUMN IF NOT EXISTS maintenance_end TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -5436,12 +5440,14 @@ WHERE status IN ('completed','failed') AND expires_at IS NOT NULL AND expires_at
 // rollouts are not paused, and (for staged rollouts) their deterministic
 // host_uuid bucket falls inside rollout_percent (0..100).
 type AgentUpdatePolicy struct {
-	TenantID       string    `json:"tenant_id"`
-	Channel        string    `json:"channel"`
-	RolloutPercent int       `json:"rollout_percent"`
-	Paused         bool      `json:"paused"`
-	UpdatedBy      string    `json:"updated_by,omitempty"`
-	UpdatedAt      time.Time `json:"updated_at,omitempty"`
+	TenantID         string    `json:"tenant_id"`
+	Channel          string    `json:"channel"`
+	RolloutPercent   int       `json:"rollout_percent"`
+	Paused           bool      `json:"paused"`
+	MaintenanceStart string    `json:"maintenance_start,omitempty"`
+	MaintenanceEnd   string    `json:"maintenance_end,omitempty"`
+	UpdatedBy        string    `json:"updated_by,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at,omitempty"`
 }
 
 // DefaultAgentUpdatePolicy returns the default policy (stable channel, 100%).
@@ -5461,8 +5467,9 @@ func (p *Postgres) GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*
 	pol := DefaultAgentUpdatePolicy(tenantID)
 	var updatedBy string
 	var updatedAt time.Time
-	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, updated_by, updated_at
-FROM agent_update_policies WHERE tenant_id=$1`, tenantID).Scan(&pol.Channel, &pol.RolloutPercent, &pol.Paused, &updatedBy, &updatedAt)
+	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, maintenance_start, maintenance_end, updated_by, updated_at
+FROM agent_update_policies WHERE tenant_id=$1`, tenantID).Scan(&pol.Channel, &pol.RolloutPercent, &pol.Paused,
+		&pol.MaintenanceStart, &pol.MaintenanceEnd, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pol, nil
 	}
@@ -5483,15 +5490,18 @@ func (p *Postgres) UpsertAgentUpdatePolicy(ctx context.Context, tenantID string,
 		pol.Channel = "stable"
 	}
 	err := p.pool.QueryRow(ctx, `INSERT INTO agent_update_policies
-(tenant_id, channel, rollout_percent, paused, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,now())
+(tenant_id, channel, rollout_percent, paused, maintenance_start, maintenance_end, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   channel=EXCLUDED.channel,
   rollout_percent=EXCLUDED.rollout_percent,
   paused=EXCLUDED.paused,
+  maintenance_start=EXCLUDED.maintenance_start,
+  maintenance_end=EXCLUDED.maintenance_end,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
-RETURNING updated_at`, tenantID, pol.Channel, pol.RolloutPercent, pol.Paused, updatedBy).Scan(&pol.UpdatedAt)
+RETURNING updated_at`, tenantID, pol.Channel, pol.RolloutPercent, pol.Paused,
+		pol.MaintenanceStart, pol.MaintenanceEnd, updatedBy).Scan(&pol.UpdatedAt)
 	if err != nil {
 		return err
 	}
