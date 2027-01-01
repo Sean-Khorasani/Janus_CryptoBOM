@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- CycloneDX SBOM/CBOM import (JT-051): `POST /api/imports/cyclonedx`
+  (operator/admin, ≤8 MiB, validated `bomFormat: CycloneDX` + `specVersion`,
+  up to 5000 components including nested components) imports components and
+  `cryptoProperties.algorithmProperties` (`primitive`, parameter set, curve,
+  mode) as a tenant-scoped synthetic asset through `UpsertAgent`/
+  `InsertTelemetry`. Asset identity comes from `?host_uuid=` (cross-tenant
+  owner returns `404`) or deterministic `?source=` (`sbom-<hash>`), with
+  optional `?hostname=`; audits `SBOM_IMPORT` and returns counts. Go handler
+  tests cover mapping, tenant isolation, validation and sanitized store
+  errors; API_REFERENCE/OpenAPI/GUIDE/ARCHITECTURE updated.
 - Admin demo/sample-data seeding: `POST /api/admin/demo-data` (admin-only,
   caller tenant) upserts a deterministic labelled sample host
   (`janus-demo-<tenant-hash>`) through `UpsertAgent`/`InsertTelemetry` with 2

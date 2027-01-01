@@ -660,6 +660,15 @@ sha256=<HMAC-SHA256(raw body, secret_token)>`. Last run time/status/error are
 recorded on the schedule; create/update/delete/run actions are audit-logged
 without secret material.
 
+**SBOM/CBOM import.** Operators/admins can post a CycloneDX JSON
+SBOM/CBOM (≤8 MiB, up to 5000 components including nested ones) to
+`POST /api/imports/cyclonedx?host_uuid=<id>` or `?source=<label>`; imported
+components and `cryptoProperties`-derived algorithm names (for example
+`RSA-2048`, `AES-256-GCM`) are stored as a tenant-scoped synthetic asset
+through the normal telemetry/component inventory pipeline and audited as
+`SBOM_IMPORT`. This lets CI or external scanners feed inventory without an
+installed agent.
+
 **Finding triage ergonomics.** The findings table supports named saved views of
 the current search, SLA-breach filter and sort order (stored per tenant in
 browser local storage, with apply/update/delete controls) and an undo toast
