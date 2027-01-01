@@ -75,6 +75,36 @@ func (p *Postgres) GetSuggestionByID(ctx context.Context, suggestionID string) (
 	return s, err
 }
 
+// ListSuggestionsForTenant returns all remediation suggestions attached to
+// findings on the caller tenant's assets, newest first. Callers pick the latest
+// suggestion per finding.
+func (p *Postgres) ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT `+suggestionColumns+`
+FROM llm_suggestions
+WHERE finding_id IN (
+  SELECT cf.finding_id FROM crypto_findings cf
+  JOIN assets a ON a.host_uuid = cf.host_uuid
+  WHERE a.tenant_id = $1
+)
+ORDER BY created_at DESC, suggestion_id DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMSuggestion{}
+	for rows.Next() {
+		s, err := scanSuggestion(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *s)
+	}
+	return out, rows.Err()
+}
+
 // SetSuggestionReview records a human approve/reject decision (advisory only — it never
 // applies the patch; authority inversion, parallels SetVerdictReview).
 func (p *Postgres) SetSuggestionReview(ctx context.Context, suggestionID, decision, reviewedBy, note string) (*LLMSuggestion, error) {

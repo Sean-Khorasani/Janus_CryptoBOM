@@ -7,6 +7,32 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crypto crisis response action plans (JT-047): migration 119 adds
+  `crisis_plans` and `crisis_actions`; `GET /api/crisis/scenarios` exposes
+  built-in break scenarios (`qday_public_key`, `rsa_broken`, `sha1_broken`,
+  `tls_downgrade`) with affected/safe patterns, replacement guidance and
+  containment steps; `POST /api/crisis/assess` produces a read-only
+  `janus-crisis-plan-v1` assessment with business-service rollups ranked by
+  explainable P0-P3 priority (business criticality, finding severity,
+  confidence) and actions classified `auto` (approved validated suggestion with
+  agent-mutable patch target), `assisted` (agent-mutable config file awaiting a
+  validated/reviewed suggestion) or `manual`, including recommended steps and
+  excluded decommissioned/non-open findings. `POST/GET /api/crisis/plans`
+  persist and list tenant plans (`CRISIS_PLAN_CREATE`),
+  `GET/PUT /api/crisis/plans/{id}` read/update status (`CRISIS_PLAN_STATUS`),
+  `PUT /api/crisis/plans/{id}/actions/{action_id}` tracks action status
+  (`CRISIS_ACTION_STATUS`), `POST .../execute` enqueues `auto` actions through
+  the existing signed-command suggestion-apply path with dry-run default,
+  step-up for active runs and existing approval/window/change-ticket gates
+  (`CRISIS_PLAN_EXECUTE`), and `POST .../cases` groups non-auto actions into
+  per-service SOC cases with 50-finding chunks and P0-P3→case priority mapping
+  (`CRISIS_PLAN_CASES_CREATE`). Adds tenant-scoped DSAR export/purge coverage,
+  the **Crisis Response** UI tab (assessment form, containment checklist,
+  service/action tables, plan lifecycle, dry-run/active execution with step-up,
+  case materialization), `docs/CRISIS_RESPONSE.md` scenario/requirements/roadmap
+  analysis, and OpenAPI/API reference/GUIDE updates. Includes pure engine and
+  handler tests, live Postgres persistence/DSAR test and Playwright coverage
+  with axe checks.
 - Migration command status dashboard (JT-047): `GET /api/migrations/status`
   (any authenticated role, tenant-scoped, read-only) returns total/active/
   dry-run transaction counts, active command counts by state, delivery status

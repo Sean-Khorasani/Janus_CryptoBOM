@@ -1,0 +1,322 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/janus-cbom/janus/server/internal/crisis"
+)
+
+const crisisPlanColumns = `plan_id::text, tenant_id, title, scenario_id, severity, status,
+  change_ticket, created_by, created_at, updated_at, resolved_at, schema_version,
+  scenario::text, summary::text, business_services::text`
+
+const crisisActionColumns = `action_id::text, finding_id, host_uuid, hostname, business_service,
+  owner, criticality, title, algorithm, target_algorithm, severity, asset_ref, config_path,
+  service, migration_profile, automation, automation_reason, suggestion_id, priority_score,
+  priority_rank, priority_level, priority_factors::text, recommended_steps::text, status,
+  command_id, case_id, last_error, created_at, updated_at`
+
+func scanCrisisPlan(row interface{ Scan(...any) error }) (*crisis.Plan, error) {
+	var p crisis.Plan
+	var scenarioRaw, summaryRaw, servicesRaw string
+	if err := row.Scan(
+		&p.PlanID, &p.TenantID, &p.Title, &p.ScenarioID, &p.Severity, &p.Status,
+		&p.ChangeTicket, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.ResolvedAt, &p.SchemaVersion,
+		&scenarioRaw, &summaryRaw, &servicesRaw,
+	); err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(scenarioRaw), &p.Scenario)
+	_ = json.Unmarshal([]byte(summaryRaw), &p.Summary)
+	_ = json.Unmarshal([]byte(servicesRaw), &p.BusinessServices)
+	if p.BusinessServices == nil {
+		p.BusinessServices = []crisis.BusinessService{}
+	}
+	if p.Summary.PriorityCounts == nil {
+		p.Summary.PriorityCounts = map[string]int{"P0": 0, "P1": 0, "P2": 0, "P3": 0}
+	}
+	p.Actions = []crisis.Action{}
+	return &p, nil
+}
+
+func scanCrisisAction(row interface{ Scan(...any) error }) (crisis.Action, error) {
+	var a crisis.Action
+	var factorsRaw, stepsRaw string
+	if err := row.Scan(
+		&a.ActionID, &a.FindingID, &a.HostUUID, &a.Hostname, &a.BusinessService,
+		&a.Owner, &a.Criticality, &a.Title, &a.Algorithm, &a.TargetAlgorithm, &a.Severity,
+		&a.AssetRef, &a.ConfigPath, &a.Service, &a.MigrationProfile, &a.Automation,
+		&a.AutomationReason, &a.SuggestionID, &a.PriorityScore, &a.PriorityRank,
+		&a.PriorityLevel, &factorsRaw, &stepsRaw, &a.Status, &a.CommandID, &a.CaseID,
+		&a.LastError, &a.CreatedAt, &a.UpdatedAt,
+	); err != nil {
+		return a, err
+	}
+	_ = json.Unmarshal([]byte(factorsRaw), &a.PriorityFactors)
+	if a.PriorityFactors == nil {
+		a.PriorityFactors = []crisis.PriorityFactor{}
+	}
+	_ = json.Unmarshal([]byte(stepsRaw), &a.RecommendedSteps)
+	if a.RecommendedSteps == nil {
+		a.RecommendedSteps = []string{}
+	}
+	a.PriorityLabel = crisis.PriorityLabelForLevel(a.PriorityLevel)
+	return a, nil
+}
+
+func crisisProgress(actions []crisis.Action) crisis.PlanProgress {
+	var p crisis.PlanProgress
+	for _, a := range actions {
+		switch a.Status {
+		case crisis.ActionStatusInProgress:
+			p.InProgress++
+		case crisis.ActionStatusBlocked:
+			p.Blocked++
+		case crisis.ActionStatusDone:
+			p.Done++
+		case crisis.ActionStatusDismissed:
+			p.Dismissed++
+		default:
+			p.Open++
+		}
+		if a.CommandID != "" {
+			p.AutoWithCommand++
+		}
+		if a.CaseID != "" {
+			p.WithCase++
+		}
+	}
+	return p
+}
+
+// CreateCrisisPlan persists a crisis response plan and its prioritized actions.
+func (p *Postgres) CreateCrisisPlan(ctx context.Context, plan *crisis.Plan) error {
+	if plan == nil {
+		return errors.New("nil crisis plan")
+	}
+	if plan.PlanID == "" {
+		plan.PlanID = uuid.NewString()
+	}
+	if plan.TenantID == "" {
+		plan.TenantID = "default"
+	}
+	if plan.Status == "" {
+		plan.Status = crisis.PlanStatusActive
+	}
+	if plan.SchemaVersion == "" {
+		plan.SchemaVersion = crisis.SchemaVersion
+	}
+	now := time.Now().UTC()
+	if plan.CreatedAt.IsZero() {
+		plan.CreatedAt = now
+	}
+	plan.UpdatedAt = now
+
+	scenarioRaw, err := json.Marshal(plan.Scenario)
+	if err != nil {
+		return err
+	}
+	summaryRaw, err := json.Marshal(plan.Summary)
+	if err != nil {
+		return err
+	}
+	servicesRaw, err := json.Marshal(plan.BusinessServices)
+	if err != nil {
+		return err
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `INSERT INTO crisis_plans
+(plan_id, tenant_id, title, scenario_id, severity, status, change_ticket, created_by, created_at, updated_at, resolved_at, schema_version, scenario, summary, business_services)
+VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb)`,
+		plan.PlanID, plan.TenantID, plan.Title, plan.Scenario.ID, plan.Scenario.Severity, plan.Status,
+		plan.ChangeTicket, plan.CreatedBy, plan.CreatedAt, plan.UpdatedAt, plan.ResolvedAt, plan.SchemaVersion,
+		string(scenarioRaw), string(summaryRaw), string(servicesRaw)); err != nil {
+		return err
+	}
+	for i := range plan.Actions {
+		a := &plan.Actions[i]
+		if a.ActionID == "" {
+			a.ActionID = uuid.NewString()
+		}
+		if a.Status == "" {
+			a.Status = crisis.ActionStatusOpen
+		}
+		a.CreatedAt = now
+		a.UpdatedAt = now
+		if a.PriorityLabel == "" {
+			a.PriorityLabel = crisis.PriorityLabelForLevel(a.PriorityLevel)
+		}
+		factorsRaw, err := json.Marshal(a.PriorityFactors)
+		if err != nil {
+			return err
+		}
+		stepsRaw, err := json.Marshal(a.RecommendedSteps)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO crisis_actions
+(action_id, plan_id, tenant_id, finding_id, host_uuid, hostname, business_service, owner, criticality, title,
+ algorithm, target_algorithm, severity, asset_ref, config_path, service, migration_profile, automation,
+ automation_reason, suggestion_id, priority_score, priority_rank, priority_level, priority_factors,
+ recommended_steps, status, command_id, case_id, last_error, created_at, updated_at)
+VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::jsonb,$25::jsonb,$26,$27,$28,$29,$30,$31)`,
+			a.ActionID, plan.PlanID, plan.TenantID, a.FindingID, a.HostUUID, a.Hostname, a.BusinessService,
+			a.Owner, a.Criticality, a.Title, a.Algorithm, a.TargetAlgorithm, a.Severity, a.AssetRef,
+			a.ConfigPath, a.Service, a.MigrationProfile, a.Automation, a.AutomationReason, a.SuggestionID,
+			a.PriorityScore, a.PriorityRank, a.PriorityLevel, string(factorsRaw), string(stepsRaw),
+			a.Status, a.CommandID, a.CaseID, a.LastError, a.CreatedAt, a.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	plan.Progress = crisisProgress(plan.Actions)
+	return nil
+}
+
+// GetCrisisPlan returns one tenant-scoped crisis plan with ordered actions.
+func (p *Postgres) GetCrisisPlan(ctx context.Context, tenantID, planID string) (*crisis.Plan, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	plan, err := scanCrisisPlan(p.pool.QueryRow(ctx, `SELECT `+crisisPlanColumns+`
+FROM crisis_plans WHERE tenant_id=$1 AND plan_id::text=$2`, tenantID, planID))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `SELECT `+crisisActionColumns+`
+FROM crisis_actions WHERE tenant_id=$1 AND plan_id::text=$2
+ORDER BY priority_rank ASC, created_at ASC, action_id ASC`, tenantID, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		a, err := scanCrisisAction(rows)
+		if err != nil {
+			return nil, err
+		}
+		plan.Actions = append(plan.Actions, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	plan.Progress = crisisProgress(plan.Actions)
+	return plan, nil
+}
+
+// ListCrisisPlans returns tenant crisis plans newest first without action rows
+// but with progress counters.
+func (p *Postgres) ListCrisisPlans(ctx context.Context, tenantID string) ([]crisis.Plan, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT `+crisisPlanColumns+`
+FROM crisis_plans WHERE tenant_id=$1 ORDER BY created_at DESC, plan_id ASC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []crisis.Plan{}
+	progress := map[string]*crisis.PlanProgress{}
+	progRows, err := p.pool.Query(ctx, `SELECT plan_id::text, status, COALESCE(command_id,''), COALESCE(case_id,'')
+FROM crisis_actions WHERE tenant_id=$1`, tenantID)
+	if err == nil {
+		for progRows.Next() {
+			var planID, status, commandID, caseID string
+			if scanErr := progRows.Scan(&planID, &status, &commandID, &caseID); scanErr == nil {
+				pr, ok := progress[planID]
+				if !ok {
+					pr = &crisis.PlanProgress{}
+					progress[planID] = pr
+				}
+				switch status {
+				case crisis.ActionStatusInProgress:
+					pr.InProgress++
+				case crisis.ActionStatusBlocked:
+					pr.Blocked++
+				case crisis.ActionStatusDone:
+					pr.Done++
+				case crisis.ActionStatusDismissed:
+					pr.Dismissed++
+				default:
+					pr.Open++
+				}
+				if commandID != "" {
+					pr.AutoWithCommand++
+				}
+				if caseID != "" {
+					pr.WithCase++
+				}
+			}
+		}
+		progRows.Close()
+	}
+	for rows.Next() {
+		plan, err := scanCrisisPlan(rows)
+		if err != nil {
+			return nil, err
+		}
+		if pr, ok := progress[plan.PlanID]; ok {
+			plan.Progress = *pr
+		}
+		out = append(out, *plan)
+	}
+	return out, rows.Err()
+}
+
+// UpdateCrisisPlanStatus updates a tenant plan's status and resolved timestamp.
+func (p *Postgres) UpdateCrisisPlanStatus(ctx context.Context, tenantID, planID, status string, now time.Time) (*crisis.Plan, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	tag, err := p.pool.Exec(ctx, `UPDATE crisis_plans
+SET status=$3,
+    resolved_at = CASE WHEN $3 = 'resolved' THEN COALESCE(resolved_at, $4) ELSE NULL END,
+    updated_at = $4
+WHERE tenant_id=$1 AND plan_id::text=$2`, tenantID, planID, status, now)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, pgx.ErrNoRows
+	}
+	return p.GetCrisisPlan(ctx, tenantID, planID)
+}
+
+// UpdateCrisisAction updates action execution state. Empty status/commandID/
+// caseID preserve the existing value; lastError is always replaced (pass "" to
+// clear).
+func (p *Postgres) UpdateCrisisAction(ctx context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	row := p.pool.QueryRow(ctx, `UPDATE crisis_actions
+SET status = CASE WHEN $4 = '' THEN status ELSE $4 END,
+    command_id = CASE WHEN $5 = '' THEN command_id ELSE $5 END,
+    case_id = CASE WHEN $6 = '' THEN case_id ELSE $6 END,
+    last_error = $7,
+    updated_at = now()
+WHERE tenant_id=$1 AND plan_id::text=$2 AND action_id::text=$3
+RETURNING `+crisisActionColumns, tenantID, planID, actionID, status, commandID, caseID, lastError)
+	a, err := scanCrisisAction(row)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}

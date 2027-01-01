@@ -1,0 +1,233 @@
+# Crypto Crisis Response: Scenarios, Requirements & Action Plans
+
+This document describes how Janus supports organizations before and during a
+cryptographic crisis: what can break, who needs what information, how exposure
+is prioritized in business terms, and how Janus turns that into an executable
+mix of automatic agent remediation and manual work.
+
+The current implementation is a first vertical slice: a scenario catalog, a
+read-only exposure assessment, persisted crisis action plans, execution of
+approved automatic actions through existing migration gates, and materialization
+of manual/assisted work into SOC cases. The later sections describe the
+remaining roadmap explicitly so operators know what is automated today and what
+still requires manual handling.
+
+## 1. Crisis scenarios
+
+A cryptographic crisis is not a single event. Janus models several distinct
+break scenarios so guidance, prioritization and automation can be specific:
+
+| Scenario ID | What is assumed broken | Typical triggers | Immediate focus |
+|---|---|---|---|
+| `qday_public_key` | Classical public-key crypto (RSA, ECDSA, ECDH, EdDSA, X25519/X448, DSA, DH) | Cryptographically relevant quantum computer or unexpected classical break | Hybrid/PQC key establishment and signatures everywhere; rotate long-lived keys |
+| `rsa_broken` | RSA keys, signatures and key transport | Factoring/implementation breakthrough, side-channel or key-recovery campaign | Replace RSA in TLS, certificates, SSH, JWT/JWKS, code signing and key wrapping; rotate RSA material |
+| `sha1_broken` | SHA-1 and MD5 collision resistance | Practical chosen-prefix collision or signature forgery | Re-issue certificates/artifacts with SHA-256+ and PQC signatures; invalidate SHA-1/MD5 integrity checks |
+| `tls_downgrade` | Legacy TLS/SSL protocols and ciphers (TLS 1.0/1.1, SSLv3, RC4, 3DES) | Protocol downgrade or implementation vulnerability | Enforce TLS 1.3 with AEAD suites and hybrid X25519MLKEM768 |
+| `custom` | Operator-declared algorithm list | Vendor zero-day, regulator alert, algorithm-specific cryptanalysis | Contained scope defined by the operator with generic replacement guidance |
+
+Related scenarios that a complete program should also prepare for:
+
+- **Harvest-now, decrypt-later (HNDL):** traffic captured today can be decrypted
+  later if long-lived confidentiality data uses classical key exchange. The same
+  `qday_public_key` exposure list applies, but prioritization should weight data
+  retention lifetime; long-lived confidentiality flows move first.
+- **Supply-chain/signing break:** a code-signing key or build system is
+  compromised. Detection and replacement span artifact signing, provenance and
+  SBOMs rather than endpoint TLS configuration.
+- **CA/PKI trust failure:** a root or intermediate CA is distrusted or
+  compromised. Response is certificate inventory, re-issuance and trust-store
+  rollout rather than algorithm migration alone.
+
+A practical program prepares for these before a crisis: maintain an accurate
+service/owner/criticality catalog, know which assets implement which services,
+keep agent coverage high, pre-approve migration profiles, and rehearse waves and
+rollback.
+
+## 2. Stakeholders and what they need
+
+| Stakeholder | Questions during a crisis | What Janus provides |
+|---|---|---|
+| Executive / CISO | Which business services are exposed, how critical, who owns them, what is the plan and ETA? | Business-service rollup ranked by priority, owners, containment steps, action counts by automation mode and progress |
+| SOC / incident commander | What do we contain now, what is already in flight, what needs a case/ticket? | Scenario containment checklist, open findings/active migrations, persisted plans, SOC cases for manual/assisted work |
+| Platform / SRE / crypto owner | What can agents fix now, what is blocked and why? | Per-finding action rows with `auto` / `assisted` / `manual` classification, reasons, target algorithms, recommended steps, migration command links |
+| Application / service owner | What code, config or vendor change belongs to me? | Owner/business-service attribution, prioritized manual actions with concrete replacement guidance and verification steps |
+| Auditor / compliance | What did we decide, run and verify? | Tenant-scoped audits (`CRISIS_PLAN_CREATE`, `CRISIS_PLAN_STATUS`, `CRISIS_ACTION_STATUS`, `CRISIS_PLAN_EXECUTE`, `CRISIS_PLAN_CASES_CREATE`), plan JSON snapshots in DSAR export/purge |
+| Machines, AI agents and LLM workflows | How do I read the plan deterministically and know what is safe to execute? | Stable JSON contract (`janus-crisis-plan-v1`), explicit priority factors, automation mode/reason, gate-aware execution endpoint and immutable audit |
+
+## 3. Requirements
+
+### Functional
+
+1. **Scenario catalog and custom scenarios:** built-in break scenarios with
+   affected/safe algorithm matching, replacement targets and containment steps;
+   custom affected-algorithm lists for novel advisories.
+2. **Tenant-scoped exposure assessment:** map open findings to assets, asset
+   metadata (owner, business service, criticality, lifecycle) and existing
+   remediation suggestions; exclude remediated/accepted/false-positive findings
+   and decommissioned assets from active scoring; report exclusions.
+3. **Business-service presentation:** group affected assets/findings by
+   business service, rank services, show owners, criticality, finding severity
+   mix, automation readiness and in-flight migration count.
+4. **Explainable prioritization:** deterministic 0-100 action priority score
+   from business criticality, finding severity and confidence, with explicit
+   factor points and P0-P3 labels; service score adds breadth bonus.
+5. **Automation classification:**
+   - `auto`: an approved, validation-passed remediation suggestion exists and
+     the patch target is agent-mutable (config file extension allowlist mirrored
+     from the agent).
+   - `assisted`: an agent-mutable config file without an approved validated
+     suggestion yet (generate/validate/review a patch first), or a validated
+     suggestion awaiting human approval.
+   - `manual`: source code, unsupported targets, rejected/failed suggestions or
+     non-mutable assets.
+6. **Persisted action plans:** save assessment snapshot and actions with status
+   lifecycle, change ticket, command/case links, progress counters and plan
+   status (`active`, `mitigating`, `resolved`).
+7. **Safe automatic execution:** execute only `auto` actions through the
+   existing signed-command path. Enforce suggestion approval, maker-checker
+   separation (executor must differ from reviewer), maintenance/blackout
+   windows, ITSM change-ticket policy, m-of-n approvals, step-up authentication
+   for active (`dry_run:false`) execution, and rollback metadata.
+8. **Manual work delivery:** group non-auto actions into SOC cases per business
+   service (chunked at 50 findings per case), with priority mapped from action
+   priority, linked findings, owner and action context in the summary; update
+   action status/case links.
+9. **Human and machine views:** operator UI panel plus REST/OpenAPI JSON;
+   action status tracking and clear error reasons when execution is blocked.
+10. **Governance:** tenant isolation (including cross-tenant 404s), audit
+    trails for every mutation, and DSAR export/purge coverage of plans/actions.
+
+### Non-functional and safety
+
+- **No new bypass path:** crisis execution must not skip existing controls. A
+  crisis changes urgency, not authorization. Active execution still requires
+  step-up; maintenance windows, approval policies and change tickets still
+  apply and surface as blocked reasons.
+- **Deterministic output:** stable ordering (priority rank, finding ID, service
+  name) and deterministic matching/prioritization so humans, agents and tests
+  observe the same plan.
+- **Fail safe:** suggestion/plan/action lookup errors fail closed; unknown
+  scenarios and malformed input return 400/404; resolved plans reject new
+  execution/case materialization until reopened.
+- **Scale:** findings are loaded in 500-row pages up to 5,000 per assessment;
+  plans are compact JSON snapshots plus indexed action rows.
+- **Explainability:** every action shows why it has its priority, why it is
+  automatic or manual, and what the operator should do next.
+
+## 4. Prioritization model
+
+Each matched open finding produces an action score (0-100):
+
+| Factor | Points | Detail |
+|---|---|---|
+| Business criticality | `low 10`, `medium 20`, `high 30`, `critical 40` | Asset metadata criticality, default medium; service name defaults to `Unassigned` |
+| Finding severity | `info 3`, `low 8`, `medium 15`, `high 25`, `critical 35` | Finding severity |
+| Finding confidence | `round(confidence * 5)`, max 5 | Only when confidence > 0 |
+
+Priority levels: `P0` ≥ 75 (`immediate`), `P1` ≥ 55 (`high`), `P2` ≥ 35
+(`medium`), `P3` < 35 (`low`).
+
+Business-service score = highest action score in the service + breadth bonus
+`min(10, (affected_assets - 1) * 2)`, capped at 100, mapped through the same
+P0-P3 thresholds. Services are ordered by score, open findings then name;
+actions by score, severity, host and finding ID.
+
+Automation classification is a safety decision, not just a convenience hint:
+`auto` is reserved for findings that already have a validated, human-approved
+suggestion with a patch the agent is allowed to apply. Everything else lands
+in `assisted` (config-file path supported) or `manual`, and no automatic
+command is generated for it.
+
+## 5. API and data model
+
+Schema migration 119 adds:
+
+- `crisis_plans`: tenant-scoped plan header, scenario snapshot, summary,
+  business-service rollup, status, change ticket, creator, timestamps,
+  `schema_version`.
+- `crisis_actions`: prioritized action rows linked to a plan, with finding,
+  host, business service, owner, criticality, algorithm/target, asset/config
+  path/service/profile, automation mode/reason/suggestion, priority
+  score/rank/level/factors, recommended steps, status, command/case links and
+  last error.
+
+Endpoints (all tenant-scoped):
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/api/crisis/scenarios` | any authenticated | Built-in scenario catalog + `schema_version` |
+| POST | `/api/crisis/assess` | operator/admin | Read-only assessment and draft action plan from `scenario_id` or custom `affected_algorithms`/`title` |
+| GET | `/api/crisis/plans` | operator/admin | List tenant crisis plans with progress counters (`X-Total-Count`) |
+| POST | `/api/crisis/plans` | operator/admin | Assess and persist a crisis plan (optional `title`, `change_ticket`); audit `CRISIS_PLAN_CREATE` |
+| GET | `/api/crisis/plans/{plan_id}` | operator/admin | Plan detail with prioritized actions, progress and links |
+| PUT | `/api/crisis/plans/{plan_id}` | operator/admin | Update plan status (`active`, `mitigating`, `resolved`); audit `CRISIS_PLAN_STATUS` |
+| PUT | `/api/crisis/plans/{plan_id}/actions/{action_id}` | operator/admin | Update action status (`open`, `in_progress`, `blocked`, `done`, `dismissed`) and optional `last_error`; audit `CRISIS_ACTION_STATUS` |
+| POST | `/api/crisis/plans/{plan_id}/execute` | operator/admin | Execute selected/all `auto` actions as signed migration commands; `{dry_run?: bool=true, change_ticket?, action_ids?}`; active requires step-up; audit `CRISIS_PLAN_EXECUTE` |
+| POST | `/api/crisis/plans/{plan_id}/cases` | operator/admin | Create SOC cases for non-auto actions grouped by business service; optional `{business_services?}` filter; audit `CRISIS_PLAN_CASES_CREATE` |
+
+The response JSON carries `schema_version: "janus-crisis-plan-v1"`. Plans
+include scenario, summary, business services, actions, and progress
+(`open`, `in_progress`, `blocked`, `done`, `dismissed`, `auto_with_command`,
+`with_case`). Action rows include `priority_level`, `priority_label`,
+`priority_factors`, `automation`, `automation_reason`, `recommended_steps`,
+`status`, `command_id`, `case_id` and `last_error`.
+
+### Execution semantics
+
+- `dry_run` defaults to `true`; active execution (`dry_run:false`) requires a
+  valid `X-Janus-Step-Up` token (disabled only in development when auth is
+  disabled).
+- Each `auto` action re-reads the latest suggestion and calls the shared
+  suggestion-apply path. The executor must differ from the approving reviewer
+  and the suggestion must still be approved and validated; otherwise the action
+  is marked `blocked` with the HTTP status/reason recorded.
+- Maintenance/blackout windows, tenant change-ticket policy and m-of-n approval
+  policy apply unchanged; blocked actions stay auditable and can be retried.
+- Re-running execution skips actions that already have a command in progress
+  or done; explicit `action_ids` limited to 100 entries can target a subset.
+- Case materialization excludes `auto` actions and actions already linked to a
+  case/done/dismissed, groups remaining actions per business service, chunks at
+  50 findings per case (titles suffixed `(1/2)`, `(2/2)` when chunked), maps
+  P0→critical, P1→high, P2→medium, P3→low, and queues cases as `incident`.
+
+## 6. What is implemented now vs roadmap
+
+Implemented in this slice:
+
+- Scenario catalog (`qday_public_key`, `rsa_broken`, `sha1_broken`,
+  `tls_downgrade`) plus custom affected-algorithm scenarios.
+- Pure assessment engine with business-service rollup, explainable priority,
+  automation classification, safe-algorithm exclusion and decommissioned asset
+  handling.
+- Persisted plans/actions with status/progress tracking, audit events, DSAR
+  export/purge and cross-tenant isolation.
+- Gate-aware automatic execution of approved suggestions and SOC case
+  materialization for manual/assisted actions.
+- Operator UI tab (Crisis Response) with assessment form, containment steps,
+  summary cards, service/action tables, plan lifecycle, dry-run/active
+  execution with step-up, case creation, JSON API and tests.
+
+Next phases (not yet automated):
+
+1. **Containment actions executed by agents/policy:** emergency policy profile
+   activation (deny/disable broken algorithms) and broader agent-side
+   containment commands beyond config patch application.
+2. **Deterministic remediation recipes and patch generation:** remove dependence
+   on an existing LLM suggestion for common config classes (nginx, Apache,
+   OpenSSH, Java, Schannel, OpenSSL) with preconditions, golden fixtures and
+   rollback tests.
+3. **Verification loop:** re-scan and automatically mark actions `done` when
+   findings close and post-change TLS/PQC verification passes; link canary
+   promotion/auto-rollback results to crisis actions.
+4. **ITSM/SIEM/chat synchronization:** push crisis plans and manual actions to
+   ServiceNow/Jira, chat and SIEM with status sync back; SLA timers per
+   priority.
+5. **Pre-crisis readiness and drills:** scheduled what-if assessments, saved
+   baseline plans, tabletop drill evidence and TTSA estimates per business
+   service.
+6. **LLM-assisted planning with guardrails:** narrative executive summaries and
+   step suggestions grounded in the deterministic plan, with DLP, provenance
+   and human review; never allow LLM output to bypass execution gates.
+7. **Scale and metrics:** streaming/large-fleet aggregation, crisis-specific
+   Prometheus metrics/alerts (affected critical services, stalled auto actions,
+   pending cases) and dashboard panels.

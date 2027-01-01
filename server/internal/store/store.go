@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/janus-cbom/janus/server/internal/crisis"
 	"github.com/janus-cbom/janus/server/internal/metrics"
 	"github.com/janus-cbom/janus/server/internal/oidc"
 	"github.com/janus-cbom/janus/server/internal/pb"
@@ -48,6 +49,12 @@ type Store interface {
 	ListMigrationCommandApprovals(ctx context.Context, tenantID, statusFilter string) ([]MigrationCommandApprovalView, error)
 	DecideMigrationCommandApproval(ctx context.Context, tenantID, commandID, decision, actor, note string, decidedAt time.Time) (*MigrationCommandApprovalView, error)
 	GetMigrationCommandDashboard(ctx context.Context, tenantID string, now time.Time) (*MigrationCommandDashboard, error)
+	CreateCrisisPlan(ctx context.Context, plan *crisis.Plan) error
+	GetCrisisPlan(ctx context.Context, tenantID, planID string) (*crisis.Plan, error)
+	ListCrisisPlans(ctx context.Context, tenantID string) ([]crisis.Plan, error)
+	UpdateCrisisPlanStatus(ctx context.Context, tenantID, planID, status string, now time.Time) (*crisis.Plan, error)
+	UpdateCrisisAction(ctx context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error)
+	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
 	DrainMigrationCommands(context.Context, string) ([]*pb.MigrationCommand, error)
 	MarkMigrationCommandDelivered(context.Context, string) error
 	RequeueMigrationCommands(context.Context, string) error
@@ -2957,6 +2964,64 @@ ALTER TABLE migration_transactions
   ADD COLUMN IF NOT EXISTS change_ticket TEXT NOT NULL DEFAULT '';
 ALTER TABLE tenant_settings
   ADD COLUMN IF NOT EXISTS require_change_ticket BOOLEAN NOT NULL DEFAULT false;
+`},
+	{119, "Crisis response plans and prioritized remediation actions", `
+CREATE TABLE IF NOT EXISTS crisis_plans (
+  plan_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  title TEXT NOT NULL,
+  scenario_id TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  change_ticket TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  resolved_at TIMESTAMPTZ,
+  schema_version TEXT NOT NULL DEFAULT 'janus-crisis-plan-v1',
+  scenario JSONB NOT NULL DEFAULT '{}'::jsonb,
+  summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+  business_services JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_crisis_plans_tenant
+  ON crisis_plans(tenant_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS crisis_actions (
+  action_id UUID PRIMARY KEY,
+  plan_id UUID NOT NULL REFERENCES crisis_plans(plan_id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  finding_id TEXT NOT NULL DEFAULT '',
+  host_uuid TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  business_service TEXT NOT NULL DEFAULT '',
+  owner TEXT NOT NULL DEFAULT '',
+  criticality TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  algorithm TEXT NOT NULL DEFAULT '',
+  target_algorithm TEXT NOT NULL DEFAULT '',
+  severity INT NOT NULL DEFAULT 0,
+  asset_ref TEXT NOT NULL DEFAULT '',
+  config_path TEXT NOT NULL DEFAULT '',
+  service TEXT NOT NULL DEFAULT '',
+  migration_profile TEXT NOT NULL DEFAULT '',
+  automation TEXT NOT NULL DEFAULT 'manual',
+  automation_reason TEXT NOT NULL DEFAULT '',
+  suggestion_id TEXT NOT NULL DEFAULT '',
+  priority_score INT NOT NULL DEFAULT 0,
+  priority_rank INT NOT NULL DEFAULT 1,
+  priority_level TEXT NOT NULL DEFAULT 'P3',
+  priority_factors JSONB NOT NULL DEFAULT '[]'::jsonb,
+  recommended_steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'open',
+  command_id TEXT NOT NULL DEFAULT '',
+  case_id TEXT NOT NULL DEFAULT '',
+  last_error TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_crisis_actions_plan
+  ON crisis_actions(plan_id, priority_rank ASC);
+CREATE INDEX IF NOT EXISTS idx_crisis_actions_tenant
+  ON crisis_actions(tenant_id, status);
 `},
 }
 
@@ -7599,6 +7664,8 @@ type TenantDataExport struct {
 	NotificationRoutes        json.RawMessage `json:"notification_routes"`
 	NotificationDeliveries    json.RawMessage `json:"notification_deliveries"`
 	ReportSchedules           json.RawMessage `json:"report_schedules"`
+	CrisisPlans               json.RawMessage `json:"crisis_plans"`
+	CrisisActions             json.RawMessage `json:"crisis_actions"`
 	Notes                     string          `json:"notes,omitempty"`
 }
 
@@ -7720,6 +7787,8 @@ ORDER BY username, tenant_id`, nil},
 		{&out.NotificationRoutes, `SELECT * FROM notification_routes WHERE tenant_id=$1 ORDER BY created_at`, []string{"config"}},
 		{&out.NotificationDeliveries, `SELECT * FROM notification_deliveries WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.ReportSchedules, `SELECT * FROM report_schedules WHERE tenant_id=$1 ORDER BY created_at DESC`, []string{"secret_token"}},
+		{&out.CrisisPlans, `SELECT * FROM crisis_plans WHERE tenant_id=$1 ORDER BY created_at, plan_id`, nil},
+		{&out.CrisisActions, `SELECT * FROM crisis_actions WHERE tenant_id=$1 ORDER BY plan_id, priority_rank, action_id`, nil},
 	}
 	for _, sec := range sections {
 		raw, err := p.exportJSON(ctx, sec.sql, sec.strip, tenantID)
@@ -7832,6 +7901,8 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"migration_approval_policies", `DELETE FROM migration_approval_policies WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
+		{"crisis_actions", `DELETE FROM crisis_actions WHERE tenant_id=$1`},
+		{"crisis_plans", `DELETE FROM crisis_plans WHERE tenant_id=$1`},
 		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},
 		{"departments", `DELETE FROM departments WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},

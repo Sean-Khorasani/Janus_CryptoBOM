@@ -1144,6 +1144,46 @@ Command Status** panel with summary cards, state/delivery/approval count
 tables, in-flight commands with stalled/on-track badges and recent failures,
 plus a manual **Refresh command status** action.
 
+**Crisis response action plans.** Migration 119 adds `crisis_plans` and
+`crisis_actions` for scenario-driven incident response. `GET
+/api/crisis/scenarios` (any authenticated role) returns the built-in scenario
+catalog (`qday_public_key`, `rsa_broken`, `sha1_broken`, `tls_downgrade`) with
+affected/safe algorithm patterns, replacement guidance and containment steps;
+`POST /api/crisis/assess` (operator/admin, read-only) evaluates either a
+built-in `scenario_id` or custom `affected_algorithms` (+ optional `title`)
+against the caller tenant's open findings, asset metadata, active migration
+commands and remediation suggestions. The response is the machine-readable
+`janus-crisis-plan-v1` assessment: business services ranked by priority with
+owners/criticality/finding/automation counts, and prioritized actions
+(`P0` immediate ≥75, `P1` high ≥55, `P2` medium ≥35, `P3` low) scored from
+business criticality (40/30/20/10), finding severity (35/25/15/8/3) and finding
+confidence (up to 5), with explicit `priority_factors`, `target_algorithm` and
+`recommended_steps`. Each action is classified `auto` (approved, validated
+suggestion whose patch target is on the agent's config-file allowlist),
+`assisted` (agent-mutable config file needing a reviewed suggestion, or a
+validated suggestion awaiting approval) or `manual` (source/unsupported/rejected
+changes); decommissioned assets and non-open findings are excluded (reported in
+`summary.decommissioned_assets_excluded`). `POST /api/crisis/plans` persists a
+plan snapshot plus actions (`CRISIS_PLAN_CREATE`); `GET /api/crisis/plans`
+(`X-Total-Count`) and `GET /api/crisis/plans/{plan_id}` read plans with progress
+counters; `PUT /api/crisis/plans/{plan_id}` updates status
+(`active`/`mitigating`/`resolved`, audit `CRISIS_PLAN_STATUS`) and `PUT
+/api/crisis/plans/{plan_id}/actions/{action_id}` updates an action status
+(`CRISIS_ACTION_STATUS`). `POST /api/crisis/plans/{plan_id}/execute` executes
+`auto` actions through the existing suggestion-apply path (`dry_run` default
+true; active `dry_run:false` requires `X-Janus-Step-Up`; approval separation,
+maintenance/blackout windows, m-of-n approvals and tenant change-ticket policy
+all still apply; blocked actions record their reason; audit
+`CRISIS_PLAN_EXECUTE`). `POST /api/crisis/plans/{plan_id}/cases` materializes
+non-auto actions into SOC cases grouped per business service (50-finding chunks,
+priority P0→critical/P1→high/P2→medium/P3→low, queue `incident`, audit
+`CRISIS_PLAN_CASES_CREATE`). Plans/actions are tenant-scoped, included in DSAR
+export and removed by tenant purge. The **Crisis Response** tab provides
+scenario assessment, containment checklist, service/action tables, saved plan
+selection, status changes, dry-run/active execution with step-up and case
+creation. See [CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for scenario analysis,
+requirements and the staged roadmap.
+
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
 by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,
 `owner`, `min_score` (1-25) and case-insensitive `q`, returning the filtered

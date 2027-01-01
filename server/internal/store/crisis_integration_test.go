@@ -1,0 +1,246 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/janus-cbom/janus/server/internal/crisis"
+	"github.com/janus-cbom/janus/server/internal/pb"
+)
+
+// Live-DB check for schema 119 crisis response plans/actions plus the
+// tenant-scoped suggestion listing used by the crisis assessment engine.
+func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
+	ctx := context.Background()
+	pg := liveTestPostgres(t, ctx)
+	tenant := fmt.Sprintf("crisis-live-%d", time.Now().UnixNano())
+	other := fmt.Sprintf("crisis-other-%d", time.Now().UnixNano())
+	host := tenant + "-host"
+	otherHost := other + "-host"
+	t.Cleanup(func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_actions WHERE tenant_id IN ($1,$2)`, tenant, other)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_plans WHERE tenant_id IN ($1,$2)`, tenant, other)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_suggestions WHERE finding_id LIKE $1 OR finding_id LIKE $2`, tenant+"%", other+"%")
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_analysis_jobs WHERE finding_id LIKE $1 OR finding_id LIKE $2`, tenant+"%", other+"%")
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM telemetry_payloads WHERE host_uuid IN ($1,$2)`, host, otherHost)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM assets WHERE tenant_id IN ($1,$2)`, tenant, other)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM tenants WHERE tenant_id IN ($1,$2)`, tenant, other)
+	})
+	for _, id := range []string{tenant, other} {
+		if err := pg.CreateTenant(ctx, &Tenant{TenantID: id, Name: id}); err != nil {
+			t.Fatalf("create tenant %s: %v", id, err)
+		}
+	}
+	for _, item := range []struct{ tenantID, host string }{{tenant, host}, {other, otherHost}} {
+		if err := pg.UpsertAgent(ctx, &pb.AgentRegistration{
+			HostUuid: item.host, Hostname: "crisis-" + item.host, OsName: "linux", OsVersion: "24.04", Arch: "x86_64", AgentVersion: "test",
+		}, "127.0.0.1", item.tenantID); err != nil {
+			t.Fatalf("upsert agent: %v", err)
+		}
+	}
+
+	// Finding + analysis job + flagged remediation suggestion for the tenant,
+	// and an unrelated finding/suggestion in the other tenant.
+	findingID := tenant + "-f1"
+	if err := pg.InsertTelemetry(ctx, &pb.CbomTelemetryPayload{
+		TelemetryId: tenant + "-tel", HostUuid: host,
+		ScanStartedUnix: time.Now().Add(-time.Minute).Unix(), ScanFinishedUnix: time.Now().Unix(),
+		Findings: []*pb.CryptoFinding{
+			{FindingId: findingID, Severity: 5, Title: "RSA TLS", Description: "d", AssetRef: "/etc/nginx/nginx.conf:12", Algorithm: "RSA-2048", PolicyRuleId: "R1", MigrationProfile: "hybrid"},
+		},
+	}); err != nil {
+		t.Fatalf("insert telemetry: %v", err)
+	}
+	jobID := tenant + "-job"
+	if err := pg.CreateAnalysisJob(ctx, &LLMAnalysisJob{
+		JobID: jobID, FindingID: findingID, JobType: "remediation_suggestion", Status: "completed", CreatedBy: "op-a",
+	}); err != nil {
+		t.Fatalf("create analysis job: %v", err)
+	}
+	sugID := tenant + "-s1"
+	if err := pg.CreateSuggestion(ctx, &LLMSuggestion{
+		SuggestionID: sugID, JobID: jobID, FindingID: findingID, RecommendationType: "config_change",
+		ValidationStatus: "passed", CandidatePatch: "--- a/etc/nginx/nginx.conf\n+++ b/etc/nginx/nginx.conf\n@@ -1 +1 @@\n-a\n+b\n",
+		Model: "test", PromptVersion: "v1",
+	}); err != nil {
+		t.Fatalf("create suggestion: %v", err)
+	}
+	reviewed, err := pg.SetSuggestionReview(ctx, sugID, "approved", "reviewer-1", "ok")
+	if err != nil || reviewed.ReviewDecision != "approved" || reviewed.ReviewedBy != "reviewer-1" {
+		t.Fatalf("review suggestion = %+v err=%v", reviewed, err)
+	}
+	// Other-tenant finding/suggestion must not leak into tenant listing.
+	otherFinding := other + "-f1"
+	if err := pg.InsertTelemetry(ctx, &pb.CbomTelemetryPayload{
+		TelemetryId: other + "-tel", HostUuid: otherHost,
+		ScanStartedUnix: time.Now().Add(-time.Minute).Unix(), ScanFinishedUnix: time.Now().Unix(),
+		Findings: []*pb.CryptoFinding{
+			{FindingId: otherFinding, Severity: 4, Title: "RSA", Description: "d", AssetRef: "/etc/a.conf", Algorithm: "RSA", PolicyRuleId: "R1", MigrationProfile: "m"},
+		},
+	}); err != nil {
+		t.Fatalf("insert other telemetry: %v", err)
+	}
+	if err := pg.CreateAnalysisJob(ctx, &LLMAnalysisJob{JobID: other + "-job", FindingID: otherFinding, JobType: "remediation_suggestion", Status: "completed"}); err != nil {
+		t.Fatalf("create other job: %v", err)
+	}
+	if err := pg.CreateSuggestion(ctx, &LLMSuggestion{
+		SuggestionID: other + "-s1", JobID: other + "-job", FindingID: otherFinding, RecommendationType: "config_change",
+		ValidationStatus: "passed", CandidatePatch: "--- a/etc/a.conf\n+++ b/etc/a.conf\n@@ -1 +1 @@\n-a\n+b\n",
+	}); err != nil {
+		t.Fatalf("create other suggestion: %v", err)
+	}
+
+	suggestions, err := pg.ListSuggestionsForTenant(ctx, tenant)
+	if err != nil || len(suggestions) != 1 || suggestions[0].SuggestionID != sugID ||
+		suggestions[0].FindingID != findingID || suggestions[0].ReviewDecision != "approved" ||
+		suggestions[0].ReviewedBy != "reviewer-1" || suggestions[0].ValidationStatus != "passed" {
+		t.Fatalf("tenant suggestions = %+v err=%v", suggestions, err)
+	}
+	otherSuggestions, err := pg.ListSuggestionsForTenant(ctx, other)
+	if err != nil || len(otherSuggestions) != 1 || otherSuggestions[0].SuggestionID != other+"-s1" {
+		t.Fatalf("other tenant suggestions = %+v err=%v", otherSuggestions, err)
+	}
+
+	// Persist a crisis plan with prioritized actions.
+	scenario, _ := crisis.ScenarioByID("qday_public_key")
+	now := time.Now().UTC()
+	plan := &crisis.Plan{
+		TenantID:      tenant,
+		Title:         "Q-Day response",
+		ScenarioID:    scenario.ID,
+		Severity:      scenario.Severity,
+		Status:        crisis.PlanStatusActive,
+		ChangeTicket:  "CHG-9",
+		CreatedBy:     "op-a",
+		SchemaVersion: crisis.SchemaVersion,
+		Scenario:      scenario,
+		Summary: crisis.Summary{
+			AssetsTotal: 1, AssetsAffected: 1, BusinessServicesAffected: 1, OpenFindings: 2,
+			CriticalFindings: 1, HighFindings: 1, AutoActions: 1, ManualActions: 1,
+			PriorityCounts:   map[string]int{"P0": 1, "P1": 1, "P2": 0, "P3": 0},
+			TopPriorityLevel: "P0",
+		},
+		BusinessServices: []crisis.BusinessService{
+			{BusinessService: "Payments", PriorityRank: 1, PriorityScore: 82, PriorityLevel: "P0", Criticality: "critical", Owners: []string{"alice"}, AssetsTotal: 1, AssetsAffected: 1, OpenFindings: 2, CriticalFindings: 1, HighFindings: 1, AutoActions: 1, ManualActions: 1},
+		},
+		Actions: []crisis.Action{
+			{
+				FindingID: findingID, HostUUID: host, Hostname: "crisis-" + host, BusinessService: "Payments", Owner: "alice",
+				Criticality: "critical", Title: "RSA TLS", Algorithm: "RSA-2048", TargetAlgorithm: "ML-KEM-768/1024 + ML-DSA-65/87",
+				Severity: 5, AssetRef: "/etc/nginx/nginx.conf:12", ConfigPath: "/etc/nginx/nginx.conf", Service: "nginx",
+				MigrationProfile: "hybrid", Automation: crisis.AutomationAuto, AutomationReason: "approved validated suggestion",
+				SuggestionID: sugID, PriorityScore: 80, PriorityRank: 1, PriorityLevel: "P0", PriorityLabel: "immediate",
+				PriorityFactors:  []crisis.PriorityFactor{{Code: "business_criticality", Points: 40, Detail: "critical"}},
+				RecommendedSteps: []string{"dry-run", "active", "verify"},
+				Status:           crisis.ActionStatusOpen,
+			},
+			{
+				FindingID: tenant + "-f2", HostUUID: host, Hostname: "crisis-" + host, BusinessService: "Payments", Owner: "alice",
+				Criticality: "critical", Title: "RSA app", Algorithm: "RSA-2048", TargetAlgorithm: "ML-KEM-768/1024 + ML-DSA-65/87",
+				Severity: 4, AssetRef: "src/app.go", MigrationProfile: "hybrid", Automation: crisis.AutomationManual,
+				AutomationReason: "source change", PriorityScore: 65, PriorityRank: 2, PriorityLevel: "P1", PriorityLabel: "high",
+				PriorityFactors:  []crisis.PriorityFactor{{Code: "finding_severity", Points: 25, Detail: "high"}},
+				RecommendedSteps: []string{"manual change"},
+				Status:           crisis.ActionStatusOpen,
+			},
+		},
+	}
+	if err := pg.CreateCrisisPlan(ctx, plan); err != nil {
+		t.Fatalf("create crisis plan: %v", err)
+	}
+	if plan.PlanID == "" || plan.Actions[0].ActionID == "" || plan.Actions[1].ActionID == "" ||
+		plan.Progress.Open != 2 || plan.CreatedAt.IsZero() {
+		t.Fatalf("created plan = %+v", plan)
+	}
+	loaded, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID)
+	if err != nil {
+		t.Fatalf("get crisis plan: %v", err)
+	}
+	if loaded.Title != "Q-Day response" || loaded.ChangeTicket != "CHG-9" || loaded.SchemaVersion != crisis.SchemaVersion ||
+		loaded.Scenario.ID != "qday_public_key" || len(loaded.Actions) != 2 ||
+		loaded.Actions[0].FindingID != findingID || loaded.Actions[0].Automation != crisis.AutomationAuto ||
+		loaded.Actions[0].SuggestionID != sugID || len(loaded.Actions[0].PriorityFactors) == 0 ||
+		loaded.Actions[0].RecommendedSteps[0] != "dry-run" ||
+		loaded.Summary.PriorityCounts["P0"] != 1 || loaded.Progress.Open != 2 ||
+		len(loaded.BusinessServices) != 1 || loaded.BusinessServices[0].BusinessService != "Payments" {
+		t.Fatalf("loaded plan = %+v", loaded)
+	}
+	if _, err := pg.GetCrisisPlan(ctx, other, plan.PlanID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant get err = %v, want ErrNoRows", err)
+	}
+	listed, err := pg.ListCrisisPlans(ctx, tenant)
+	if err != nil || len(listed) != 1 || listed[0].PlanID != plan.PlanID || listed[0].Progress.Open != 2 || len(listed[0].Actions) != 0 {
+		t.Fatalf("list plans = %+v err=%v", listed, err)
+	}
+	otherList, err := pg.ListCrisisPlans(ctx, other)
+	if err != nil || len(otherList) != 0 {
+		t.Fatalf("other list plans = %+v err=%v", otherList, err)
+	}
+
+	// Action state updates preserve existing command/case IDs on empty args.
+	firstActionID := plan.Actions[0].ActionID
+	updated, err := pg.UpdateCrisisAction(ctx, tenant, plan.PlanID, firstActionID, crisis.ActionStatusInProgress, "cmd-1", "", "")
+	if err != nil || updated.Status != crisis.ActionStatusInProgress || updated.CommandID != "cmd-1" || updated.LastError != "" {
+		t.Fatalf("update action in progress = %+v err=%v", updated, err)
+	}
+	updated, err = pg.UpdateCrisisAction(ctx, tenant, plan.PlanID, firstActionID, crisis.ActionStatusBlocked, "", "case-1", "window closed")
+	if err != nil || updated.Status != crisis.ActionStatusBlocked || updated.CommandID != "cmd-1" || updated.CaseID != "case-1" || updated.LastError != "window closed" {
+		t.Fatalf("update action blocked = %+v err=%v", updated, err)
+	}
+	if _, err := pg.UpdateCrisisAction(ctx, tenant, plan.PlanID, "missing-action", crisis.ActionStatusDone, "", "", ""); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("update missing action err = %v, want ErrNoRows", err)
+	}
+	if _, err := pg.UpdateCrisisAction(ctx, other, plan.PlanID, firstActionID, crisis.ActionStatusDone, "", "", ""); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant update action err = %v, want ErrNoRows", err)
+	}
+	loaded, _ = pg.GetCrisisPlan(ctx, tenant, plan.PlanID)
+	if loaded.Progress.Blocked != 1 || loaded.Progress.AutoWithCommand != 1 || loaded.Progress.WithCase != 1 || loaded.Progress.Open != 1 {
+		t.Fatalf("plan progress after action updates = %+v", loaded.Progress)
+	}
+
+	// Plan status transitions and resolved_at handling.
+	mitigating, err := pg.UpdateCrisisPlanStatus(ctx, tenant, plan.PlanID, crisis.PlanStatusMitigating, now)
+	if err != nil || mitigating.Status != crisis.PlanStatusMitigating || mitigating.ResolvedAt != nil {
+		t.Fatalf("mitigating plan = %+v err=%v", mitigating, err)
+	}
+	resolved, err := pg.UpdateCrisisPlanStatus(ctx, tenant, plan.PlanID, crisis.PlanStatusResolved, now.Add(time.Minute))
+	if err != nil || resolved.Status != crisis.PlanStatusResolved || resolved.ResolvedAt == nil {
+		t.Fatalf("resolved plan = %+v err=%v", resolved, err)
+	}
+	reopened, err := pg.UpdateCrisisPlanStatus(ctx, tenant, plan.PlanID, crisis.PlanStatusActive, now.Add(2*time.Minute))
+	if err != nil || reopened.Status != crisis.PlanStatusActive || reopened.ResolvedAt != nil {
+		t.Fatalf("reopened plan = %+v err=%v", reopened, err)
+	}
+	if _, err := pg.UpdateCrisisPlanStatus(ctx, other, plan.PlanID, crisis.PlanStatusResolved, now); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant status update err = %v, want ErrNoRows", err)
+	}
+
+	// DSAR export includes crisis plans/actions; purge removes them.
+	exp, err := pg.ExportTenantData(ctx, tenant)
+	if err != nil {
+		t.Fatalf("export tenant data: %v", err)
+	}
+	var exportedPlans, exportedActions []map[string]any
+	if err := json.Unmarshal(exp.CrisisPlans, &exportedPlans); err != nil || len(exportedPlans) != 1 {
+		t.Fatalf("exported crisis plans = %s err=%v", string(exp.CrisisPlans), err)
+	}
+	if err := json.Unmarshal(exp.CrisisActions, &exportedActions); err != nil || len(exportedActions) != 2 {
+		t.Fatalf("exported crisis actions = %s err=%v", string(exp.CrisisActions), err)
+	}
+	counts, err := pg.PurgeTenantData(ctx, tenant)
+	if err != nil {
+		t.Fatalf("purge tenant data: %v", err)
+	}
+	if counts["crisis_actions"] != 2 || counts["crisis_plans"] != 1 {
+		t.Fatalf("purge crisis counts = %+v", counts)
+	}
+	if _, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("plan after purge err = %v, want ErrNoRows", err)
+	}
+}

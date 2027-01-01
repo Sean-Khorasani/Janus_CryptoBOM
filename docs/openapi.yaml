@@ -957,6 +957,192 @@ paths:
         '200': { description: 'janus-audit-pack-v1 attachment with settings, policies, overview, findings, frameworks, exceptions, baselines, snapshots and recent audit logs' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /api/crisis/scenarios:
+    get:
+      tags: [Crisis response]
+      summary: Built-in crypto crisis scenario catalog (any authenticated role)
+      responses:
+        '200':
+          description: Scenario catalog and JSON schema version
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schema_version: { type: string, example: janus-crisis-plan-v1 }
+                  scenarios:
+                    type: array
+                    items: { $ref: '#/components/schemas/CrisisScenario' }
+  /api/crisis/assess:
+    post:
+      tags: [Crisis response]
+      summary: Read-only crisis exposure assessment and draft prioritized action plan (operator/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CrisisRequest' }
+      responses:
+        '200':
+          description: Prioritized business-service exposure and action plan (nothing persisted)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisAssessment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Unknown built-in scenario }
+  /api/crisis/plans:
+    get:
+      tags: [Crisis response]
+      summary: List tenant crisis action plans with progress counters (operator/admin; X-Total-Count; actions omitted)
+      responses:
+        '200':
+          description: Crisis plans newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CrisisPlan' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Crisis response]
+      summary: Assess and persist a crisis action plan (operator/admin; audit CRISIS_PLAN_CREATE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CrisisRequest' }
+      responses:
+        '201':
+          description: Created plan with prioritized actions and assigned action IDs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisPlan' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Unknown built-in scenario }
+  /api/crisis/plans/{plan_id}:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Crisis response]
+      summary: Crisis plan detail with prioritized actions, progress and command/case links (operator/admin)
+      responses:
+        '200':
+          description: Plan detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisPlan' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+    put:
+      tags: [Crisis response]
+      summary: Update crisis plan status (operator/admin; audit CRISIS_PLAN_STATUS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, mitigating, resolved] }
+      responses:
+        '200':
+          description: Updated plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisPlan' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+  /api/crisis/plans/{plan_id}/actions/{action_id}:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: action_id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Crisis response]
+      summary: Update crisis action status and optional last_error (operator/admin; audit CRISIS_ACTION_STATUS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, in_progress, blocked, done, dismissed] }
+                last_error: { type: string, maxLength: 500, description: Optional error/note without control characters; omitted preserves existing value }
+      responses:
+        '200':
+          description: Updated action
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisAction' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan or action not found in caller tenant }
+  /api/crisis/plans/{plan_id}/execute:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Crisis response]
+      summary: Execute auto actions as signed migration commands with existing gates (operator/admin; active requires X-Janus-Step-Up; audit CRISIS_PLAN_EXECUTE)
+      parameters:
+        - { name: X-Janus-Step-Up, in: header, required: false, schema: { type: string }, description: MFA step-up token required when dry_run=false; 403 code=step_up_required otherwise }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dry_run: { type: boolean, default: true }
+                change_ticket: { type: string, maxLength: 128, description: Optional ITSM ticket override; defaults to the plan change_ticket }
+                action_ids:
+                  type: array
+                  maxItems: 100
+                  items: { type: string }
+                  description: Optional subset of action IDs; non-auto selections are reported skipped
+      responses:
+        '200':
+          description: Execution summary and per-action results
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisExecuteResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { description: 'Operator/admin role or step-up required (code step_up_required)' }
+        '404': { description: Plan not found in caller tenant }
+        '409': { description: Plan is resolved; reopen it before executing actions }
+  /api/crisis/plans/{plan_id}/cases:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Crisis response]
+      summary: Create SOC cases for non-auto crisis actions grouped per business service (operator/admin; audit CRISIS_PLAN_CASES_CREATE)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                business_services:
+                  type: array
+                  maxItems: 100
+                  items: { type: string }
+                  description: Optional filter limiting case materialization to these business services
+      responses:
+        '200':
+          description: Created cases with linked action/finding counts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisCasesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+        '409': { description: Plan is resolved; reopen it before creating cases }
+
   /api/migrations:
     get:
       tags: [Migrations]
@@ -5070,6 +5256,201 @@ components:
         decision: { type: string, enum: [approve, reject] }
         note: { type: string }
         created_at: { type: string, format: date-time }
+    CrisisRequest:
+      type: object
+      description: Built-in scenario_id or custom affected_algorithms (at least one required); optional title and ITSM change ticket
+      properties:
+        scenario_id: { type: string, enum: [qday_public_key, rsa_broken, sha1_broken, tls_downgrade] }
+        affected_algorithms:
+          type: array
+          maxItems: 20
+          items: { type: string, maxLength: 64 }
+        title: { type: string, maxLength: 160 }
+        change_ticket: { type: string, maxLength: 128, description: Optional ITSM change ticket without control characters }
+    CrisisScenario:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        severity: { type: string, enum: [critical, high] }
+        urgency: { type: string }
+        summary: { type: string }
+        affected_algorithms: { type: array, items: { type: string } }
+        safe_algorithms: { type: array, items: { type: string } }
+        replacement_targets: { type: object, additionalProperties: { type: string } }
+        default_replacement: { type: string }
+        recommended_profile: { type: string }
+        containment_steps: { type: array, items: { type: string } }
+    CrisisPriorityFactor:
+      type: object
+      properties:
+        code: { type: string }
+        points: { type: integer }
+        detail: { type: string }
+    CrisisAction:
+      type: object
+      properties:
+        action_id: { type: string }
+        finding_id: { type: string }
+        host_uuid: { type: string }
+        hostname: { type: string }
+        business_service: { type: string }
+        owner: { type: string }
+        criticality: { type: string, enum: [low, medium, high, critical] }
+        title: { type: string }
+        algorithm: { type: string }
+        target_algorithm: { type: string }
+        severity: { type: integer }
+        asset_ref: { type: string }
+        config_path: { type: string }
+        service: { type: string }
+        migration_profile: { type: string }
+        automation: { type: string, enum: [auto, assisted, manual] }
+        automation_reason: { type: string }
+        suggestion_id: { type: string }
+        priority_score: { type: integer, minimum: 0, maximum: 100 }
+        priority_rank: { type: integer }
+        priority_level: { type: string, enum: [P0, P1, P2, P3] }
+        priority_label: { type: string, enum: [immediate, high, medium, low] }
+        priority_factors:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisPriorityFactor' }
+        recommended_steps: { type: array, items: { type: string } }
+        status: { type: string, enum: [open, in_progress, blocked, done, dismissed] }
+        command_id: { type: string }
+        case_id: { type: string }
+        last_error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CrisisBusinessService:
+      type: object
+      properties:
+        business_service: { type: string }
+        priority_rank: { type: integer }
+        priority_score: { type: integer, minimum: 0, maximum: 100 }
+        priority_level: { type: string, enum: [P0, P1, P2, P3] }
+        criticality: { type: string, enum: [low, medium, high, critical] }
+        owners: { type: array, items: { type: string } }
+        assets_total: { type: integer }
+        assets_affected: { type: integer }
+        open_findings: { type: integer }
+        critical_findings: { type: integer }
+        high_findings: { type: integer }
+        medium_findings: { type: integer }
+        low_findings: { type: integer }
+        auto_actions: { type: integer }
+        assisted_actions: { type: integer }
+        manual_actions: { type: integer }
+        in_flight_migrations: { type: integer }
+    CrisisSummary:
+      type: object
+      properties:
+        assets_total: { type: integer }
+        assets_affected: { type: integer }
+        decommissioned_assets_excluded: { type: integer }
+        business_services_affected: { type: integer }
+        open_findings: { type: integer }
+        critical_findings: { type: integer }
+        high_findings: { type: integer }
+        medium_findings: { type: integer }
+        low_findings: { type: integer }
+        info_findings: { type: integer }
+        auto_actions: { type: integer }
+        assisted_actions: { type: integer }
+        manual_actions: { type: integer }
+        priority_counts:
+          type: object
+          properties:
+            P0: { type: integer }
+            P1: { type: integer }
+            P2: { type: integer }
+            P3: { type: integer }
+        in_flight_migrations: { type: integer }
+        top_priority_level: { type: string }
+    CrisisAssessment:
+      type: object
+      properties:
+        schema_version: { type: string, example: janus-crisis-plan-v1 }
+        generated_at: { type: string, format: date-time }
+        scenario: { $ref: '#/components/schemas/CrisisScenario' }
+        summary: { $ref: '#/components/schemas/CrisisSummary' }
+        business_services:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisBusinessService' }
+        actions:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisAction' }
+    CrisisPlanProgress:
+      type: object
+      properties:
+        open: { type: integer }
+        in_progress: { type: integer }
+        blocked: { type: integer }
+        done: { type: integer }
+        dismissed: { type: integer }
+        auto_with_command: { type: integer }
+        with_case: { type: integer }
+    CrisisPlan:
+      type: object
+      properties:
+        plan_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        title: { type: string }
+        scenario_id: { type: string }
+        severity: { type: string }
+        status: { type: string, enum: [active, mitigating, resolved] }
+        change_ticket: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time }
+        schema_version: { type: string, example: janus-crisis-plan-v1 }
+        scenario: { $ref: '#/components/schemas/CrisisScenario' }
+        summary: { $ref: '#/components/schemas/CrisisSummary' }
+        business_services:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisBusinessService' }
+        actions:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisAction' }
+        progress: { $ref: '#/components/schemas/CrisisPlanProgress' }
+    CrisisExecuteResponse:
+      type: object
+      properties:
+        plan_id: { type: string }
+        dry_run: { type: boolean }
+        attempted: { type: integer }
+        enqueued: { type: integer }
+        blocked: { type: integer }
+        skipped: { type: integer }
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              action_id: { type: string }
+              finding_id: { type: string }
+              status: { type: string, enum: [enqueued, blocked, skipped] }
+              command_id: { type: string }
+              http_status: { type: integer }
+              reason: { type: string }
+    CrisisCasesResponse:
+      type: object
+      properties:
+        plan_id: { type: string }
+        created: { type: integer }
+        actions_linked: { type: integer }
+        cases:
+          type: array
+          items:
+            type: object
+            properties:
+              case_id: { type: string }
+              business_service: { type: string }
+              priority: { type: string, enum: [low, medium, high, critical] }
+              action_count: { type: integer }
+              finding_count: { type: integer }
+              action_ids: { type: array, items: { type: string } }
     MigrationCommandStatusRow:
       type: object
       description: One active migration command row (in-flight or recent failure)

@@ -203,6 +203,10 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/migrations/approvals", api.migrationApprovalsList)
 	mux.HandleFunc("/api/migrations/approvals/", api.migrationApprovalDecision)
 	mux.Handle("/api/migrations/blast-radius", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.migrationBlastRadius)))
+	mux.HandleFunc("/api/crisis/scenarios", api.crisisScenarios)
+	mux.Handle("/api/crisis/assess", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisAssess)))
+	mux.Handle("/api/crisis/plans", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisPlans)))
+	mux.Handle("/api/crisis/plans/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisPlanByID)))
 
 	mux.HandleFunc("/api/export/cyclonedx", api.exportCycloneDX)
 	mux.HandleFunc("/api/export/csv", api.exportCSV)
@@ -1640,7 +1644,7 @@ func normalizePath(p string) string {
 		"/api/findings/", "/api/hosts/", "/api/agents/", "/api/reports/",
 		"/api/llm/jobs/", "/api/llm/verdicts/", "/api/llm/suggestions/", "/api/llm/provenance/", "/api/llm/batches/",
 		"/api/webhooks/deliveries/",
-		"/api/waves/", "/api/policy/rules/", "/api/fleet/profiles/", "/api/compliance/exceptions/",
+		"/api/waves/", "/api/crisis/plans/", "/api/policy/rules/", "/api/fleet/profiles/", "/api/compliance/exceptions/",
 	} {
 		if strings.HasPrefix(p, prefix) && len(p) > len(prefix) {
 			return prefix + "*"

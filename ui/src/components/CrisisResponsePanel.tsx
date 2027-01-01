@@ -1,0 +1,933 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { errorMessage } from "../apiError";
+import { isStepUpRequiredResponse, requestStepUpToken } from "../stepUp";
+import { StepUpForm } from "./StepUpForm";
+
+type Scenario = {
+  id: string;
+  name: string;
+  severity: string;
+  urgency: string;
+  summary: string;
+  affected_algorithms: string[];
+  safe_algorithms?: string[];
+  replacement_targets: Record<string, string>;
+  default_replacement: string;
+  recommended_profile?: string;
+  containment_steps: string[];
+};
+
+type PriorityFactor = { code: string; points: number; detail: string };
+
+type CrisisAction = {
+  action_id?: string;
+  finding_id: string;
+  host_uuid: string;
+  hostname?: string;
+  business_service: string;
+  owner?: string;
+  criticality: string;
+  title: string;
+  algorithm?: string;
+  target_algorithm: string;
+  severity: number;
+  asset_ref?: string;
+  config_path?: string;
+  service?: string;
+  migration_profile?: string;
+  automation: string;
+  automation_reason: string;
+  suggestion_id?: string;
+  priority_score: number;
+  priority_rank: number;
+  priority_level: string;
+  priority_label: string;
+  priority_factors: PriorityFactor[];
+  recommended_steps: string[];
+  status: string;
+  command_id?: string;
+  case_id?: string;
+  last_error?: string;
+};
+
+type BusinessService = {
+  business_service: string;
+  priority_rank: number;
+  priority_score: number;
+  priority_level: string;
+  criticality: string;
+  owners: string[];
+  assets_total: number;
+  assets_affected: number;
+  open_findings: number;
+  critical_findings: number;
+  high_findings: number;
+  medium_findings: number;
+  low_findings: number;
+  auto_actions: number;
+  assisted_actions: number;
+  manual_actions: number;
+  in_flight_migrations: number;
+};
+
+type CrisisSummary = {
+  assets_total: number;
+  assets_affected: number;
+  decommissioned_assets_excluded: number;
+  business_services_affected: number;
+  open_findings: number;
+  critical_findings: number;
+  high_findings: number;
+  medium_findings: number;
+  low_findings: number;
+  info_findings: number;
+  auto_actions: number;
+  assisted_actions: number;
+  manual_actions: number;
+  priority_counts: Record<string, number>;
+  in_flight_migrations: number;
+  top_priority_level: string;
+};
+
+type CrisisAssessment = {
+  schema_version: string;
+  generated_at: string;
+  scenario: Scenario;
+  summary: CrisisSummary;
+  business_services: BusinessService[];
+  actions: CrisisAction[];
+};
+
+type CrisisPlan = {
+  plan_id: string;
+  title: string;
+  status: string;
+  change_ticket?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+  resolved_at?: string;
+  schema_version: string;
+  scenario: Scenario;
+  summary: CrisisSummary;
+  business_services: BusinessService[];
+  actions: CrisisAction[];
+  progress?: {
+    open: number;
+    in_progress: number;
+    blocked: number;
+    done: number;
+    dismissed: number;
+    auto_with_command: number;
+    with_case: number;
+  };
+};
+
+type ExecuteResponse = {
+  plan_id: string;
+  dry_run: boolean;
+  attempted: number;
+  enqueued: number;
+  blocked: number;
+  skipped: number;
+  results: Array<{ action_id: string; finding_id?: string; status: string; command_id?: string; http_status?: number; reason?: string }>;
+};
+
+type CasesResponse = {
+  plan_id: string;
+  created: number;
+  actions_linked: number;
+  cases: Array<{ case_id: string; business_service: string; priority: string; action_count: number; finding_count: number }>;
+};
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = localStorage.getItem("janus_token");
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+}
+
+function automationClass(mode: string) {
+  switch (mode) {
+    case "auto":
+      return "bg-[#dff3e9] text-[#0f6847] dark:bg-[#0f2a1a] dark:text-[#4ade80]";
+    case "assisted":
+      return "bg-[#fff0d6] text-[#7a3e00] dark:bg-[#2d1f0f] dark:text-[#fbbf24]";
+    default:
+      return "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]";
+  }
+}
+
+function priorityClass(level: string) {
+  switch (level) {
+    case "P0":
+      return "bg-[#8b2d16] text-white dark:bg-[#f87171] dark:text-[#1a0f0d]";
+    case "P1":
+      return "bg-[#ffe3dc] text-[#8b2d16] dark:bg-[#2d1518] dark:text-[#f87171]";
+    case "P2":
+      return "bg-[#fff0d6] text-[#7a3e00] dark:bg-[#2d1f0f] dark:text-[#fbbf24]";
+    default:
+      return "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]";
+  }
+}
+
+function statusClass(status: string) {
+  switch (status) {
+    case "resolved":
+      return "bg-[#dff3e9] text-[#0f6847] dark:bg-[#0f2a1a] dark:text-[#4ade80]";
+    case "mitigating":
+      return "bg-[#fff0d6] text-[#7a3e00] dark:bg-[#2d1f0f] dark:text-[#fbbf24]";
+    default:
+      return "bg-[#dbeafe] text-[#1e40af] dark:bg-[#152238] dark:text-[#60a5fa]";
+  }
+}
+
+function formatTime(value?: string): string {
+  if (!value) return "-";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
+}
+
+const cardClass = "rounded border border-[#dfe5dc] bg-[#f7f8f5] p-2 dark:border-[#2a3a30] dark:bg-[#0d1210]";
+
+export function CrisisResponsePanel() {
+  const role = (typeof localStorage !== "undefined" && localStorage.getItem("janus_role")) || "";
+  const canManage = ["operator", "admin"].includes(role);
+  const [scenarios, setScenarios] = useState<Scenario[]>([]);
+  const [selectedScenarioId, setSelectedScenarioId] = useState("");
+  const [customAlgorithms, setCustomAlgorithms] = useState("");
+  const [customTitle, setCustomTitle] = useState("");
+  const [planTitle, setPlanTitle] = useState("");
+  const [changeTicket, setChangeTicket] = useState("");
+  const [plans, setPlans] = useState<CrisisPlan[]>([]);
+  const [assessment, setAssessment] = useState<CrisisAssessment | null>(null);
+  const [plan, setPlan] = useState<CrisisPlan | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadingPlans, setLoadingPlans] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [executeResult, setExecuteResult] = useState<ExecuteResponse | null>(null);
+  const [casesResult, setCasesResult] = useState<CasesResponse | null>(null);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  const [stepUpBusy, setStepUpBusy] = useState(false);
+  const [stepUpError, setStepUpError] = useState("");
+
+  const loadScenarios = useCallback(async () => {
+    const res = await fetch("/api/crisis/scenarios", { headers: authHeaders() });
+    if (!res.ok) throw new Error(await errorMessage(res));
+    const data = (await res.json()) as { scenarios?: Scenario[] };
+    const list = Array.isArray(data.scenarios) ? data.scenarios : [];
+    setScenarios(list);
+    setSelectedScenarioId(prev => prev || list[0]?.id || "");
+  }, []);
+
+  const loadPlans = useCallback(async () => {
+    setLoadingPlans(true);
+    try {
+      const res = await fetch("/api/crisis/plans", { headers: authHeaders() });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data: unknown = await res.json();
+      setPlans(Array.isArray(data) ? (data as CrisisPlan[]) : []);
+    } finally {
+      setLoadingPlans(false);
+    }
+  }, []);
+
+  const loadPlan = useCallback(async (planId: string) => {
+    const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(await errorMessage(res));
+    const data = (await res.json()) as CrisisPlan;
+    setPlan(data);
+    setAssessment(null);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await Promise.all([loadScenarios(), loadPlans()]);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load crisis response data");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadScenarios, loadPlans]);
+
+  const scenarioBody = () => {
+    const ticket = changeTicket.trim();
+    if (selectedScenarioId === "custom") {
+      const algorithms = customAlgorithms
+        .split(/[\s,]+/)
+        .map(v => v.trim())
+        .filter(Boolean);
+      return {
+        affected_algorithms: algorithms,
+        title: customTitle.trim(),
+        ...(ticket ? { change_ticket: ticket } : {}),
+      };
+    }
+    return {
+      scenario_id: selectedScenarioId,
+      ...(planTitle.trim() ? { title: planTitle.trim() } : {}),
+      ...(ticket ? { change_ticket: ticket } : {}),
+    };
+  };
+
+  const runAssess = async () => {
+    setError("");
+    setNotice("");
+    setExecuteResult(null);
+    setCasesResult(null);
+    setStepUpOpen(false);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/crisis/assess", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(scenarioBody()),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as CrisisAssessment;
+      setAssessment(data);
+      setPlan(null);
+      setNotice(`Exposure assessed for ${data.scenario.name}: ${data.summary.open_findings} action(s) across ${data.summary.business_services_affected} business service(s).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Crisis assessment failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const savePlan = async () => {
+    setError("");
+    setNotice("");
+    setExecuteResult(null);
+    setCasesResult(null);
+    setStepUpOpen(false);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/crisis/plans", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(scenarioBody()),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const saved = (await res.json()) as CrisisPlan;
+      setPlan(saved);
+      setAssessment(null);
+      setNotice(`Saved crisis action plan ${saved.plan_id} with ${saved.actions.length} prioritized action(s).`);
+      await loadPlans();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Saving crisis plan failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const refreshPlans = async () => {
+    setError("");
+    try {
+      await loadPlans();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not refresh crisis plans");
+    }
+  };
+
+  const selectPlan = async (planId: string) => {
+    setError("");
+    setNotice("");
+    setExecuteResult(null);
+    setCasesResult(null);
+    setStepUpOpen(false);
+    if (!planId) {
+      setPlan(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      await loadPlan(planId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load crisis plan");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const executePlan = async (planId: string, dryRun: boolean, stepUpToken = "") => {
+    setError("");
+    setNotice("");
+    setCasesResult(null);
+    setLoading(true);
+    try {
+      const headers = authHeaders({ "Content-Type": "application/json", ...(stepUpToken ? { "X-Janus-Step-Up": stepUpToken } : {}) });
+      const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/execute`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ dry_run: dryRun }),
+      });
+      if (!res.ok) {
+        if (!dryRun && !stepUpToken && (await isStepUpRequiredResponse(res))) {
+          setStepUpOpen(true);
+          setStepUpError("");
+          return;
+        }
+        throw new Error(await errorMessage(res));
+      }
+      const data = (await res.json()) as ExecuteResponse;
+      setExecuteResult(data);
+      setStepUpOpen(false);
+      setNotice(
+        `Auto execution (${dryRun ? "dry-run" : "active"}): ${data.enqueued} enqueued, ${data.blocked} blocked, ${data.skipped} skipped.`,
+      );
+      await Promise.all([loadPlan(planId), loadPlans()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Executing crisis plan failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const submitStepUp = async (password: string, code: string) => {
+    if (!plan) return;
+    setStepUpBusy(true);
+    setStepUpError("");
+    try {
+      const { token } = await requestStepUpToken(password, code);
+      await executePlan(plan.plan_id, false, token);
+    } catch (err) {
+      setStepUpError(err instanceof Error ? err.message : "Step-up failed");
+    } finally {
+      setStepUpBusy(false);
+    }
+  };
+
+  const createCases = async (planId: string) => {
+    setError("");
+    setNotice("");
+    setExecuteResult(null);
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/cases`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as CasesResponse;
+      setCasesResult(data);
+      setNotice(`Created ${data.created} case(s) covering ${data.actions_linked} manual/assisted action(s).`);
+      await Promise.all([loadPlan(planId), loadPlans()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Creating crisis cases failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const updatePlanStatus = async (planId: string, status: string) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const updated = (await res.json()) as CrisisPlan;
+      setPlan(updated);
+      setNotice(`Crisis plan status updated to ${updated.status}.`);
+      await loadPlans();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Updating crisis plan status failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const currentScenario: Scenario | null = plan?.scenario ?? assessment?.scenario ?? null;
+  const currentSummary: CrisisSummary | null = plan?.summary ?? assessment?.summary ?? null;
+  const currentServices: BusinessService[] = plan?.business_services ?? assessment?.business_services ?? [];
+  const currentActions: CrisisAction[] = plan?.actions ?? assessment?.actions ?? [];
+
+  return (
+    <div className="space-y-4">
+      <section
+        aria-labelledby="crisis-response-heading"
+        data-testid="crisis-response-panel"
+        className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]"
+      >
+        <div>
+          <h2 id="crisis-response-heading" className="text-base font-semibold dark:text-[#e8ede9]">
+            Crypto Crisis Response
+          </h2>
+          <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#8fa991]">
+            Assess a cryptographic break scenario against business services and assets, rank remediation actions P0-P3, and
+            execute approved agent-remediable actions or materialize manual work into SOC cases.
+          </p>
+        </div>
+
+        {!canManage && (
+          <p className="mt-3 rounded border border-[#f0d8a8] bg-[#fff8e8] px-3 py-2 text-xs text-[#6b4e0a] dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]">
+            Operator or admin role is required to assess scenarios and manage crisis plans.
+          </p>
+        )}
+
+        {canManage && (
+          <form
+            className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4"
+            aria-label="Crisis assessment form"
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              void runAssess();
+            }}
+          >
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Crisis scenario</span>
+              <select
+                aria-label="Crisis scenario"
+                value={selectedScenarioId}
+                onChange={event => setSelectedScenarioId(event.target.value)}
+                className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+              >
+                {scenarios.map(scenario => (
+                  <option key={scenario.id} value={scenario.id}>
+                    {scenario.name} ({scenario.severity})
+                  </option>
+                ))}
+                <option value="custom">Custom affected algorithms</option>
+              </select>
+            </label>
+            {selectedScenarioId === "custom" ? (
+              <>
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium">Affected algorithms</span>
+                  <input
+                    aria-label="Crisis affected algorithms"
+                    value={customAlgorithms}
+                    onChange={event => setCustomAlgorithms(event.target.value)}
+                    placeholder="Comma separated, e.g. RSA, CUSTOM-ALG"
+                    className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium">Crisis title</span>
+                  <input
+                    aria-label="Crisis title"
+                    value={customTitle}
+                    onChange={event => setCustomTitle(event.target.value)}
+                    placeholder="e.g. Vendor algorithm break"
+                    className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                  />
+                </label>
+              </>
+            ) : (
+              <label className="flex flex-col gap-1">
+                <span className="font-medium">Plan title override</span>
+                <input
+                  aria-label="Crisis plan title"
+                  value={planTitle}
+                  onChange={event => setPlanTitle(event.target.value)}
+                  placeholder="Optional"
+                  className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                />
+              </label>
+            )}
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Change ticket</span>
+              <input
+                aria-label="Crisis change ticket"
+                value={changeTicket}
+                maxLength={128}
+                onChange={event => setChangeTicket(event.target.value)}
+                placeholder="Optional ITSM ticket"
+                className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+              />
+            </label>
+            <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-4">
+              <button
+                type="submit"
+                disabled={loading}
+                className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]"
+              >
+                Assess exposure
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void savePlan()}
+                className="rounded border border-[#17211c] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#60a5fa] dark:text-[#60a5fa]"
+              >
+                Save action plan
+              </button>
+              <label className="ml-auto flex items-center gap-2">
+                <span className="font-medium">Saved plans</span>
+                <select
+                  aria-label="Saved crisis plans"
+                  value={plan?.plan_id ?? ""}
+                  onChange={event => void selectPlan(event.target.value)}
+                  disabled={loadingPlans}
+                  className="h-8 min-w-48 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                >
+                  <option value="">Select a saved plan</option>
+                  {plans.map(item => (
+                    <option key={item.plan_id} value={item.plan_id}>
+                      {item.title} ({item.status})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void refreshPlans()}
+                  disabled={loadingPlans}
+                  className="rounded border border-[#dfe5dc] px-2.5 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                >
+                  Refresh plans
+                </button>
+              </label>
+            </div>
+          </form>
+        )}
+
+        {error && (
+          <div role="alert" className="mt-3 rounded border border-[#efb7a5] bg-[#fff4ee] px-3 py-2 text-xs text-[#8b2d16] dark:border-[#f87171] dark:text-[#f87171]">
+            {error}
+          </div>
+        )}
+        {notice && (
+          <div role="status" className="mt-3 rounded border border-[#cfe3d4] bg-[#eef7f0] px-3 py-2 text-xs text-[#287243] dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]">
+            {notice}
+          </div>
+        )}
+      </section>
+
+      {currentScenario && currentSummary && (
+        <section
+          aria-labelledby="crisis-plan-heading"
+          data-testid="crisis-result"
+          className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 id="crisis-plan-heading" className="text-base font-semibold dark:text-[#e8ede9]">
+                {plan ? plan.title : currentScenario.name}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#8fa991]">
+                {currentScenario.summary}
+              </p>
+              <p className="mt-1 text-xs text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-scenario-meta">
+                Scenario {currentScenario.id} · severity {currentScenario.severity} · urgency {currentScenario.urgency} ·
+                affected: {(currentScenario.affected_algorithms ?? []).join(", ")}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {plan && (
+                <>
+                  <span data-testid="crisis-plan-status" className={`rounded px-2 py-1 font-semibold uppercase ${statusClass(plan.status)}`}>
+                    {plan.status}
+                  </span>
+                  {plan.status !== "mitigating" && plan.status !== "resolved" && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void updatePlanStatus(plan.plan_id, "mitigating")}
+                      className="rounded border border-[#dfe5dc] px-2.5 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Mark mitigating
+                    </button>
+                  )}
+                  {plan.status !== "resolved" && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void updatePlanStatus(plan.plan_id, "resolved")}
+                      className="rounded border border-[#dfe5dc] px-2.5 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Resolve plan
+                    </button>
+                  )}
+                  {plan.status === "resolved" && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void updatePlanStatus(plan.plan_id, "active")}
+                      className="rounded border border-[#dfe5dc] px-2.5 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Reopen plan
+                    </button>
+                  )}
+                </>
+              )}
+              <span className="text-[#697469] dark:text-[#8fa991]">
+                {plan ? `Plan ${plan.plan_id}` : `Draft · ${formatTime(assessment?.generated_at)}`}
+              </span>
+            </div>
+          </div>
+
+          {currentScenario.containment_steps.length > 0 && (
+            <div className="mt-3 rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-xs dark:border-[#5a4720] dark:bg-[#2b2413]">
+              <h3 className="font-semibold text-[#6b4e0a] dark:text-[#fbbf24]">Immediate containment steps</h3>
+              <ol data-testid="crisis-containment-steps" className="mt-1 list-decimal space-y-0.5 pl-5 text-[#6b4e0a] dark:text-[#fbbf24]">
+                {currentScenario.containment_steps.map(step => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+              <p className="mt-2 text-[#6b4e0a] dark:text-[#fbbf24]">
+                Replacement guidance: {currentScenario.default_replacement}
+              </p>
+            </div>
+          )}
+
+          <dl className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 lg:grid-cols-7" aria-label="Crisis exposure summary">
+            <div className={cardClass}>
+              <dt className="text-[#697469] dark:text-[#8fa991]">Services</dt>
+              <dd className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-summary-services">{currentSummary.business_services_affected}</dd>
+            </div>
+            <div className={cardClass}>
+              <dt className="text-[#697469] dark:text-[#8fa991]">Assets affected</dt>
+              <dd className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-summary-assets">
+                {currentSummary.assets_affected}
+                <span className="ml-1 font-normal text-[#697469] dark:text-[#8fa991]">/ {currentSummary.assets_total}</span>
+              </dd>
+            </div>
+            <div className={cardClass}>
+              <dt className="text-[#697469] dark:text-[#8fa991]">Open findings</dt>
+              <dd className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-summary-findings">
+                {currentSummary.open_findings}
+                <span className="ml-1 font-normal text-[#697469] dark:text-[#8fa991]">({currentSummary.critical_findings} critical / {currentSummary.high_findings} high)</span>
+              </dd>
+            </div>
+            <div className={cardClass}>
+              <dt className="text-[#697469] dark:text-[#8fa991]">Auto actions</dt>
+              <dd className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-summary-auto">{currentSummary.auto_actions}</dd>
+            </div>
+            <div className={cardClass}>
+              <dt className="text-[#697469] dark:text-[#8fa991]">Assisted</dt>
+              <dd className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-summary-assisted">{currentSummary.assisted_actions}</dd>
+            </div>
+            <div className={cardClass}>
+              <dt className="text-[#697469] dark:text-[#8fa991]">Manual</dt>
+              <dd className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-summary-manual">{currentSummary.manual_actions}</dd>
+            </div>
+            <div className={cardClass}>
+              <dt className="text-[#697469] dark:text-[#8fa991]">Top priority</dt>
+              <dd className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-summary-top-priority">{currentSummary.top_priority_level || "-"}</dd>
+            </div>
+          </dl>
+
+          {plan && plan.progress && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-plan-progress">
+                Progress: {plan.progress.open} open · {plan.progress.in_progress} in progress · {plan.progress.blocked} blocked ·{" "}
+                {plan.progress.done} done · {plan.progress.dismissed} dismissed · {plan.progress.auto_with_command} with command ·{" "}
+                {plan.progress.with_case} with case
+              </span>
+              {plan.change_ticket && (
+                <span className="rounded bg-[#edf1ea] px-2 py-0.5 text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]">
+                  Change ticket: {plan.change_ticket}
+                </span>
+              )}
+            </div>
+          )}
+
+          {plan && canManage && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                disabled={loading || plan.status === "resolved"}
+                onClick={() => void executePlan(plan.plan_id, true)}
+                className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]"
+              >
+                Execute auto actions (dry-run)
+              </button>
+              <button
+                type="button"
+                disabled={loading || plan.status === "resolved"}
+                onClick={() => void executePlan(plan.plan_id, false)}
+                className="rounded border border-[#17211c] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#60a5fa] dark:text-[#60a5fa]"
+              >
+                Execute auto actions (active)
+              </button>
+              <button
+                type="button"
+                disabled={loading || plan.status === "resolved"}
+                onClick={() => void createCases(plan.plan_id)}
+                className="rounded border border-[#dfe5dc] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+              >
+                Create cases for manual actions
+              </button>
+            </div>
+          )}
+
+          {stepUpOpen && (
+            <StepUpForm busy={stepUpBusy} error={stepUpError} onSubmit={submitStepUp} onCancel={() => setStepUpOpen(false)} />
+          )}
+
+          {executeResult && (
+            <div className="mt-3 rounded border border-[#dfe5dc] p-2 text-xs dark:border-[#2a3a30]" data-testid="crisis-execute-result">
+              <p className="font-medium dark:text-[#e8ede9]">
+                Execution results ({executeResult.dry_run ? "dry-run" : "active"}): {executeResult.enqueued} enqueued ·{" "}
+                {executeResult.blocked} blocked · {executeResult.skipped} skipped
+              </p>
+              {executeResult.results.length > 0 && (
+                <ul className="mt-1 space-y-0.5">
+                  {executeResult.results.map(result => (
+                    <li key={result.action_id}>
+                      {result.status}
+                      {result.command_id ? ` — command ${result.command_id}` : ""}
+                      {result.reason ? ` — ${result.reason}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {casesResult && (
+            <div className="mt-3 rounded border border-[#dfe5dc] p-2 text-xs dark:border-[#2a3a30]" data-testid="crisis-cases-result">
+              <p className="font-medium dark:text-[#e8ede9]">
+                Created {casesResult.created} case(s) for {casesResult.actions_linked} action(s).
+              </p>
+              {casesResult.cases.length > 0 && (
+                <ul className="mt-1 space-y-0.5">
+                  {casesResult.cases.map(item => (
+                    <li key={item.case_id}>
+                      {item.business_service}: {item.priority} case {item.case_id} ({item.action_count} action(s), {item.finding_count} finding(s))
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="mt-4 overflow-x-auto">
+            <h3 className="text-xs font-semibold dark:text-[#e8ede9]">Business services</h3>
+            <table aria-label="Crisis business services" className="mt-1 w-full min-w-[820px] text-left text-xs">
+              <thead className="text-[#4d594f] dark:text-[#8fa991]">
+                <tr>
+                  <th scope="col" className="p-2">Rank</th>
+                  <th scope="col" className="p-2">Business service</th>
+                  <th scope="col" className="p-2">Criticality</th>
+                  <th scope="col" className="p-2">Owners</th>
+                  <th scope="col" className="p-2">Assets affected</th>
+                  <th scope="col" className="p-2">Open findings</th>
+                  <th scope="col" className="p-2">Auto / assisted / manual</th>
+                  <th scope="col" className="p-2">In-flight migrations</th>
+                  <th scope="col" className="p-2">Priority</th>
+                </tr>
+              </thead>
+              <tbody>
+                {currentServices.map(service => (
+                  <tr key={service.business_service} data-testid={`crisis-service-${service.business_service}`} className="border-t border-[#edf1ea] align-top dark:border-[#22302a]">
+                    <td className="p-2">#{service.priority_rank}</td>
+                    <td className="p-2 font-medium dark:text-[#e8ede9]">{service.business_service}</td>
+                    <td className="p-2">{service.criticality}</td>
+                    <td className="p-2">{service.owners.length > 0 ? service.owners.join(", ") : "-"}</td>
+                    <td className="p-2">{service.assets_affected} / {service.assets_total}</td>
+                    <td className="p-2">{service.open_findings} ({service.critical_findings} critical / {service.high_findings} high)</td>
+                    <td className="p-2">{service.auto_actions} / {service.assisted_actions} / {service.manual_actions}</td>
+                    <td className="p-2">{service.in_flight_migrations}</td>
+                    <td className="p-2">
+                      <span className={`rounded px-2 py-0.5 text-[10px] font-semibold ${priorityClass(service.priority_level)}`}>
+                        {service.priority_level} · {service.priority_score}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {currentServices.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">
+                      No affected business services found for this scenario.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mt-4 overflow-x-auto">
+            <h3 className="text-xs font-semibold dark:text-[#e8ede9]">Prioritized action plan</h3>
+            <table aria-label="Crisis action plan" className="mt-1 w-full min-w-[980px] text-left text-xs">
+              <thead className="text-[#4d594f] dark:text-[#8fa991]">
+                <tr>
+                  <th scope="col" className="p-2">Priority</th>
+                  <th scope="col" className="p-2">Service / host</th>
+                  <th scope="col" className="p-2">Finding and target</th>
+                  <th scope="col" className="p-2">Automation</th>
+                  <th scope="col" className="p-2">Owner</th>
+                  <th scope="col" className="p-2">Status</th>
+                  <th scope="col" className="p-2">Steps</th>
+                </tr>
+              </thead>
+              <tbody>
+                {currentActions.map(action => (
+                  <tr
+                    key={action.action_id || action.finding_id}
+                    data-testid={`crisis-action-${action.finding_id}`}
+                    className="border-t border-[#edf1ea] align-top dark:border-[#22302a]"
+                  >
+                    <td className="p-2">
+                      <span className={`rounded px-2 py-0.5 text-[10px] font-semibold ${priorityClass(action.priority_level)}`}>
+                        {action.priority_level} · {action.priority_label} · {action.priority_score}
+                      </span>
+                      <div className="mt-0.5 text-[10px] text-[#697469] dark:text-[#8fa991]">rank {action.priority_rank}</div>
+                    </td>
+                    <td className="p-2">
+                      <div className="font-medium dark:text-[#e8ede9]">{action.business_service}</div>
+                      <div className="text-[11px] text-[#697469] dark:text-[#8fa991]">
+                        {action.hostname || action.host_uuid} · {action.criticality}
+                      </div>
+                    </td>
+                    <td className="p-2">
+                      <div className="font-medium dark:text-[#e8ede9]">{action.title}</div>
+                      <div className="text-[11px] text-[#697469] dark:text-[#8fa991]">
+                        {action.algorithm || "unknown"} → {action.target_algorithm}
+                      </div>
+                      {action.asset_ref && (
+                        <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">{action.asset_ref}</div>
+                      )}
+                    </td>
+                    <td className="p-2">
+                      <span className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${automationClass(action.automation)}`}>
+                        {action.automation}
+                      </span>
+                      <div className="mt-0.5 text-[10px] text-[#697469] dark:text-[#8fa991]">{action.automation_reason}</div>
+                      {action.suggestion_id && (
+                        <div className="text-[10px] text-[#697469] dark:text-[#8fa991]">Suggestion {action.suggestion_id}</div>
+                      )}
+                    </td>
+                    <td className="p-2">{action.owner || "unassigned"}</td>
+                    <td className="p-2">
+                      <div>{action.status}</div>
+                      {action.command_id && <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">command {action.command_id}</div>}
+                      {action.case_id && <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">case {action.case_id}</div>}
+                      {action.last_error && <div className="text-[10px] text-[#8b2d16] dark:text-[#f87171]">{action.last_error}</div>}
+                    </td>
+                    <td className="p-2">
+                      <details>
+                        <summary className="cursor-pointer text-[#1e40af] dark:text-[#60a5fa]">View steps</summary>
+                        <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[11px]">
+                          {action.recommended_steps.map(step => (
+                            <li key={step}>{step}</li>
+                          ))}
+                        </ol>
+                      </details>
+                    </td>
+                  </tr>
+                ))}
+                {currentActions.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">
+                      No matching open findings for this scenario.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

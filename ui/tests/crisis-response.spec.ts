@@ -1,0 +1,345 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+
+const qdayScenario = {
+  id: "qday_public_key",
+  name: "Q-Day public-key break",
+  severity: "critical",
+  urgency: "immediate",
+  summary: "Classical public-key cryptography is assumed broken; move all key establishment and signatures to PQC or hybrid algorithms.",
+  affected_algorithms: ["RSA", "ECDSA", "ECDH", "EDDSA", "X25519", "X448", "DSA", "DIFFIE-HELLMAN"],
+  replacement_targets: { RSA: "ML-KEM-768/1024 and ML-DSA-65/87", ECDSA: "ML-DSA-65/87" },
+  default_replacement: "Hybrid X25519MLKEM768 + ML-DSA-65/87",
+  recommended_profile: "hybrid-tls13-mlkem-mldsa",
+  containment_steps: [
+    "Freeze issuance or renewal of classical-only certificates and code-signing artifacts",
+    "Disable classical-only key exchange and signature algorithms at TLS terminators",
+    "Rotate long-lived keys, certificates and secrets protected only by classical public-key cryptography",
+  ],
+};
+
+const summary = {
+  assets_total: 3, assets_affected: 3, decommissioned_assets_excluded: 0, business_services_affected: 2,
+  open_findings: 3, critical_findings: 1, high_findings: 2, medium_findings: 0, low_findings: 0, info_findings: 0,
+  auto_actions: 1, assisted_actions: 1, manual_actions: 1,
+  priority_counts: { P0: 1, P1: 1, P2: 1, P3: 0 }, in_flight_migrations: 1, top_priority_level: "P0",
+};
+
+const businessServices = [
+  {
+    business_service: "Payments", priority_rank: 1, priority_score: 82, priority_level: "P0", criticality: "critical",
+    owners: ["alice"], assets_total: 2, assets_affected: 2, open_findings: 2, critical_findings: 1, high_findings: 1,
+    medium_findings: 0, low_findings: 0, auto_actions: 1, assisted_actions: 1, manual_actions: 0, in_flight_migrations: 1,
+  },
+  {
+    business_service: "Internal", priority_rank: 2, priority_score: 45, priority_level: "P2", criticality: "high",
+    owners: ["bob"], assets_total: 1, assets_affected: 1, open_findings: 1, critical_findings: 0, high_findings: 1,
+    medium_findings: 0, low_findings: 0, auto_actions: 0, assisted_actions: 0, manual_actions: 1, in_flight_migrations: 0,
+  },
+];
+
+const baseActions = [
+  {
+    action_id: "act-1", finding_id: "f1", host_uuid: "h1", hostname: "web-1", business_service: "Payments",
+    owner: "alice", criticality: "critical", title: "RSA TLS key exchange", algorithm: "RSA-2048",
+    target_algorithm: "ML-KEM-768/1024 for key establishment and ML-DSA-65/87 for signatures", severity: 5,
+    asset_ref: "/etc/nginx/nginx.conf:12", config_path: "/etc/nginx/nginx.conf", service: "nginx",
+    migration_profile: "hybrid", automation: "auto",
+    automation_reason: "approved validated suggestion ready for signed agent migration command (target /etc/nginx/nginx.conf)",
+    suggestion_id: "s1", priority_score: 80, priority_rank: 1, priority_level: "P0", priority_label: "immediate",
+    priority_factors: [
+      { code: "business_criticality", points: 40, detail: "business service Payments criticality critical" },
+      { code: "finding_severity", points: 35, detail: "finding severity critical" },
+    ],
+    recommended_steps: [
+      "Confirm approved suggestion s1 targets /etc/nginx/nginx.conf (nginx)",
+      "Queue a dry-run signed migration command and verify the agent-validated patch plan",
+      "Execute the active command in an allowed change window (approval, change-ticket and step-up gates apply)",
+    ],
+    status: "open",
+  },
+  {
+    action_id: "act-2", finding_id: "f2", host_uuid: "h3", hostname: "app-1", business_service: "Internal",
+    owner: "bob", criticality: "high", title: "ECDSA source key", algorithm: "ECDSA-P256",
+    target_algorithm: "ML-DSA-65/87", severity: 4, asset_ref: "src/auth.go:10", automation: "assisted",
+    automation_reason: "agent-mutable config file; generate and approve a validated remediation suggestion",
+    suggestion_id: "s2", priority_score: 59, priority_rank: 2, priority_level: "P1", priority_label: "high",
+    priority_factors: [{ code: "finding_severity", points: 25, detail: "finding severity high" }],
+    recommended_steps: ["Generate and validate a remediation suggestion", "Apply via agent with a distinct executor"],
+    status: "open",
+  },
+  {
+    action_id: "act-3", finding_id: "f3", host_uuid: "h4", hostname: "web-2", business_service: "Payments",
+    owner: "carol", criticality: "medium", title: "RSA source app", algorithm: "RSA-2048",
+    target_algorithm: "ML-KEM-768/1024 for key establishment and ML-DSA-65/87 for signatures", severity: 4,
+    asset_ref: "src/app.go", automation: "manual",
+    automation_reason: "not an agent-mutable config file; requires manual code/config/vendor change",
+    priority_score: 45, priority_rank: 3, priority_level: "P2", priority_label: "medium",
+    priority_factors: [{ code: "finding_severity", points: 25, detail: "finding severity high" }],
+    recommended_steps: ["Assign to service owner for Payments", "Replace RSA-2048 with ML-KEM/ML-DSA in src/app.go"],
+    status: "open",
+  },
+];
+
+const assessment = {
+  schema_version: "janus-crisis-plan-v1",
+  generated_at: "2027-07-01T09:00:00Z",
+  scenario: qdayScenario,
+  summary,
+  business_services: businessServices,
+  actions: baseActions,
+};
+
+test("Crisis response assesses exposure, saves a plan, executes auto actions and creates manual cases", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("janus_user", "admin-crisis");
+    localStorage.setItem("janus_role", "admin");
+  });
+  let planSaved = false;
+  let executed = false;
+  let casesCreated = false;
+  let planStatus = "active";
+  const captured = {
+    assess: [] as Array<Record<string, unknown>>,
+    planPost: [] as Array<Record<string, unknown>>,
+    execute: [] as Array<{ body: Record<string, unknown>; stepUp: string }>,
+    cases: [] as Array<Record<string, unknown>>,
+    statusPuts: [] as Array<Record<string, unknown>>,
+    stepUp: [] as Array<Record<string, unknown>>,
+  };
+
+  const currentPlan = () => {
+    const actions = baseActions.map(action => {
+      if (action.action_id === "act-1" && executed) {
+        return { ...action, status: "in_progress", command_id: "cmd-1" };
+      }
+      if ((action.action_id === "act-2" || action.action_id === "act-3") && casesCreated) {
+        return { ...action, status: "in_progress", case_id: "case-1" };
+      }
+      return { ...action };
+    });
+    return {
+      plan_id: "plan-1",
+      tenant_id: "default",
+      title: "Q-Day response",
+      scenario_id: "qday_public_key",
+      severity: "critical",
+      status: planStatus,
+      change_ticket: "CHG-9",
+      created_by: "admin-crisis",
+      created_at: "2027-07-01T09:05:00Z",
+      updated_at: "2027-07-01T09:05:00Z",
+      ...(planStatus === "resolved" ? { resolved_at: "2027-07-01T09:30:00Z" } : {}),
+      schema_version: "janus-crisis-plan-v1",
+      scenario: qdayScenario,
+      summary,
+      business_services: businessServices,
+      actions,
+      progress: {
+        open: actions.filter(a => a.status === "open").length,
+        in_progress: actions.filter(a => a.status === "in_progress").length,
+        blocked: 0,
+        done: 0,
+        dismissed: 0,
+        auto_with_command: executed ? 1 : 0,
+        with_case: casesCreated ? 2 : 0,
+      },
+    };
+  };
+
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+    if (path === "/api/health") return route.fulfill({ status: 200, json: { status: "ok", api_version: "1", db: "connected" } });
+    if (path === "/api/overview") {
+      return route.fulfill({ status: 200, json: { assets: 0, components: 0, findings: 0, critical_findings: 0, high_findings: 0, open_migrations: 0, algorithm_histogram: {} } });
+    }
+    if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
+    if (path === "/api/assets") return route.fulfill({ status: 200, headers: { "X-Total-Count": "0" }, json: [] });
+    if (path === "/api/migrations") return route.fulfill({ status: 200, json: [] });
+    if (path === "/api/crisis/scenarios" && method === "GET") {
+      return route.fulfill({ status: 200, json: { schema_version: "janus-crisis-plan-v1", scenarios: [qdayScenario] } });
+    }
+    if (path === "/api/crisis/assess" && method === "POST") {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      captured.assess.push(body);
+      if (Array.isArray(body.affected_algorithms)) {
+        const customScenario = {
+          ...qdayScenario,
+          id: "custom",
+          name: String(body.title || "Custom crypto crisis"),
+          summary: "Custom crypto crisis scenario affecting: VENDOR-ALG",
+          affected_algorithms: body.affected_algorithms as string[],
+        };
+        return route.fulfill({ status: 200, json: { ...assessment, scenario: customScenario } });
+      }
+      return route.fulfill({ status: 200, json: assessment });
+    }
+    if (path === "/api/crisis/plans" && method === "GET") {
+      return route.fulfill({ status: 200, json: planSaved ? [currentPlan()] : [] });
+    }
+    if (path === "/api/crisis/plans" && method === "POST") {
+      captured.planPost.push(request.postDataJSON() as Record<string, unknown>);
+      planSaved = true;
+      return route.fulfill({ status: 201, json: currentPlan() });
+    }
+    if (path === "/api/crisis/plans/plan-1" && method === "GET") {
+      return route.fulfill({ status: 200, json: currentPlan() });
+    }
+    if (path === "/api/crisis/plans/plan-1" && method === "PUT") {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      captured.statusPuts.push(body);
+      planStatus = String(body.status || "active");
+      return route.fulfill({ status: 200, json: currentPlan() });
+    }
+    if (path === "/api/crisis/plans/plan-1/execute" && method === "POST") {
+      const body = (request.postDataJSON() || {}) as Record<string, unknown>;
+      const stepUp = request.headers()["x-janus-step-up"] || "";
+      captured.execute.push({ body, stepUp });
+      const dryRun = body.dry_run !== false;
+      if (!dryRun && !stepUp) {
+        return route.fulfill({ status: 403, json: { error: "step-up authentication required", code: "step_up_required" } });
+      }
+      executed = true;
+      return route.fulfill({
+        status: 200,
+        json: {
+          plan_id: "plan-1", dry_run: dryRun, attempted: 1, enqueued: 1, blocked: 0, skipped: 0,
+          results: [{ action_id: "act-1", finding_id: "f1", status: "enqueued", command_id: "cmd-1" }],
+        },
+      });
+    }
+    if (path === "/api/crisis/plans/plan-1/cases" && method === "POST") {
+      captured.cases.push((request.postDataJSON() || {}) as Record<string, unknown>);
+      casesCreated = true;
+      return route.fulfill({
+        status: 200,
+        json: {
+          plan_id: "plan-1", created: 1, actions_linked: 2,
+          cases: [{ case_id: "case-1", business_service: "Payments", priority: "medium", action_count: 2, finding_count: 2 }],
+        },
+      });
+    }
+    if (path === "/api/auth/step-up" && method === "POST") {
+      captured.stepUp.push(request.postDataJSON() as Record<string, unknown>);
+      return route.fulfill({ status: 200, json: { step_up_token: "stepup-token-1", expires_at: "2027-07-01T10:00:00Z" } });
+    }
+    return route.fulfill({ status: 200, json: [] });
+  });
+
+  await page.goto("/");
+  await page.waitForFunction(() => document.getElementById("tab-crisis") !== null);
+  await page.evaluate(() => document.getElementById("tab-crisis")?.click());
+  const panel = page.getByTestId("crisis-response-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "Crypto Crisis Response" })).toBeVisible();
+  await expect(page.getByLabel("Crisis scenario")).toHaveValue("qday_public_key");
+
+  // Assess exposure: read-only draft with prioritized services/actions and containment steps.
+  await page.getByRole("button", { name: "Assess exposure" }).click();
+  await expect(page.getByTestId("crisis-result")).toBeVisible();
+  expect(captured.assess).toEqual([{ scenario_id: "qday_public_key" }]);
+  await expect(page.getByTestId("crisis-scenario-meta")).toContainText("Scenario qday_public_key · severity critical · urgency immediate");
+  await expect(page.getByTestId("crisis-containment-steps")).toContainText("Freeze issuance or renewal of classical-only certificates");
+  await expect(page.getByTestId("crisis-summary-services")).toHaveText("2");
+  await expect(page.getByTestId("crisis-summary-assets")).toContainText("3");
+  await expect(page.getByTestId("crisis-summary-findings")).toContainText("3");
+  await expect(page.getByTestId("crisis-summary-findings")).toContainText("(1 critical / 2 high)");
+  await expect(page.getByTestId("crisis-summary-auto")).toHaveText("1");
+  await expect(page.getByTestId("crisis-summary-assisted")).toHaveText("1");
+  await expect(page.getByTestId("crisis-summary-manual")).toHaveText("1");
+  await expect(page.getByTestId("crisis-summary-top-priority")).toHaveText("P0");
+
+  const paymentsRow = page.getByTestId("crisis-service-Payments");
+  await expect(paymentsRow).toContainText("critical");
+  await expect(paymentsRow).toContainText("alice");
+  await expect(paymentsRow).toContainText("2 / 2");
+  await expect(paymentsRow).toContainText("2 (1 critical / 1 high)");
+  await expect(paymentsRow).toContainText("1 / 1 / 0");
+  await expect(paymentsRow).toContainText("P0 · 82");
+  const internalRow = page.getByTestId("crisis-service-Internal");
+  await expect(internalRow).toContainText("P2 · 45");
+
+  const action1 = page.getByTestId("crisis-action-f1");
+  await expect(action1).toContainText("P0 · immediate · 80");
+  await expect(action1).toContainText("web-1");
+  await expect(action1).toContainText("RSA-2048 → ML-KEM-768/1024");
+  await expect(action1).toContainText("auto");
+  await expect(action1).toContainText("Suggestion s1");
+  await expect(action1).toContainText("open");
+  await expect(page.getByTestId("crisis-action-f2")).toContainText("assisted");
+  await expect(page.getByTestId("crisis-action-f3")).toContainText("manual");
+
+  const axeDraft = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const seriousDraft = axeDraft.violations.filter(v => v.impact === "serious" || v.impact === "critical");
+  expect(
+    seriousDraft,
+    `crisis draft accessibility violations:\n` +
+      seriousDraft.map(v => `${v.id} (${v.impact}): ${v.nodes.slice(0, 5).map(n => n.target.join(" ")).join(" ; ")}`).join("\n"),
+  ).toEqual([]);
+
+  // Save the plan with a change ticket.
+  await page.getByLabel("Crisis change ticket").fill("CHG-9");
+  await page.getByRole("button", { name: "Save action plan" }).click();
+  await expect(page.getByTestId("crisis-plan-status")).toHaveText("active");
+  expect(captured.planPost).toEqual([{ scenario_id: "qday_public_key", change_ticket: "CHG-9" }]);
+  await expect(page.getByTestId("crisis-result").getByRole("heading", { name: "Q-Day response" })).toBeVisible();
+  await expect(page.getByTestId("crisis-plan-progress")).toContainText("3 open");
+
+  // Execute auto actions (dry-run) updates the action and progress from refreshed plan.
+  await page.getByRole("button", { name: "Execute auto actions (dry-run)" }).click();
+  await expect(page.getByTestId("crisis-execute-result")).toContainText("Execution results (dry-run): 1 enqueued · 0 blocked · 0 skipped");
+  await expect(page.getByTestId("crisis-execute-result")).toContainText("enqueued — command cmd-1");
+  await expect(page.getByTestId("crisis-action-f1")).toContainText("in_progress");
+  await expect(page.getByTestId("crisis-action-f1")).toContainText("command cmd-1");
+  await expect(page.getByTestId("crisis-plan-progress")).toContainText("1 in progress");
+  await expect(page.getByTestId("crisis-plan-progress")).toContainText("1 with command");
+
+  // Active execution triggers step-up and retries with the step-up token header.
+  await page.getByRole("button", { name: "Execute auto actions (active)" }).click();
+  await expect(page.getByRole("form", { name: "Step-up authentication" })).toBeVisible();
+  await page.getByLabel("Step-up password").fill("admin-pass");
+  await page.getByLabel("Step-up authenticator code").fill("123456");
+  await page.getByRole("button", { name: "Confirm step-up" }).click();
+  await expect(page.getByTestId("crisis-execute-result")).toBeVisible();
+  expect(captured.stepUp).toEqual([{ password: "admin-pass", code: "123456" }]);
+  const activeCalls = captured.execute.filter(call => call.body.dry_run === false);
+  expect(activeCalls.length).toBeGreaterThanOrEqual(2);
+  expect(activeCalls[0].stepUp).toBe("");
+  expect(activeCalls[activeCalls.length - 1].stepUp).toBe("stepup-token-1");
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText("Auto execution (active): 1 enqueued, 0 blocked, 0 skipped.");
+
+  // Materialize manual/assisted actions into a SOC case.
+  await page.getByRole("button", { name: "Create cases for manual actions" }).click();
+  await expect(page.getByTestId("crisis-cases-result")).toContainText("Created 1 case(s) for 2 action(s).");
+  await expect(page.getByTestId("crisis-cases-result")).toContainText("Payments: medium case case-1");
+  await expect(page.getByTestId("crisis-action-f2")).toContainText("case case-1");
+  await expect(page.getByTestId("crisis-action-f3")).toContainText("case case-1");
+  expect(captured.cases).toEqual([{}]);
+
+  // Resolve and reopen plan status.
+  await page.getByRole("button", { name: "Resolve plan" }).click();
+  await expect(page.getByTestId("crisis-plan-status")).toHaveText("resolved");
+  expect(captured.statusPuts).toContainEqual({ status: "resolved" });
+  await page.getByRole("button", { name: "Reopen plan" }).click();
+  await expect(page.getByTestId("crisis-plan-status")).toHaveText("active");
+  expect(captured.statusPuts).toContainEqual({ status: "active" });
+
+  // Custom scenario uses affected_algorithms from the form.
+  await page.getByLabel("Crisis scenario").selectOption("custom");
+  await page.getByLabel("Crisis affected algorithms").fill("VENDOR-ALG");
+  await page.getByLabel("Crisis title").fill("Vendor break");
+  await page.getByRole("button", { name: "Assess exposure" }).click();
+  await expect(page.getByTestId("crisis-result").getByRole("heading", { name: "Vendor break" })).toBeVisible();
+  expect(captured.assess[captured.assess.length - 1]).toEqual({ affected_algorithms: ["VENDOR-ALG"], title: "Vendor break", change_ticket: "CHG-9" });
+
+  const axeFinal = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const seriousFinal = axeFinal.violations.filter(v => v.impact === "serious" || v.impact === "critical");
+  expect(
+    seriousFinal,
+    `crisis final accessibility violations:\n` +
+      seriousFinal.map(v => `${v.id} (${v.impact}): ${v.nodes.slice(0, 5).map(n => n.target.join(" ")).join(" ; ")}`).join("\n"),
+  ).toEqual([]);
+});

@@ -24,6 +24,7 @@ import { RiskRegisterPanel } from "./components/RiskRegisterPanel";
 import { CustomDashboardsPanel } from "./components/CustomDashboardsPanel";
 import { WavePlanning } from "./components/WavePlanning";
 import { AdminConsole } from "./components/AdminConsole";
+import { CrisisResponsePanel } from "./components/CrisisResponsePanel";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { SkipLink } from "./a11y/SkipLink";
 import { useI18n } from "./i18n";
@@ -76,7 +77,7 @@ function App() {
     fetchAgentDiagnostics,
     updateFindingStatus,
   } = useApi(authenticated);
-  const [tab, setTab] = useState<"overview" | "cbom" | "compliance" | "cases" | "org" | "policy" | "migrations" | "fleet" | "llm" | "agility" | "analytics" | "waves" | "admin">("overview");
+  const [tab, setTab] = useState<"overview" | "cbom" | "compliance" | "cases" | "org" | "policy" | "migrations" | "fleet" | "llm" | "agility" | "analytics" | "waves" | "crisis" | "admin">("overview");
   const { t } = useI18n();
   const { notify } = useToast();
 
@@ -134,6 +135,7 @@ function App() {
 
   const tabs = [
     { id: "overview" as const, label: t("nav.overview"), icon: <Gauge size={16} /> },
+    { id: "crisis" as const, label: t("nav.crisis", "Crisis Response"), icon: <AlertTriangle size={16} /> },
     { id: "cbom" as const, label: t("nav.cbom"), icon: <FileSearch size={16} /> },
     { id: "compliance" as const, label: t("nav.compliance"), icon: <Shield size={16} /> },
     { id: "cases" as const, label: t("nav.cases", "Cases"), icon: <ClipboardList size={16} /> },
@@ -250,6 +252,11 @@ function App() {
                     setTab("fleet");
                   }}
                 />
+              </div>
+            )}
+            {tab === "crisis" && (
+              <div role="tabpanel" id="tabpanel-crisis" aria-labelledby="tab-crisis">
+                <CrisisResponsePanel />
               </div>
             )}
             {tab === "cbom" && (

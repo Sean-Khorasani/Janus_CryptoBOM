@@ -1,0 +1,841 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/janus-cbom/janus/server/internal/crisis"
+	"github.com/janus-cbom/janus/server/internal/orchestrator"
+	"github.com/janus-cbom/janus/server/internal/pb"
+	"github.com/janus-cbom/janus/server/internal/policy"
+	"github.com/janus-cbom/janus/server/internal/store"
+	"github.com/janus-cbom/janus/server/internal/ws"
+)
+
+type crisisMockStore struct {
+	store.Store
+	assets           []store.Asset
+	metadata         []store.AssetMetadata
+	findings         []store.Finding
+	suggestions      []store.LLMSuggestion
+	migrations       []store.Migration
+	plans            map[string]*crisis.Plan
+	planOrder        []string
+	audits           []store.AuditLog
+	cases            []store.SOCCase
+	commands         []*pb.MigrationCommand
+	lastChangeTicket string
+	settings         *store.TenantSettings
+	settingsErr      error
+	windows          []store.MitigationWindow
+	approvalPolicy   *store.MigrationApprovalPolicy
+	policyErr        error
+	planSeq          int
+	caseSeq          int
+}
+
+func newCrisisMockStore() *crisisMockStore {
+	now := time.Now().UTC()
+	return &crisisMockStore{
+		plans: map[string]*crisis.Plan{},
+		assets: []store.Asset{
+			{HostUUID: "h1", Hostname: "web-1"},
+			{HostUUID: "h3", Hostname: "app-1"},
+			{HostUUID: "h4", Hostname: "web-2"},
+		},
+		metadata: []store.AssetMetadata{
+			{HostUUID: "h1", Hostname: "web-1", Owner: "alice", BusinessService: "Payments", Criticality: "critical", LifecycleStatus: "active", Tags: []string{}},
+			{HostUUID: "h3", Hostname: "app-1", Owner: "bob", BusinessService: "Internal", Criticality: "high", LifecycleStatus: "active", Tags: []string{}},
+			{HostUUID: "h4", Hostname: "web-2", Owner: "carol", BusinessService: "Payments", Criticality: "medium", LifecycleStatus: "active", Tags: []string{}},
+		},
+		findings: []store.Finding{
+			{FindingID: "f1", HostUUID: "h1", Hostname: "web-1", Severity: 5, Title: "RSA TLS key exchange", AssetRef: "/etc/nginx/nginx.conf:12", Algorithm: "RSA-2048", MigrationProfile: "hybrid", Status: "open", Confidence: 1.0},
+			{FindingID: "f2", HostUUID: "h3", Hostname: "app-1", Severity: 4, Title: "ECDSA source key", AssetRef: "src/auth.go:10", Algorithm: "ECDSA-P256", Status: "open", Confidence: 0.8},
+			{FindingID: "f3", HostUUID: "h4", Hostname: "web-2", Severity: 4, Title: "RSA source app", AssetRef: "src/app.go", Algorithm: "RSA-2048", Status: "open"},
+			{FindingID: "f4", HostUUID: "h1", Hostname: "web-1", Severity: 4, Title: "PQC signature", AssetRef: "/etc/nginx/nginx.conf", Algorithm: "ML-DSA-65", Status: "open"},
+			{FindingID: "f5", HostUUID: "h4", Hostname: "web-2", Severity: 4, Title: "Already remediated", AssetRef: "src/app.go", Algorithm: "RSA-2048", Status: "remediated"},
+		},
+		suggestions: []store.LLMSuggestion{
+			{
+				SuggestionID: "s1", FindingID: "f1", RecommendationType: "config_change",
+				ValidationStatus: "passed", ReviewDecision: "approved", ReviewedBy: "reviewer-1",
+				CandidatePatch: "--- a/etc/nginx/nginx.conf\n+++ b/etc/nginx/nginx.conf\n@@ -1 +1 @@\n-ssl_protocols TLSv1.2;\n+ssl_protocols TLSv1.3;\n",
+				CreatedAt:      now,
+			},
+		},
+		migrations: []store.Migration{
+			{CommandID: "m1", HostUUID: "h1", TargetService: "nginx", State: int32(pb.MigrationStateApplying), UpdatedAt: now},
+		},
+		settings: &store.TenantSettings{},
+	}
+}
+
+func (m *crisisMockStore) Assets(_ context.Context, _ string) ([]store.Asset, error) {
+	return append([]store.Asset(nil), m.assets...), nil
+}
+func (m *crisisMockStore) ListAssetMetadataForTenant(_ context.Context, _ string) ([]store.AssetMetadata, error) {
+	return append([]store.AssetMetadata(nil), m.metadata...), nil
+}
+func (m *crisisMockStore) Findings(_ context.Context, _ int, _ string) ([]store.Finding, error) {
+	return append([]store.Finding(nil), m.findings...), nil
+}
+func (m *crisisMockStore) FindingsPaginated(_ context.Context, params store.QueryParams) ([]store.Finding, int64, error) {
+	total := int64(len(m.findings))
+	if params.Offset > 0 {
+		return []store.Finding{}, total, nil
+	}
+	return append([]store.Finding(nil), m.findings...), total, nil
+}
+func (m *crisisMockStore) ListSuggestionsForTenant(_ context.Context, _ string) ([]store.LLMSuggestion, error) {
+	return append([]store.LLMSuggestion(nil), m.suggestions...), nil
+}
+func (m *crisisMockStore) Migrations(_ context.Context, _ string) ([]store.Migration, error) {
+	return append([]store.Migration(nil), m.migrations...), nil
+}
+func (m *crisisMockStore) GetSuggestionByFinding(_ context.Context, findingID string) (*store.LLMSuggestion, error) {
+	for i := range m.suggestions {
+		if m.suggestions[i].FindingID == findingID {
+			cp := m.suggestions[i]
+			return &cp, nil
+		}
+	}
+	return nil, pgx.ErrNoRows
+}
+func (m *crisisMockStore) GetLatestConfigHash(_ context.Context, _, _ string) (string, error) {
+	return "hash-1", nil
+}
+func (m *crisisMockStore) GetTenantSettings(_ context.Context, tenantID string) (*store.TenantSettings, error) {
+	if m.settingsErr != nil {
+		return nil, m.settingsErr
+	}
+	if m.settings != nil {
+		cp := *m.settings
+		return &cp, nil
+	}
+	return store.DefaultTenantSettings(tenantID), nil
+}
+func (m *crisisMockStore) ListMitigationWindows(_ context.Context, _ string, _, _ *time.Time) ([]store.MitigationWindow, error) {
+	return append([]store.MitigationWindow(nil), m.windows...), nil
+}
+func (m *crisisMockStore) GetMigrationApprovalPolicy(_ context.Context, _ string) (*store.MigrationApprovalPolicy, error) {
+	if m.policyErr != nil {
+		return nil, m.policyErr
+	}
+	if m.approvalPolicy == nil {
+		return nil, pgx.ErrNoRows
+	}
+	cp := *m.approvalPolicy
+	return &cp, nil
+}
+func (m *crisisMockStore) GetTenantPolicyState(_ context.Context, _ string) (*store.TenantPolicyState, error) {
+	return nil, pgx.ErrNoRows
+}
+func (m *crisisMockStore) GetTenantPolicyProfile(_ context.Context, _, _ string) (*store.TenantPolicyProfile, error) {
+	return nil, pgx.ErrNoRows
+}
+func (m *crisisMockStore) InsertMigrationCommandWithApproval(_ context.Context, cmd *pb.MigrationCommand, _ string, requiredApprovals int, _, changeTicket string) (string, error) {
+	m.lastChangeTicket = changeTicket
+	m.commands = append(m.commands, cmd)
+	if requiredApprovals > 0 && !cmd.DryRun {
+		return "pending_approval", nil
+	}
+	return "queued", nil
+}
+func (m *crisisMockStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {
+	m.audits = append(m.audits, *al)
+	return nil
+}
+
+func cloneCrisisPlan(p *crisis.Plan) *crisis.Plan {
+	cp := *p
+	cp.Actions = append([]crisis.Action(nil), p.Actions...)
+	cp.BusinessServices = append([]crisis.BusinessService(nil), p.BusinessServices...)
+	return &cp
+}
+
+func crisisMockProgress(actions []crisis.Action) crisis.PlanProgress {
+	var pr crisis.PlanProgress
+	for _, a := range actions {
+		switch a.Status {
+		case crisis.ActionStatusInProgress:
+			pr.InProgress++
+		case crisis.ActionStatusBlocked:
+			pr.Blocked++
+		case crisis.ActionStatusDone:
+			pr.Done++
+		case crisis.ActionStatusDismissed:
+			pr.Dismissed++
+		default:
+			pr.Open++
+		}
+		if a.CommandID != "" {
+			pr.AutoWithCommand++
+		}
+		if a.CaseID != "" {
+			pr.WithCase++
+		}
+	}
+	return pr
+}
+
+func (m *crisisMockStore) CreateCrisisPlan(_ context.Context, plan *crisis.Plan) error {
+	m.planSeq++
+	if plan.PlanID == "" {
+		plan.PlanID = fmt.Sprintf("plan-%d", m.planSeq)
+	}
+	if plan.CreatedAt.IsZero() {
+		plan.CreatedAt = time.Now().UTC()
+	}
+	plan.UpdatedAt = time.Now().UTC()
+	for i := range plan.Actions {
+		if plan.Actions[i].ActionID == "" {
+			plan.Actions[i].ActionID = fmt.Sprintf("act-%d-%d", m.planSeq, i+1)
+		}
+		plan.Actions[i].CreatedAt = plan.CreatedAt
+		plan.Actions[i].UpdatedAt = plan.CreatedAt
+	}
+	plan.Progress = crisisMockProgress(plan.Actions)
+	m.plans[plan.PlanID] = cloneCrisisPlan(plan)
+	m.planOrder = append(m.planOrder, plan.PlanID)
+	return nil
+}
+func (m *crisisMockStore) GetCrisisPlan(_ context.Context, tenantID, planID string) (*crisis.Plan, error) {
+	p, ok := m.plans[planID]
+	if !ok || (tenantID != "" && p.TenantID != tenantID) {
+		return nil, pgx.ErrNoRows
+	}
+	cp := cloneCrisisPlan(p)
+	cp.Progress = crisisMockProgress(cp.Actions)
+	return cp, nil
+}
+func (m *crisisMockStore) ListCrisisPlans(_ context.Context, tenantID string) ([]crisis.Plan, error) {
+	out := []crisis.Plan{}
+	for i := len(m.planOrder) - 1; i >= 0; i-- {
+		p := m.plans[m.planOrder[i]]
+		if p == nil || (tenantID != "" && p.TenantID != tenantID) {
+			continue
+		}
+		cp := cloneCrisisPlan(p)
+		cp.Progress = crisisMockProgress(cp.Actions)
+		cp.Actions = []crisis.Action{}
+		out = append(out, *cp)
+	}
+	return out, nil
+}
+func (m *crisisMockStore) UpdateCrisisPlanStatus(_ context.Context, tenantID, planID, status string, now time.Time) (*crisis.Plan, error) {
+	p, ok := m.plans[planID]
+	if !ok || (tenantID != "" && p.TenantID != tenantID) {
+		return nil, pgx.ErrNoRows
+	}
+	p.Status = status
+	p.UpdatedAt = now.UTC()
+	if status == crisis.PlanStatusResolved {
+		if p.ResolvedAt == nil {
+			resolved := now.UTC()
+			p.ResolvedAt = &resolved
+		}
+	} else {
+		p.ResolvedAt = nil
+	}
+	return m.GetCrisisPlan(context.Background(), tenantID, planID)
+}
+func (m *crisisMockStore) UpdateCrisisAction(_ context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error) {
+	p, ok := m.plans[planID]
+	if !ok || (tenantID != "" && p.TenantID != tenantID) {
+		return nil, pgx.ErrNoRows
+	}
+	for i := range p.Actions {
+		a := &p.Actions[i]
+		if a.ActionID != actionID {
+			continue
+		}
+		if status != "" {
+			a.Status = status
+		}
+		if commandID != "" {
+			a.CommandID = commandID
+		}
+		if caseID != "" {
+			a.CaseID = caseID
+		}
+		a.LastError = lastError
+		a.UpdatedAt = time.Now().UTC()
+		p.UpdatedAt = a.UpdatedAt
+		cp := *a
+		return &cp, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+func (m *crisisMockStore) CreateSOCCase(_ context.Context, c *store.SOCCase) (*store.SOCCase, error) {
+	m.caseSeq++
+	if c.CaseID == "" {
+		c.CaseID = fmt.Sprintf("case-%d", m.caseSeq)
+	}
+	if c.TenantID == "" {
+		c.TenantID = "default"
+	}
+	c.CreatedAt = time.Now().UTC()
+	c.UpdatedAt = c.CreatedAt
+	cp := *c
+	cp.FindingIDs = append([]string(nil), c.FindingIDs...)
+	m.cases = append(m.cases, cp)
+	return &cp, nil
+}
+
+func newCrisisTestAPI(st *crisisMockStore) *API {
+	return &API{
+		store:       st,
+		orch:        orchestrator.New([]byte("0123456789abcdef0123456789abcdef")),
+		engine:      policy.NewEngine(policy.Profile{Version: "t", PreferredKEM: "ML-KEM-1024", PreferredSignature: "ML-DSA-87"}),
+		wsHub:       ws.New(),
+		revoked:     newRevocationCache(),
+		disableAuth: true,
+		jwtSecret:   []byte("jwt-secret-0123456789abcdef"),
+	}
+}
+
+func TestCrisisScenariosAndAssessHandler(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+
+	rec := httptest.NewRecorder()
+	api.crisisScenarios(rec, iamCtxRequest(http.MethodGet, "/api/crisis/scenarios", "", "viewer-a", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET scenarios = %d %s", rec.Code, rec.Body.String())
+	}
+	var scenariosResp struct {
+		SchemaVersion string            `json:"schema_version"`
+		Scenarios     []crisis.Scenario `json:"scenarios"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &scenariosResp); err != nil {
+		t.Fatal(err)
+	}
+	if scenariosResp.SchemaVersion != crisis.SchemaVersion || len(scenariosResp.Scenarios) != 4 {
+		t.Fatalf("scenarios response = %+v", scenariosResp)
+	}
+	rec = httptest.NewRecorder()
+	api.crisisScenarios(rec, iamCtxRequest(http.MethodPost, "/api/crisis/scenarios", "{}", "viewer-a", "viewer", "tenant-a"))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST scenarios = %d, want 405", rec.Code)
+	}
+
+	assess := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.crisisAssess(rec, iamCtxRequest(http.MethodPost, "/api/crisis/assess", body, "op-a", "operator", "tenant-a"))
+		return rec
+	}
+	if rec := assess("not-json"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("assess invalid JSON = %d", rec.Code)
+	}
+	if rec := assess(`{}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "provide scenario_id") {
+		t.Fatalf("assess empty = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := assess(`{"scenario_id":"nope"}`); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "crisis scenario not found") {
+		t.Fatalf("assess unknown scenario = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := assess(`{"scenario_id":"qday_public_key","change_ticket":"` + strings.Repeat("T", 129) + `"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "change_ticket") {
+		t.Fatalf("assess bad ticket = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Built-in scenario assessment (read-only: no plans/audits written).
+	rec = assess(`{"scenario_id":"qday_public_key"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("assess qday = %d %s", rec.Code, rec.Body.String())
+	}
+	var assessment crisis.Assessment
+	if err := json.Unmarshal(rec.Body.Bytes(), &assessment); err != nil {
+		t.Fatal(err)
+	}
+	if assessment.SchemaVersion != crisis.SchemaVersion || assessment.Scenario.ID != "qday_public_key" ||
+		assessment.Summary.OpenFindings != 3 || assessment.Summary.AutoActions != 1 ||
+		assessment.Summary.AssistedActions != 0 || assessment.Summary.ManualActions != 2 ||
+		assessment.Summary.AssetsAffected != 3 || assessment.Summary.BusinessServicesAffected != 2 ||
+		assessment.Summary.InFlightMigrations != 1 || assessment.Summary.TopPriorityLevel != "P0" {
+		t.Fatalf("assessment = %+v", assessment)
+	}
+	if len(assessment.Actions) != 3 || assessment.Actions[0].FindingID != "f1" || assessment.Actions[0].Automation != crisis.AutomationAuto ||
+		assessment.Actions[0].SuggestionID != "s1" || assessment.Actions[1].FindingID != "f2" ||
+		assessment.Actions[1].Automation != crisis.AutomationManual || assessment.Actions[2].FindingID != "f3" ||
+		len(assessment.BusinessServices) != 2 || assessment.BusinessServices[0].BusinessService != "Payments" {
+		t.Fatalf("assessment actions/services = %+v / %+v", assessment.Actions, assessment.BusinessServices)
+	}
+	if len(st.plans) != 0 || len(st.audits) != 0 {
+		t.Fatalf("assess must be read-only: plans=%d audits=%d", len(st.plans), len(st.audits))
+	}
+
+	// Custom scenario matches a custom-algorithm finding; config file has no
+	// suggestion so it is classified as assisted.
+	st.findings = append(st.findings, store.Finding{
+		FindingID: "f6", HostUUID: "h3", Hostname: "app-1", Severity: 3, Title: "Custom algorithm",
+		AssetRef: "/etc/custom/custom.conf", Algorithm: "X-CUSTOM-99", Status: "open",
+	})
+	rec = assess(`{"affected_algorithms":["x-custom"],"title":"Vendor break"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("assess custom = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &assessment); err != nil {
+		t.Fatal(err)
+	}
+	if assessment.Scenario.ID != "custom" || assessment.Scenario.Name != "Vendor break" ||
+		assessment.Summary.OpenFindings != 1 || len(assessment.Actions) != 1 ||
+		assessment.Actions[0].FindingID != "f6" || assessment.Actions[0].Automation != crisis.AutomationAssisted {
+		t.Fatalf("custom assessment = %+v", assessment)
+	}
+}
+
+func TestCrisisPlanLifecycleStatusAndActionUpdates(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		iamReq := iamCtxRequest(method, path, body, "op-a", "operator", "tenant-a")
+		if strings.HasPrefix(path, "/api/crisis/plans/") {
+			api.crisisPlanByID(rec, iamReq)
+		} else {
+			api.crisisPlans(rec, iamReq)
+		}
+		return rec
+	}
+
+	if rec := do(http.MethodPost, "/api/crisis/plans", "not-json"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("create invalid JSON = %d", rec.Code)
+	}
+	if rec := do(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"nope"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("create unknown scenario = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key","title":"`+strings.Repeat("x", 161)+`"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "title must be") {
+		t.Fatalf("create long title = %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec := do(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key","change_ticket":" CHG-9 "}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var plan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.PlanID != "plan-1" || plan.Title != "Q-Day public-key break" || plan.Status != crisis.PlanStatusActive ||
+		plan.ChangeTicket != "CHG-9" || plan.CreatedBy != "op-a" || plan.SchemaVersion != crisis.SchemaVersion ||
+		len(plan.Actions) != 3 || plan.Progress.Open != 3 || plan.Actions[0].ActionID == "" ||
+		plan.Actions[1].ActionID == "" || plan.Actions[2].ActionID == "" {
+		t.Fatalf("created plan = %+v", plan)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_CREATE" ||
+		!strings.Contains(last.Details, "plan_id=plan-1") || !strings.Contains(last.Details, "scenario=qday_public_key") ||
+		!strings.Contains(last.Details, "actions=3 auto=1 assisted=0 manual=2") || !strings.Contains(last.Details, "services=2") {
+		t.Fatalf("create audit = %+v", last)
+	}
+	manualActionID := plan.Actions[1].ActionID
+
+	// List and detail.
+	rec = do(http.MethodGet, "/api/crisis/plans", "")
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Total-Count") != "1" {
+		t.Fatalf("list plans = %d hdr=%q %s", rec.Code, rec.Header().Get("X-Total-Count"), rec.Body.String())
+	}
+	var listed []crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed) != 1 || listed[0].PlanID != "plan-1" {
+		t.Fatalf("listed plans = %+v err=%v", listed, err)
+	}
+	rec = do(http.MethodGet, "/api/crisis/plans/plan-1", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get plan = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodGet, "/api/crisis/plans/missing", "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("get missing plan = %d", rec.Code)
+	}
+	if rec := do(http.MethodPost, "/api/crisis/plans/plan-1", "{}"); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST plan item = %d", rec.Code)
+	}
+
+	// Plan status validation and transitions.
+	if rec := do(http.MethodPut, "/api/crisis/plans/plan-1", "not-json"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT plan invalid JSON = %d", rec.Code)
+	}
+	if rec := do(http.MethodPut, "/api/crisis/plans/plan-1", `{"status":"bogus"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT plan invalid status = %d", rec.Code)
+	}
+	rec = do(http.MethodPut, "/api/crisis/plans/plan-1", `{"status":"mitigating"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"mitigating"`) {
+		t.Fatalf("PUT plan mitigating = %d %s", rec.Code, rec.Body.String())
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_STATUS" || !strings.Contains(last.Details, "plan_id=plan-1 status=mitigating") {
+		t.Fatalf("plan status audit = %+v", last)
+	}
+	rec = do(http.MethodPut, "/api/crisis/plans/plan-1", `{"status":"resolved"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT plan resolved = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil || plan.Status != crisis.PlanStatusResolved || plan.ResolvedAt == nil {
+		t.Fatalf("resolved plan = %+v err=%v", plan, err)
+	}
+	if rec := do(http.MethodPost, "/api/crisis/plans/plan-1/execute", `{}`); rec.Code != http.StatusConflict {
+		t.Fatalf("execute resolved plan = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(http.MethodPost, "/api/crisis/plans/plan-1/cases", `{}`); rec.Code != http.StatusConflict {
+		t.Fatalf("cases resolved plan = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodPut, "/api/crisis/plans/plan-1", `{"status":"active"}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"resolved_at"`) {
+		t.Fatalf("reopen plan = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Action status updates.
+	if rec := do(http.MethodPut, "/api/crisis/plans/plan-1/actions/"+manualActionID, `{"status":"nope"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT action invalid status = %d", rec.Code)
+	}
+	if rec := do(http.MethodPut, "/api/crisis/plans/plan-1/actions/"+manualActionID, `{"status":"blocked","last_error":"bad\nline"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT action control char error = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodPut, "/api/crisis/plans/plan-1/actions/"+manualActionID, `{"status":"blocked","last_error":"waiting for vendor"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT action blocked = %d %s", rec.Code, rec.Body.String())
+	}
+	var updatedAction crisis.Action
+	if err := json.Unmarshal(rec.Body.Bytes(), &updatedAction); err != nil || updatedAction.Status != crisis.ActionStatusBlocked ||
+		updatedAction.LastError != "waiting for vendor" || updatedAction.ActionID != manualActionID {
+		t.Fatalf("updated action = %+v err=%v", updatedAction, err)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_ACTION_STATUS" || !strings.Contains(last.Details, "action_id="+manualActionID+" status=blocked") {
+		t.Fatalf("action status audit = %+v", last)
+	}
+	rec = do(http.MethodPut, "/api/crisis/plans/plan-1/actions/"+manualActionID, `{"status":"done"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT action done = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &updatedAction); err != nil || updatedAction.Status != crisis.ActionStatusDone || updatedAction.LastError != "waiting for vendor" {
+		t.Fatalf("done action preserves error = %+v err=%v", updatedAction, err)
+	}
+	if rec := do(http.MethodPut, "/api/crisis/plans/plan-1/actions/missing", `{"status":"done"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("PUT missing action = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(http.MethodGet, "/api/crisis/plans/plan-1/actions/"+manualActionID, ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET action = %d", rec.Code)
+	}
+	if rec := do(http.MethodGet, "/api/crisis/plans/plan-1/unknown", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown plan subroute = %d", rec.Code)
+	}
+}
+
+func TestCrisisPlanExecuteAutoActions(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	createPlan := func(ticket string) crisis.Plan {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		body := `{"scenario_id":"qday_public_key"`
+		if ticket != "" {
+			body += `,"change_ticket":"` + ticket + `"`
+		}
+		body += `}`
+		api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", body, "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+		}
+		var plan crisis.Plan
+		if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	execute := func(planID, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+planID+"/execute", body, "op-a", "operator", "tenant-a"))
+		return rec
+	}
+
+	plan := createPlan("CHG-9")
+	if rec := execute("plan-1", `not-json`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("execute invalid JSON = %d", rec.Code)
+	}
+	if rec := execute("plan-1", `{"change_ticket":"`+strings.Repeat("T", 129)+`"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("execute bad ticket = %d", rec.Code)
+	}
+	if rec := execute("missing", `{}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("execute missing plan = %d", rec.Code)
+	}
+	rec := httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/plan-1/execute", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET execute = %d", rec.Code)
+	}
+
+	// Default dry-run enqueues the single auto action, audits and links command.
+	rec = execute("plan-1", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute dry-run = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp crisisExecuteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.DryRun || resp.Attempted != 1 || resp.Enqueued != 1 || resp.Blocked != 0 || resp.Skipped != 0 ||
+		len(resp.Results) != 1 || resp.Results[0].ActionID != plan.Actions[0].ActionID ||
+		resp.Results[0].Status != "enqueued" || resp.Results[0].CommandID == "" {
+		t.Fatalf("execute response = %+v", resp)
+	}
+	if len(st.commands) != 1 || !st.commands[0].DryRun || st.lastChangeTicket != "CHG-9" {
+		t.Fatalf("commands = %+v ticket=%q", st.commands, st.lastChangeTicket)
+	}
+	storedPlan, _ := st.GetCrisisPlan(context.Background(), "tenant-a", "plan-1")
+	if storedPlan.Actions[0].Status != crisis.ActionStatusInProgress || storedPlan.Actions[0].CommandID != resp.Results[0].CommandID ||
+		storedPlan.Progress.InProgress != 1 || storedPlan.Progress.AutoWithCommand != 1 {
+		t.Fatalf("stored plan after execute = %+v", storedPlan)
+	}
+	sawExecuteAudit, sawApplyAudit := false, false
+	for _, al := range st.audits {
+		if al.Action == "CRISIS_PLAN_EXECUTE" && strings.Contains(al.Details, "plan_id=plan-1") &&
+			strings.Contains(al.Details, "dry_run=true attempted=1 enqueued=1 blocked=0 skipped=0") {
+			sawExecuteAudit = true
+		}
+		if al.Action == "LLM_APPLY_REMEDIATION" && strings.Contains(al.Details, "change_ticket=CHG-9") {
+			sawApplyAudit = true
+		}
+	}
+	if !sawExecuteAudit || !sawApplyAudit {
+		t.Fatalf("audits = %+v", st.audits)
+	}
+
+	// Re-executing skips an already-commanded action.
+	rec = execute("plan-1", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute repeat = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Attempted != 0 || resp.Enqueued != 0 || resp.Skipped != 1 || len(resp.Results) != 1 ||
+		resp.Results[0].Status != "skipped" || !strings.Contains(resp.Results[0].Reason, "already has a migration command") || len(st.commands) != 1 {
+		t.Fatalf("repeat execute = %+v commands=%d", resp, len(st.commands))
+	}
+
+	// Explicit non-auto action is reported skipped.
+	rec = execute("plan-1", `{"action_ids":["`+plan.Actions[1].ActionID+`"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute filter manual = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Attempted != 0 || resp.Enqueued != 0 || resp.Skipped != 1 || len(resp.Results) != 1 ||
+		resp.Results[0].Status != "skipped" || !strings.Contains(resp.Results[0].Reason, "not automatic") {
+		t.Fatalf("filter manual execute = %+v", resp)
+	}
+
+	// Missing suggestion marks the action blocked with a reason.
+	plan2 := createPlan("")
+	st.suggestions = nil
+	rec = execute(plan2.PlanID, `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("execute missing suggestion = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Attempted != 1 || resp.Enqueued != 0 || resp.Blocked != 1 || len(resp.Results) != 1 ||
+		resp.Results[0].Status != crisis.ActionStatusBlocked || resp.Results[0].HTTPStatus != http.StatusConflict ||
+		!strings.Contains(resp.Results[0].Reason, "suggestion not found") {
+		t.Fatalf("blocked execute = %+v", resp)
+	}
+	storedPlan2, _ := st.GetCrisisPlan(context.Background(), "tenant-a", plan2.PlanID)
+	if storedPlan2.Actions[0].Status != crisis.ActionStatusBlocked || !strings.Contains(storedPlan2.Actions[0].LastError, "suggestion not found") {
+		t.Fatalf("stored blocked plan = %+v", storedPlan2)
+	}
+
+	// Active execution requires step-up when auth is enabled, then succeeds
+	// with step-up bypassed (disableAuth) as a non-dry-run command.
+	now := time.Now().UTC()
+	st.suggestions = []store.LLMSuggestion{{
+		SuggestionID: "s-active", FindingID: "f1", RecommendationType: "config_change",
+		ValidationStatus: "passed", ReviewDecision: "approved", ReviewedBy: "reviewer-1",
+		CandidatePatch: "--- a/etc/nginx/nginx.conf\n+++ b/etc/nginx/nginx.conf\n@@ -1 +1 @@\n-ssl_protocols TLSv1.2;\n+ssl_protocols TLSv1.3;\n",
+		CreatedAt:      now,
+	}}
+	plan3 := createPlan("CHG-ACTIVE")
+	api.disableAuth = false
+	rec = execute(plan3.PlanID, `{"dry_run":false}`)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "step_up_required") || len(st.commands) != 1 {
+		t.Fatalf("active execute without step-up = %d %s commands=%d", rec.Code, rec.Body.String(), len(st.commands))
+	}
+	api.disableAuth = true
+	rec = execute(plan3.PlanID, `{"dry_run":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("active execute = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.DryRun || resp.Enqueued != 1 || len(st.commands) != 2 || st.commands[1].DryRun {
+		t.Fatalf("active execute response = %+v commands=%+v", resp, st.commands)
+	}
+}
+
+func TestCrisisPlanCasesMaterializeGroupingChunkingAndFilter(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	createPlan := func(scenarioID string) crisis.Plan {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"`+scenarioID+`"}`, "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+		}
+		var plan crisis.Plan
+		if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	cases := func(planID, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+planID+"/cases", body, "op-a", "operator", "tenant-a"))
+		return rec
+	}
+
+	plan := createPlan("qday_public_key")
+	if rec := cases("plan-1", "not-json"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("cases invalid JSON = %d", rec.Code)
+	}
+	if rec := cases("missing", "{}"); rec.Code != http.StatusNotFound {
+		t.Fatalf("cases missing plan = %d", rec.Code)
+	}
+	rec := httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/plan-1/cases", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET cases = %d", rec.Code)
+	}
+
+	// Manual/assisted actions grouped per service; auto action is excluded.
+	rec = cases("plan-1", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cases = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp crisisCasesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.PlanID != "plan-1" || resp.Created != 2 || resp.ActionsLinked != 2 || len(resp.Cases) != 2 {
+		t.Fatalf("cases response = %+v", resp)
+	}
+	// Equal group size sorts by service name: Internal before Payments.
+	internalCase, paymentsCase := resp.Cases[0], resp.Cases[1]
+	if internalCase.BusinessService != "Internal" || internalCase.Priority != "high" ||
+		internalCase.ActionCount != 1 || internalCase.FindingCount != 1 || internalCase.CaseID == "" ||
+		len(internalCase.ActionIDs) != 1 || internalCase.ActionIDs[0] != plan.Actions[1].ActionID {
+		t.Fatalf("Internal case = %+v", internalCase)
+	}
+	if paymentsCase.BusinessService != "Payments" || paymentsCase.Priority != "medium" ||
+		paymentsCase.ActionCount != 1 || paymentsCase.FindingCount != 1 ||
+		paymentsCase.ActionIDs[0] != plan.Actions[2].ActionID {
+		t.Fatalf("Payments case = %+v", paymentsCase)
+	}
+	if len(st.cases) != 2 {
+		t.Fatalf("stored cases = %+v", st.cases)
+	}
+	ic := st.cases[0]
+	if ic.Title != "Crisis: Q-Day public-key break — Internal" || ic.Queue != "incident" || ic.Status != "new" ||
+		ic.Priority != "high" || ic.TenantID != "tenant-a" || ic.CreatedBy != "op-a" ||
+		len(ic.FindingIDs) != 1 || ic.FindingIDs[0] != "f2" ||
+		!strings.Contains(ic.Summary, "Crisis plan plan-1") || !strings.Contains(ic.Summary, "Scenario: Q-Day public-key break") ||
+		!strings.Contains(ic.Summary, "Owners: bob") || !strings.Contains(ic.Summary, "[P1] h3") {
+		t.Fatalf("Internal case stored = %+v", ic)
+	}
+	pc := st.cases[1]
+	if pc.Title != "Crisis: Q-Day public-key break — Payments" || pc.Priority != "medium" ||
+		len(pc.FindingIDs) != 1 || pc.FindingIDs[0] != "f3" || !strings.Contains(pc.Summary, "Owners: carol") {
+		t.Fatalf("Payments case stored = %+v", pc)
+	}
+	storedPlan, _ := st.GetCrisisPlan(context.Background(), "tenant-a", "plan-1")
+	if storedPlan.Actions[0].Status != crisis.ActionStatusOpen || storedPlan.Actions[0].CaseID != "" {
+		t.Fatalf("auto action must not be linked to a case: %+v", storedPlan.Actions[0])
+	}
+	if storedPlan.Actions[1].Status != crisis.ActionStatusInProgress || storedPlan.Actions[1].CaseID != internalCase.CaseID ||
+		storedPlan.Actions[2].Status != crisis.ActionStatusInProgress || storedPlan.Actions[2].CaseID != paymentsCase.CaseID ||
+		storedPlan.Progress.WithCase != 2 {
+		t.Fatalf("manual actions after cases = %+v", storedPlan)
+	}
+	sawCasesAudit := false
+	for _, al := range st.audits {
+		if al.Action == "CRISIS_PLAN_CASES_CREATE" && strings.Contains(al.Details, "plan_id=plan-1 cases=2 actions=2") {
+			sawCasesAudit = true
+		}
+	}
+	if !sawCasesAudit {
+		t.Fatalf("missing cases audit in %+v", st.audits)
+	}
+
+	// Second materialization creates nothing because actions already have cases.
+	rec = cases("plan-1", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("repeat cases = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Created != 0 || resp.ActionsLinked != 0 || len(resp.Cases) != 0 || len(st.cases) != 2 {
+		t.Fatalf("repeat cases response = %+v", resp)
+	}
+
+	// Service filter on a new plan only creates the Payments case.
+	plan2 := createPlan("qday_public_key")
+	rec = cases(plan2.PlanID, `{"business_services":["Payments"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("filtered cases = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Created != 1 || resp.ActionsLinked != 1 || len(resp.Cases) != 1 || resp.Cases[0].BusinessService != "Payments" {
+		t.Fatalf("filtered cases response = %+v", resp)
+	}
+	storedPlan2, _ := st.GetCrisisPlan(context.Background(), "tenant-a", plan2.PlanID)
+	if storedPlan2.Actions[1].CaseID != "" || storedPlan2.Actions[1].Status != crisis.ActionStatusOpen {
+		t.Fatalf("filtered-out Internal action changed = %+v", storedPlan2.Actions[1])
+	}
+
+	// 51 manual actions in one service are chunked into 50 + 1 cases.
+	chunkStore := newCrisisMockStore()
+	chunkStore.findings = nil
+	for i := 0; i < 51; i++ {
+		chunkStore.findings = append(chunkStore.findings, store.Finding{
+			FindingID: fmt.Sprintf("cf-%02d", i), HostUUID: "h4", Hostname: "web-2", Severity: 4,
+			Title: "RSA app finding", AssetRef: "src/app.go", Algorithm: "RSA-2048", Status: "open",
+		})
+	}
+	chunkAPI := newCrisisTestAPI(chunkStore)
+	rec = httptest.NewRecorder()
+	chunkAPI.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("chunk plan create = %d %s", rec.Code, rec.Body.String())
+	}
+	var chunkPlan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &chunkPlan); err != nil || len(chunkPlan.Actions) != 51 {
+		t.Fatalf("chunk plan = %+v err=%v", chunkPlan, err)
+	}
+	rec = httptest.NewRecorder()
+	chunkAPI.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+chunkPlan.PlanID+"/cases", `{}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chunk cases = %d %s", rec.Code, rec.Body.String())
+	}
+	var chunkResp crisisCasesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &chunkResp); err != nil {
+		t.Fatal(err)
+	}
+	if chunkResp.Created != 2 || chunkResp.ActionsLinked != 51 || len(chunkResp.Cases) != 2 ||
+		chunkResp.Cases[0].ActionCount != 50 || chunkResp.Cases[1].ActionCount != 1 ||
+		chunkResp.Cases[0].FindingCount != 50 || chunkResp.Cases[1].FindingCount != 1 {
+		t.Fatalf("chunk response = %+v", chunkResp)
+	}
+	if !strings.Contains(chunkStore.cases[0].Title, "(1/2)") || !strings.Contains(chunkStore.cases[1].Title, "(2/2)") {
+		t.Fatalf("chunk case titles = %q / %q", chunkStore.cases[0].Title, chunkStore.cases[1].Title)
+	}
+}
