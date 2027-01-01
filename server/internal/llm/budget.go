@@ -1,8 +1,12 @@
 package llm
 
 import (
+	"context"
+	"fmt"
 	"sync"
 	"time"
+
+	"github.com/janus-cbom/janus/server/internal/store"
 )
 
 // defaultMaxTokens is the per-call output token cap used when the operator has not
@@ -54,4 +58,44 @@ func maxTokens(configured int) int {
 		return configured
 	}
 	return defaultMaxTokens
+}
+
+// enforceTokenBudgets blocks provider calls when the tenant's or the job
+// creator's cumulative token usage since UTC midnight has reached the
+// configured daily quota. Limits <= 0 are unlimited. The usage query is
+// tenant-scoped through the finding's asset tenant.
+func (s *Service) enforceTokenBudgets(ctx context.Context, job *store.LLMAnalysisJob) error {
+	tenantLimit := s.cfg.LLM.MaxTokensPerDay
+	userLimit := s.cfg.LLM.MaxTokensPerUserPerDay
+	if tenantLimit <= 0 && userLimit <= 0 {
+		return nil
+	}
+	if s.store == nil {
+		return fmt.Errorf("LLM token budget cannot be enforced without a usage store")
+	}
+	tenant := s.cfg.LLM.TenantID
+	if tenant == "" {
+		tenant = "default"
+	}
+	now := time.Now().UTC()
+	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if tenantLimit > 0 {
+		used, err := s.store.LLMTokenUsageSince(ctx, tenant, "", since)
+		if err != nil {
+			return fmt.Errorf("LLM token budget check failed: %w", err)
+		}
+		if used >= int64(tenantLimit) {
+			return fmt.Errorf("LLM daily token budget exceeded for tenant %s: %d/%d tokens today", tenant, used, tenantLimit)
+		}
+	}
+	if userLimit > 0 && job != nil && job.CreatedBy != "" {
+		used, err := s.store.LLMTokenUsageSince(ctx, tenant, job.CreatedBy, since)
+		if err != nil {
+			return fmt.Errorf("LLM token budget check failed: %w", err)
+		}
+		if used >= int64(userLimit) {
+			return fmt.Errorf("LLM daily token budget exceeded for user %s: %d/%d tokens today", job.CreatedBy, used, userLimit)
+		}
+	}
+	return nil
 }

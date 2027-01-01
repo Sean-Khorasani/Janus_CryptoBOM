@@ -65,19 +65,22 @@ const (
 // LLMConfig holds server-side LLM provider configuration.
 // The API key is never stored as a value — only a file path or env var name is kept.
 type LLMConfig struct {
-	Enabled              bool
-	BaseURL              string // JANUS_LLM_BASE_URL, validated as https:// or http://localhost
-	APIKeyEnv            string // JANUS_LLM_API_KEY_ENV: name of env var holding the actual key
-	APIKeyFile           string // JANUS_LLM_API_KEY_FILE: path to file containing the key (takes precedence)
-	APIKeyValue          string // In-memory resolved key (per-tenant config); never persisted or logged
-	ModelAnalysis        string // JANUS_LLM_MODEL_ANALYSIS
-	ModelRemediation     string // JANUS_LLM_MODEL_REMEDIATION
-	TimeoutSeconds       int    // JANUS_LLM_TIMEOUT_SECONDS
-	MaxRetries           int    // JANUS_LLM_MAX_RETRIES
-	MaxConcurrent        int    // JANUS_LLM_MAX_CONCURRENT
-	CapabilityMode       string // JANUS_LLM_CAPABILITY_MODE: "disabled" | "analysis_only" | "suggest_remediation"
-	MaxTokensPerRequest  int    // JANUS_LLM_MAX_TOKENS_PER_REQUEST: per-call output token cap (0 = no limit)
-	MaxRequestsPerMinute int    // JANUS_LLM_MAX_REQUESTS_PER_MINUTE: rate limit guard (0 = no limit)
+	Enabled                bool
+	BaseURL                string // JANUS_LLM_BASE_URL, validated as https:// or http://localhost
+	APIKeyEnv              string // JANUS_LLM_API_KEY_ENV: name of env var holding the actual key
+	APIKeyFile             string // JANUS_LLM_API_KEY_FILE: path to file containing the key (takes precedence)
+	APIKeyValue            string // In-memory resolved key (per-tenant config); never persisted or logged
+	ModelAnalysis          string // JANUS_LLM_MODEL_ANALYSIS
+	ModelRemediation       string // JANUS_LLM_MODEL_REMEDIATION
+	TimeoutSeconds         int    // JANUS_LLM_TIMEOUT_SECONDS
+	MaxRetries             int    // JANUS_LLM_MAX_RETRIES
+	MaxConcurrent          int    // JANUS_LLM_MAX_CONCURRENT
+	CapabilityMode         string // JANUS_LLM_CAPABILITY_MODE: "disabled" | "analysis_only" | "suggest_remediation"
+	MaxTokensPerRequest    int    // JANUS_LLM_MAX_TOKENS_PER_REQUEST: per-call output token cap (0 = no limit)
+	MaxRequestsPerMinute   int    // JANUS_LLM_MAX_REQUESTS_PER_MINUTE: rate limit guard (0 = no limit)
+	MaxTokensPerDay        int    // JANUS_LLM_MAX_TOKENS_PER_DAY: per-tenant daily token budget (0 = no limit)
+	MaxTokensPerUserPerDay int    // JANUS_LLM_MAX_TOKENS_PER_USER_PER_DAY: per-user daily token budget (0 = no limit)
+	TenantID               string // internal: tenant scope for quota attribution (not read from env)
 }
 
 // APIKey resolves the LLM API key at call time from an in-memory override,
@@ -513,19 +516,29 @@ func FromEnv() Config {
 		if maxRPM < 0 {
 			maxRPM = 0
 		}
+		maxTokensPerDay := intEnv("JANUS_LLM_MAX_TOKENS_PER_DAY", 0)
+		if maxTokensPerDay < 0 {
+			maxTokensPerDay = 0
+		}
+		maxTokensPerUserPerDay := intEnv("JANUS_LLM_MAX_TOKENS_PER_USER_PER_DAY", 0)
+		if maxTokensPerUserPerDay < 0 {
+			maxTokensPerUserPerDay = 0
+		}
 		cfg.LLM = LLMConfig{
-			Enabled:              true,
-			BaseURL:              baseURL,
-			APIKeyEnv:            apiKeyEnv,
-			APIKeyFile:           getStr("JANUS_LLM_API_KEY_FILE"),
-			ModelAnalysis:        env("JANUS_LLM_MODEL_ANALYSIS", DefaultLLMModelAnalysis),
-			ModelRemediation:     env("JANUS_LLM_MODEL_REMEDIATION", DefaultLLMModelRemediation),
-			TimeoutSeconds:       timeout,
-			MaxRetries:           maxRetries,
-			MaxConcurrent:        maxConcurrent,
-			CapabilityMode:       env("JANUS_LLM_CAPABILITY_MODE", DefaultLLMCapabilityMode),
-			MaxTokensPerRequest:  maxTokens,
-			MaxRequestsPerMinute: maxRPM,
+			Enabled:                true,
+			BaseURL:                baseURL,
+			APIKeyEnv:              apiKeyEnv,
+			APIKeyFile:             getStr("JANUS_LLM_API_KEY_FILE"),
+			ModelAnalysis:          env("JANUS_LLM_MODEL_ANALYSIS", DefaultLLMModelAnalysis),
+			ModelRemediation:       env("JANUS_LLM_MODEL_REMEDIATION", DefaultLLMModelRemediation),
+			TimeoutSeconds:         timeout,
+			MaxRetries:             maxRetries,
+			MaxConcurrent:          maxConcurrent,
+			CapabilityMode:         env("JANUS_LLM_CAPABILITY_MODE", DefaultLLMCapabilityMode),
+			MaxTokensPerRequest:    maxTokens,
+			MaxRequestsPerMinute:   maxRPM,
+			MaxTokensPerDay:        maxTokensPerDay,
+			MaxTokensPerUserPerDay: maxTokensPerUserPerDay,
 		}
 	}
 

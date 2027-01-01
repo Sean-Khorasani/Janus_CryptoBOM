@@ -1258,6 +1258,8 @@ paths:
                 model_remediation: { type: string }
                 max_requests_per_minute: { type: integer, minimum: 0, maximum: 10000 }
                 max_tokens_per_request: { type: integer, minimum: 0, maximum: 1000000 }
+                max_tokens_per_day: { type: integer, minimum: 0, maximum: 100000000, description: Per-tenant daily token quota (0 = unlimited) }
+                max_tokens_per_user_per_day: { type: integer, minimum: 0, maximum: 100000000, description: Per-user daily token quota within the tenant (0 = unlimited) }
                 timeout_seconds: { type: integer, minimum: 5, maximum: 300 }
       responses:
         '200': { description: Saved masked config }

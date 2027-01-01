@@ -103,6 +103,9 @@ func (s *Service) failJob(ctx context.Context, job *store.LLMAnalysisJob, msg st
 // It does not persist anything. Uses ModelRemediation and the same untrusted-evidence
 // quarantine as analysis (buildUserPrompt).
 func (s *Service) callLLMForRemediation(ctx context.Context, job *store.LLMAnalysisJob, evidenceJSON []byte) (*store.LLMSuggestion, *store.LLMProvenance, error) {
+	if err := s.enforceTokenBudgets(ctx, job); err != nil {
+		return nil, nil, err
+	}
 	if !s.limiter.allow() {
 		return nil, nil, fmt.Errorf("LLM request budget exceeded: %d requests/minute (JANUS_LLM_MAX_REQUESTS_PER_MINUTE)", s.cfg.LLM.MaxRequestsPerMinute)
 	}

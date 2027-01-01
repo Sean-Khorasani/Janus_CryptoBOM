@@ -1,0 +1,128 @@
+package llm
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/janus-cbom/janus/server/internal/config"
+	"github.com/janus-cbom/janus/server/internal/store"
+)
+
+type quotaMockStore struct {
+	store.Store
+	usage map[string]int64
+	calls int
+	err   error
+}
+
+func (m *quotaMockStore) LLMTokenUsageSince(_ context.Context, tenantID, createdBy string, since time.Time) (int64, error) {
+	m.calls++
+	if m.err != nil {
+		return 0, m.err
+	}
+	if since.Location() != time.UTC {
+		return 0, errors.New("expected UTC since")
+	}
+	key := tenantID + "|" + createdBy
+	return m.usage[key], nil
+}
+
+func TestEnforceTokenBudgetsTenantAndUser(t *testing.T) {
+	job := &store.LLMAnalysisJob{JobID: "j1", FindingID: "f1", CreatedBy: "alice"}
+	mock := &quotaMockStore{usage: map[string]int64{"acme|": 120, "acme|alice": 60, "acme|bob": 10}}
+	svc := &Service{
+		store: mock,
+		cfg: config.Config{LLM: config.LLMConfig{
+			TenantID: "acme", MaxTokensPerDay: 100, MaxTokensPerUserPerDay: 50,
+		}},
+	}
+	err := svc.enforceTokenBudgets(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "daily token budget exceeded for tenant acme") {
+		t.Fatalf("tenant over budget err = %v", err)
+	}
+
+	mock.usage["acme|"] = 40
+	err = svc.enforceTokenBudgets(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "daily token budget exceeded for user alice") {
+		t.Fatalf("user over budget err = %v", err)
+	}
+
+	bob := &store.LLMAnalysisJob{JobID: "j2", FindingID: "f2", CreatedBy: "bob"}
+	if err := svc.enforceTokenBudgets(context.Background(), bob); err != nil {
+		t.Fatalf("bob under budget err = %v", err)
+	}
+	// Tenant total checked first, then per-user.
+	if mock.calls != 5 {
+		t.Fatalf("usage queries = %d, want 5", mock.calls)
+	}
+
+	// Zero limits are unlimited and do not query the store.
+	mock.calls = 0
+	svc.cfg.LLM.MaxTokensPerDay = 0
+	svc.cfg.LLM.MaxTokensPerUserPerDay = 0
+	if err := svc.enforceTokenBudgets(context.Background(), job); err != nil || mock.calls != 0 {
+		t.Fatalf("unlimited budgets err=%v calls=%d", err, mock.calls)
+	}
+
+	// Store failures fail closed.
+	svc.cfg.LLM.MaxTokensPerDay = 100
+	mock.err = errors.New("db down")
+	if err := svc.enforceTokenBudgets(context.Background(), job); err == nil || !strings.Contains(err.Error(), "budget check failed") {
+		t.Fatalf("store error err = %v", err)
+	}
+
+	// No job creator skips the per-user check.
+	mock.err = nil
+	mock.usage["acme|"] = 10
+	svc.cfg.LLM.MaxTokensPerUserPerDay = 50
+	anon := &store.LLMAnalysisJob{JobID: "j3", FindingID: "f3"}
+	if err := svc.enforceTokenBudgets(context.Background(), anon); err != nil {
+		t.Fatalf("anonymous job err = %v", err)
+	}
+
+	// Budgets without a usage store fail closed.
+	noStore := &Service{cfg: config.Config{LLM: config.LLMConfig{MaxTokensPerDay: 10}}}
+	if err := noStore.enforceTokenBudgets(context.Background(), job); err == nil || !strings.Contains(err.Error(), "without a usage store") {
+		t.Fatalf("nil store err = %v", err)
+	}
+}
+
+func TestProviderCallBlockedByDailyTokenBudget(t *testing.T) {
+	var providerCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls++
+		chatCompletion(w, `{"verdict":"confirmed","adjusted_severity":null,"confidence":0.9,"reasoning":"ok","evidence_citations":["ev-1"],"abstention_reason":null}`)
+	}))
+	defer srv.Close()
+	mock := &quotaMockStore{usage: map[string]int64{"acme|": 200}}
+	svc := &Service{
+		store:  mock,
+		mode:   ModeAnalysisOnly,
+		client: srv.Client(),
+		cfg: config.Config{LLM: config.LLMConfig{
+			BaseURL: srv.URL, APIKeyValue: "test-key", ModelAnalysis: "m",
+			CapabilityMode: "analysis_only", TenantID: "acme", MaxTokensPerDay: 100,
+		}},
+	}
+	job := &store.LLMAnalysisJob{JobID: "j1", FindingID: "f1", CreatedBy: "alice"}
+	_, _, err := svc.callLLMForVerdict(context.Background(), job, []byte(`{}`), "false-positive-triage")
+	if err == nil || !strings.Contains(err.Error(), "daily token budget exceeded for tenant acme") {
+		t.Fatalf("callLLMForVerdict err = %v", err)
+	}
+	if providerCalls != 0 {
+		t.Fatalf("provider called %d times despite exhausted budget", providerCalls)
+	}
+	// Remediation path is gated too.
+	_, _, err = svc.callLLMForRemediation(context.Background(), job, []byte(`{}`))
+	if err == nil || !strings.Contains(err.Error(), "daily token budget exceeded") {
+		t.Fatalf("callLLMForRemediation err = %v", err)
+	}
+	if providerCalls != 0 {
+		t.Fatalf("provider called %d times despite exhausted remediation budget", providerCalls)
+	}
+}

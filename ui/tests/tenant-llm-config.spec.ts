@@ -12,6 +12,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
     model_remediation: "gpt-4o",
     max_requests_per_minute: 0,
     max_tokens_per_request: 0,
+    max_tokens_per_day: 0,
+    max_tokens_per_user_per_day: 0,
     timeout_seconds: 30,
     api_key_configured: false,
     config_source: "env",
@@ -45,7 +47,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
       const body = saved as {
         enabled: boolean; capability_mode: string; base_url: string; api_key?: string;
         model_analysis: string; model_remediation: string; max_requests_per_minute: number;
-        max_tokens_per_request: number; timeout_seconds: number;
+        max_tokens_per_request: number; max_tokens_per_day: number; max_tokens_per_user_per_day: number;
+        timeout_seconds: number;
       };
       config = {
         ...config,
@@ -58,6 +61,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
         model_remediation: body.model_remediation,
         max_requests_per_minute: body.max_requests_per_minute,
         max_tokens_per_request: body.max_tokens_per_request,
+        max_tokens_per_day: body.max_tokens_per_day,
+        max_tokens_per_user_per_day: body.max_tokens_per_user_per_day,
         timeout_seconds: body.timeout_seconds,
         config_source: "tenant",
         updated_by: "admin",
@@ -75,6 +80,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
         model_remediation: "gpt-4o",
         max_requests_per_minute: 0,
         max_tokens_per_request: 0,
+        max_tokens_per_day: 0,
+        max_tokens_per_user_per_day: 0,
         timeout_seconds: 30,
         api_key_configured: false,
         config_source: "env",
@@ -106,6 +113,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
   await page.getByLabel("Tenant remediation model").fill("tenant-remediation");
   await page.getByLabel("Tenant LLM max requests per minute").fill("25");
   await page.getByLabel("Tenant LLM max tokens per request").fill("700");
+  await page.getByLabel("Tenant LLM max tokens per day").fill("50000");
+  await page.getByLabel("Tenant LLM max tokens per user per day").fill("10000");
   await page.getByLabel("Tenant LLM timeout seconds").fill("40");
   await page.getByRole("button", { name: "Save LLM config" }).click();
   await expect(page.getByText("Tenant LLM configuration saved")).toBeVisible();
@@ -118,6 +127,8 @@ test("tenant LLM config panel saves encrypted-key config and removes override", 
     model_remediation: "tenant-remediation",
     max_requests_per_minute: 25,
     max_tokens_per_request: 700,
+    max_tokens_per_day: 50000,
+    max_tokens_per_user_per_day: 10000,
     timeout_seconds: 40,
   });
   await expect(page.getByText("Tenant override", { exact: true })).toBeVisible();

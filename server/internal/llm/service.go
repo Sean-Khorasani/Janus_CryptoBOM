@@ -185,7 +185,11 @@ func (s *Service) AnalyzeFinding(ctx context.Context, jobID string, evidenceJSON
 // callLLMForVerdict makes the actual LLM API call and parses the structured response.
 // Returns the parsed verdict and provenance record. Does not persist anything.
 func (s *Service) callLLMForVerdict(ctx context.Context, job *store.LLMAnalysisJob, evidenceJSON []byte, promptName string) (*store.LLMVerdict, *store.LLMProvenance, error) {
-	// Cost/abuse guard: enforce the per-minute request budget before any provider call.
+	// Cost/abuse guards: enforce daily token budgets and the per-minute request
+	// budget before any provider call.
+	if err := s.enforceTokenBudgets(ctx, job); err != nil {
+		return nil, nil, err
+	}
 	if !s.limiter.allow() {
 		return nil, nil, fmt.Errorf("LLM request budget exceeded: %d requests/minute (JANUS_LLM_MAX_REQUESTS_PER_MINUTE)", s.cfg.LLM.MaxRequestsPerMinute)
 	}

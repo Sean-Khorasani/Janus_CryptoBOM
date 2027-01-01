@@ -9,6 +9,8 @@ type TenantLLMConfig = {
   model_remediation: string;
   max_requests_per_minute: number;
   max_tokens_per_request: number;
+  max_tokens_per_day?: number;
+  max_tokens_per_user_per_day?: number;
   timeout_seconds: number;
   api_key_configured: boolean;
   config_source: string;
@@ -42,6 +44,8 @@ export function TenantLLMConfigPanel() {
   const [modelRemediation, setModelRemediation] = useState("");
   const [maxRpm, setMaxRpm] = useState(0);
   const [maxTokens, setMaxTokens] = useState(0);
+  const [maxTokensPerDay, setMaxTokensPerDay] = useState(0);
+  const [maxTokensPerUserPerDay, setMaxTokensPerUserPerDay] = useState(0);
   const [timeoutSeconds, setTimeoutSeconds] = useState(30);
   const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
   const [source, setSource] = useState("env");
@@ -58,6 +62,8 @@ export function TenantLLMConfigPanel() {
     setModelRemediation(cfg.model_remediation || "");
     setMaxRpm(cfg.max_requests_per_minute || 0);
     setMaxTokens(cfg.max_tokens_per_request || 0);
+    setMaxTokensPerDay(cfg.max_tokens_per_day || 0);
+    setMaxTokensPerUserPerDay(cfg.max_tokens_per_user_per_day || 0);
     setTimeoutSeconds(cfg.timeout_seconds || 30);
     setApiKeyConfigured(Boolean(cfg.api_key_configured));
     setSource(cfg.config_source || "env");
@@ -101,6 +107,8 @@ export function TenantLLMConfigPanel() {
           model_remediation: modelRemediation,
           max_requests_per_minute: Number(maxRpm),
           max_tokens_per_request: Number(maxTokens),
+          max_tokens_per_day: Number(maxTokensPerDay),
+          max_tokens_per_user_per_day: Number(maxTokensPerUserPerDay),
           timeout_seconds: Number(timeoutSeconds),
         }),
       });
@@ -281,6 +289,32 @@ export function TenantLLMConfigPanel() {
                 onChange={event => setMaxTokens(Number(event.target.value))}
                 className={inputClass}
                 aria-label="Tenant LLM max tokens per request"
+              />
+            </label>
+            <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
+              Max tokens per day - tenant (0 = unlimited)
+              <input
+                type="number"
+                min={0}
+                max={100000000}
+                value={maxTokensPerDay}
+                disabled={!canManage}
+                onChange={event => setMaxTokensPerDay(Number(event.target.value))}
+                className={inputClass}
+                aria-label="Tenant LLM max tokens per day"
+              />
+            </label>
+            <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
+              Max tokens per day - per user (0 = unlimited)
+              <input
+                type="number"
+                min={0}
+                max={100000000}
+                value={maxTokensPerUserPerDay}
+                disabled={!canManage}
+                onChange={event => setMaxTokensPerUserPerDay(Number(event.target.value))}
+                className={inputClass}
+                aria-label="Tenant LLM max tokens per user per day"
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">

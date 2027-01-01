@@ -156,6 +156,7 @@ type Store interface {
 	SearchTenant(ctx context.Context, tenantID, query string, limit int) (*SearchResults, error)
 	CapturePostureSnapshot(ctx context.Context, tenantID string) (*PostureSnapshot, error)
 	ListPostureSnapshots(ctx context.Context, tenantID string, since time.Time, limit int) ([]PostureSnapshot, error)
+	LLMTokenUsageSince(ctx context.Context, tenantID, createdBy string, since time.Time) (int64, error)
 	ListReportSchedules(ctx context.Context, tenantID string) ([]ReportSchedule, error)
 	GetReportSchedule(ctx context.Context, tenantID, scheduleID string) (*ReportSchedule, error)
 	CreateReportSchedule(ctx context.Context, s *ReportSchedule) (*ReportSchedule, error)
@@ -2045,6 +2046,11 @@ CREATE INDEX IF NOT EXISTS idx_report_schedules_tenant
 CREATE INDEX IF NOT EXISTS idx_report_schedules_due
   ON report_schedules(enabled, next_run_at);
 `},
+	{69, "Tenant LLM daily token quotas (tenant and per-user)", `
+ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS max_tokens_per_day INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tenant_llm_configs ADD COLUMN IF NOT EXISTS max_tokens_per_user_per_day INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_llm_provenance_created ON llm_provenance(created_at DESC);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3757,18 +3763,20 @@ type TenantPolicyProfile struct {
 // returned by the API; CapabilityMode is one of disabled/analysis_only/
 // suggest_remediation.
 type TenantLLMConfig struct {
-	TenantID             string    `json:"tenant_id"`
-	Enabled              bool      `json:"enabled"`
-	CapabilityMode       string    `json:"capability_mode"`
-	BaseURL              string    `json:"base_url"`
-	APIKeyCiphertext     string    `json:"-"`
-	ModelAnalysis        string    `json:"model_analysis"`
-	ModelRemediation     string    `json:"model_remediation"`
-	MaxRequestsPerMinute int       `json:"max_requests_per_minute"`
-	MaxTokensPerRequest  int       `json:"max_tokens_per_request"`
-	TimeoutSeconds       int       `json:"timeout_seconds"`
-	UpdatedBy            string    `json:"updated_by,omitempty"`
-	UpdatedAt            time.Time `json:"updated_at,omitempty"`
+	TenantID               string    `json:"tenant_id"`
+	Enabled                bool      `json:"enabled"`
+	CapabilityMode         string    `json:"capability_mode"`
+	BaseURL                string    `json:"base_url"`
+	APIKeyCiphertext       string    `json:"-"`
+	ModelAnalysis          string    `json:"model_analysis"`
+	ModelRemediation       string    `json:"model_remediation"`
+	MaxRequestsPerMinute   int       `json:"max_requests_per_minute"`
+	MaxTokensPerRequest    int       `json:"max_tokens_per_request"`
+	MaxTokensPerDay        int       `json:"max_tokens_per_day"`
+	MaxTokensPerUserPerDay int       `json:"max_tokens_per_user_per_day"`
+	TimeoutSeconds         int       `json:"timeout_seconds"`
+	UpdatedBy              string    `json:"updated_by,omitempty"`
+	UpdatedAt              time.Time `json:"updated_at,omitempty"`
 }
 
 // TenantPolicyRevision is an immutable snapshot of a tenant policy profile
@@ -4665,11 +4673,13 @@ func (p *Postgres) GetTenantLLMConfig(ctx context.Context, tenantID string) (*Te
 	}
 	var c TenantLLMConfig
 	err := p.pool.QueryRow(ctx, `SELECT tenant_id, enabled, capability_mode, base_url, api_key_ciphertext,
-  model_analysis, model_remediation, max_requests_per_minute, max_tokens_per_request, timeout_seconds,
+  model_analysis, model_remediation, max_requests_per_minute, max_tokens_per_request,
+  max_tokens_per_day, max_tokens_per_user_per_day, timeout_seconds,
   updated_by, updated_at
 FROM tenant_llm_configs WHERE tenant_id=$1`, tenantID).Scan(
 		&c.TenantID, &c.Enabled, &c.CapabilityMode, &c.BaseURL, &c.APIKeyCiphertext,
-		&c.ModelAnalysis, &c.ModelRemediation, &c.MaxRequestsPerMinute, &c.MaxTokensPerRequest, &c.TimeoutSeconds,
+		&c.ModelAnalysis, &c.ModelRemediation, &c.MaxRequestsPerMinute, &c.MaxTokensPerRequest,
+		&c.MaxTokensPerDay, &c.MaxTokensPerUserPerDay, &c.TimeoutSeconds,
 		&c.UpdatedBy, &c.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -4684,17 +4694,19 @@ func (p *Postgres) UpsertTenantLLMConfig(ctx context.Context, tenantID string, c
 	}
 	_, err := p.pool.Exec(ctx, `INSERT INTO tenant_llm_configs
 (tenant_id, enabled, capability_mode, base_url, api_key_ciphertext, model_analysis, model_remediation,
- max_requests_per_minute, max_tokens_per_request, timeout_seconds, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+ max_requests_per_minute, max_tokens_per_request, max_tokens_per_day, max_tokens_per_user_per_day,
+ timeout_seconds, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   enabled=EXCLUDED.enabled, capability_mode=EXCLUDED.capability_mode, base_url=EXCLUDED.base_url,
   api_key_ciphertext=EXCLUDED.api_key_ciphertext, model_analysis=EXCLUDED.model_analysis,
   model_remediation=EXCLUDED.model_remediation, max_requests_per_minute=EXCLUDED.max_requests_per_minute,
-  max_tokens_per_request=EXCLUDED.max_tokens_per_request, timeout_seconds=EXCLUDED.timeout_seconds,
+  max_tokens_per_request=EXCLUDED.max_tokens_per_request, max_tokens_per_day=EXCLUDED.max_tokens_per_day,
+  max_tokens_per_user_per_day=EXCLUDED.max_tokens_per_user_per_day, timeout_seconds=EXCLUDED.timeout_seconds,
   updated_by=EXCLUDED.updated_by, updated_at=now()`,
 		tenantID, c.Enabled, c.CapabilityMode, c.BaseURL, c.APIKeyCiphertext,
 		c.ModelAnalysis, c.ModelRemediation, c.MaxRequestsPerMinute, c.MaxTokensPerRequest,
-		c.TimeoutSeconds, updatedBy)
+		c.MaxTokensPerDay, c.MaxTokensPerUserPerDay, c.TimeoutSeconds, updatedBy)
 	return err
 }
 

@@ -38,16 +38,18 @@ type tenantLLMConfigResponse struct {
 }
 
 type tenantLLMConfigRequest struct {
-	Enabled              bool   `json:"enabled"`
-	CapabilityMode       string `json:"capability_mode"`
-	BaseURL              string `json:"base_url"`
-	APIKey               string `json:"api_key"`
-	ClearAPIKey          bool   `json:"clear_api_key"`
-	ModelAnalysis        string `json:"model_analysis"`
-	ModelRemediation     string `json:"model_remediation"`
-	MaxRequestsPerMinute int    `json:"max_requests_per_minute"`
-	MaxTokensPerRequest  int    `json:"max_tokens_per_request"`
-	TimeoutSeconds       int    `json:"timeout_seconds"`
+	Enabled                bool   `json:"enabled"`
+	CapabilityMode         string `json:"capability_mode"`
+	BaseURL                string `json:"base_url"`
+	APIKey                 string `json:"api_key"`
+	ClearAPIKey            bool   `json:"clear_api_key"`
+	ModelAnalysis          string `json:"model_analysis"`
+	ModelRemediation       string `json:"model_remediation"`
+	MaxRequestsPerMinute   int    `json:"max_requests_per_minute"`
+	MaxTokensPerRequest    int    `json:"max_tokens_per_request"`
+	MaxTokensPerDay        int    `json:"max_tokens_per_day"`
+	MaxTokensPerUserPerDay int    `json:"max_tokens_per_user_per_day"`
+	TimeoutSeconds         int    `json:"timeout_seconds"`
 }
 
 func validTenantLLMCapabilityMode(mode string) bool {
@@ -81,15 +83,17 @@ func envLLMConfigForTenant(base config.LLMConfig, tenant string) store.TenantLLM
 		timeout = 30
 	}
 	return store.TenantLLMConfig{
-		TenantID:             tenant,
-		Enabled:              enabled,
-		CapabilityMode:       mode,
-		BaseURL:              base.BaseURL,
-		ModelAnalysis:        base.ModelAnalysis,
-		ModelRemediation:     base.ModelRemediation,
-		MaxRequestsPerMinute: base.MaxRequestsPerMinute,
-		MaxTokensPerRequest:  base.MaxTokensPerRequest,
-		TimeoutSeconds:       timeout,
+		TenantID:               tenant,
+		Enabled:                enabled,
+		CapabilityMode:         mode,
+		BaseURL:                base.BaseURL,
+		ModelAnalysis:          base.ModelAnalysis,
+		ModelRemediation:       base.ModelRemediation,
+		MaxRequestsPerMinute:   base.MaxRequestsPerMinute,
+		MaxTokensPerRequest:    base.MaxTokensPerRequest,
+		MaxTokensPerDay:        base.MaxTokensPerDay,
+		MaxTokensPerUserPerDay: base.MaxTokensPerUserPerDay,
+		TimeoutSeconds:         timeout,
 	}
 }
 
@@ -97,6 +101,7 @@ func envLLMConfigForTenant(base config.LLMConfig, tenant string) store.TenantLLM
 // ("tenant" or "env"). A tenant row, even a disabled one, overrides env.
 func (a *API) effectiveLLMConfigForTenant(ctx context.Context, tenant string) (config.LLMConfig, string, bool, error) {
 	base := a.cfg.LLM
+	base.TenantID = tenant
 	llmStore, ok := a.store.(tenantLLMConfigStore)
 	if a.store == nil || !ok {
 		return base, "env", false, nil
@@ -132,6 +137,9 @@ func (a *API) effectiveLLMConfigForTenant(ctx context.Context, tenant string) (c
 	}
 	merged.MaxRequestsPerMinute = c.MaxRequestsPerMinute
 	merged.MaxTokensPerRequest = c.MaxTokensPerRequest
+	merged.MaxTokensPerDay = c.MaxTokensPerDay
+	merged.MaxTokensPerUserPerDay = c.MaxTokensPerUserPerDay
+	merged.TenantID = tenant
 	if !c.Enabled {
 		merged.CapabilityMode = "disabled"
 		merged.BaseURL = ""
@@ -166,13 +174,11 @@ func (a *API) llmServiceForTenant(ctx context.Context, tenant string) *llm.Servi
 	if _, ok := a.store.(tenantLLMConfigStore); a.store == nil || !ok {
 		return a.llmService()
 	}
-	effective, source, hasTenant, err := a.effectiveLLMConfigForTenant(ctx, tenant)
+	effective, source, _, err := a.effectiveLLMConfigForTenant(ctx, tenant)
 	if err != nil {
 		slog.Warn("tenant LLM config unusable; failing closed", "tenant", tenant, "error", err)
 	}
-	if !hasTenant {
-		return a.llmService()
-	}
+	effective.TenantID = tenant
 	a.llmMu.Lock()
 	if svc := a.llmTenantSvcs[tenant]; svc != nil {
 		a.llmMu.Unlock()
@@ -238,6 +244,14 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.MaxTokensPerRequest < 0 || req.MaxTokensPerRequest > 1000000 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_tokens_per_request must be between 0 and 1000000"})
+			return
+		}
+		if req.MaxTokensPerDay < 0 || req.MaxTokensPerDay > 100000000 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_tokens_per_day must be between 0 and 100000000"})
+			return
+		}
+		if req.MaxTokensPerUserPerDay < 0 || req.MaxTokensPerUserPerDay > 100000000 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_tokens_per_user_per_day must be between 0 and 100000000"})
 			return
 		}
 		timeout := req.TimeoutSeconds
@@ -312,16 +326,18 @@ func (a *API) tenantLLMConfig(w http.ResponseWriter, r *http.Request) {
 			modelRemediation = "gpt-4o"
 		}
 		c := &store.TenantLLMConfig{
-			TenantID:             tenant,
-			Enabled:              effectiveEnabled,
-			CapabilityMode:       mode,
-			BaseURL:              baseURL,
-			APIKeyCiphertext:     ciphertext,
-			ModelAnalysis:        modelAnalysis,
-			ModelRemediation:     modelRemediation,
-			MaxRequestsPerMinute: req.MaxRequestsPerMinute,
-			MaxTokensPerRequest:  req.MaxTokensPerRequest,
-			TimeoutSeconds:       timeout,
+			TenantID:               tenant,
+			Enabled:                effectiveEnabled,
+			CapabilityMode:         mode,
+			BaseURL:                baseURL,
+			APIKeyCiphertext:       ciphertext,
+			ModelAnalysis:          modelAnalysis,
+			ModelRemediation:       modelRemediation,
+			MaxRequestsPerMinute:   req.MaxRequestsPerMinute,
+			MaxTokensPerRequest:    req.MaxTokensPerRequest,
+			MaxTokensPerDay:        req.MaxTokensPerDay,
+			MaxTokensPerUserPerDay: req.MaxTokensPerUserPerDay,
+			TimeoutSeconds:         timeout,
 		}
 		if err := llmStore.UpsertTenantLLMConfig(r.Context(), tenant, c, actor); err != nil {
 			writeError(w, err)

@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- LLM daily token quotas (schema 69): tenant LLM config adds
+  `max_tokens_per_day` and `max_tokens_per_user_per_day` (validated 0-100000000,
+  0 = unlimited) plus env defaults `JANUS_LLM_MAX_TOKENS_PER_DAY` /
+  `JANUS_LLM_MAX_TOKENS_PER_USER_PER_DAY`; `llm.Service` sums tenant-scoped
+  `llm_provenance` tokens since UTC midnight per tenant and per job creator via
+  `store.LLMTokenUsageSince` and fails closed before provider calls when a
+  quota is reached (no HTTP call); per-tenant services cache tenant scope so
+  env-fallback tenants are attributed correctly; UI Fleet Command Tenant LLM
+  Configuration panel exposes both quotas. Unit/quota/provider-short-circuit
+  tests, live Postgres quota aggregation test, OpenAPI/API reference/GUIDE docs
+  updated.
 - Security & secret rotation health: admin-only `GET /api/admin/security-health`
   reports checks/warnings for command-signing/JWT/encryption/agent-master key
   configuration (including fallback warnings), TLS/mTLS enforcement, metrics
