@@ -46,6 +46,71 @@ fn glob_to_regex(glob: &str) -> String {
     out
 }
 
+/// Finds the byte offset where a line comment begins, skipping quoted strings
+/// (single, double and backtick with backslash escapes) so markers inside string
+/// literals are not treated as directives.
+fn comment_start(line: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q != '`' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' || ch == '`' {
+            quote = Some(ch);
+            continue;
+        }
+        let rest = &line[idx..];
+        if rest.starts_with("//")
+            || rest.starts_with('#')
+            || rest.starts_with("/*")
+            || rest.starts_with("--")
+            || rest.starts_with("<!--")
+            || rest.starts_with('*')
+        {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Returns the lower-cased comment portion of a source line (from the first
+/// comment opener onward) so inline directives can be recognized in comments.
+fn comment_tail(line: &str) -> String {
+    match comment_start(line) {
+        Some(pos) => line[pos..].to_ascii_lowercase(),
+        None => String::new(),
+    }
+}
+
+/// True when a line carries an inline suppression directive in a comment:
+/// `janus:ignore` / `janus:ignore-line` suppress the current line, and
+/// `janus:ignore-next-line` on the previous line suppresses the following line.
+/// Markers must appear in a comment (`//`, `#`, `/*`, `--`, `<!--`, `*`), so
+/// ordinary identifiers and string literals are not treated as directives.
+pub(crate) fn line_suppressed(text_lines: &[&str], line_idx: usize) -> bool {
+    let current = comment_tail(text_lines.get(line_idx).copied().unwrap_or(""));
+    let next_directive =
+        current.contains("janus:ignore-next-line") || current.contains("janus-ignore-next-line");
+    if !next_directive && (current.contains("janus:ignore") || current.contains("janus-ignore")) {
+        return true;
+    }
+    if line_idx > 0 {
+        let prev = comment_tail(text_lines[line_idx - 1]);
+        if prev.contains("janus:ignore-next-line") || prev.contains("janus-ignore-next-line") {
+            return true;
+        }
+    }
+    false
+}
+
 impl IgnoreRules {
     pub fn load(root: &Path) -> Self {
         let mut rules = Vec::new();
@@ -113,5 +178,31 @@ mod tests {
         assert!(rules.is_ignored(&dir, &dir.join("fixtures"), true));
         assert!(!rules.is_ignored(&dir, &dir.join("src").join("lib.rs"), false));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inline_suppression_markers_are_comment_scoped() {
+        let lines = [
+            "use_rsa(); // janus:ignore",
+            "// janus:ignore-next-line",
+            "use_rsa_again();",
+            "println!(\"// janus:ignore\");",
+            "let marker = \"janus:ignore\";",
+            "use_rsa(); // janus-ignore-line",
+            "/* janus:ignore */ use_rsa();",
+            "use_rsa(); // normal comment",
+            "// janus:ignore-next-line",
+            "use_rsa_after_next();",
+        ];
+        assert!(line_suppressed(&lines, 0));
+        assert!(!line_suppressed(&lines, 1));
+        assert!(line_suppressed(&lines, 2));
+        assert!(!line_suppressed(&lines, 3));
+        assert!(!line_suppressed(&lines, 4));
+        assert!(line_suppressed(&lines, 5));
+        assert!(line_suppressed(&lines, 6));
+        assert!(!line_suppressed(&lines, 7));
+        assert!(!line_suppressed(&lines, 8));
+        assert!(line_suppressed(&lines, 9));
     }
 }

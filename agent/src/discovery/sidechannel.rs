@@ -66,11 +66,13 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             let stripped = strip_comments(&text, &ext);
-
+            let text_lines: Vec<&str> = text.lines().collect();
             let stripped_lines: Vec<&str> = stripped.lines().collect();
 
             for (line_idx, stripped_line) in stripped_lines.iter().enumerate() {
-                if stripped_line.trim().is_empty() {
+                if stripped_line.trim().is_empty()
+                    || super::ignore::line_suppressed(&text_lines, line_idx)
+                {
                     continue;
                 }
                 for pat in &patterns {
@@ -492,5 +494,52 @@ mod tests {
         assert!(is_test_path(Path::new("src/components/Foo.test.tsx")));
         assert!(is_test_path(Path::new("pkg/tests/integration.rs")));
         assert!(!is_test_path(Path::new("src/components/Foo.tsx")));
+    }
+
+    #[test]
+    fn inline_suppression_skips_sidechannel_findings() {
+        use crate::config::AgentConfig;
+        let dir =
+            std::env::temp_dir().join(format!("janus-sidechannel-suppress-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("app")).unwrap();
+        fs::write(
+            dir.join("app/timing.go"),
+            "package app\n// janus:ignore-next-line\nif secret_key[0] == 0 { return }\nif secret_key[1] == 0 { return }\n",
+        )
+        .unwrap();
+        let cfg = AgentConfig {
+            scan_roots: vec![dir.display().to_string()],
+            report_path: dir.join("report.html").display().to_string(),
+            ..AgentConfig::default()
+        };
+        let result = scan(&cfg).unwrap();
+        let refs: Vec<&str> = result
+            .findings
+            .iter()
+            .map(|f| f.asset_ref.as_str())
+            .collect();
+        assert_eq!(
+            refs.len(),
+            1,
+            "suppressed line must not emit a finding: {refs:?}"
+        );
+        assert!(
+            refs[0].ends_with("#L4"),
+            "unsuppressed line should be reported: {refs:?}"
+        );
+        fs::remove_file(dir.join("app/timing.go")).unwrap();
+        fs::write(
+            dir.join("app/other.go"),
+            "package app\nif secret_key[0] == 0 { return } // janus:ignore\n",
+        )
+        .unwrap();
+        let second = scan(&cfg).unwrap();
+        assert!(
+            second.findings.is_empty(),
+            "same-line janus:ignore marker should suppress: {:?}",
+            second.findings
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

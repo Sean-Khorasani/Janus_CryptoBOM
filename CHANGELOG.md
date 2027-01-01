@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Inline agent finding suppression: source scanners (static regex/string
+  analysis and side-channel analysis) recognize comment-scoped
+  `janus:ignore` / `janus:ignore-line` markers on a line and
+  `janus:ignore-next-line` on the preceding line, skipping all matches on the
+  targeted line while ignoring markers inside string literals and ordinary
+  identifiers. Detection corpus and unit tests cover suppressed lines,
+  next-line directives, string-literal markers and same-line side-channel
+  suppressions; GUIDE updated.
 - Admin session revocation: `POST /api/admin/users/{username}/revoke-sessions`
   (admin-only, caller-tenant local users, `404` cross-tenant/unknown) mirrors
   the user's hash into `credential_overrides` with a fresh timestamp, advances

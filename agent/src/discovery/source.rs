@@ -429,6 +429,11 @@ pub fn scan(
             for (line_idx, (line, stripped_line)) in
                 text_lines.iter().zip(stripped_lines.iter()).enumerate()
             {
+                // Inline suppression: `// janus:ignore` on the line or
+                // `// janus:ignore-next-line` on the previous raw line skips it.
+                if super::ignore::line_suppressed(&text_lines, line_idx) {
+                    continue;
+                }
                 // Collect all pattern hits on this stripped line.
                 let mut line_hits: Vec<(&Pattern, regex::Match<'_>)> = Vec::new();
                 for pat in &patterns {
@@ -1346,6 +1351,21 @@ mod detection_corpus {
         ("app/pq.rs", "let kp = ML_DSA_keygen();", false),
         ("conf/hybrid.conf", "Groups = X25519MLKEM768\n", false),
         ("app/aes.go", "alg := AES_256", false),
+        (
+            "app/suppressed_inline.go",
+            "key := rsa.GenerateKey(rand.Reader, 2048) // janus:ignore\n",
+            false,
+        ),
+        (
+            "app/suppressed_next.rs",
+            "// janus:ignore-next-line\nlet key = Rsa::generate(2048);\n",
+            false,
+        ),
+        (
+            "app/not_suppressed_string.go",
+            "let key = rsa.GenerateKey(rand.Reader, 2048); let label = \"// janus:ignore\";\n",
+            true,
+        ),
     ];
 
     #[test]
