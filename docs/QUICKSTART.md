@@ -242,8 +242,11 @@ finds quantum-vulnerable crypto:
 
 ```bash
 janus-agent check ./src --format sarif --output janus-findings.sarif
+janus-agent check ./src --format json --output janus-check.json   # findings + negative-evidence coverage
+janus-agent check ./src --format cyclonedx --output janus-cbom.json
 janus-agent check ./src --changed-since origin/main      # only files changed vs a git ref
-# or the helper:
+janus-agent check ./src --fail-on high                   # gate threshold (any|info|low|medium|high|critical)
+# or the helper (SARIF + coverage JSON + CycloneDX CBOM):
 ./scripts/janus-ci.sh ./src --fail-on critical
 ```
 

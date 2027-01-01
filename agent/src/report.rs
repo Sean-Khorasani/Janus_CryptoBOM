@@ -76,6 +76,14 @@ pub fn write_html_report(path: &str, payload: &CbomTelemetryPayload) -> Result<(
 }
 
 pub fn write_sarif_report(path: &str, payload: &CbomTelemetryPayload) -> Result<()> {
+    let rendered = render_sarif(payload)?;
+    fs::write(path, rendered).with_context(|| format!("write SARIF report {path}"))?;
+    Ok(())
+}
+
+/// Renders the SARIF 2.1.0 report as a pretty-printed JSON string. Shared by
+/// the daemon report writer and `janus-agent check --format sarif`.
+pub fn render_sarif(payload: &CbomTelemetryPayload) -> Result<String> {
     let rules = vec![
         sarif_rule(
             "JANUS-PQC-001",
@@ -126,7 +134,7 @@ pub fn write_sarif_report(path: &str, payload: &CbomTelemetryPayload) -> Result<
                 "driver": {
                     "name": "Janus CryptoBOM Agent",
                     "version": env!("CARGO_PKG_VERSION"),
-                    "informationUri": "https://example.invalid/janus-cbom",
+                    "informationUri": "https://github.com/Sean-Khorasani/Janus_CryptoBOM",
                     "rules": rules
                 }
             },
@@ -139,9 +147,7 @@ pub fn write_sarif_report(path: &str, payload: &CbomTelemetryPayload) -> Result<
             }
         }]
     });
-    fs::write(path, serde_json::to_string_pretty(&sarif)?)
-        .with_context(|| format!("write SARIF report {path}"))?;
-    Ok(())
+    Ok(serde_json::to_string_pretty(&sarif)?)
 }
 
 fn sarif_rule(id: &str, name: &str) -> serde_json::Value {

@@ -191,6 +191,10 @@ pub(crate) struct ScanResult {
     /// OPS-007: number of source files skipped because their content was unchanged
     /// since the last scan (hash hit in scan_state, within the cache-age window).
     pub(crate) skipped: usize,
+    /// Candidate source/config files read from disk this scan (includes
+    /// `skipped` unchanged-cache hits). Reported as negative-evidence coverage
+    /// so a zero-finding result documents what was actually scanned.
+    pub(crate) files_scanned: usize,
 }
 
 /// Check once per scan whether the controller's LLM proxy is enabled.

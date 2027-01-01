@@ -1965,7 +1965,7 @@ observability:
 
 **Selected detail:**
 
-- **CI gate (1):** `janus-agent check ./src --format sarif --output janus-findings.sarif` (exit 0 clean, 1 on findings; scans source + binary + dependencies). Upload via `github/codeql-action/upload-sarif`, or `./scripts/janus-ci.sh ./src --fail-on critical`.
+- **CI gate (1):** `janus-agent check ./src --format sarif --output janus-findings.sarif` (scans source + binary + dependencies; formats `text` default, `json`, `sarif`, `cyclonedx`; exit 1 when findings match `--fail-on any|info|low|medium|high|critical`, default `any`). The `json` report includes a negative-evidence `coverage` section (source files scanned/analyzed/skipped, files without crypto inventory, components with and without findings, clean component paths, test-only algorithm counts, findings by rule and severity) so a clean result documents what was scanned. Upload SARIF via `github/codeql-action/upload-sarif`, or run `./scripts/janus-ci.sh ./src --fail-on critical` (writes SARIF, coverage JSON and CycloneDX CBOM).
 - **Side-channel detection (5):** `discovery/sidechannel.rs` flags secret-dependent branches (CRITICAL), non-constant-time MAC/hash comparison (HIGH), secret-indexed table lookups (MEDIUM), ciphertext equality (LOW).
 - **OSV severity (6):** CVSS → Janus level — 9.0+ Critical, 7.0–8.9 High, 4.0–6.9 Medium, 0.0–3.9 Low.
 - **Sandbox simulation (7):** `POST /api/sandbox/simulate` returns recommended KEM/signature, a unified-diff patch, impact estimate, and validation checklist — no execution.
@@ -2041,10 +2041,20 @@ databases, logs, and generated endpoint identity/state.
 ```yaml
 # .github/workflows/janus-scan.yml
 - uses: actions/checkout@v4
-- run: janus-agent check . --format sarif --output janus-findings.sarif
+- run: janus-agent check . --format sarif --output janus-findings.sarif --fail-on critical
+  continue-on-error: true
+- run: janus-agent check . --format json --output janus-check.json --fail-on critical
+  continue-on-error: true
 - uses: github/codeql-action/upload-sarif@v3
   with: { sarif_file: janus-findings.sarif }
 ```
+
+`janus-check.json` (`schema: janus-check-report-v1`) carries the findings plus a
+`coverage` object with the negative-evidence summary; pair it with the
+`--fail-on` exit code for the actual gate. `--format cyclonedx --output
+janus-cbom.json` emits the CycloneDX CBOM. Omit `--output` to print structured
+formats to stdout; text output always prints to stdout and is also written to
+`--output` when provided.
 
 ### API automation SDKs (Go and Python)
 

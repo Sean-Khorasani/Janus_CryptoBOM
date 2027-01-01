@@ -1,4 +1,5 @@
 mod baseline;
+mod check_report;
 mod command_cert;
 mod command_sig;
 mod comms;
@@ -53,6 +54,18 @@ pub enum Commands {
         /// CI gate). Falls back to a full scan if git is unavailable.
         #[arg(long, value_name = "GIT_REF")]
         changed_since: Option<String>,
+        /// Report format: text (human summary), json (findings + negative-evidence
+        /// coverage summary), sarif (SARIF 2.1.0), or cyclonedx (CycloneDX CBOM).
+        #[arg(long, default_value = "text", value_parser = ["text", "json", "sarif", "cyclonedx"])]
+        format: String,
+        /// Write the formatted report to this path (parent directories are created).
+        /// Structured formats print to stdout when omitted; text always prints.
+        #[arg(long, value_name = "PATH")]
+        output: Option<String>,
+        /// Exit 1 only when a finding meets or exceeds this severity
+        /// (any|info|low|medium|high|critical; default any = exit 1 on any finding).
+        #[arg(long, default_value = "any", value_parser = ["any", "info", "low", "medium", "high", "critical"])]
+        fail_on: String,
     },
     /// Generate `.janusbaseline` side-channel fingerprints for a path
     Baseline {
@@ -164,6 +177,9 @@ async fn main() -> Result<()> {
     if let Some(Commands::Check {
         path,
         changed_since,
+        format,
+        output,
+        fail_on,
     }) = args.command.clone()
     {
         let mut cfg = if std::path::Path::new(&args.config).exists() {
@@ -201,6 +217,8 @@ async fn main() -> Result<()> {
         // Static source analysis
         let source_result =
             discovery::source::scan(&cfg, false, None, true).context("source scan")?;
+        let source_files_scanned = source_result.files_scanned;
+        let unchanged_files_skipped = source_result.skipped;
         components.extend(source_result.components);
         evidence.extend(source_result.evidence);
 
@@ -240,26 +258,67 @@ async fn main() -> Result<()> {
         };
         policy::assess(&mut payload);
 
-        if !payload.findings.is_empty() {
-            for finding in &payload.findings {
-                let severity_str = match finding.severity {
-                    1 => "Info",
-                    2 => "Low",
-                    3 => "Medium",
-                    4 => "High",
-                    5 => "Critical",
-                    _ => "Unspecified",
-                };
-                println!(
-                    "Rule ID: {}, Title: {}, Severity: {}, Asset Ref: {}",
-                    finding.policy_rule_id, finding.title, severity_str, finding.asset_ref
+        // Render the requested report format. Text preserves the legacy line
+        // format and adds a coverage summary; JSON includes the negative-evidence
+        // coverage section; SARIF/CycloneDX reuse the daemon report renderers.
+        let rendered = match format.as_str() {
+            "json" => {
+                let report = check_report::build_check_report(
+                    &path,
+                    &payload,
+                    source_files_scanned,
+                    unchanged_files_skipped,
                 );
+                serde_json::to_string_pretty(&report).context("render JSON check report")?
             }
-            std::process::exit(1);
-        } else {
-            println!("No vulnerable cryptography found. Check passed.");
-            std::process::exit(0);
+            "sarif" => report::render_sarif(&payload).context("render SARIF report")?,
+            "cyclonedx" => payload.cyclone_dx_json.clone(),
+            _ => check_report::build_check_text(
+                &path,
+                &payload,
+                source_files_scanned,
+                unchanged_files_skipped,
+            ),
+        };
+
+        match &output {
+            Some(out_path) if !out_path.trim().is_empty() => {
+                if let Some(parent) = std::path::Path::new(out_path).parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent).with_context(|| {
+                            format!("create report directory {}", parent.display())
+                        })?;
+                    }
+                }
+                std::fs::write(out_path, &rendered)
+                    .with_context(|| format!("write {format} report to {out_path}"))?;
+                if format == "text" {
+                    println!("{rendered}");
+                } else {
+                    let label = match format.as_str() {
+                        "json" => "JSON",
+                        "sarif" => "SARIF",
+                        "cyclonedx" => "CycloneDX",
+                        other => other,
+                    };
+                    println!(
+                        "Wrote {label} report to {out_path} ({} finding(s), {} component(s)).",
+                        payload.findings.len(),
+                        payload.components.len()
+                    );
+                }
+            }
+            _ => println!("{rendered}"),
         }
+
+        let should_fail = check_report::exceeds_fail_threshold(&payload, &fail_on);
+        if format == "text" && !should_fail && !payload.findings.is_empty() {
+            println!("No findings at or above {fail_on} threshold.");
+        }
+        if should_fail {
+            std::process::exit(1);
+        }
+        std::process::exit(0);
     }
 
     run_agent(&args).await

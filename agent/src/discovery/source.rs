@@ -337,6 +337,7 @@ pub fn scan(
                 Ok(v) => v,
                 Err(_) => continue,
             };
+            out.files_scanned += 1;
             // OPS-007: skip unchanged + cache-fresh files; otherwise record the hash
             // and proceed. The scan_state upsert is committed here (before parsing) so
             // it happens exactly once regardless of which analysis branch runs below.

@@ -7,6 +7,30 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- `janus-agent check` structured reports and negative-evidence coverage
+  (JT-029/JT-023 docs alignment): adds `--format text|json|sarif|cyclonedx`,
+  `--output <path>` (creates parent directories) and `--fail-on
+  any|info|low|medium|high|critical` to the offline CI gate. Default `text`
+  keeps the legacy `Rule ID: ...` lines and `No vulnerable cryptography
+  found. Check passed.` sentinel, adding a coverage summary line.
+  `--format sarif` emits SARIF 2.1.0 via a shared `report::render_sarif`
+  renderer (driver `informationUri` fixed to the project repository);
+  `--format cyclonedx` writes the CycloneDX CBOM; `--format json`
+  (`schema: janus-check-report-v1`) includes findings plus a `coverage`
+  negative-evidence section: source files scanned/analyzed, unchanged cache
+  skips, files with inventory components, files without crypto inventory,
+  components with/without findings, clean component paths (sample capped at
+  100 with truncation flag), test-only algorithm/component counts, languages,
+  component types, evidence/network observation counts, findings by rule and
+  severity, and a `negative_evidence` boolean. `ScanResult` now tracks
+  `files_scanned` from the static scanner so clean scans report what was
+  actually analyzed. Rewrote `scripts/janus-ci.sh` to parse `--fail-on`
+  correctly, default to `janus-agent`, keep its gate status separate from
+  expected non-zero `check` exits when findings exist, and emit SARIF,
+  coverage JSON and CycloneDX artifacts. Docs updated in GUIDE and QUICKSTART
+  (the previously documented `--format`/`--output` flags did not exist
+  before this change), plus Rust unit tests for report builders, threshold
+  mapping, coverage counts and clean-component sampling cap.
 - SOC case bulk actions and Kanban board (JT-042): adds
   `POST /api/cases/bulk-update` (operator/admin, `case_ids` 1-100 deduped,
   optional `status`/`priority`/`queue`/`assignee` with empty `assignee`
