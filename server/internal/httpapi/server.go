@@ -56,6 +56,9 @@ type API struct {
 	// then reports "draining" and new non-health requests receive 503 so load
 	// balancers stop routing traffic while in-flight requests finish.
 	draining atomic.Bool
+	// llmBatchDraining guards the per-API durable LLM batch worker pool from
+	// overlapping drains triggered by request kicks and the background poller.
+	llmBatchDraining atomic.Bool
 }
 
 // BeginDraining flips the API into draining mode (OPS-001). After this call the
@@ -189,6 +192,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/llm/analyze", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.llmAnalyze)))
 	// Admin-initiated batch analysis (LLM-022): select N findings or a filter, one request.
 	mux.Handle("/api/llm/analyze/batch", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.llmAnalyzeBatch)))
+	mux.HandleFunc("/api/llm/batches", api.llmBatchStatus)
 	mux.HandleFunc("/api/llm/batches/", api.llmBatchStatus)
 	mux.HandleFunc("/api/llm/jobs", api.llmJobs)
 	mux.HandleFunc("/api/llm/jobs/", api.llmJobs)

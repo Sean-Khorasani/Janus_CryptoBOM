@@ -1797,12 +1797,45 @@ paths:
       summary: Read one versioned compliance control rule with attestation
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
       responses: { '200': { description: Rule }, '404': { $ref: '#/components/responses/NotFound' } }
+  /api/llm/batches:
+    get:
+      tags: [LLM]
+      summary: List caller-tenant durable LLM analysis batches
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 200 } }
+      responses:
+        '200':
+          description: Tenant batches with computed item counts and status
+          headers:
+            X-Total-Count: { schema: { type: integer } }
   /api/llm/batches/{id}:
     get:
       tags: [LLM]
-      summary: LLM analysis batch progress summary
+      summary: LLM analysis batch progress summary (counts, status, jobs, per-item errors)
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
-      responses: { '200': { description: Batch status } }
+      responses:
+        '200': { description: Batch status }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/llm/batches/{id}/cancel:
+    post:
+      tags: [LLM]
+      summary: Cancel queued/running items in a tenant LLM batch (operator/admin; audited)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Cancelled batch summary }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Batch is already finished }
+  /api/llm/batches/{id}/retry:
+    post:
+      tags: [LLM]
+      summary: Requeue failed items in a tenant LLM batch (operator/admin; audited)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Retried batch summary }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Batch is cancelled or has no failed items }
   /api/llm/provenance/{finding_id}:
     get:
       tags: [LLM]

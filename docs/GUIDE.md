@@ -292,7 +292,9 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_LLM_MODEL_ANALYSIS` / `JANUS_LLM_MODEL_REMEDIATION` | `gpt-4o-mini` / `gpt-4o` | Models for analysis / remediation |
 | `JANUS_LLM_TIMEOUT_SECONDS` | `30` | LLM request timeout (5–300) |
 | `JANUS_LLM_MAX_RETRIES` | `2` | LLM retries (0–5) |
-| `JANUS_LLM_MAX_CONCURRENT` | `4` | LLM concurrent requests (1–32) |
+| `JANUS_LLM_MAX_CONCURRENT` | `4` | LLM concurrent requests (1-32) |
+| `JANUS_LLM_BATCH_WORKER_INTERVAL` | `2s` | Poll interval for the durable LLM batch worker (`<=0` disables; queued items resume on restart) |
+| `JANUS_LLM_BATCH_TTL` | `168h` | Retention before completed/expired batch metadata and items are pruned (7 days) |
 
 ### 4.2 Agent configuration (`janus-agent.toml`)
 
@@ -608,9 +610,26 @@ exception workflow), **Policy Studio** (profile authoring + activation),
 per-agent scan config, diagnostics), **Agility** (crypto-agility scorecard —
 hardcode index, blast radius, negotiation coverage), **Wave Plans** (phased
 migration planning with readiness checklist + dependency ordering), and **LLM
-Analysis** (provider status, per-model usage/cost, analysis jobs — active only
+Analysis** (provider status, per-model usage/cost, analysis jobs - active only
 when an LLM provider is configured). All data shown is scoped to the signed-in
 user's tenant (WP-020).
+
+**Durable LLM analysis batches.** `POST /api/llm/analyze/batch` persists a
+tenant-scoped batch and one queued item per finding (schema migration 63:
+`llm_batches`/`llm_batch_items`) instead of keeping progress only in process
+memory. A background worker (`JANUS_LLM_BATCH_WORKER_INTERVAL`, default 2s,
+started on every replica) claims queued items with `FOR UPDATE SKIP LOCKED`,
+rebuilds metadata-only evidence server-side, runs the analysis or remediation
+pipeline, and records completion/failure; items still queued survive restarts
+and replica changes. `GET /api/llm/batches` lists caller-tenant batches and
+`GET /api/llm/batches/{id}` returns computed counts, status
+(`queued`/`running`/`completed`/`partial`/`failed`/`cancelled`/`cancelling`),
+`done`, `jobs` and per-item errors. Operators/admins can
+`POST /api/llm/batches/{id}/cancel` (cancels queued/running items and prevents
+claims; audited `LLM_BATCH_CANCEL`) or `POST /api/llm/batches/{id}/retry`
+(requeues failed items; audited `LLM_BATCH_RETRY`). Batch rows expire after
+`JANUS_LLM_BATCH_TTL` (default 7 days) and are pruned by the worker; both
+tables are included in tenant DSAR export/purge.
 
 **Typical workflows:** an *operator* triages critical/high findings, runs a dry-run
 simulation, creates a wave plan, records approval, enqueues signed migrations and

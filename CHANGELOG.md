@@ -7,6 +7,22 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Durable tenant-scoped LLM analysis batches (schema migration 63:
+  `llm_batches`/`llm_batch_items`): `POST /api/llm/analyze/batch` persists the
+  batch and per-finding items with a configurable TTL
+  (`JANUS_LLM_BATCH_TTL`, default 7 days); a background worker
+  (`JANUS_LLM_BATCH_WORKER_INTERVAL`, default 2s) claims queued items with
+  `FOR UPDATE SKIP LOCKED` across replicas, reclaims stale leases, rebuilds
+  metadata-only evidence server-side, and records results/errors; queued work
+  survives restarts. `GET /api/llm/batches` lists tenant batches,
+  `GET /api/llm/batches/{id}` returns computed counts/status/jobs/errors, and
+  operator/admin `POST .../cancel` (audit `LLM_BATCH_CANCEL`) or `POST .../retry`
+  (audit `LLM_BATCH_RETRY`, 409 guards) manage items. Batches/items are included
+  in tenant DSAR export/purge. Unit tests cover creation/dedup/audit, tenant
+  isolation, list/status/cancel/retry guards, worker processing/failure/disabled
+  LLM; live Postgres verified restart durability, cancel skip, retry completion
+  and TTL pruning (LLM-BATCH-LIVE-OK). OpenAPI/API reference/architecture/guide
+  updated.
 - Fleet Command **Tenant Settings** dashboard panel: admin editing of
   display name, primary color, support email/URL, API-token/local-user
   quotas and legal hold (reason required while active, disabled when

@@ -73,6 +73,27 @@ func TestExportWorkerIntervalConfig(t *testing.T) {
 	}
 }
 
+func TestLLMBatchWorkerAndTTLConfig(t *testing.T) {
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
+	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")
+	t.Setenv("JANUS_LLM_BATCH_WORKER_INTERVAL", "")
+	t.Setenv("JANUS_LLM_BATCH_TTL", "")
+	cfg := FromEnv()
+	if cfg.LLMBatchWorkerInterval != DefaultLLMBatchWorkerInterval || cfg.LLMBatchTTL != DefaultLLMBatchTTL {
+		t.Fatalf("defaults = %v/%v", cfg.LLMBatchWorkerInterval, cfg.LLMBatchTTL)
+	}
+	t.Setenv("JANUS_LLM_BATCH_WORKER_INTERVAL", "5s")
+	t.Setenv("JANUS_LLM_BATCH_TTL", "48h")
+	cfg = FromEnv()
+	if cfg.LLMBatchWorkerInterval != 5*time.Second || cfg.LLMBatchTTL != 48*time.Hour {
+		t.Fatalf("explicit = %v/%v", cfg.LLMBatchWorkerInterval, cfg.LLMBatchTTL)
+	}
+	t.Setenv("JANUS_LLM_BATCH_WORKER_INTERVAL", "0s")
+	if got := FromEnv().LLMBatchWorkerInterval; got != 0 {
+		t.Fatalf("disabled LLMBatchWorkerInterval = %v", got)
+	}
+}
+
 func TestGRPCMaxRecvBytesIsBoundedAndConfigurable(t *testing.T) {
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY", "environment-command-signing-key")
 	t.Setenv("JANUS_COMMAND_SIGNING_KEY_FILE", "")

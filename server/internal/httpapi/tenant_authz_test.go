@@ -191,17 +191,17 @@ func TestLLMChildRoutesEnforceFindingTenantOwnership(t *testing.T) {
 }
 
 func TestLLMBatchStatusTenantIsolation(t *testing.T) {
-	batch := &batchState{BatchID: "batch-tenant-test", TenantID: "beta", CreatedBy: "bob", Jobs: map[string]string{}}
-	llmBatches.Store(batch.BatchID, batch)
-	defer llmBatches.Delete(batch.BatchID)
-	api := &API{}
+	st := newBatchMockStore()
+	st.batches["batch-tenant-test"] = &store.LLMBatch{BatchID: "batch-tenant-test", TenantID: "beta", CreatedBy: "bob"}
+	st.items["batch-tenant-test"] = []store.LLMBatchItem{{BatchID: "batch-tenant-test", FindingID: "f1", JobID: "j1", Status: "queued"}}
+	api := &API{store: st}
 	rr := httptest.NewRecorder()
-	api.llmBatchStatus(rr, httptest.NewRequest(http.MethodGet, "/api/llm/batches/"+batch.BatchID, nil).WithContext(complianceCtx("operator", "alice", "acme")))
+	api.llmBatchStatus(rr, httptest.NewRequest(http.MethodGet, "/api/llm/batches/batch-tenant-test", nil).WithContext(complianceCtx("operator", "alice", "acme")))
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant batch status = %d, want 404", rr.Code)
 	}
 	rr = httptest.NewRecorder()
-	api.llmBatchStatus(rr, httptest.NewRequest(http.MethodGet, "/api/llm/batches/"+batch.BatchID, nil).WithContext(complianceCtx("operator", "bob", "beta")))
+	api.llmBatchStatus(rr, httptest.NewRequest(http.MethodGet, "/api/llm/batches/batch-tenant-test", nil).WithContext(complianceCtx("operator", "bob", "beta")))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("own-tenant batch status = %d, want 200", rr.Code)
 	}

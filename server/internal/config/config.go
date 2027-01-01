@@ -31,6 +31,8 @@ const (
 	DefaultAgentStallSeconds       = 300
 	DefaultCertAlertInterval       = 12 * time.Hour
 	DefaultExportWorkerInterval    = 2 * time.Second
+	DefaultLLMBatchWorkerInterval  = 2 * time.Second
+	DefaultLLMBatchTTL             = 7 * 24 * time.Hour
 	DefaultGRPCMaxRecvBytes        = 32 * 1024 * 1024
 	DefaultGracefulShutdownSeconds = 30
 	// DefaultAPIRateLimitPerMin caps requests per client IP per minute across the whole
@@ -159,6 +161,12 @@ type Config struct {
 	// ExportWorkerInterval controls how often the background worker polls for
 	// pending async export jobs (JANUS_EXPORT_WORKER_INTERVAL; <=0 disables).
 	ExportWorkerInterval time.Duration
+	// LLMBatchWorkerInterval controls how often the durable LLM batch worker
+	// polls for queued batch items (JANUS_LLM_BATCH_WORKER_INTERVAL; <=0 disables).
+	LLMBatchWorkerInterval time.Duration
+	// LLMBatchTTL is how long durable LLM batch metadata/items are retained
+	// before pruning (JANUS_LLM_BATCH_TTL; default 7 days).
+	LLMBatchTTL time.Duration
 	// AgentUpdateDir optionally holds signed-update artifacts named
 	// janus-agent-<linux|windows>-<amd64|arm64>[.exe]; its hashes/sizes are
 	// advertised in the signed update manifest and downloadable by agents.
@@ -350,6 +358,8 @@ func FromEnv() Config {
 		TraceSampleRatio:        floatEnv("JANUS_TRACES_SAMPLE_RATIO", 1.0),
 		CertAlertInterval:       durationEnv("JANUS_CERT_ALERT_INTERVAL", DefaultCertAlertInterval),
 		ExportWorkerInterval:    durationEnv("JANUS_EXPORT_WORKER_INTERVAL", DefaultExportWorkerInterval),
+		LLMBatchWorkerInterval:  durationEnv("JANUS_LLM_BATCH_WORKER_INTERVAL", DefaultLLMBatchWorkerInterval),
+		LLMBatchTTL:             durationEnv("JANUS_LLM_BATCH_TTL", DefaultLLMBatchTTL),
 		AgentUpdateDir:          getStr("JANUS_AGENT_UPDATE_DIR"),
 		AgentUpdateVersion:      getStr("JANUS_AGENT_UPDATE_VERSION"),
 		AgentAuthMode:           env("JANUS_AGENT_AUTH_MODE", DefaultAgentAuthMode),

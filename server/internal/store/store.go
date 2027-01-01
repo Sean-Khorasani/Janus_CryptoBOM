@@ -160,6 +160,14 @@ type Store interface {
 	CompleteExportJob(ctx context.Context, jobID string, body []byte, filename, contentType string) error
 	FailExportJob(ctx context.Context, jobID, errMsg string) error
 	PruneExpiredExportJobs(ctx context.Context) error
+	CreateLLMBatch(ctx context.Context, batch *LLMBatch, items []LLMBatchItem) error
+	GetLLMBatch(ctx context.Context, tenantID, batchID string) (*LLMBatch, error)
+	ListLLMBatches(ctx context.Context, tenantID string, limit int) ([]LLMBatch, error)
+	CancelLLMBatch(ctx context.Context, tenantID, batchID string) (*LLMBatch, error)
+	RetryFailedLLMBatchItems(ctx context.Context, tenantID, batchID string) (*LLMBatch, error)
+	ClaimNextLLMBatchItem(ctx context.Context) (*LLMBatchItem, error)
+	CompleteLLMBatchItem(ctx context.Context, batchID, findingID, status, errMsg string) error
+	PruneExpiredLLMBatches(ctx context.Context) error
 	GetAssetMetadata(ctx context.Context, hostUUID string) (*AssetMetadata, error)
 	UpsertAssetMetadata(ctx context.Context, m *AssetMetadata, updatedBy string) error
 	DeleteAssetMetadata(ctx context.Context, hostUUID, deletedBy string) (bool, error)
@@ -338,6 +346,44 @@ type ScanFindingDiff struct {
 
 // ExportJob is a tenant-scoped asynchronous export request and its generated
 // downloadable artifact. Body is omitted from JSON metadata responses.
+// LLMBatch is a durable tenant-scoped batch of LLM analysis jobs. Summary
+// counts (total/queued/running/completed/failed/cancelled) are computed from
+// llm_batch_items on read so replicas cannot drift out of sync.
+type LLMBatch struct {
+	BatchID         string            `json:"batch_id"`
+	TenantID        string            `json:"tenant_id,omitempty"`
+	CreatedBy       string            `json:"created_by"`
+	JobType         string            `json:"job_type,omitempty"`
+	Skipped         int               `json:"skipped"`
+	CancelRequested bool              `json:"cancel_requested"`
+	Status          string            `json:"status,omitempty"`
+	Total           int               `json:"total"`
+	Queued          int               `json:"queued"`
+	Running         int               `json:"running"`
+	Completed       int               `json:"completed"`
+	Failed          int               `json:"failed"`
+	Cancelled       int               `json:"cancelled"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
+	CancelledAt     *time.Time        `json:"cancelled_at,omitempty"`
+	ExpiresAt       *time.Time        `json:"expires_at,omitempty"`
+	Jobs            map[string]string `json:"jobs,omitempty"`
+	Errors          map[string]string `json:"errors,omitempty"`
+}
+
+// LLMBatchItem is one queued finding job within an LLM batch. TenantID and
+// JobType are joined from the parent batch when claimed by the worker.
+type LLMBatchItem struct {
+	BatchID   string `json:"batch_id"`
+	TenantID  string `json:"tenant_id,omitempty"`
+	FindingID string `json:"finding_id"`
+	JobID     string `json:"job_id"`
+	JobType   string `json:"job_type,omitempty"`
+	Status    string `json:"status"`
+	Attempts  int    `json:"attempts"`
+	Error     string `json:"error,omitempty"`
+}
+
 type ExportJob struct {
 	JobID       string     `json:"job_id"`
 	TenantID    string     `json:"tenant_id,omitempty"`
@@ -1808,6 +1854,36 @@ CREATE INDEX IF NOT EXISTS idx_export_jobs_status ON export_jobs(status, created
 	{62, "Agent update policy maintenance windows (UTC HH:MM start/end)", `
 ALTER TABLE agent_update_policies ADD COLUMN IF NOT EXISTS maintenance_start TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_update_policies ADD COLUMN IF NOT EXISTS maintenance_end TEXT NOT NULL DEFAULT '';
+`},
+	{63, "Durable tenant LLM analysis batches with cancel, retry and TTL", `
+CREATE TABLE IF NOT EXISTS llm_batches (
+  batch_id         TEXT PRIMARY KEY,
+  tenant_id        TEXT NOT NULL DEFAULT 'default',
+  created_by       TEXT NOT NULL DEFAULT '',
+  job_type         TEXT NOT NULL DEFAULT '',
+  skipped          INT NOT NULL DEFAULT 0,
+  cancel_requested BOOLEAN NOT NULL DEFAULT false,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  cancelled_at     TIMESTAMPTZ,
+  expires_at       TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_llm_batches_tenant_created ON llm_batches(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_llm_batches_expires ON llm_batches(expires_at);
+CREATE TABLE IF NOT EXISTS llm_batch_items (
+  batch_id     TEXT NOT NULL REFERENCES llm_batches(batch_id) ON DELETE CASCADE,
+  finding_id   TEXT NOT NULL,
+  job_id       TEXT NOT NULL DEFAULT '',
+  status       TEXT NOT NULL DEFAULT 'queued',
+  attempts     INT NOT NULL DEFAULT 0,
+  error        TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at   TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  PRIMARY KEY (batch_id, finding_id)
+);
+CREATE INDEX IF NOT EXISTS idx_llm_batch_items_status ON llm_batch_items(status, created_at);
 `},
 }
 
@@ -5485,6 +5561,293 @@ WHERE status IN ('completed','failed') AND expires_at IS NOT NULL AND expires_at
 	return err
 }
 
+// llmBatchStatusString derives the externally visible batch state from its
+// item counts and cancellation flag.
+func llmBatchStatusString(b *LLMBatch) string {
+	if b == nil {
+		return ""
+	}
+	if b.CancelRequested {
+		if b.Running > 0 {
+			return "cancelling"
+		}
+		return "cancelled"
+	}
+	if b.Running > 0 {
+		return "running"
+	}
+	if b.Queued > 0 {
+		return "queued"
+	}
+	if b.Failed > 0 && b.Completed > 0 {
+		return "partial"
+	}
+	if b.Failed > 0 {
+		return "failed"
+	}
+	return "completed"
+}
+
+// CreateLLMBatch inserts a durable batch and its queued finding items atomically.
+func (p *Postgres) CreateLLMBatch(ctx context.Context, batch *LLMBatch, items []LLMBatchItem) error {
+	if batch == nil {
+		return errors.New("nil LLM batch")
+	}
+	if batch.TenantID == "" {
+		batch.TenantID = "default"
+	}
+	if batch.BatchID == "" {
+		batch.BatchID = uuid.NewString()
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `INSERT INTO llm_batches
+(batch_id, tenant_id, created_by, job_type, skipped, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6) RETURNING created_at, updated_at`,
+		batch.BatchID, batch.TenantID, batch.CreatedBy, batch.JobType, batch.Skipped, batch.ExpiresAt).
+		Scan(&batch.CreatedAt, &batch.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	for _, it := range items {
+		status := it.Status
+		if status == "" {
+			status = "queued"
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO llm_batch_items
+(batch_id, finding_id, job_id, status, error) VALUES ($1,$2,$3,$4,$5)`,
+			batch.BatchID, it.FindingID, it.JobID, status, it.Error); err != nil {
+			return err
+		}
+	}
+	batch.Total = len(items)
+	batch.Queued = 0
+	for _, it := range items {
+		if it.Status == "" || it.Status == "queued" {
+			batch.Queued++
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// GetLLMBatch returns one tenant-scoped batch with counts, jobs and errors.
+func (p *Postgres) GetLLMBatch(ctx context.Context, tenantID, batchID string) (*LLMBatch, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var b LLMBatch
+	err := p.pool.QueryRow(ctx, `SELECT batch_id, tenant_id, created_by, job_type, skipped,
+  cancel_requested, created_at, updated_at, cancelled_at, expires_at
+FROM llm_batches WHERE batch_id=$1 AND tenant_id=$2`, batchID, tenantID).Scan(
+		&b.BatchID, &b.TenantID, &b.CreatedBy, &b.JobType, &b.Skipped,
+		&b.CancelRequested, &b.CreatedAt, &b.UpdatedAt, &b.CancelledAt, &b.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `SELECT finding_id, job_id, status, error
+FROM llm_batch_items WHERE batch_id=$1 ORDER BY created_at, finding_id`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	b.Jobs = map[string]string{}
+	errorsByFinding := map[string]string{}
+	for rows.Next() {
+		var findingID, jobID, status, errMsg string
+		if err := rows.Scan(&findingID, &jobID, &status, &errMsg); err != nil {
+			return nil, err
+		}
+		b.Total++
+		switch status {
+		case "queued":
+			b.Queued++
+		case "running":
+			b.Running++
+		case "completed":
+			b.Completed++
+		case "failed":
+			b.Failed++
+		case "cancelled":
+			b.Cancelled++
+		}
+		if jobID != "" {
+			b.Jobs[findingID] = jobID
+		}
+		if errMsg != "" {
+			errorsByFinding[findingID] = errMsg
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(errorsByFinding) > 0 {
+		b.Errors = errorsByFinding
+	}
+	b.Status = llmBatchStatusString(&b)
+	return &b, nil
+}
+
+// ListLLMBatches lists recent tenant batches with computed item counts.
+func (p *Postgres) ListLLMBatches(ctx context.Context, tenantID string, limit int) ([]LLMBatch, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := p.pool.Query(ctx, `SELECT b.batch_id, b.tenant_id, b.created_by, b.job_type,
+  b.skipped, b.cancel_requested, b.created_at, b.updated_at, b.cancelled_at, b.expires_at,
+  COUNT(i.finding_id)::int,
+  COUNT(*) FILTER (WHERE i.status='queued')::int,
+  COUNT(*) FILTER (WHERE i.status='running')::int,
+  COUNT(*) FILTER (WHERE i.status='completed')::int,
+  COUNT(*) FILTER (WHERE i.status='failed')::int,
+  COUNT(*) FILTER (WHERE i.status='cancelled')::int
+FROM llm_batches b
+LEFT JOIN llm_batch_items i ON i.batch_id=b.batch_id
+WHERE b.tenant_id=$1
+GROUP BY b.batch_id
+ORDER BY b.created_at DESC, b.batch_id DESC
+LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMBatch{}
+	for rows.Next() {
+		var b LLMBatch
+		if err := rows.Scan(&b.BatchID, &b.TenantID, &b.CreatedBy, &b.JobType,
+			&b.Skipped, &b.CancelRequested, &b.CreatedAt, &b.UpdatedAt, &b.CancelledAt, &b.ExpiresAt,
+			&b.Total, &b.Queued, &b.Running, &b.Completed, &b.Failed, &b.Cancelled); err != nil {
+			return nil, err
+		}
+		b.Status = llmBatchStatusString(&b)
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// CancelLLMBatch flags a tenant batch cancelled and cancels its queued/running
+// items so no further LLM calls are claimed.
+func (p *Postgres) CancelLLMBatch(ctx context.Context, tenantID, batchID string) (*LLMBatch, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `UPDATE llm_batches
+SET cancel_requested=true, cancelled_at=COALESCE(cancelled_at, now()), updated_at=now()
+WHERE batch_id=$1 AND tenant_id=$2`, batchID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, pgx.ErrNoRows
+	}
+	if _, err := tx.Exec(ctx, `UPDATE llm_batch_items
+SET status='cancelled', error='cancelled', updated_at=now(), completed_at=now()
+WHERE batch_id=$1 AND status IN ('queued','running')`, batchID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return p.GetLLMBatch(ctx, tenantID, batchID)
+}
+
+// RetryFailedLLMBatchItems resets failed items to queued for another worker pass.
+func (p *Postgres) RetryFailedLLMBatchItems(ctx context.Context, tenantID, batchID string) (*LLMBatch, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var exists bool
+	if err := tx.QueryRow(ctx, `UPDATE llm_batches SET updated_at=now()
+WHERE batch_id=$1 AND tenant_id=$2 RETURNING true`, batchID, tenantID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE llm_batch_items
+SET status='queued', error='', updated_at=now(), started_at=NULL, completed_at=NULL
+WHERE batch_id=$1 AND status='failed'`, batchID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return p.GetLLMBatch(ctx, tenantID, batchID)
+}
+
+// ClaimNextLLMBatchItem claims one queued item across replicas using
+// FOR UPDATE SKIP LOCKED. Running items whose worker lease is older than ten
+// minutes are reclaimed so a crashed replica does not strand the batch.
+func (p *Postgres) ClaimNextLLMBatchItem(ctx context.Context) (*LLMBatchItem, error) {
+	var it LLMBatchItem
+	err := p.pool.QueryRow(ctx, `WITH next AS (
+  SELECT i.batch_id, i.finding_id
+  FROM llm_batch_items i
+  JOIN llm_batches b ON b.batch_id=i.batch_id
+  WHERE (i.status='queued' OR
+         (i.status='running' AND i.started_at IS NOT NULL AND i.started_at < now() - interval '10 minutes'))
+    AND NOT b.cancel_requested
+    AND (b.expires_at IS NULL OR b.expires_at > now())
+  ORDER BY i.created_at ASC, i.batch_id ASC, i.finding_id ASC
+  LIMIT 1
+  FOR UPDATE OF i SKIP LOCKED
+)
+UPDATE llm_batch_items i
+SET status='running', attempts=i.attempts+1, error='',
+    started_at=now(), completed_at=NULL, updated_at=now()
+FROM next, llm_batches b
+WHERE i.batch_id=next.batch_id AND i.finding_id=next.finding_id AND b.batch_id=i.batch_id
+RETURNING i.batch_id, b.tenant_id, i.finding_id, i.job_id, b.job_type,
+          i.status, i.attempts, i.error`).Scan(
+		&it.BatchID, &it.TenantID, &it.FindingID, &it.JobID, &it.JobType,
+		&it.Status, &it.Attempts, &it.Error)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &it, nil
+}
+
+// CompleteLLMBatchItem records the outcome of a claimed item. Status "queued"
+// releases the item for retry (e.g. graceful shutdown) without marking it done.
+func (p *Postgres) CompleteLLMBatchItem(ctx context.Context, batchID, findingID, status, errMsg string) error {
+	_, err := p.pool.Exec(ctx, `WITH done AS (
+  UPDATE llm_batch_items
+  SET status=$3, error=$4, updated_at=now(),
+      started_at=CASE WHEN $3='queued' THEN NULL ELSE started_at END,
+      completed_at=CASE WHEN $3 IN ('completed','failed','cancelled') THEN now() ELSE NULL END
+  WHERE batch_id=$1 AND finding_id=$2 AND status='running'
+  RETURNING batch_id
+)
+UPDATE llm_batches SET updated_at=now() WHERE batch_id IN (SELECT batch_id FROM done)`,
+		batchID, findingID, status, errMsg)
+	return err
+}
+
+// PruneExpiredLLMBatches deletes batches past their TTL; items cascade.
+func (p *Postgres) PruneExpiredLLMBatches(ctx context.Context) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM llm_batches
+WHERE expires_at IS NOT NULL AND expires_at < now()`)
+	return err
+}
+
 // AgentUpdatePolicy is the per-tenant agent auto-update rollout policy:
 // agents only receive update artifacts when their update channel matches,
 // rollouts are not paused, and (for staged rollouts) their deterministic
@@ -5584,6 +5947,8 @@ type TenantDataExport struct {
 	AssetMetadata          json.RawMessage `json:"asset_metadata"`
 	AssetMetadataHistory   json.RawMessage `json:"asset_metadata_history"`
 	ExportJobs             json.RawMessage `json:"export_jobs"`
+	LLMBatches             json.RawMessage `json:"llm_batches"`
+	LLMBatchItems          json.RawMessage `json:"llm_batch_items"`
 	ScanRuns               json.RawMessage `json:"scan_runs"`
 	TelemetrySummary       json.RawMessage `json:"telemetry_summary"`
 	Findings               json.RawMessage `json:"crypto_findings"`
@@ -5664,6 +6029,8 @@ func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*Tena
 		{&out.ExportJobs, `SELECT job_id, tenant_id, format, requested_by, status, filename, content_type,
   COALESCE(octet_length(body),0) AS size, error, created_at, started_at, completed_at, expires_at
 FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
+		{&out.LLMBatches, `SELECT * FROM llm_batches WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
+		{&out.LLMBatchItems, `SELECT i.* FROM llm_batch_items i JOIN llm_batches b ON b.batch_id=i.batch_id WHERE b.tenant_id=$1 ORDER BY i.created_at, i.finding_id`, nil},
 		{&out.ScanRuns, `SELECT * FROM scan_runs WHERE host_uuid IN (` + assetTenant + `) ORDER BY scan_finished DESC`, nil},
 		{&out.TelemetrySummary, `SELECT telemetry_id, host_uuid, scan_started, scan_finished, component_count, finding_count, network_observation_count, received_at FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `) ORDER BY received_at DESC`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
@@ -5733,6 +6100,8 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 	steps := []struct{ name, sql string }{
 		{"credential_overrides", `DELETE FROM credential_overrides WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"ws_tickets", `DELETE FROM ws_tickets WHERE tenant=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
+		{"llm_batch_items", `DELETE FROM llm_batch_items WHERE batch_id IN (SELECT batch_id FROM llm_batches WHERE tenant_id=$1)`},
+		{"llm_batches", `DELETE FROM llm_batches WHERE tenant_id=$1`},
 		{"llm_analysis_jobs", `DELETE FROM llm_analysis_jobs WHERE finding_id IN (` + findingTenant + `)`},
 		{"finding_comments", `DELETE FROM finding_comments WHERE finding_id IN (` + findingTenant + `)`},
 		{"finding_assignments", `DELETE FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`},

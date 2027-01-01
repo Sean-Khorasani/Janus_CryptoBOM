@@ -329,6 +329,10 @@ func main() {
 		go httpapi.RunExportWorker(ctx, api, cfg.ExportWorkerInterval)
 		slog.Info("async export worker enabled", "interval", cfg.ExportWorkerInterval.String())
 	}
+	if cfg.LLMBatchWorkerInterval > 0 {
+		go httpapi.RunLLMBatchWorker(ctx, api, cfg.LLMBatchWorkerInterval)
+		slog.Info("durable LLM batch worker enabled", "interval", cfg.LLMBatchWorkerInterval.String(), "ttl", cfg.LLMBatchTTL.String())
+	}
 	if cfg.UIDir != "" {
 		slog.Info("serving dashboard UI", "dir", cfg.UIDir)
 	}

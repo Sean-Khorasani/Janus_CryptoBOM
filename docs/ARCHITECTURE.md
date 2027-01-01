@@ -248,7 +248,8 @@ per-agent HMAC token.
 | POST | `/api/certificates/csr` | op/admin | PQC CSR generation |
 | POST | `/api/hsm/sign`, `/api/hsm/verify` | op/admin | HSM sign / verify |
 | POST | `/api/llm/analyze`, `/api/llm/analyze/batch` | op/admin | LLM finding analysis (async jobs) |
-| GET | `/api/llm/status`, `/api/llm/usage`, `/api/llm/jobs`, `/api/llm/verdicts/{id}`, `/api/llm/provenance/{id}`, `/api/llm/batches/{id}` | — | LLM status, usage/cost rollup, job/verdict/provenance retrieval |
+| GET | `/api/llm/status`, `/api/llm/usage`, `/api/llm/jobs`, `/api/llm/verdicts/{id}`, `/api/llm/provenance/{id}`, `/api/llm/batches`, `/api/llm/batches/{id}` | — | LLM status, usage/cost rollup, job/verdict/provenance retrieval, durable tenant batch status/list |
+| POST | `/api/llm/batches/{id}/cancel`, `/api/llm/batches/{id}/retry` | op/admin | cancel queued/running batch items or requeue failed items |
 | POST | `/api/llm/verdicts/{id}/review` | op/admin | Record an approve/reject decision on a verdict (audit only — no finding-state change) |
 | POST | `/api/llm/test-connection` | admin | Probe the configured LLM provider |
 | POST | `/api/llm/proxy` | — | Raw LLM proxy passthrough |

@@ -241,11 +241,12 @@ curl -X POST http://localhost:8080/api/migrations/enqueue \
 |---|---|---|---|
 | GET | `/api/llm/status` | — | capability mode, models, config source |
 | GET | `/api/llm/usage` | — | token/cost rollup + job success rate (OPS/LLM-023) |
-| POST | `/api/llm/analyze`, `/analyze/batch` | op/admin | submit finding analysis (async job) |
+| POST | `/api/llm/analyze`, `/analyze/batch` | op/admin | submit finding analysis (async job); `/analyze/batch` persists a durable tenant batch (`llm_batches`/`llm_batch_items`, 7-day default TTL, audit `LLM_ANALYZE_BATCH`) drained by the background worker (`JANUS_LLM_BATCH_WORKER_INTERVAL`, default 2s) |
 | GET | `/api/llm/jobs`, `/jobs/{id}` | — | list / fetch analysis jobs (+verdict) |
 | GET | `/api/llm/verdicts/{finding_id}` | — | latest verdict for a finding (`404` if none yet) |
 | POST | `/api/llm/verdicts/{verdict_id}/review` | op/admin | `{decision:"approved"\|"rejected",note}` — audit only, no finding-state change |
-| GET | `/api/llm/provenance/{finding_id}`, `/batches/{id}` | — | provenance records; batch status |
+| GET | `/api/llm/provenance/{finding_id}`, `/batches`, `/batches/{id}` | — | provenance records; tenant batch list; batch progress (`total`/`queued`/`running`/`completed`/`failed`/`cancelled`/`skipped`, `status`, `done`, `jobs`, per-item `errors`) |
+| POST | `/api/llm/batches/{id}/cancel`, `/batches/{id}/retry` | op/admin | cancel queued/running items (`LLM_BATCH_CANCEL`) or requeue failed items (`LLM_BATCH_RETRY`); `409` when already finished / cancelled / no failures; tenant-scoped `404` |
 | POST | `/api/llm/test-connection` | admin | probe the provider (`{ok,error?}`) |
 | POST | `/api/llm/proxy` | — | raw provider passthrough |
 
