@@ -7,7 +7,10 @@ type ReportSchedule = {
   name: string;
   format: string;
   interval_hours: number;
+  delivery_channel?: string;
   webhook_url: string;
+  route_id?: string;
+  email_to?: string;
   has_secret: boolean;
   enabled: boolean;
   next_run_at: string;
@@ -43,11 +46,15 @@ export function ReportSchedulesPanel() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [emailRoutes, setEmailRoutes] = useState<Array<{ route_id: string; name: string; channel: string }>>([]);
   const [form, setForm] = useState({
     name: "",
     format: "json",
     interval_hours: "24",
+    delivery_channel: "webhook",
     webhook_url: "",
+    route_id: "",
+    email_to: "",
     secret_token: "",
     enabled: true,
   });
@@ -68,6 +75,15 @@ export function ReportSchedulesPanel() {
       setLoadError(err instanceof Error ? err.message : "Could not load report schedules");
     } finally {
       setLoading(false);
+    }
+    try {
+      const routesRes = await fetch("/api/notifications/routes", { headers: authHeaders() });
+      if (routesRes.ok) {
+        const rows = (await routesRes.json()) as Array<{ route_id: string; name: string; channel: string }>;
+        setEmailRoutes(Array.isArray(rows) ? rows.filter(r => r.channel === "email") : []);
+      }
+    } catch {
+      setEmailRoutes([]);
     }
   }, [canManage]);
 
@@ -92,15 +108,18 @@ export function ReportSchedulesPanel() {
           name: form.name.trim(),
           format: form.format,
           interval_hours: Number(form.interval_hours) || 24,
-          webhook_url: form.webhook_url.trim(),
-          secret_token: form.secret_token,
+          delivery_channel: form.delivery_channel,
+          webhook_url: form.delivery_channel === "webhook" ? form.webhook_url.trim() : "",
+          route_id: form.delivery_channel === "email" ? form.route_id : "",
+          email_to: form.delivery_channel === "email" ? form.email_to.trim() : "",
+          secret_token: form.delivery_channel === "webhook" ? form.secret_token : "",
           enabled: form.enabled,
         }),
       });
       if (!response.ok) throw new Error(await errorMessage(response));
       const created = (await response.json()) as ReportSchedule;
       setStatus(`Created report schedule ${created.name} (${created.format}, every ${created.interval_hours}h)`);
-      setForm({ name: "", format: "json", interval_hours: "24", webhook_url: "", secret_token: "", enabled: true });
+      setForm({ name: "", format: "json", interval_hours: "24", delivery_channel: "webhook", webhook_url: "", route_id: "", email_to: "", secret_token: "", enabled: true });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create report schedule");
@@ -121,7 +140,10 @@ export function ReportSchedulesPanel() {
           name: schedule.name,
           format: schedule.format,
           interval_hours: schedule.interval_hours,
-          webhook_url: schedule.webhook_url,
+          delivery_channel: schedule.delivery_channel || "webhook",
+          webhook_url: schedule.webhook_url || "",
+          route_id: schedule.route_id || "",
+          email_to: schedule.email_to || "",
           secret_token: "",
           enabled: !schedule.enabled,
         }),
@@ -185,7 +207,7 @@ export function ReportSchedulesPanel() {
             Scheduled reports
           </h2>
           <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#a8bbab]">
-            Periodically deliver tenant posture summaries or CSV/SARIF/CycloneDX/SIEM exports to a signed webhook. Blank secrets are preserved on updates.
+            Periodically deliver tenant posture summaries (JSON or PDF) or CSV/SARIF/CycloneDX/SIEM exports to a signed webhook or as an email attachment through a tenant email notification route. Blank secrets are preserved on updates.
           </p>
         </div>
         <button type="button" className={buttonClass} onClick={() => void load()} disabled={loading}>
@@ -210,7 +232,7 @@ export function ReportSchedulesPanel() {
                   <th scope="col" className="py-1 pr-3">Name</th>
                   <th scope="col" className="py-1 pr-3">Format</th>
                   <th scope="col" className="py-1 pr-3">Interval</th>
-                  <th scope="col" className="py-1 pr-3">Webhook</th>
+                  <th scope="col" className="py-1 pr-3">Delivery</th>
                   <th scope="col" className="py-1 pr-3">Next run</th>
                   <th scope="col" className="py-1 pr-3">Last status</th>
                   <th scope="col" className="py-1 pr-3">Enabled</th>
@@ -226,7 +248,9 @@ export function ReportSchedulesPanel() {
                     </td>
                     <td className="py-1.5 pr-3 font-mono">{schedule.format}</td>
                     <td className="py-1.5 pr-3">{schedule.interval_hours}h</td>
-                    <td className="max-w-[220px] truncate py-1.5 pr-3 font-mono text-[11px]" title={schedule.webhook_url}>{schedule.webhook_url}</td>
+                    <td className="max-w-[220px] truncate py-1.5 pr-3 font-mono text-[11px]" title={schedule.delivery_channel === "email" ? `Email route ${schedule.route_id}` : schedule.webhook_url}>
+                      {schedule.delivery_channel === "email" ? `email: ${schedule.email_to || "route recipients"}` : schedule.webhook_url}
+                    </td>
                     <td className="py-1.5 pr-3 whitespace-nowrap">{formatTime(schedule.next_run_at)}</td>
                     <td className="py-1.5 pr-3">
                       {schedule.last_status ? (
@@ -291,6 +315,7 @@ export function ReportSchedulesPanel() {
               <span className="font-medium">Format</span>
               <select aria-label="Report schedule format" className={inputClass} value={form.format} onChange={event => setForm(prev => ({ ...prev, format: event.target.value }))}>
                 <option value="json">json (posture summary)</option>
+                <option value="pdf">pdf (posture summary)</option>
                 <option value="csv">csv</option>
                 <option value="sarif">sarif</option>
                 <option value="cyclonedx">cyclonedx</option>
@@ -303,14 +328,44 @@ export function ReportSchedulesPanel() {
               <span className="font-medium">Interval (hours, 1-720)</span>
               <input aria-label="Report schedule interval hours" type="number" min={1} max={720} className={inputClass} value={form.interval_hours} onChange={event => setForm(prev => ({ ...prev, interval_hours: event.target.value }))} />
             </label>
-            <label className="flex flex-col gap-1 sm:col-span-2">
-              <span className="font-medium">Webhook URL</span>
-              <input aria-label="Report schedule webhook URL" type="url" className={inputClass} value={form.webhook_url} onChange={event => setForm(prev => ({ ...prev, webhook_url: event.target.value }))} placeholder="https://siem.example.com/reports" required />
-            </label>
             <label className="flex flex-col gap-1">
-              <span className="font-medium">HMAC secret (optional)</span>
-              <input aria-label="Report schedule secret" type="password" className={inputClass} value={form.secret_token} onChange={event => setForm(prev => ({ ...prev, secret_token: event.target.value }))} placeholder="write-only; masked after save" autoComplete="new-password" />
+              <span className="font-medium">Delivery channel</span>
+              <select aria-label="Report schedule delivery channel" className={inputClass} value={form.delivery_channel} onChange={event => setForm(prev => ({ ...prev, delivery_channel: event.target.value }))}>
+                <option value="webhook">webhook (signed HTTP POST)</option>
+                <option value="email">email (MIME attachment via notification route)</option>
+              </select>
             </label>
+            {form.delivery_channel === "webhook" ? (
+              <>
+                <label className="flex flex-col gap-1 sm:col-span-2">
+                  <span className="font-medium">Webhook URL</span>
+                  <input aria-label="Report schedule webhook URL" type="url" className={inputClass} value={form.webhook_url} onChange={event => setForm(prev => ({ ...prev, webhook_url: event.target.value }))} placeholder="https://siem.example.com/reports" required />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium">HMAC secret (optional)</span>
+                  <input aria-label="Report schedule secret" type="password" className={inputClass} value={form.secret_token} onChange={event => setForm(prev => ({ ...prev, secret_token: event.target.value }))} placeholder="write-only; masked after save" autoComplete="new-password" />
+                </label>
+              </>
+            ) : (
+              <>
+                <label className="flex flex-col gap-1 sm:col-span-2">
+                  <span className="font-medium">Email notification route</span>
+                  <select aria-label="Report schedule email route" className={inputClass} value={form.route_id} onChange={event => setForm(prev => ({ ...prev, route_id: event.target.value }))} required>
+                    <option value="">Select an email notification route</option>
+                    {emailRoutes.map(route => (
+                      <option key={route.route_id} value={route.route_id}>{route.name} ({route.route_id.slice(0, 8)})</option>
+                    ))}
+                    {form.route_id && !emailRoutes.some(route => route.route_id === form.route_id) && (
+                      <option value={form.route_id}>{form.route_id}</option>
+                    )}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium">Recipients override (optional)</span>
+                  <input aria-label="Report schedule email recipients" className={inputClass} value={form.email_to} onChange={event => setForm(prev => ({ ...prev, email_to: event.target.value }))} placeholder="soc@example.com, lead@example.com" />
+                </label>
+              </>
+            )}
             <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
               <input aria-label="Report schedule enabled" type="checkbox" checked={form.enabled} onChange={event => setForm(prev => ({ ...prev, enabled: event.target.checked }))} />
               <span>Enabled</span>

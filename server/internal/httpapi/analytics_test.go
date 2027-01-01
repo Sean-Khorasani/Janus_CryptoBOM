@@ -31,6 +31,7 @@ type analyticsMockStore struct {
 	gotHost      string
 	gotFrom      string
 	gotTo        string
+	windows      []store.MitigationWindow
 }
 
 func newAnalyticsMockStore() *analyticsMockStore {
@@ -51,6 +52,23 @@ func (m *analyticsMockStore) CapturePostureSnapshot(_ context.Context, tenantID 
 		SnapshotID: 1, TenantID: tenantID, CapturedAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		Assets: 2, Findings: 3, ReadinessScore: 75,
 	}, nil
+}
+
+func (m *analyticsMockStore) ListMitigationWindows(_ context.Context, tenantID string, from, to *time.Time) ([]store.MitigationWindow, error) {
+	out := []store.MitigationWindow{}
+	for _, w := range m.windows {
+		if w.TenantID != tenantID {
+			continue
+		}
+		if from != nil && w.EndsAt.Before(*from) {
+			continue
+		}
+		if to != nil && w.StartsAt.After(*to) {
+			continue
+		}
+		out = append(out, w)
+	}
+	return out, nil
 }
 
 func (m *analyticsMockStore) ListPostureSnapshots(_ context.Context, tenantID string, since time.Time, limit int) ([]store.PostureSnapshot, error) {
@@ -154,6 +172,12 @@ func TestPostureTrendsValidationDeltasAndTenantScope(t *testing.T) {
 		{SnapshotID: 1, TenantID: "tenant-a", CapturedAt: t0, Assets: 5, Components: 10, Findings: 8, CriticalFindings: 2, HighFindings: 2, MediumFindings: 2, LowFindings: 2, OpenMigrations: 3, StalledAgents: 1, ReadinessScore: 60},
 		{SnapshotID: 2, TenantID: "tenant-a", CapturedAt: t0.Add(24 * time.Hour), Assets: 6, Components: 13, Findings: 5, CriticalFindings: 1, HighFindings: 1, MediumFindings: 1, LowFindings: 2, OpenMigrations: 1, StalledAgents: 0, ReadinessScore: 84},
 	}
+	now := time.Now().UTC()
+	st.windows = []store.MitigationWindow{
+		{WindowID: "w-in", TenantID: "tenant-a", Label: "Upgrade freeze", StartsAt: now.AddDate(0, 0, -2), EndsAt: now.Add(24 * time.Hour)},
+		{WindowID: "w-old", TenantID: "tenant-a", Label: "Old window", StartsAt: now.AddDate(0, 0, -100), EndsAt: now.AddDate(0, 0, -90)},
+		{WindowID: "w-other", TenantID: "tenant-b", Label: "Other tenant window", StartsAt: now.AddDate(0, 0, -1), EndsAt: now.Add(24 * time.Hour)},
+	}
 	api := &API{store: st, revoked: newRevocationCache()}
 
 	rec := httptest.NewRecorder()
@@ -168,13 +192,17 @@ func TestPostureTrendsValidationDeltasAndTenantScope(t *testing.T) {
 		t.Fatalf("default since age = %v, want ~30d", age)
 	}
 	var resp struct {
-		TenantID string                  `json:"tenant_id"`
-		Days     int                     `json:"days"`
-		Points   []store.PostureSnapshot `json:"points"`
-		Deltas   *store.PostureDelta     `json:"deltas"`
+		TenantID          string                   `json:"tenant_id"`
+		Days              int                      `json:"days"`
+		Points            []store.PostureSnapshot  `json:"points"`
+		Deltas            *store.PostureDelta      `json:"deltas"`
+		MitigationWindows []store.MitigationWindow `json:"mitigation_windows"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
+	}
+	if len(resp.MitigationWindows) != 1 || resp.MitigationWindows[0].WindowID != "w-in" {
+		t.Fatalf("trends mitigation windows filter = %+v (raw %s)", resp.MitigationWindows, rec.Body.String())
 	}
 	if resp.TenantID != "tenant-a" || resp.Days != 30 || len(resp.Points) != 2 || resp.Deltas == nil {
 		t.Fatalf("trends response = %+v", resp)

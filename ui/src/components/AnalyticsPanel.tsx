@@ -31,11 +31,19 @@ type TrendDelta = {
   readiness_score: number;
 };
 
+type TrendMitigationWindow = {
+  window_id: string;
+  label: string;
+  starts_at: string;
+  ends_at: string;
+};
+
 type TrendsResponse = {
   tenant_id: string;
   days: number;
   points: TrendPoint[];
   deltas: TrendDelta | null;
+  mitigation_windows?: TrendMitigationWindow[];
 };
 
 type RemediationDailyPoint = {
@@ -268,8 +276,28 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
       return { x, y, point };
     });
     const polyline = coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-    return { width, height, coords, polyline };
-  }, [points]);
+    const tStart = Date.parse(points[0].captured_at);
+    const tEnd = Date.parse(points[points.length - 1].captured_at);
+    const bands: Array<{ key: string; label: string; x: number; w: number; rangeText: string }> = [];
+    if (points.length > 1 && !Number.isNaN(tStart) && !Number.isNaN(tEnd) && tEnd > tStart) {
+      const toX = (t: number) => padX + ((t - tStart) / (tEnd - tStart)) * plotW;
+      for (const win of trends?.mitigation_windows ?? []) {
+        const s = Math.max(tStart, Date.parse(win.starts_at));
+        const e = Math.min(tEnd, Date.parse(win.ends_at));
+        if (Number.isNaN(s) || Number.isNaN(e) || e < s) continue;
+        const x1 = toX(s);
+        const x2 = toX(e);
+        bands.push({
+          key: win.window_id,
+          label: win.label,
+          x: x1,
+          w: Math.max(1.5, x2 - x1),
+          rangeText: `${new Date(win.starts_at).toLocaleString()} – ${new Date(win.ends_at).toLocaleString()}`,
+        });
+      }
+    }
+    return { width, height, coords, polyline, bands };
+  }, [points, trends]);
 
   const lastPoints = useMemo(() => points.slice(-10).reverse(), [points]);
 
@@ -399,26 +427,47 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
             </dl>
 
             {chart && (
-              <svg
-                viewBox={`0 0 ${chart.width} ${chart.height}`}
-                role="img"
-                aria-label={`Readiness score trend over ${points.length} snapshots`}
-                className="h-40 w-full rounded border border-[#edf1ea] bg-[#f7f8f5] dark:border-[#2a3a30] dark:bg-[#0d1210]"
-              >
-                <polyline
-                  fill="none"
-                  stroke="#2f6fed"
-                  strokeWidth="2.5"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                  points={chart.polyline}
-                />
-                {chart.coords.map(coord => (
-                  <circle key={coord.point.snapshot_id} cx={coord.x} cy={coord.y} r="3" fill="#2f6fed">
-                    <title>{`Snapshot ${coord.point.snapshot_id}: readiness ${coord.point.readiness_score}`}</title>
-                  </circle>
-                ))}
-              </svg>
+              <>
+                <svg
+                  viewBox={`0 0 ${chart.width} ${chart.height}`}
+                  role="img"
+                  aria-label={`Readiness score trend over ${points.length} snapshots`}
+                  className="h-40 w-full rounded border border-[#edf1ea] bg-[#f7f8f5] dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                >
+                  {chart.bands.map(band => (
+                    <rect
+                      key={band.key}
+                      data-testid={`mitigation-band-${band.key}`}
+                      x={band.x}
+                      y={6}
+                      width={band.w}
+                      height={chart.height - 12}
+                      fill="#d97706"
+                      fillOpacity={0.18}
+                    >
+                      <title>{`${band.label} (${band.rangeText})`}</title>
+                    </rect>
+                  ))}
+                  <polyline
+                    fill="none"
+                    stroke="#2f6fed"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    points={chart.polyline}
+                  />
+                  {chart.coords.map(coord => (
+                    <circle key={coord.point.snapshot_id} cx={coord.x} cy={coord.y} r="3" fill="#2f6fed">
+                      <title>{`Snapshot ${coord.point.snapshot_id}: readiness ${coord.point.readiness_score}`}</title>
+                    </circle>
+                  ))}
+                </svg>
+                {chart.bands.length > 0 && (
+                  <p data-testid="trend-mitigation-windows-legend" className="mt-1.5 text-[11px] text-[#4d594f] dark:text-[#a8bbab]">
+                    Mitigation windows (shaded bands): {chart.bands.map(b => `${b.label} (${b.rangeText})`).join("; ")}
+                  </p>
+                )}
+              </>
             )}
 
             <div className="overflow-x-auto">

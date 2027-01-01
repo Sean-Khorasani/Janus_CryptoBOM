@@ -27,6 +27,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/llm"
 	"github.com/janus-cbom/janus/server/internal/metrics"
 	"github.com/janus-cbom/janus/server/internal/netguard"
+	"github.com/janus-cbom/janus/server/internal/notify"
 	"github.com/janus-cbom/janus/server/internal/orchestrator"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/sandbox"
@@ -56,6 +57,7 @@ type API struct {
 	kmsClient       *http.Client
 	itsmClient      *http.Client
 	ldapClient      ldapdir.Client
+	smtpSend        notify.SMTPSendFunc
 	creds           []config.Credential
 	revoked         *revocationCache // session invalidation on password change (AUTH-002)
 	tracer          *telemetry.Tracer

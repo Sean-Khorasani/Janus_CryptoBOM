@@ -1330,19 +1330,22 @@ paths:
       responses: { '200': { description: Schedules }, '403': { $ref: '#/components/responses/Forbidden' } }
     post:
       tags: [Admin & governance]
-      summary: Create a scheduled report delivered to an SSRF-validated webhook (operator/admin)
+      summary: Create a scheduled report delivered to a webhook or email notification route (operator/admin; PDF supported)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [name, webhook_url]
+              required: [name]
               properties:
                 name: { type: string, maxLength: 120 }
-                format: { type: string, enum: [json, csv, sarif, cyclonedx, siem, ocsf, cef], default: json }
+                format: { type: string, enum: [json, pdf, csv, sarif, cyclonedx, siem, ocsf, cef], default: json }
                 interval_hours: { type: integer, minimum: 1, maximum: 720, default: 24 }
-                webhook_url: { type: string }
+                delivery_channel: { type: string, enum: [webhook, email], default: webhook }
+                webhook_url: { type: string, description: Required for webhook delivery; cleared for email delivery }
+                route_id: { type: string, description: Enabled tenant email notification route ID (required for email delivery) }
+                email_to: { type: string, maxLength: 512, description: 'Optional comma-separated recipients (max 20) overriding route recipients' }
                 secret_token: { type: string, maxLength: 256, writeOnly: true }
                 enabled: { type: boolean, default: true }
       responses:
@@ -1373,11 +1376,11 @@ paths:
     parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
     post:
       tags: [Admin & governance]
-      summary: Deliver a scheduled report immediately with signed webhook headers (operator/admin)
+      summary: Deliver a scheduled report immediately via webhook or email attachment (operator/admin)
       responses:
         '200': { description: Delivered }
         '404': { $ref: '#/components/responses/NotFound' }
-        '502': { description: Report generation or webhook delivery failed (recorded on schedule) }
+        '502': { description: Report generation, webhook or SMTP delivery failed (recorded on schedule with secrets redacted) }
   /api/audit-logs:
     get:
       tags: [Admin & governance]
@@ -2877,6 +2880,9 @@ paths:
                   deltas:
                     allOf: [{ $ref: '#/components/schemas/PostureDelta' }]
                     nullable: true
+                  mitigation_windows:
+                    type: array
+                    items: { $ref: '#/components/schemas/MitigationWindow' }
         '400': { $ref: '#/components/responses/BadRequest' }
   /api/analytics/remediation:
     get:
@@ -3874,7 +3880,7 @@ paths:
   /api/exports:
     post:
       tags: [Exports]
-      summary: Queue an asynchronous tenant export job (cyclonedx/csv/sarif/siem/ocsf/cef)
+      summary: Queue an asynchronous tenant export job (cyclonedx/csv/sarif/siem/ocsf/cef/pdf)
       requestBody:
         required: true
         content:
@@ -3883,7 +3889,7 @@ paths:
               type: object
               required: [format]
               properties:
-                format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef] }
+                format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef, pdf] }
       responses:
         '202':
           description: Queued export job
@@ -5012,7 +5018,7 @@ components:
       properties:
         job_id: { type: string }
         tenant_id: { type: string }
-        format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef] }
+        format: { type: string, enum: [cyclonedx, csv, sarif, siem, ocsf, cef, pdf] }
         requested_by: { type: string }
         status: { type: string, enum: [pending, running, completed, failed] }
         filename: { type: string }

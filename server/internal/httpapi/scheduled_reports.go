@@ -9,22 +9,26 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/janus-cbom/janus/server/internal/netguard"
+	"github.com/janus-cbom/janus/server/internal/notify"
 	"github.com/janus-cbom/janus/server/internal/store"
 	"github.com/janus-cbom/janus/server/internal/webhooksign"
 )
 
 // Scheduled tenant reports (JT-044): each schedule periodically generates a
-// tenant-scoped report (executive JSON summary or existing export formats)
-// and delivers it to a signed webhook target.
+// tenant-scoped report (executive JSON/PDF summary or existing export formats)
+// and delivers it to a signed webhook target or via a tenant email notification
+// route as a MIME attachment.
 
 var reportScheduleFormats = map[string]bool{
 	"json":      true,
+	"pdf":       true,
 	"csv":       true,
 	"sarif":     true,
 	"cyclonedx": true,
@@ -34,12 +38,60 @@ var reportScheduleFormats = map[string]bool{
 }
 
 type reportScheduleInput struct {
-	Name          string `json:"name"`
-	Format        string `json:"format"`
-	IntervalHours int    `json:"interval_hours"`
-	WebhookURL    string `json:"webhook_url"`
-	SecretToken   string `json:"secret_token"`
-	Enabled       *bool  `json:"enabled"`
+	Name            string `json:"name"`
+	Format          string `json:"format"`
+	IntervalHours   int    `json:"interval_hours"`
+	DeliveryChannel string `json:"delivery_channel"`
+	WebhookURL      string `json:"webhook_url"`
+	RouteID         string `json:"route_id"`
+	EmailTo         string `json:"email_to"`
+	SecretToken     string `json:"secret_token"`
+	Enabled         *bool  `json:"enabled"`
+}
+
+const maxReportEmailRecipients = 20
+
+func parseReportEmailAddresses(raw string) ([]string, string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, ""
+	}
+	if len(raw) > 512 {
+		return nil, "email_to must be at most 512 characters"
+	}
+	if strings.ContainsAny(raw, "\r\n") {
+		return nil, "email_to must not contain newlines"
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) > maxReportEmailRecipients {
+		return nil, fmt.Sprintf("email_to supports at most %d recipients", maxReportEmailRecipients)
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		addr, err := mail.ParseAddress(part)
+		if err != nil || addr.Address == "" || !strings.Contains(addr.Address, "@") {
+			return nil, "email_to contains an invalid email address"
+		}
+		key := strings.ToLower(addr.Address)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, addr.Address)
+		}
+	}
+	return out, ""
+}
+
+func normalizeReportEmailTo(raw string) (string, string) {
+	list, problem := parseReportEmailAddresses(raw)
+	if problem != "" {
+		return "", problem
+	}
+	return strings.Join(list, ", "), ""
 }
 
 func normalizeReportScheduleInput(in *reportScheduleInput, existing *store.ReportSchedule) (*store.ReportSchedule, string) {
@@ -60,7 +112,7 @@ func normalizeReportScheduleInput(in *reportScheduleInput, existing *store.Repor
 		}
 	}
 	if !reportScheduleFormats[format] {
-		return nil, "format must be json, csv, sarif, cyclonedx, siem, ocsf or cef"
+		return nil, "format must be json, pdf, csv, sarif, cyclonedx, siem, ocsf or cef"
 	}
 	interval := in.IntervalHours
 	if interval == 0 && existing != nil {
@@ -72,15 +124,48 @@ func normalizeReportScheduleInput(in *reportScheduleInput, existing *store.Repor
 	if interval < 1 || interval > 720 {
 		return nil, "interval_hours must be between 1 and 720"
 	}
-	webhookURL := strings.TrimSpace(in.WebhookURL)
-	if webhookURL == "" {
-		return nil, "webhook_url is required"
+	channel := strings.ToLower(strings.TrimSpace(in.DeliveryChannel))
+	if channel == "" {
+		if existing != nil && existing.DeliveryChannel != "" {
+			channel = strings.ToLower(existing.DeliveryChannel)
+		} else {
+			channel = "webhook"
+		}
 	}
-	if err := validateWebhookURL(webhookURL); err != nil {
-		return nil, "webhook_url rejected: " + err.Error()
+	if channel != "webhook" && channel != "email" {
+		return nil, "delivery_channel must be webhook or email"
 	}
-	if len(in.SecretToken) > 256 || strings.ContainsAny(in.SecretToken, "\r\n") {
-		return nil, "secret_token must be at most 256 characters without control characters"
+	webhookURL := ""
+	secretToken := in.SecretToken
+	routeID := ""
+	emailTo := ""
+	if channel == "email" {
+		routeID = strings.TrimSpace(in.RouteID)
+		if routeID == "" && existing != nil && strings.EqualFold(existing.DeliveryChannel, "email") {
+			routeID = existing.RouteID
+		}
+		if !validRiskText(routeID, 128, false, false) || strings.ContainsAny(routeID, " \t") {
+			return nil, "route_id is required for email delivery and must be 1-128 characters without whitespace"
+		}
+		var problem string
+		emailTo, problem = normalizeReportEmailTo(in.EmailTo)
+		if problem != "" {
+			return nil, problem
+		}
+		// Clear webhook target/secret for email schedules (stored secret_token is
+		// left preserved by UpdateReportSchedule when blank for later reuse).
+		secretToken = ""
+	} else {
+		webhookURL = strings.TrimSpace(in.WebhookURL)
+		if webhookURL == "" {
+			return nil, "webhook_url is required for webhook delivery"
+		}
+		if err := validateWebhookURL(webhookURL); err != nil {
+			return nil, "webhook_url rejected: " + err.Error()
+		}
+		if len(in.SecretToken) > 256 || strings.ContainsAny(in.SecretToken, "\r\n") {
+			return nil, "secret_token must be at most 256 characters without control characters"
+		}
 	}
 	enabled := true
 	if in.Enabled != nil {
@@ -91,10 +176,38 @@ func normalizeReportScheduleInput(in *reportScheduleInput, existing *store.Repor
 	out.Name = name
 	out.Format = format
 	out.IntervalHours = interval
+	out.DeliveryChannel = channel
 	out.WebhookURL = webhookURL
-	out.SecretToken = in.SecretToken
+	out.RouteID = routeID
+	out.EmailTo = emailTo
+	out.SecretToken = secretToken
 	out.Enabled = enabled
 	return out, ""
+}
+
+// validateEmailReportRoute checks that an email schedule references an enabled
+// tenant email notification route with SMTP server/from configuration.
+func (a *API) validateEmailReportRoute(ctx context.Context, tenant string, sched *store.ReportSchedule) (int, string) {
+	if sched == nil || sched.DeliveryChannel != "email" {
+		return 0, ""
+	}
+	route, err := a.store.GetNotificationRoute(ctx, tenant, sched.RouteID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return http.StatusBadRequest, "route_id not found in tenant for email delivery"
+		}
+		return http.StatusInternalServerError, "failed to validate email route"
+	}
+	if route == nil || !strings.EqualFold(route.Channel, "email") {
+		return http.StatusBadRequest, "route_id must reference an email notification route"
+	}
+	if !route.Enabled {
+		return http.StatusBadRequest, "email notification route is disabled"
+	}
+	if route.Config == nil || strings.TrimSpace(route.Config["smtp_addr"]) == "" || strings.TrimSpace(route.Config["smtp_from"]) == "" {
+		return http.StatusBadRequest, "email notification route must configure smtp_addr and smtp_from"
+	}
+	return 0, ""
 }
 
 func maskReportSchedule(s *store.ReportSchedule) {
@@ -143,6 +256,10 @@ func (a *API) reportSchedules(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sched.TenantID = tenant
+		if status, problem := a.validateEmailReportRoute(r.Context(), tenant, sched); problem != "" {
+			writeJSON(w, status, map[string]string{"error": problem})
+			return
+		}
 		sched.CreatedBy = auditActor(r)
 		sched.NextRunAt = time.Now().UTC().Add(time.Duration(sched.IntervalHours) * time.Hour)
 		created, err := a.store.CreateReportSchedule(r.Context(), sched)
@@ -153,7 +270,7 @@ func (a *API) reportSchedules(w http.ResponseWriter, r *http.Request) {
 		a.insertAudit(r, &store.AuditLog{
 			Username: sched.CreatedBy,
 			Action:   "REPORT_SCHEDULE_CREATE",
-			Details:  fmt.Sprintf("tenant=%s schedule_id=%s name=%s format=%s interval_hours=%d", tenant, created.ScheduleID, created.Name, created.Format, created.IntervalHours),
+			Details:  fmt.Sprintf("tenant=%s schedule_id=%s name=%s format=%s interval_hours=%d delivery_channel=%s", tenant, created.ScheduleID, created.Name, created.Format, created.IntervalHours, created.DeliveryChannel),
 		})
 		maskReportSchedule(created)
 		writeJSON(w, http.StatusCreated, created)
@@ -217,6 +334,10 @@ func (a *API) reportScheduleItem(w http.ResponseWriter, r *http.Request) {
 		}
 		updated.TenantID = tenant
 		updated.ScheduleID = rest
+		if status, problem := a.validateEmailReportRoute(r.Context(), tenant, updated); problem != "" {
+			writeJSON(w, status, map[string]string{"error": problem})
+			return
+		}
 		saved, err := a.store.UpdateReportSchedule(r.Context(), updated)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -229,7 +350,7 @@ func (a *API) reportScheduleItem(w http.ResponseWriter, r *http.Request) {
 		a.insertAudit(r, &store.AuditLog{
 			Username: auditActor(r),
 			Action:   "REPORT_SCHEDULE_UPDATE",
-			Details:  fmt.Sprintf("tenant=%s schedule_id=%s name=%s format=%s interval_hours=%d enabled=%t", tenant, saved.ScheduleID, saved.Name, saved.Format, saved.IntervalHours, saved.Enabled),
+			Details:  fmt.Sprintf("tenant=%s schedule_id=%s name=%s format=%s interval_hours=%d enabled=%t delivery_channel=%s", tenant, saved.ScheduleID, saved.Name, saved.Format, saved.IntervalHours, saved.Enabled, saved.DeliveryChannel),
 		})
 		maskReportSchedule(saved)
 		writeJSON(w, http.StatusOK, saved)
@@ -327,15 +448,15 @@ func sanitizeReportDeliveryError(err error, webhookURL string) string {
 	return msg
 }
 
-func (a *API) buildReportBody(ctx context.Context, sched *store.ReportSchedule) ([]byte, string, error) {
+func (a *API) buildReportBody(ctx context.Context, sched *store.ReportSchedule) (body []byte, filename, contentType string, err error) {
 	tenant := sched.TenantID
 	if tenant == "" {
 		tenant = "default"
 	}
 	if sched.Format == "json" {
-		overview, err := a.store.Overview(ctx, tenant)
-		if err != nil {
-			return nil, "", fmt.Errorf("build report overview: %w", err)
+		overview, oErr := a.store.Overview(ctx, tenant)
+		if oErr != nil {
+			return nil, "", "", fmt.Errorf("build report overview: %w", oErr)
 		}
 		doc := map[string]any{
 			"report_type":  "janus_posture_summary",
@@ -345,28 +466,68 @@ func (a *API) buildReportBody(ctx context.Context, sched *store.ReportSchedule) 
 			"name":         sched.Name,
 			"overview":     overview,
 		}
-		body, err := json.MarshalIndent(doc, "", "  ")
-		if err != nil {
-			return nil, "", err
+		payload, jErr := json.MarshalIndent(doc, "", "  ")
+		if jErr != nil {
+			return nil, "", "", jErr
 		}
-		return body, "application/json", nil
+		return payload, "janus-posture-summary.json", "application/json", nil
 	}
-	job := &store.ExportJob{Format: sched.Format, TenantID: tenant}
-	body, _, contentType, err := a.generateExportJob(ctx, job)
+	job := &store.ExportJob{Format: sched.Format, TenantID: tenant, JobID: sched.ScheduleID}
+	payload, name, ct, gErr := a.generateExportJob(ctx, job)
+	if gErr != nil {
+		return nil, "", "", gErr
+	}
+	return payload, name, ct, nil
+}
+
+func (a *API) deliverEmailReportSchedule(ctx context.Context, sched *store.ReportSchedule) error {
+	tenant := sched.TenantID
+	if tenant == "" {
+		tenant = "default"
+	}
+	route, err := a.store.GetNotificationRoute(ctx, tenant, sched.RouteID)
+	if err != nil || route == nil {
+		return errors.New("email notification route not found")
+	}
+	if !strings.EqualFold(route.Channel, "email") || !route.Enabled {
+		return errors.New("email notification route is not enabled or not an email route")
+	}
+	body, filename, contentType, err := a.buildReportBody(ctx, sched)
 	if err != nil {
-		return nil, "", err
+		return err
 	}
-	return body, contentType, nil
+	recipients, problem := parseReportEmailAddresses(sched.EmailTo)
+	if problem != "" {
+		return errors.New(problem)
+	}
+	subject := "Janus report: " + sched.Name
+	textBody := fmt.Sprintf("Scheduled report %q (format: %s, tenant: %s) is attached.\nGenerated at %s.\n",
+		sched.Name, sched.Format, tenant, time.Now().UTC().Format(time.RFC3339))
+	_, sendErr := notify.SendReportEmailViaRoute(*route, recipients, subject, textBody, filename, body, contentType, a.smtpSend)
+	if sendErr != nil {
+		msg := sendErr.Error()
+		if pw := route.Config["smtp_password"]; pw != "" {
+			msg = strings.ReplaceAll(msg, pw, "<redacted>")
+		}
+		if sched.SecretToken != "" {
+			msg = strings.ReplaceAll(msg, sched.SecretToken, "<redacted>")
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
 func (a *API) deliverReportSchedule(ctx context.Context, sched *store.ReportSchedule) error {
 	if sched == nil {
 		return errors.New("nil report schedule")
 	}
+	if strings.EqualFold(sched.DeliveryChannel, "email") {
+		return a.deliverEmailReportSchedule(ctx, sched)
+	}
 	if err := validateWebhookURL(sched.WebhookURL); err != nil {
 		return fmt.Errorf("webhook_url rejected: %w", err)
 	}
-	body, contentType, err := a.buildReportBody(ctx, sched)
+	body, _, contentType, err := a.buildReportBody(ctx, sched)
 	if err != nil {
 		return err
 	}

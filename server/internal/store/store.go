@@ -539,22 +539,25 @@ type LLMBatchItem struct {
 // with HMAC signing. SecretToken is never serialized; HasSecret reports whether
 // one is stored.
 type ReportSchedule struct {
-	ScheduleID    string     `json:"schedule_id"`
-	TenantID      string     `json:"tenant_id,omitempty"`
-	Name          string     `json:"name"`
-	Format        string     `json:"format"`
-	IntervalHours int        `json:"interval_hours"`
-	WebhookURL    string     `json:"webhook_url"`
-	SecretToken   string     `json:"-"`
-	HasSecret     bool       `json:"has_secret"`
-	Enabled       bool       `json:"enabled"`
-	NextRunAt     time.Time  `json:"next_run_at"`
-	LastRunAt     *time.Time `json:"last_run_at,omitempty"`
-	LastStatus    string     `json:"last_status,omitempty"`
-	LastError     string     `json:"last_error,omitempty"`
-	CreatedBy     string     `json:"created_by,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	ScheduleID      string     `json:"schedule_id"`
+	TenantID        string     `json:"tenant_id,omitempty"`
+	Name            string     `json:"name"`
+	Format          string     `json:"format"`
+	IntervalHours   int        `json:"interval_hours"`
+	DeliveryChannel string     `json:"delivery_channel"`
+	WebhookURL      string     `json:"webhook_url"`
+	RouteID         string     `json:"route_id,omitempty"`
+	EmailTo         string     `json:"email_to,omitempty"`
+	SecretToken     string     `json:"-"`
+	HasSecret       bool       `json:"has_secret"`
+	Enabled         bool       `json:"enabled"`
+	NextRunAt       time.Time  `json:"next_run_at"`
+	LastRunAt       *time.Time `json:"last_run_at,omitempty"`
+	LastStatus      string     `json:"last_status,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+	CreatedBy       string     `json:"created_by,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 // FindingSavedView is a tenant-shared saved findings filter/sort view.
@@ -2863,6 +2866,13 @@ ALTER TABLE idempotency_keys
   ALTER COLUMN request_hash TYPE TEXT;
 CREATE INDEX IF NOT EXISTS idx_idempotency_keys_expires
   ON idempotency_keys(expires_at);
+`},
+	{112, "Scheduled report PDF and email delivery channel", `
+ALTER TABLE report_schedules
+  ADD COLUMN IF NOT EXISTS delivery_channel TEXT NOT NULL DEFAULT 'webhook',
+  ADD COLUMN IF NOT EXISTS route_id TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS email_to TEXT NOT NULL DEFAULT '';
+ALTER TABLE report_schedules ALTER COLUMN webhook_url SET DEFAULT '';
 `},
 }
 

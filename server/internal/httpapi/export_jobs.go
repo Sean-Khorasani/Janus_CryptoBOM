@@ -24,10 +24,13 @@ var validExportJobFormats = map[string]bool{
 	"siem":      true,
 	"ocsf":      true,
 	"cef":       true,
+	"pdf":       true,
 }
 
 func exportJobDefaultType(format string) (filename, contentType string) {
 	switch format {
+	case "pdf":
+		return "janus-posture-summary.pdf", "application/pdf"
 	case "cyclonedx":
 		return "janus-cbom.cdx.json", "application/vnd.cyclonedx+json"
 	case "csv":
@@ -62,7 +65,7 @@ func (a *API) exports(w http.ResponseWriter, r *http.Request) {
 		}
 		format := strings.ToLower(strings.TrimSpace(body.Format))
 		if !validExportJobFormats[format] {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be cyclonedx, csv, sarif, siem, ocsf or cef"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be cyclonedx, csv, sarif, siem, ocsf, cef or pdf"})
 			return
 		}
 		tenant := TenantFromContext(r.Context())
@@ -198,6 +201,14 @@ func (a *API) generateExportJob(ctx context.Context, job *store.ExportJob) ([]by
 		return nil, "", "", err
 	}
 	rec := &captureResponseWriter{header: make(http.Header)}
+	if job.Format == "pdf" {
+		body, contentType, pdfErr := a.buildPosturePDF(ctx, job.TenantID, job.JobID)
+		if pdfErr != nil {
+			return nil, "", "", pdfErr
+		}
+		filename, _ := exportJobDefaultType("pdf")
+		return body, filename, contentType, nil
+	}
 	switch job.Format {
 	case "cyclonedx":
 		a.exportCycloneDX(rec, req)

@@ -92,13 +92,22 @@ func (a *API) postureTrends(w http.ResponseWriter, r *http.Request) {
 			ReadinessScore:   last.ReadinessScore - first.ReadinessScore,
 		}
 	}
+	windows, err := a.store.ListMitigationWindows(r.Context(), tenant, &since, &until)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if windows == nil {
+		windows = []store.MitigationWindow{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tenant_id": tenant,
-		"days":      days,
-		"since":     since,
-		"until":     until,
-		"points":    points,
-		"deltas":    delta,
+		"tenant_id":          tenant,
+		"days":               days,
+		"since":              since,
+		"until":              until,
+		"points":             points,
+		"deltas":             delta,
+		"mitigation_windows": windows,
 	})
 }
 

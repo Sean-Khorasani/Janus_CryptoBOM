@@ -100,7 +100,10 @@ func (m *reportScheduleMockStore) UpdateReportSchedule(_ context.Context, s *sto
 	existing.Name = s.Name
 	existing.Format = s.Format
 	existing.IntervalHours = s.IntervalHours
+	existing.DeliveryChannel = s.DeliveryChannel
 	existing.WebhookURL = s.WebhookURL
+	existing.RouteID = s.RouteID
+	existing.EmailTo = s.EmailTo
 	existing.Enabled = s.Enabled
 	existing.HasSecret = existing.SecretToken != ""
 	existing.UpdatedAt = time.Now().UTC()
@@ -174,7 +177,7 @@ func TestReportScheduleCRUDValidationAndAudit(t *testing.T) {
 	}{
 		{"bad json", `{`},
 		{"missing name", `{"webhook_url":"https://siem.example.com/hook"}`},
-		{"bad format", `{"name":"x","format":"pdf","webhook_url":"https://siem.example.com/hook"}`},
+		{"bad format", `{"name":"x","format":"docx","webhook_url":"https://siem.example.com/hook"}`},
 		{"bad interval", `{"name":"x","interval_hours":2000,"webhook_url":"https://siem.example.com/hook"}`},
 		{"bad url", `{"name":"x","webhook_url":"http://siem.example.com/hook"}`},
 		{"control name", `{"name":"bad\nname","webhook_url":"https://siem.example.com/hook"}`},

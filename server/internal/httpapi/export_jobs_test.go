@@ -191,7 +191,7 @@ func TestExportJobsCreateListIsolationAndDownload(t *testing.T) {
 		t.Fatalf("create audit = %+v", st.audits)
 	}
 	// Validation and method gates.
-	for _, body := range []string{`not-json`, `{}`, `{"format":"pdf"}`, `{"format":""}`} {
+	for _, body := range []string{`not-json`, `{}`, `{"format":"docx"}`, `{"format":""}`} {
 		rec = httptest.NewRecorder()
 		api.exports(rec, exportJobRequest(http.MethodPost, "/api/exports", body, "viewer-a", "viewer", "tenant-a"))
 		if rec.Code != http.StatusBadRequest {

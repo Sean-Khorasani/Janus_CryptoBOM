@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -56,8 +57,8 @@ func TestReportSchedulesStoreAndDSARLive(t *testing.T) {
 
 	// Blank secret preserves the stored secret; interval change reschedules.
 	updated, err := pg.UpdateReportSchedule(ctx, &ReportSchedule{
-		TenantID: tenant, ScheduleID: created.ScheduleID, Name: "Weekly JSON",
-		Format: "json", IntervalHours: 12, WebhookURL: "https://siem.example.com/v2",
+		TenantID: tenant, ScheduleID: created.ScheduleID, Name: "Weekly PDF",
+		Format: "pdf", IntervalHours: 12, WebhookURL: "https://siem.example.com/v2",
 		SecretToken: "", Enabled: true,
 	})
 	if err != nil {
@@ -67,9 +68,42 @@ func TestReportSchedulesStoreAndDSARLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get after update: %v", err)
 	}
-	if updated.Name != "Weekly JSON" || got.SecretToken != "live-secret" || !got.HasSecret ||
-		got.Format != "json" || got.IntervalHours != 12 || !got.NextRunAt.After(time.Now().UTC()) {
+	if updated.Name != "Weekly PDF" || got.SecretToken != "live-secret" || !got.HasSecret ||
+		got.Format != "pdf" || got.IntervalHours != 12 || !got.NextRunAt.After(time.Now().UTC()) ||
+		got.DeliveryChannel != "webhook" {
 		t.Fatalf("updated schedule = %+v stored=%+v", updated, got)
+	}
+
+	// Email delivery schedule (schema 112) round-trips channel, route and recipients.
+	emailCreated, err := pg.CreateReportSchedule(ctx, &ReportSchedule{
+		TenantID: tenant, Name: "Daily email PDF", Format: "pdf", IntervalHours: 24,
+		DeliveryChannel: "email", RouteID: "route-email-live", EmailTo: "soc@example.com, lead@example.com",
+		Enabled: true, NextRunAt: time.Now().UTC().Add(-time.Minute), CreatedBy: "op-live",
+	})
+	if err != nil || emailCreated.DeliveryChannel != "email" || emailCreated.RouteID != "route-email-live" ||
+		emailCreated.EmailTo != "soc@example.com, lead@example.com" || emailCreated.WebhookURL != "" {
+		t.Fatalf("create email schedule = %+v err=%v", emailCreated, err)
+	}
+	// Switching it back to webhook via Update clears route_id/email_to and keeps stored secret.
+	emailUpdated, err := pg.UpdateReportSchedule(ctx, &ReportSchedule{
+		TenantID: tenant, ScheduleID: emailCreated.ScheduleID, Name: "Daily email PDF",
+		Format: "csv", DeliveryChannel: "webhook", WebhookURL: "https://siem.example.com/mail-hook",
+		Enabled: true,
+	})
+	if err != nil || emailUpdated.DeliveryChannel != "webhook" || emailUpdated.RouteID != "" ||
+		emailUpdated.EmailTo != "" || emailUpdated.WebhookURL != "https://siem.example.com/mail-hook" {
+		t.Fatalf("switch email schedule to webhook = %+v err=%v", emailUpdated, err)
+	}
+	// Switch back to email (default secret_token = "" preserves stored).
+	if _, err := pg.UpdateReportSchedule(ctx, &ReportSchedule{
+		TenantID: tenant, ScheduleID: emailCreated.ScheduleID, Name: "Daily email PDF",
+		Format: "pdf", DeliveryChannel: "email", RouteID: "route-email-live", EmailTo: "soc@example.com",
+		Enabled: true,
+	}); err != nil {
+		t.Fatalf("switch back to email: %v", err)
+	}
+	if _, err := pg.pool.Exec(ctx, `UPDATE report_schedules SET next_run_at = now() - interval '2 minutes' WHERE schedule_id::text=$1`, emailCreated.ScheduleID); err != nil {
+		t.Fatalf("make email schedule due: %v", err)
 	}
 
 	// Due claim returns the secret for delivery, advances next_run_at, and is
@@ -81,21 +115,29 @@ func TestReportSchedulesStoreAndDSARLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claim due: %v", err)
 	}
-	var found *ReportSchedule
+	var found, foundEmail *ReportSchedule
 	for i := range claimed {
 		if claimed[i].ScheduleID == created.ScheduleID && claimed[i].TenantID == tenant {
 			found = &claimed[i]
 		}
+		if claimed[i].ScheduleID == emailCreated.ScheduleID && claimed[i].TenantID == tenant {
+			foundEmail = &claimed[i]
+		}
 	}
-	if found == nil || found.SecretToken != "live-secret" || !found.NextRunAt.After(time.Now().UTC()) {
+	if found == nil || found.SecretToken != "live-secret" || !found.NextRunAt.After(time.Now().UTC()) ||
+		found.DeliveryChannel != "webhook" {
 		t.Fatalf("claimed schedule = %+v", found)
+	}
+	if foundEmail == nil || foundEmail.DeliveryChannel != "email" || foundEmail.RouteID != "route-email-live" ||
+		foundEmail.EmailTo != "soc@example.com" || !foundEmail.NextRunAt.After(time.Now().UTC()) {
+		t.Fatalf("claimed email schedule missing/mismatched = %+v", foundEmail)
 	}
 	again, err := pg.ClaimDueReportSchedules(ctx, 100)
 	if err != nil {
 		t.Fatalf("claim again: %v", err)
 	}
 	for i := range again {
-		if again[i].ScheduleID == created.ScheduleID && again[i].TenantID == tenant {
+		if (again[i].ScheduleID == created.ScheduleID || again[i].ScheduleID == emailCreated.ScheduleID) && again[i].TenantID == tenant {
 			t.Fatalf("schedule claimed twice: %+v", again[i])
 		}
 	}
@@ -117,20 +159,33 @@ func TestReportSchedulesStoreAndDSARLive(t *testing.T) {
 	if err := json.Unmarshal(exp.ReportSchedules, &rows); err != nil {
 		t.Fatalf("decode exported schedules: %v (%s)", err, string(exp.ReportSchedules))
 	}
-	if len(rows) != 1 || rows[0]["schedule_id"] != created.ScheduleID || rows[0]["format"] != "json" {
+	if len(rows) != 2 {
 		t.Fatalf("exported schedules = %+v", rows)
 	}
-	if _, present := rows[0]["secret_token"]; present {
-		t.Fatalf("DSAR export leaked secret_token: %+v", rows[0])
+	seenExportedIDs := map[string]bool{}
+	for _, row := range rows {
+		seenExportedIDs[fmt.Sprint(row["schedule_id"])] = true
+		if _, present := row["secret_token"]; present {
+			t.Fatalf("DSAR export leaked secret_token: %+v", row)
+		}
+		if row["schedule_id"] == emailCreated.ScheduleID && row["delivery_channel"] != "email" {
+			t.Fatalf("exported email schedule delivery_channel = %+v", row)
+		}
+	}
+	if !seenExportedIDs[created.ScheduleID] || !seenExportedIDs[emailCreated.ScheduleID] {
+		t.Fatalf("exported schedule IDs missing: %+v", seenExportedIDs)
 	}
 	counts, err := pg.PurgeTenantData(ctx, tenant)
 	if err != nil {
 		t.Fatalf("purge: %v", err)
 	}
-	if counts["report_schedules"] != 1 {
+	if counts["report_schedules"] != 2 {
 		t.Fatalf("purge counts = %+v", counts)
 	}
 	if _, err := pg.GetReportSchedule(ctx, tenant, created.ScheduleID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("get after purge err = %v, want ErrNoRows", err)
+	}
+	if _, err := pg.GetReportSchedule(ctx, tenant, emailCreated.ScheduleID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("get email after purge err = %v, want ErrNoRows", err)
 	}
 }

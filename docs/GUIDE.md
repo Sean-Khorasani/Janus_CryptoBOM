@@ -1217,24 +1217,48 @@ artifact only when completed (`409` otherwise, `404` for cross-tenant/unknown
 jobs, `Cache-Control: no-store`, audit `EXPORT_JOB_DOWNLOAD`). Expired jobs are
 pruned by the worker, and job rows are included in tenant DSAR export and purge.
 
-**Scheduled reports.** Tenant-scoped report schedules (schema 68
-`report_schedules`, operator/admin) store a name, format (`json` posture summary
-with overview/readiness counts, or the existing `csv`/`sarif`/`cyclonedx`/`siem`
-export artifacts), interval (`1..720` hours), webhook destination URL
-(SSRF-validated) and optional write-only HMAC signing secret (masked in all
-responses as `has_secret`). `GET/POST /api/reports/schedules` lists/creates and
-`GET/PUT/DELETE /api/reports/schedules/{id}` reads/updates (blank secret
+**Scheduled reports and PDF/email delivery.** Tenant-scoped report schedules
+(schema 68 `report_schedules`, migration 112 delivery columns, operator/admin)
+store a name, format (`json` posture summary, `pdf` A4 executive posture summary
+rendered by pure-Go `internal/reportpdf` with readiness/findings/algorithm
+breakdowns, or the existing `csv`/`sarif`/`cyclonedx`/`siem`/`ocsf`/`cef` export
+artifacts), interval (`1..720` hours), delivery channel (`delivery_channel`:
+`webhook` default or `email`) and enabled flag. For `webhook` delivery,
+`webhook_url` is required and SSRF-validated with optional write-only HMAC
+`secret_token` (masked as `has_secret`), and delivery POSTs the report body
+with `X-Janus-Event: janus.report`, `X-Janus-Report-Schedule`,
+`X-Janus-Report-Format` and `X-Janus-Token`/`X-Janus-Signature`. For `email`
+delivery, `route_id` must reference an enabled tenant `email` notification
+route configured with `smtp_addr` and `smtp_from` (validated at create/update
+and run time), optional `email_to` (comma-separated email addresses, max 20,
+deduplicated; empty uses the route's target recipients) overrides recipients,
+and `webhook_url` is cleared. Email delivery sends an RFC 5322
+`multipart/mixed` message (base64 text body + base64 report attachment named
+`janus-posture-summary.pdf`, `janus-posture-summary.json` or the export
+filename with its MIME type) via `smtp.SendMail` (STARTTLS/PlainAuth via
+`route.Config` `smtp_username`/`smtp_password` using `net/mail` CRLF-safe
+headers). SMTP passwords and schedule secrets are redacted from delivery error
+text before storage or return. `GET/POST /api/reports/schedules` lists/creates
+and `GET/PUT/DELETE /api/reports/schedules/{id}` reads/updates (blank secret
 preserves the stored value)/deletes caller-tenant schedules; `POST
 /api/reports/schedules/{id}/run` delivers immediately (audit
 `REPORT_SCHEDULE_RUN`). The background worker
 (`JANUS_REPORT_WORKER_INTERVAL`, default 60s; `0` disables automatic delivery)
 atomically claims due schedules across replicas with `FOR UPDATE SKIP LOCKED`,
-advances `next_run_at`, and POSTs the report body with `X-Janus-Event:
-janus.report`, `X-Janus-Report-Schedule`, `X-Janus-Report-Format` and, when a
-secret is set, `X-Janus-Token` plus `X-Janus-Signature:
-sha256=<HMAC-SHA256(raw body, secret_token)>`. Last run time/status/error are
-recorded on the schedule; create/update/delete/run actions are audit-logged
-without secret material.
+advances `next_run_at` and delivers via the configured channel. Last run
+time/status/error are recorded on the schedule; create/update/delete/run
+actions are audit-logged without secret material. PDF is also available for
+asynchronous export jobs (`POST /api/exports` `{"format":"pdf"}` producing
+`janus-posture-summary.pdf`). The Scheduled reports panel in Analytics &
+Reporting lets operators choose format (including PDF) and delivery channel
+(signed webhook or email notification route with recipients override), and
+existing schedules toggle/run with their channel settings preserved.
+
+`GET /api/analytics/trends?days=&limit=` now also returns `mitigation_windows`
+overlapping the requested window (`ListMitigationWindows` with `ends_at >= since`
+and `starts_at <= until`, tenant-scoped), and the Posture trends SVG chart draws
+overlapping mitigation windows as shaded bands with `<title>` tooltips plus an
+accessible text legend.
 
 **Record of Processing Activities (ROPA).** Tenant admins can download a
 machine-readable ROPA JSON record from `GET /api/tenant/ropa` (also exposed as
@@ -1335,11 +1359,13 @@ velocity / mean-time-to-remediate and SLA on-time/overdue history
 (`GET /api/analytics/remediation`, SVG burn-down chart and daily activity
 table), scan-to-scan component/finding diff for a selected host with
 new/removed/changed and resolved/regressed items, an operator/admin Mitigation
-Windows panel to annotate planned migration/change-freeze windows, an
-operator/admin Risk Register panel with 5x5 scoring/status/treatment tracking,
-a Custom Dashboards panel for saved tenant widget layouts (create/edit/delete
-for manager roles), and an operator/admin Scheduled reports panel to
-create, enable/disable, run now and delete signed-webhook report schedules),
+Windows panel to annotate planned migration/change-freeze windows (also
+overlaid as shaded bands on the readiness trend chart), an operator/admin Risk
+Register panel with 5x5 scoring/status/treatment tracking, a Custom Dashboards
+panel for saved tenant widget layouts (create/edit/delete for manager roles),
+and an operator/admin Scheduled reports panel to create, enable/disable, run
+now and delete signed-webhook or email-attachment report schedules including
+PDF),
 **Wave Plans** (phased migration planning
 with readiness checklist + dependency ordering), **LLM Analysis** (provider
 status, prompt registry metadata + offline injection-defense eval report,
@@ -1870,7 +1896,7 @@ observability:
 
 - **Server:** JSON via `log/slog`; level `JANUS_LOG_LEVEL`.
 - **Agent:** structured JSON operational logs on stderr, level via `RUST_LOG` (`error|warn|info|debug|trace`, default `info`).
-- **SIEM / signed webhooks:** `GET /api/export/siem` streams generic JSON-lines, `GET /api/export/ocsf` streams OCSF v1.3 Detection Finding NDJSON (class_uid 2004, type_uid 200401, severity_id mapped from Janus severity 1-5, device host/UUID, algorithm/rule observables and unmapped finding fields), and `GET /api/export/cef` emits ArcSight CEF lines (`CEF:0|Janus|CryptoBOM|...` with escaped header/extension values and severity 2-10). Async export jobs and scheduled reports accept `siem`, `ocsf` and `cef` formats alongside `cyclonedx`, `csv`, `sarif` and `json`. Critical findings enqueue durable tenant-scoped signed webhook deliveries (`webhook_deliveries`, schema 64): each request carries `X-Janus-Event`, `X-Janus-Delivery-ID`, `X-Janus-Event-ID`, optional `X-Janus-Token` and `X-Janus-Signature: sha256=<HMAC-SHA256(raw body, secret_token)>`; a background worker (`JANUS_WEBHOOK_WORKER_INTERVAL`, default 2s) retries failures with exponential backoff from `JANUS_WEBHOOK_RETRY_BASE` (default 5s, capped at 1h) up to 5 attempts then moves to `dlq`. Operators inspect history via `GET /api/webhooks/deliveries[/{id}]`, redrive with `POST /api/webhooks/deliveries/{id}/retry` (audit `WEBHOOK_DELIVERY_RETRY`), send synthetic signed test events with `POST /api/webhooks/test` (audit `WEBHOOK_TEST_SEND`), and read the event/signing catalog at `GET /api/webhooks/events`. Deliveries survive restarts/replicas via `FOR UPDATE SKIP LOCKED` claims. Audit export at `GET /api/export/audit?format=csv`.
+- **SIEM / signed webhooks:** `GET /api/export/siem` streams generic JSON-lines, `GET /api/export/ocsf` streams OCSF v1.3 Detection Finding NDJSON (class_uid 2004, type_uid 200401, severity_id mapped from Janus severity 1-5, device host/UUID, algorithm/rule observables and unmapped finding fields), and `GET /api/export/cef` emits ArcSight CEF lines (`CEF:0|Janus|CryptoBOM|...` with escaped header/extension values and severity 2-10). Async export jobs and scheduled reports accept `siem`, `ocsf` and `cef` formats alongside `cyclonedx`, `csv` and `sarif` (`json` for scheduled reports only); async export jobs and scheduled reports also accept `pdf` executive posture summary PDF. Critical findings enqueue durable tenant-scoped signed webhook deliveries (`webhook_deliveries`, schema 64): each request carries `X-Janus-Event`, `X-Janus-Delivery-ID`, `X-Janus-Event-ID`, optional `X-Janus-Token` and `X-Janus-Signature: sha256=<HMAC-SHA256(raw body, secret_token)>`; a background worker (`JANUS_WEBHOOK_WORKER_INTERVAL`, default 2s) retries failures with exponential backoff from `JANUS_WEBHOOK_RETRY_BASE` (default 5s, capped at 1h) up to 5 attempts then moves to `dlq`. Operators inspect history via `GET /api/webhooks/deliveries[/{id}]`, redrive with `POST /api/webhooks/deliveries/{id}/retry` (audit `WEBHOOK_DELIVERY_RETRY`), send synthetic signed test events with `POST /api/webhooks/test` (audit `WEBHOOK_TEST_SEND`), and read the event/signing catalog at `GET /api/webhooks/events`. Deliveries survive restarts/replicas via `FOR UPDATE SKIP LOCKED` claims. Audit export at `GET /api/export/audit?format=csv`.
 
 ### 13.2 Real-time & metrics
 

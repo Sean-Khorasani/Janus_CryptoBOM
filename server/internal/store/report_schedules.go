@@ -9,16 +9,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const reportScheduleColumns = `schedule_id::text, tenant_id, name, format, interval_hours, webhook_url, secret_token, enabled, next_run_at, last_run_at, last_status, last_error, created_by, created_at, updated_at`
+const reportScheduleColumns = `schedule_id::text, tenant_id, name, format, interval_hours, COALESCE(delivery_channel,'webhook'), webhook_url, COALESCE(route_id,''), COALESCE(email_to,''), secret_token, enabled, next_run_at, last_run_at, last_status, last_error, created_by, created_at, updated_at`
 
-const reportScheduleColumnsPrefixed = `s.schedule_id::text, s.tenant_id, s.name, s.format, s.interval_hours, s.webhook_url, s.secret_token, s.enabled, s.next_run_at, s.last_run_at, s.last_status, s.last_error, s.created_by, s.created_at, s.updated_at`
+const reportScheduleColumnsPrefixed = `s.schedule_id::text, s.tenant_id, s.name, s.format, s.interval_hours, COALESCE(s.delivery_channel,'webhook'), s.webhook_url, COALESCE(s.route_id,''), COALESCE(s.email_to,''), s.secret_token, s.enabled, s.next_run_at, s.last_run_at, s.last_status, s.last_error, s.created_by, s.created_at, s.updated_at`
 
 func scanReportSchedule(row pgx.Row) (*ReportSchedule, error) {
 	var s ReportSchedule
 	if err := row.Scan(&s.ScheduleID, &s.TenantID, &s.Name, &s.Format, &s.IntervalHours,
-		&s.WebhookURL, &s.SecretToken, &s.Enabled, &s.NextRunAt, &s.LastRunAt,
+		&s.DeliveryChannel, &s.WebhookURL, &s.RouteID, &s.EmailTo,
+		&s.SecretToken, &s.Enabled, &s.NextRunAt, &s.LastRunAt,
 		&s.LastStatus, &s.LastError, &s.CreatedBy, &s.CreatedAt, &s.UpdatedAt); err != nil {
 		return nil, err
+	}
+	if s.DeliveryChannel == "" {
+		s.DeliveryChannel = "webhook"
 	}
 	s.HasSecret = s.SecretToken != ""
 	return &s, nil
@@ -73,11 +77,15 @@ func (p *Postgres) CreateReportSchedule(ctx context.Context, s *ReportSchedule) 
 	if s.NextRunAt.IsZero() {
 		s.NextRunAt = time.Now().UTC().Add(time.Duration(s.IntervalHours) * time.Hour)
 	}
+	channel := s.DeliveryChannel
+	if channel == "" {
+		channel = "webhook"
+	}
 	row := p.pool.QueryRow(ctx, `INSERT INTO report_schedules
-(schedule_id, tenant_id, name, format, interval_hours, webhook_url, secret_token, enabled, next_run_at, created_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+(schedule_id, tenant_id, name, format, interval_hours, delivery_channel, webhook_url, route_id, email_to, secret_token, enabled, next_run_at, created_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 RETURNING `+reportScheduleColumns,
-		s.ScheduleID, s.TenantID, s.Name, s.Format, s.IntervalHours, s.WebhookURL,
+		s.ScheduleID, s.TenantID, s.Name, s.Format, s.IntervalHours, channel, s.WebhookURL, s.RouteID, s.EmailTo,
 		s.SecretToken, s.Enabled, s.NextRunAt, s.CreatedBy)
 	return scanReportSchedule(row)
 }
@@ -92,23 +100,33 @@ func (p *Postgres) UpdateReportSchedule(ctx context.Context, s *ReportSchedule) 
 	if s.TenantID == "" {
 		s.TenantID = "default"
 	}
+	if s.IntervalHours <= 0 {
+		s.IntervalHours = 24
+	}
+	channel := s.DeliveryChannel
+	if channel == "" {
+		channel = "webhook"
+	}
 	row := p.pool.QueryRow(ctx, `UPDATE report_schedules SET
   name=$3,
   format=$4,
   interval_hours=$5,
-  webhook_url=$6,
-  secret_token = CASE WHEN $7 <> '' THEN $7 ELSE secret_token END,
-  enabled=$8,
+  delivery_channel=$6,
+  webhook_url=$7,
+  route_id=$8,
+  email_to=$9,
+  secret_token = CASE WHEN $10 <> '' THEN $10 ELSE secret_token END,
+  enabled=$11,
   next_run_at = CASE
-    WHEN NOT $8 THEN next_run_at
-    WHEN interval_hours <> $5 OR enabled <> $8
+    WHEN NOT $11 THEN next_run_at
+    WHEN interval_hours <> $5 OR enabled <> $11
       THEN now() + make_interval(hours => $5)
     ELSE next_run_at
   END,
   updated_at=now()
 WHERE tenant_id=$1 AND schedule_id::text=$2
 RETURNING `+reportScheduleColumns,
-		s.TenantID, s.ScheduleID, s.Name, s.Format, s.IntervalHours, s.WebhookURL,
+		s.TenantID, s.ScheduleID, s.Name, s.Format, s.IntervalHours, channel, s.WebhookURL, s.RouteID, s.EmailTo,
 		s.SecretToken, s.Enabled)
 	return scanReportSchedule(row)
 }
@@ -152,9 +170,13 @@ RETURNING `+reportScheduleColumnsPrefixed, limit)
 	for rows.Next() {
 		var s ReportSchedule
 		if err := rows.Scan(&s.ScheduleID, &s.TenantID, &s.Name, &s.Format, &s.IntervalHours,
-			&s.WebhookURL, &s.SecretToken, &s.Enabled, &s.NextRunAt, &s.LastRunAt,
+			&s.DeliveryChannel, &s.WebhookURL, &s.RouteID, &s.EmailTo,
+			&s.SecretToken, &s.Enabled, &s.NextRunAt, &s.LastRunAt,
 			&s.LastStatus, &s.LastError, &s.CreatedBy, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
+		}
+		if s.DeliveryChannel == "" {
+			s.DeliveryChannel = "webhook"
 		}
 		s.HasSecret = s.SecretToken != ""
 		out = append(out, s)

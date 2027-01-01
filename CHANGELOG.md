@@ -7,6 +7,26 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Scheduled report PDF and email delivery plus trend mitigation overlays
+  (migration 112): adds `pdf` format for scheduled reports and async export
+  jobs (`POST /api/exports` `format: "pdf"`, `janus-posture-summary.pdf`),
+  rendered with pure-Go `internal/reportpdf` (dependency-free PDF 1.4 A4
+  executive posture summary with verified xref offsets, WinAnsi escaping and
+  multi-page support). Adds `delivery_channel` (`webhook` default or `email`),
+  `route_id` and `email_to` to `report_schedules`: email delivery validates an
+  enabled tenant `email` notification route with `smtp_addr`/`smtp_from`,
+  accepts up to 20 deduplicated `email_to` recipient overrides (defaulting to
+  route target recipients) and sends an RFC 5322 `multipart/mixed` message
+  with base64 text and report attachment (SMTP password/secret redaction in
+  errors, CRLF-safe headers). Updates and toggle-enabled preserve delivery
+  channel settings. `GET /api/analytics/trends` now includes overlapping
+  `mitigation_windows` and the Analytics readiness SVG chart draws shaded
+  window bands with tooltips and an accessible legend. Scheduled reports UI
+  adds format `pdf` and webhook/email channel selector with conditional
+  fields. PDF/reportpdf/notify MIME tests, handler/validation/SMTP-stub
+  delivery/redaction/worker tests, live Postgres schedule migration 112 tests
+  and Playwright `scheduled-reports-email` and
+  `analytics-mitigation-overlay` specs added.
 - API platform conventions (migration 111): optional `/api/v1/...` alias
   routes to canonical `/api/...` before auth/tenant/RBAC/idempotency
   middleware (returning `Link` canonical headers and
