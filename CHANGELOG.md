@@ -280,6 +280,13 @@ version lives in `VERSION.env`.
 
 ### Fixed
 
+- Server and agent policy evaluation now normalize TLS version spellings
+  (`TLSv1.2`, `TLS1_2`, `TLS13`, etc.) and fail closed on unknown values when
+  checking whether TLS 1.3 is required, so observations reported as
+  `TLSv1.2` correctly emit `JANUS-NET-002`. Policy unit tests cover CNSA
+  rules, network/TLS rules, local advisories, version comparison and OSV
+  client/helper behavior (policy package coverage raised to 76.3%, total
+  48.3%), restoring the Server CI coverage floor.
 - Accessibility hardening from new axe-core Playwright gate: finding rows no
   longer nest focusable controls inside `role="button"` (title is now a real
   button opening the drawer), Fleet selects have accessible names, download/

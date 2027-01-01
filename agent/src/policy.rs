@@ -208,12 +208,7 @@ fn assess_network(payload: &mut CbomTelemetryPayload, obs: &NetworkObservation) 
         return;
     }
 
-    let version = obs.tls_version.to_ascii_uppercase();
-    if version.starts_with("TLS1.0")
-        || version.starts_with("TLS1.1")
-        || version.starts_with("TLS1.2")
-        || version.is_empty()
-    {
+    if !tls_version_at_least_13(&obs.tls_version) {
         push_finding(
             payload,
             RiskSeverity::High,
@@ -327,6 +322,21 @@ fn contains_any(s: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| s.contains(needle))
 }
 
+/// Normalize common TLS version strings (TLSv1.2, TLS1_3, TLS13) and report
+/// whether TLS 1.3+ is in use; unknown/empty values fail closed.
+fn tls_version_at_least_13(raw: &str) -> bool {
+    let mut s = raw
+        .trim()
+        .to_ascii_uppercase()
+        .replace('V', "")
+        .replace('_', ".");
+    if let Some(rest) = s.strip_prefix("TLS13") {
+        s = format!("TLS1.3{rest}");
+    }
+    let bytes = s.as_bytes();
+    bytes.len() >= 6 && s.starts_with("TLS1.") && bytes[5] >= b'3' && bytes[5] <= b'9'
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,6 +382,50 @@ mod tests {
         assert_eq!(
             payload.findings[0].title,
             "Unencrypted private key found in process memory"
+        );
+    }
+
+    #[test]
+    fn test_tls_version_normalization() {
+        for v in [
+            "TLS1.2", "TLSv1.2", "TLS1_2", "TLS1.1", "TLS1.0", "", "SSL3", "bogus",
+        ] {
+            assert!(!tls_version_at_least_13(v), "expected non-TLS1.3 for {v:?}");
+        }
+        for v in ["TLS1.3", "TLSv1.3", "TLS1_3", "TLS13", "TLS1.4"] {
+            assert!(tls_version_at_least_13(v), "expected TLS1.3+ for {v:?}");
+        }
+    }
+
+    #[test]
+    fn test_assess_network_tlsv12_flags_tls13_requirement() {
+        let mut payload = CbomTelemetryPayload::default();
+        let obs = NetworkObservation {
+            endpoint: "tls://legacy.example:443".to_string(),
+            protocol: "https".to_string(),
+            tls_version: "TLSv1.2".to_string(),
+            cipher_suite: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256".to_string(),
+            named_group: "X25519".to_string(),
+            signature_algorithm: "sha256WithRSAEncryption".to_string(),
+            certificate_subject: String::new(),
+            certificate_issuer: String::new(),
+            certificate_not_after_unix: 0,
+            pqc_hybrid: false,
+            cleartext: false,
+        };
+        assess_network(&mut payload, &obs);
+        let rules: Vec<&str> = payload
+            .findings
+            .iter()
+            .map(|f| f.policy_rule_id.as_str())
+            .collect();
+        assert!(
+            rules.contains(&"JANUS-NET-002"),
+            "TLSv1.2 should flag NET-002: {rules:?}"
+        );
+        assert!(
+            rules.contains(&"JANUS-PQC-006"),
+            "RSA signature should flag PQC-006: {rules:?}"
         );
     }
 

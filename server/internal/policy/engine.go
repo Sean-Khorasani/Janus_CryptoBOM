@@ -372,6 +372,22 @@ func isLowRiskIntent(alg *pb.CryptoAlgorithm) bool {
 	return s == "verify" || s == "parse" || s == "negotiate"
 }
 
+// tlsVersionAtLeast13 normalizes common TLS version spellings (TLSv1.2,
+// TLS1_3, TLS13) and reports whether TLS 1.3+ is in use. Unknown/empty values
+// fail closed (treated as not TLS 1.3).
+func tlsVersionAtLeast13(raw string) bool {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	s = strings.ReplaceAll(s, "V", "")
+	s = strings.ReplaceAll(s, "_", ".")
+	if strings.HasPrefix(s, "TLS13") {
+		s = "TLS1.3" + s[len("TLS13"):]
+	}
+	if len(s) < 6 || !strings.HasPrefix(s, "TLS1.") {
+		return false
+	}
+	return s[5] >= '3' && s[5] <= '9'
+}
+
 func (e *Engine) assessNetwork(payload *pb.CbomTelemetryPayload, obs *pb.NetworkObservation, profile Profile) {
 	evidenceIDs := findEvidenceIDs(payload, obs.Endpoint)
 	if obs.Cleartext {
@@ -388,8 +404,7 @@ func (e *Engine) assessNetwork(payload *pb.CbomTelemetryPayload, obs *pb.Network
 		return
 	}
 
-	version := strings.ToUpper(obs.TlsVersion)
-	if strings.HasPrefix(version, "TLS1.0") || strings.HasPrefix(version, "TLS1.1") || strings.HasPrefix(version, "TLS1.2") || version == "" {
+	if !tlsVersionAtLeast13(obs.TlsVersion) {
 		appendFinding(payload,
 			pb.RiskSeverityHigh,
 			"TLS 1.3 is not enabled (blocks hybrid PQC key exchange)",
