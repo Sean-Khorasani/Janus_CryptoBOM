@@ -103,6 +103,10 @@ func (a *API) tenantDataDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	counts, err := a.store.PurgeTenantData(ctx, tenant)
 	if err != nil {
+		if errors.Is(err, store.ErrTenantLegalHold) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "tenant is under legal hold; release legal hold before purging"})
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 			return

@@ -155,6 +155,89 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 	}
 }
 
+func TestTenantLegalHoldValidationNormalizationAndAudit(t *testing.T) {
+	st := newTenantSettingsMockStore()
+	api := &API{store: st, revoked: newRevocationCache()}
+
+	for _, body := range []string{
+		`{"legal_hold":true}`,
+		`{"legal_hold":true,"legal_hold_reason":"   "}`,
+		`{"legal_hold":true,"legal_hold_reason":"` + strings.Repeat("r", 257) + `"}`,
+	} {
+		rec := httptest.NewRecorder()
+		api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings", body, "admin-a", "admin", "tenant-a"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid legal hold body %q: got %d, want 400 (%s)", body, rec.Code, rec.Body.String())
+		}
+	}
+	rec := httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings",
+		`{"legal_hold":true,"legal_hold_reason":" Litigation hold 2027 "}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enable legal hold: %d %s", rec.Code, rec.Body.String())
+	}
+	var held store.TenantSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &held); err != nil {
+		t.Fatal(err)
+	}
+	if !held.LegalHold || held.LegalHoldReason != "Litigation hold 2027" {
+		t.Fatalf("held settings = %+v", held)
+	}
+	rec = httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodGet, "/api/tenant/settings", "", "viewer-a", "viewer", "tenant-a"))
+	var fetched store.TenantSettings
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET held settings: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &fetched); err != nil {
+		t.Fatal(err)
+	}
+	if !fetched.LegalHold || fetched.LegalHoldReason != "Litigation hold 2027" {
+		t.Fatalf("fetched held settings = %+v", fetched)
+	}
+	// Tenant-b remains unaffected.
+	rec = httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodGet, "/api/tenant/settings", "", "viewer-b", "viewer", "tenant-b"))
+	var other store.TenantSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &other); err != nil {
+		t.Fatal(err)
+	}
+	if other.LegalHold || other.LegalHoldReason != "" {
+		t.Fatalf("tenant-b leaked legal hold: %+v", other)
+	}
+	// Releasing the hold clears the reason and audits the transition.
+	rec = httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings",
+		`{"legal_hold":false,"legal_hold_reason":"ignored when released"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release legal hold: %d %s", rec.Code, rec.Body.String())
+	}
+	var released store.TenantSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &released); err != nil {
+		t.Fatal(err)
+	}
+	if released.LegalHold || released.LegalHoldReason != "" {
+		t.Fatalf("released settings = %+v", released)
+	}
+	st.iamMockStore.mu.Lock()
+	audits := append([]store.AuditLog(nil), st.iamMockStore.audit...)
+	st.iamMockStore.mu.Unlock()
+	var sawEnable, sawRelease bool
+	for _, al := range audits {
+		if al.Action == "TENANT_SETTINGS_UPDATE" && al.TenantID == "tenant-a" {
+			if strings.Contains(al.Details, "legal_hold=true legal_hold_reason=Litigation hold 2027") {
+				sawEnable = true
+			}
+			if strings.Contains(al.Details, "legal_hold=false") {
+				sawRelease = true
+			}
+		}
+	}
+	if !sawEnable || !sawRelease {
+		t.Fatalf("legal hold audit entries missing: %+v", audits)
+	}
+}
+
 func TestTenantQuotasEnforcedForUsersAndTokens(t *testing.T) {
 	st := newTenantSettingsMockStore()
 	st.settings["tenant-a"] = &store.TenantSettings{TenantID: "tenant-a", PrimaryColor: "#11845b", MaxLocalUsers: 1, MaxAPITokens: 1}

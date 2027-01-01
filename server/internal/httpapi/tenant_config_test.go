@@ -20,6 +20,7 @@ type tenantConfigMock struct {
 	mappings   []store.AgentProfileMapping
 	assetOwner map[string]string
 	purgedFor  string
+	purgeErr   error
 	audits     []*store.AuditLog
 }
 
@@ -70,6 +71,9 @@ func (m *tenantConfigMock) UpdateRetentionPolicyForTenant(_ context.Context, ten
 
 func (m *tenantConfigMock) PurgeOldTelemetryForTenant(_ context.Context, tenantID string, _ int) (int64, error) {
 	m.purgedFor = tenantID
+	if m.purgeErr != nil {
+		return 0, m.purgeErr
+	}
 	return 3, nil
 }
 
@@ -181,6 +185,19 @@ func TestFleetConfigIsTenantScoped(t *testing.T) {
 	}
 	if m.fleet["beta"].ExcludeDirs != "beta-only" || m.fleet["beta"].MinKeySize != 2048 {
 		t.Fatalf("beta affected by acme update: %+v", m.fleet["beta"])
+	}
+}
+
+func TestRetentionPurgeBlockedByLegalHold(t *testing.T) {
+	m := newTenantConfigMock()
+	m.purgeErr = store.ErrTenantLegalHold
+	api := &API{store: m, revoked: newRevocationCache()}
+	rr := httptest.NewRecorder()
+	api.retention(rr, httptest.NewRequest(http.MethodPost, "/api/retention",
+		strings.NewReader(`{"retention_days":7,"auto_purge":true,"trigger_purge":true}`)).
+		WithContext(complianceCtx("operator", "alice", "acme")))
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "legal hold") {
+		t.Fatalf("legal hold retention purge: got %d, want 409 legal hold (%s)", rr.Code, rr.Body.String())
 	}
 }
 

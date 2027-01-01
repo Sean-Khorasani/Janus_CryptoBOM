@@ -1861,6 +1861,8 @@ components:
         support_url: { type: string, format: uri, maxLength: 512 }
         max_api_tokens: { type: integer, minimum: 0, maximum: 10000, description: 0 = unlimited }
         max_local_users: { type: integer, minimum: 0, maximum: 10000, description: 0 = unlimited }
+        legal_hold: { type: boolean, description: Blocks DSAR and retention purges while true }
+        legal_hold_reason: { type: string, maxLength: 256, description: Required when legal_hold is true; cleared when false }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     EnrollmentToken:

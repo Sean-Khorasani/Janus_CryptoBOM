@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant legal hold (schema 60 adds `legal_hold`/`legal_hold_reason` to
+  `tenant_settings`): admins can enable a hold with a required reason (≤256
+  chars, cleared on release) via `PUT /api/tenant/settings`; while held,
+  DSAR `DELETE /api/tenant/data` and manual/scheduled retention purges return
+  `409`/are skipped, hold changes are audited and included in DSAR exports;
+  handler tests cover validation, normalization, tenant isolation, audit,
+  DSAR/retention 409 handling, and live Postgres verification confirms the
+  block/skip behavior.
 - Posture analytics (schema 59 `posture_snapshots`): `POST
   /api/analytics/snapshot` (operator/admin, audit `POSTURE_SNAPSHOT_CAPTURE`)
   stores tenant fleet/readiness snapshots; `GET /api/analytics/trends`

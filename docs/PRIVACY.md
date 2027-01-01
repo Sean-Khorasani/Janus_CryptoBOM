@@ -37,7 +37,9 @@ lifecycle.
 Tenant admins can handle tenant-scoped data-subject/access and erasure requests
 with `GET /api/tenant/data-export` (a JSON bundle with secret hashes/keys
 stripped and raw telemetry payload blobs summarized) and `DELETE /api/tenant/data`
-with explicit `confirm=<tenant_id>` (blocked for the `default` tenant). The purge
+with explicit `confirm=<tenant_id>` (blocked for the `default` tenant and while
+the tenant's `legal_hold` setting is enabled, which also blocks scheduled and
+manual retention purges). The purge
 removes operational tenant data in one transaction while retaining the tenant
 tombstone (`status="purged"`) and the append-only audit trail, including
 `TENANT_DATA_EXPORT`/`TENANT_DATA_PURGE` records.

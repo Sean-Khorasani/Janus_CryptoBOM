@@ -218,6 +218,13 @@ func TestTenantDataPurgeGuardsAndAudit(t *testing.T) {
 		t.Fatalf("body-confirmed purge: rc=%d store_tenant=%q (%s)", rec.Code, st.lastPurgeID, rec.Body.String())
 	}
 
+	// Legal hold blocks purge with 409 before any deletion.
+	st.purgeErr = store.ErrTenantLegalHold
+	rec = scimDo(t, h, http.MethodDelete, "/api/tenant/data?confirm=tenant-a", "", "admin-a", "admin", "tenant-a")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "legal hold") {
+		t.Fatalf("legal hold purge: got %d, want 409 legal hold (%s)", rec.Code, rec.Body.String())
+	}
+
 	// Unknown tenant -> 404; unexpected failure -> 500.
 	st.purgeErr = pgx.ErrNoRows
 	rec = scimDo(t, h, http.MethodDelete, "/api/tenant/data?confirm=tenant-a", "", "admin-a", "admin", "tenant-a")

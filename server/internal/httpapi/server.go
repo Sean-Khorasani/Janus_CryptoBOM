@@ -1776,6 +1776,10 @@ func (a *API) retention(w http.ResponseWriter, r *http.Request) {
 			var err error
 			purged, err = a.store.PurgeOldTelemetryForTenant(r.Context(), tenant, req.RetentionDays)
 			if err != nil {
+				if errors.Is(err, store.ErrTenantLegalHold) {
+					writeJSON(w, http.StatusConflict, map[string]string{"error": "tenant is under legal hold; retention purge blocked"})
+					return
+				}
 				writeError(w, err)
 				return
 			}

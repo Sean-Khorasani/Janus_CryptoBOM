@@ -1753,6 +1753,10 @@ CREATE TABLE IF NOT EXISTS posture_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_posture_snapshots_tenant_time ON posture_snapshots(tenant_id, captured_at DESC);
 `},
+	{60, "Tenant legal hold flags blocking retention purge and DSAR deletion", `
+ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS legal_hold BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS legal_hold_reason TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3461,16 +3465,24 @@ type TenantPolicyProfile struct {
 }
 
 // TenantSettings holds tenant-scoped branding, support contacts and quotas.
+var (
+	// ErrTenantLegalHold is returned when a retention purge or DSAR erasure is
+	// attempted while the tenant has legal_hold enabled.
+	ErrTenantLegalHold = errors.New("tenant is under legal hold")
+)
+
 type TenantSettings struct {
-	TenantID      string    `json:"tenant_id"`
-	DisplayName   string    `json:"display_name"`
-	PrimaryColor  string    `json:"primary_color"`
-	SupportEmail  string    `json:"support_email"`
-	SupportURL    string    `json:"support_url"`
-	MaxAPITokens  int       `json:"max_api_tokens"`
-	MaxLocalUsers int       `json:"max_local_users"`
-	UpdatedBy     string    `json:"updated_by,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at,omitempty"`
+	TenantID        string    `json:"tenant_id"`
+	DisplayName     string    `json:"display_name"`
+	PrimaryColor    string    `json:"primary_color"`
+	SupportEmail    string    `json:"support_email"`
+	SupportURL      string    `json:"support_url"`
+	MaxAPITokens    int       `json:"max_api_tokens"`
+	MaxLocalUsers   int       `json:"max_local_users"`
+	LegalHold       bool      `json:"legal_hold"`
+	LegalHoldReason string    `json:"legal_hold_reason,omitempty"`
+	UpdatedBy       string    `json:"updated_by,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at,omitempty"`
 }
 
 // DefaultTenantSettings returns tenant settings defaults for tenants without a row.
@@ -4091,10 +4103,10 @@ func (p *Postgres) GetTenantSettings(ctx context.Context, tenantID string) (*Ten
 	var updatedBy string
 	var updatedAt time.Time
 	err := p.pool.QueryRow(ctx, `SELECT display_name, primary_color, support_email, support_url,
-  max_api_tokens, max_local_users, updated_by, updated_at
+  max_api_tokens, max_local_users, legal_hold, legal_hold_reason, updated_by, updated_at
 FROM tenant_settings WHERE tenant_id=$1`, tenantID).Scan(
 		&s.DisplayName, &s.PrimaryColor, &s.SupportEmail, &s.SupportURL,
-		&s.MaxAPITokens, &s.MaxLocalUsers, &updatedBy, &updatedAt)
+		&s.MaxAPITokens, &s.MaxLocalUsers, &s.LegalHold, &s.LegalHoldReason, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, nil
 	}
@@ -4115,8 +4127,9 @@ func (p *Postgres) UpsertTenantSettings(ctx context.Context, tenantID string, s 
 		s.PrimaryColor = "#11845b"
 	}
 	err := p.pool.QueryRow(ctx, `INSERT INTO tenant_settings
-(tenant_id, display_name, primary_color, support_email, support_url, max_api_tokens, max_local_users, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+(tenant_id, display_name, primary_color, support_email, support_url, max_api_tokens, max_local_users,
+ legal_hold, legal_hold_reason, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   display_name=EXCLUDED.display_name,
   primary_color=EXCLUDED.primary_color,
@@ -4124,11 +4137,13 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   support_url=EXCLUDED.support_url,
   max_api_tokens=EXCLUDED.max_api_tokens,
   max_local_users=EXCLUDED.max_local_users,
+  legal_hold=EXCLUDED.legal_hold,
+  legal_hold_reason=EXCLUDED.legal_hold_reason,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING updated_at`,
 		tenantID, s.DisplayName, s.PrimaryColor, s.SupportEmail, s.SupportURL,
-		s.MaxAPITokens, s.MaxLocalUsers, updatedBy).Scan(&s.UpdatedAt)
+		s.MaxAPITokens, s.MaxLocalUsers, s.LegalHold, s.LegalHoldReason, updatedBy).Scan(&s.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -5457,6 +5472,13 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 	if tenantID == "" {
 		tenantID = "default"
 	}
+	var legalHold bool
+	if err := p.pool.QueryRow(ctx, `SELECT COALESCE((SELECT legal_hold FROM tenant_settings WHERE tenant_id=$1), false)`, tenantID).Scan(&legalHold); err != nil {
+		return nil, err
+	}
+	if legalHold {
+		return nil, ErrTenantLegalHold
+	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -6213,6 +6235,13 @@ func (p *Postgres) PurgeOldTelemetryForTenant(ctx context.Context, tenantID stri
 	if tenantID == "" {
 		tenantID = "default"
 	}
+	var legalHold bool
+	if err := p.pool.QueryRow(ctx, `SELECT COALESCE((SELECT legal_hold FROM tenant_settings WHERE tenant_id=$1), false)`, tenantID).Scan(&legalHold); err != nil {
+		return 0, err
+	}
+	if legalHold {
+		return 0, ErrTenantLegalHold
+	}
 	cutoff := time.Now().AddDate(0, 0, -days)
 	tag, err := p.pool.Exec(ctx, `DELETE FROM telemetry_payloads
 WHERE received_at < $1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id = $2)`, cutoff, tenantID)
@@ -6237,7 +6266,10 @@ func (p *Postgres) RunRetentionPurge(ctx context.Context) (int64, error) {
 	if _, err := p.GetRetentionPolicyForTenant(ctx, "default"); err != nil {
 		return 0, err
 	}
-	rows, err := p.pool.Query(ctx, `SELECT tenant_id, retention_days FROM fleet_retention_policies WHERE auto_purge = 1 AND retention_days > 0`)
+	rows, err := p.pool.Query(ctx, `SELECT p.tenant_id, p.retention_days
+FROM fleet_retention_policies p
+LEFT JOIN tenant_settings s ON s.tenant_id = p.tenant_id
+WHERE p.auto_purge = 1 AND p.retention_days > 0 AND NOT COALESCE(s.legal_hold, false)`)
 	if err != nil {
 		return 0, err
 	}

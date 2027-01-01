@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -22,6 +23,17 @@ func validateTenantSettings(s *store.TenantSettings) string {
 	s.PrimaryColor = strings.TrimSpace(s.PrimaryColor)
 	s.SupportEmail = strings.TrimSpace(s.SupportEmail)
 	s.SupportURL = strings.TrimSpace(s.SupportURL)
+	s.LegalHoldReason = strings.TrimSpace(s.LegalHoldReason)
+	if len(s.LegalHoldReason) > 256 {
+		return "legal_hold_reason must be at most 256 characters"
+	}
+	if s.LegalHold {
+		if s.LegalHoldReason == "" {
+			return "legal_hold_reason is required when legal_hold is enabled"
+		}
+	} else {
+		s.LegalHoldReason = ""
+	}
 	if len(s.DisplayName) > 120 {
 		return "display_name must be at most 120 characters"
 	}
@@ -87,10 +99,15 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		details := "display_name=" + s.DisplayName + " max_api_tokens=" + intStr(int64(s.MaxAPITokens)) +
+			" max_local_users=" + intStr(int64(s.MaxLocalUsers)) + " legal_hold=" + strconv.FormatBool(s.LegalHold)
+		if s.LegalHold {
+			details += " legal_hold_reason=" + s.LegalHoldReason
+		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "TENANT_SETTINGS_UPDATE",
-			Details:  "display_name=" + s.DisplayName + " max_api_tokens=" + intStr(int64(s.MaxAPITokens)) + " max_local_users=" + intStr(int64(s.MaxLocalUsers)),
+			Details:  details,
 		})
 		writeJSON(w, http.StatusOK, s)
 	default:

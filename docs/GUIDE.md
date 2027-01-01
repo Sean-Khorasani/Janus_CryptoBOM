@@ -430,7 +430,13 @@ and `PUT /api/tenant/settings` (admin-only, audit-logged): `display_name`,
 causes minting API tokens or creating local users beyond the limit to return
 `409 Conflict`; revoking a token or updating an existing user frees/respects
 quota accordingly. Settings default when never configured and never cross
-tenants.
+tenants. Tenants can also set `legal_hold` with a required
+`legal_hold_reason` (≤256 chars; cleared when the hold is released): while
+enabled, `DELETE /api/tenant/data` and manual/automatic retention purges are
+rejected (`409` and skipped by the retention worker) so investigation or
+litigation data cannot be erased until an admin lifts the hold. The hold
+state/reason is returned by `GET /api/tenant/settings`, included in DSAR
+exports, and recorded in `TENANT_SETTINGS_UPDATE` audit details.
 
 **Agent enrollment tokens.** Admins can create, list and revoke tenant-scoped one-time enrollment tokens via `GET/POST/DELETE /api/admin/enrollment-tokens` in addition to the CLI. `POST` accepts optional `label`, `host_uuid` (binds the token to one host) and `expires_in_minutes` (default 60, max 10080), returns the `jen_…` plaintext once, and stores only its SHA-256 hash; minting requires `JANUS_AGENT_KEY_MASTER[_FILE]`. List responses include a computed `status` and never expose token material. Revoking a token from another tenant returns `404`; audit entries record create/revoke without the raw token.
 
@@ -484,7 +490,7 @@ represented by summary metadata) and audit-logged as `TENANT_DATA_EXPORT`.
 data (users, tokens, credentials, assets with cascaded telemetry/findings/
 scans/commands, policies, settings, OIDC/SCIM state and integrations), returns
 per-table deleted counts and records `TENANT_DATA_PURGE`. The `default` tenant
-cannot be purged (`409`); the tenant row is retained with `status="purged"` and
+and tenants under legal hold cannot be purged (`409`); the tenant row is retained with `status="purged"` and
 the append-only `audit_logs` trail is kept as the tamper-evident compliance
 record so the purge itself remains auditable. Both endpoints require the
 `admin` role and are scoped to the caller's tenant.
