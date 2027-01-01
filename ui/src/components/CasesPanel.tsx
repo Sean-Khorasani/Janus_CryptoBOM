@@ -41,6 +41,22 @@ type CaseSLAPolicy = {
   updated_at?: string;
 };
 
+type CaseComment = {
+  comment_id: string;
+  case_id: string;
+  actor: string;
+  body: string;
+  mentions: string[];
+  created_at: string;
+};
+
+type CaseWatcher = {
+  case_id: string;
+  username: string;
+  created_by?: string;
+  created_at: string;
+};
+
 type CaseApproval = {
   approver: string;
   decision: string;
@@ -158,6 +174,16 @@ export function CasesPanel() {
   const [approvalPolicyStatus, setApprovalPolicyStatus] = useState("");
   const [approvalPolicyError, setApprovalPolicyError] = useState("");
   const [pendingApprovalPolicy, setPendingApprovalPolicy] = useState(false);
+  const [discussionCase, setDiscussionCase] = useState<SOCCase | null>(null);
+  const [discussionComments, setDiscussionComments] = useState<CaseComment[]>([]);
+  const [discussionWatchers, setDiscussionWatchers] = useState<CaseWatcher[]>([]);
+  const [discussionLoading, setDiscussionLoading] = useState(false);
+  const [discussionBody, setDiscussionBody] = useState("");
+  const [watcherUsername, setWatcherUsername] = useState("");
+  const [discussionBusy, setDiscussionBusy] = useState(false);
+  const [pendingWatcher, setPendingWatcher] = useState("");
+  const [discussionStatus, setDiscussionStatus] = useState("");
+  const [discussionError, setDiscussionError] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const roleValue = role();
@@ -486,6 +512,121 @@ export function CasesPanel() {
       setError(`Approval failed: ${err instanceof Error ? err.message : "request failed"}`);
     } finally {
       setPendingApproval("");
+    }
+  };
+
+  const loadWatchers = async (caseID: string) => {
+    const res = await fetch(`/api/cases/${encodeURIComponent(caseID)}/watchers`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const rows = await res.json();
+    setDiscussionWatchers(Array.isArray(rows) ? rows : []);
+  };
+
+  const loadDiscussion = async (caseID: string) => {
+    const [commentsRes, watchersRes] = await Promise.all([
+      fetch(`/api/cases/${encodeURIComponent(caseID)}/comments`, { headers: authHeaders() }),
+      fetch(`/api/cases/${encodeURIComponent(caseID)}/watchers`, { headers: authHeaders() }),
+    ]);
+    if (!commentsRes.ok) throw new Error(`HTTP ${commentsRes.status}`);
+    if (!watchersRes.ok) throw new Error(`HTTP ${watchersRes.status}`);
+    const commentsRows = await commentsRes.json();
+    const watcherRows = await watchersRes.json();
+    setDiscussionComments(Array.isArray(commentsRows) ? commentsRows : []);
+    setDiscussionWatchers(Array.isArray(watcherRows) ? watcherRows : []);
+  };
+
+  const openDiscussion = async (entry: SOCCase) => {
+    setDiscussionStatus("");
+    setDiscussionError("");
+    setDiscussionBody("");
+    setWatcherUsername(currentUser);
+    setDiscussionCase(entry);
+    setDiscussionLoading(true);
+    try {
+      await loadDiscussion(entry.case_id);
+    } catch (err) {
+      setDiscussionComments([]);
+      setDiscussionWatchers([]);
+      setDiscussionError(err instanceof Error ? err.message : "Could not load case discussion");
+    } finally {
+      setDiscussionLoading(false);
+    }
+  };
+
+  const addComment = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!discussionCase) return;
+    setDiscussionStatus("");
+    setDiscussionError("");
+    const body = discussionBody.trim();
+    if (!body) {
+      setDiscussionError("Comment is required.");
+      return;
+    }
+    setDiscussionBusy(true);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(discussionCase.case_id)}/comments`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ body })
+      });
+      const payload = await res.json().catch(() => ({})) as CaseComment & { error?: string };
+      if (!res.ok) throw new Error(payload.error || `HTTP ${res.status}`);
+      setDiscussionComments(prev => [...prev, payload]);
+      setDiscussionBody("");
+      setDiscussionStatus((payload.mentions?.length ?? 0) > 0
+        ? `Comment added (mentions: ${payload.mentions.map(name => `@${name}`).join(", ")}).`
+        : "Comment added.");
+    } catch (err) {
+      setDiscussionError(err instanceof Error ? err.message : "Add comment failed");
+    } finally {
+      setDiscussionBusy(false);
+    }
+  };
+
+  const addWatcher = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!discussionCase) return;
+    setDiscussionStatus("");
+    setDiscussionError("");
+    const username = watcherUsername.trim() || currentUser;
+    setPendingWatcher("__add");
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(discussionCase.case_id)}/watchers`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify(username ? { username } : {})
+      });
+      const payload = await res.json().catch(() => ({})) as { error?: string; username?: string; added?: boolean };
+      if (!res.ok) throw new Error(payload.error || `HTTP ${res.status}`);
+      await loadWatchers(discussionCase.case_id);
+      const savedName = payload.username || username || currentUser;
+      setDiscussionStatus(payload.added ? `Watcher ${savedName} added.` : `${savedName} is already watching this case.`);
+    } catch (err) {
+      setDiscussionError(err instanceof Error ? err.message : "Add watcher failed");
+    } finally {
+      setPendingWatcher("");
+    }
+  };
+
+  const removeWatcher = async (username: string) => {
+    if (!discussionCase) return;
+    setDiscussionStatus("");
+    setDiscussionError("");
+    setPendingWatcher(username);
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(discussionCase.case_id)}/watchers?username=${encodeURIComponent(username)}`, {
+        method: "DELETE",
+        headers: authHeaders()
+      });
+      const payload = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(payload.error || `HTTP ${res.status}`);
+      setDiscussionWatchers(prev => prev.filter(watcher => watcher.username !== username));
+      setDiscussionStatus(`Watcher ${username} removed.`);
+    } catch (err) {
+      setDiscussionError(err instanceof Error ? err.message : "Remove watcher failed");
+    } finally {
+      setPendingWatcher("");
     }
   };
 
@@ -1131,6 +1272,103 @@ export function CasesPanel() {
         </section>
       )}
 
+      {discussionCase && (
+        <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-discussion-panel" aria-label={`Discussion for ${discussionCase.title}`}>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 className="font-semibold dark:text-[#e8ede9]">Discussion for {discussionCase.title}</h3>
+            <button
+              type="button"
+              onClick={() => { setDiscussionCase(null); setDiscussionComments([]); setDiscussionWatchers([]); setDiscussionStatus(""); setDiscussionError(""); }}
+              aria-label="Close case discussion"
+              className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] dark:border-[#2a3a30]"
+            >
+              Close
+            </button>
+          </div>
+          {discussionStatus && <p role="status" className="mb-2 rounded border border-[#cfe3d4] bg-[#eef7f0] px-2 py-1 text-[11px] text-[#287243] dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]">{discussionStatus}</p>}
+          {discussionError && <p role="alert" className="mb-2 rounded border border-[#efb7a5] bg-[#fff4ee] px-2 py-1 text-[11px] text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{discussionError}</p>}
+          {canManage ? (
+            <form onSubmit={event => void addComment(event)} className="mb-3 space-y-1.5 rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30]" aria-label="Add case comment">
+              <label className="block">
+                Comment (use @username to mention)
+                <textarea
+                  aria-label="Case comment"
+                  rows={3}
+                  maxLength={4000}
+                  value={discussionBody}
+                  onChange={event => setDiscussionBody(event.target.value)}
+                  className="mt-1 w-full rounded border border-[#dfe5dc] p-1.5 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                />
+              </label>
+              <button type="submit" disabled={discussionBusy} aria-label="Add comment" className="rounded bg-[#17211c] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50 dark:bg-[#2a3a32]">
+                {discussionBusy ? "Adding..." : "Add comment"}
+              </button>
+            </form>
+          ) : (
+            <p className="mb-2 text-[11px] text-[#697469] dark:text-[#8fa991]">Operator or admin role is required to comment or manage watchers.</p>
+          )}
+          <h4 className="font-medium dark:text-[#e8ede9]">Comments</h4>
+          <ul aria-label={`Comments for ${discussionCase.title}`} className="mt-1 space-y-2">
+            {discussionLoading ? (
+              <li className="text-[#697469] dark:text-[#8fa991]">Loading comments...</li>
+            ) : discussionComments.length === 0 ? (
+              <li className="text-[#697469] dark:text-[#8fa991]">No comments yet.</li>
+            ) : discussionComments.map(entry => (
+              <li key={entry.comment_id} data-testid={`comment-${entry.comment_id}`} className="rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#697469] dark:text-[#8fa991]">
+                  <span><strong className="dark:text-[#e8ede9]">{entry.actor || "user"}</strong>{entry.created_at ? ` · ${new Date(entry.created_at).toLocaleString()}` : ""}</span>
+                  {(entry.mentions?.length ?? 0) > 0 && <span>Mentions: {entry.mentions.map(name => `@${name}`).join(" ")}</span>}
+                </div>
+                <div className="mt-1 break-words whitespace-pre-wrap">{entry.body}</div>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 border-t border-[#edf1ea] pt-2 dark:border-[#2a3a30]">
+            <h4 className="font-medium dark:text-[#e8ede9]">Watchers</h4>
+            {canManage && (
+              <form onSubmit={event => void addWatcher(event)} className="mt-1 flex flex-wrap items-end gap-2" aria-label="Add case watcher">
+                <label>
+                  Watcher username
+                  <input
+                    aria-label="Watcher username"
+                    maxLength={120}
+                    value={watcherUsername}
+                    onChange={event => setWatcherUsername(event.target.value)}
+                    placeholder={currentUser || "username"}
+                    className="ml-2 w-44 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                  />
+                </label>
+                <button type="submit" disabled={pendingWatcher !== ""} aria-label="Add watcher" className="rounded border border-[#dfe5dc] px-2 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]">
+                  {pendingWatcher === "__add" ? "Adding..." : "Add watcher"}
+                </button>
+              </form>
+            )}
+            <ul aria-label={`Watchers for ${discussionCase.title}`} className="mt-2 space-y-1">
+              {discussionLoading ? (
+                <li className="text-[#697469] dark:text-[#8fa991]">Loading watchers...</li>
+              ) : discussionWatchers.length === 0 ? (
+                <li className="text-[#697469] dark:text-[#8fa991]">No watchers.</li>
+              ) : discussionWatchers.map(watcher => (
+                <li key={watcher.username} className="flex items-center justify-between gap-2">
+                  <span data-testid={`watcher-${watcher.username}`}>{watcher.username}{watcher.created_by ? ` (added by ${watcher.created_by})` : ""}</span>
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={pendingWatcher === watcher.username}
+                      onClick={() => void removeWatcher(watcher.username)}
+                      aria-label={`Remove watcher ${watcher.username}`}
+                      className="rounded border border-[#dfe5dc] px-2 py-0.5 text-[11px] text-[#b42318] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#f87171]"
+                    >
+                      {pendingWatcher === watcher.username ? "Removing..." : "Remove"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
       {evidenceCase && (
         <section className="mb-4 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30]" data-testid="case-evidence-panel" aria-label={`Evidence for ${evidenceCase.title}`}>
           <div className="mb-2 flex items-center justify-between gap-2">
@@ -1258,6 +1496,14 @@ export function CasesPanel() {
                       className="text-[11px] font-medium text-[#17603a] underline dark:text-[#4ade80]"
                     >
                       Tickets
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openDiscussion(entry)}
+                      aria-label={`Discussion for ${entry.title}`}
+                      className="text-[11px] font-medium text-[#17603a] underline dark:text-[#4ade80]"
+                    >
+                      Discussion
                     </button>
                   </div>
                 </td>

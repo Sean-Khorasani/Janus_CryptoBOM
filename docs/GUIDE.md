@@ -1059,6 +1059,23 @@ label <=120; audits `CASE_EVIDENCE_ADD`/`DELETE`; evidence moves to the target
 on case merge and is included in DSAR export/purge). The Cases tab Evidence
 button opens a per-case panel listing evidence with add/delete controls for
 managers and read-only access for viewers, rendering plain text safely.
+Migration 109 adds `case_comments` and `case_watchers` for case discussion:
+`GET/POST /api/cases/{case_id}/comments` lists/adds plain-text comments
+(1-4000 chars, newlines/tabs allowed, other control chars rejected) and
+extracts unique `@username` mentions (max 20 per comment; email-like text is
+ignored), storing them in the comment's `mentions` array and auditing
+`CASE_COMMENT_ADD`; operator/admin writes are required. `GET/POST/DELETE
+/api/cases/{case_id}/watchers` lists watchers and (operator/admin) adds or
+removes a watcher (`{username}` on POST, `?username=` on DELETE, defaulting to
+the caller; 1-120 chars without whitespace/control chars), auditing
+`CASE_WATCH_ADD`/`CASE_WATCH_REMOVE`. New comments notify non-actor watchers
+(`CASE-WATCH`) and mentioned users (`CASE-MENTION`, overriding watch) through
+the tenant's enabled notification routes with priority-mapped severity and
+alert IDs `case-comment:<case_id>:<comment_id>:<username>`. Comments move to
+the merge target and watchers transfer with deduplication on case merge; both
+are included in DSAR export/purge. The Cases tab Discussion button opens a
+per-case panel listing comments with mention labels, adding comments and
+managing watchers for operators/admins (read-only for viewers).
 
 **ITSM ticket links and status sync.** Migration 97 adds `case_ticket_links`
 linking SOC cases to Jira issues or ServiceNow incidents through existing

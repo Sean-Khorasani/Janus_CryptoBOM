@@ -451,6 +451,19 @@ RETURNING `+socCaseColumns, tenantID, sourceCaseID, target.CaseID, mergedAt, act
 WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, sourceCaseID, target.CaseID); err != nil {
 		return nil, nil, err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE case_comments SET case_id=$3::uuid
+WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, sourceCaseID, target.CaseID); err != nil {
+		return nil, nil, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO case_watchers (case_id, tenant_id, username, created_by, created_at)
+SELECT $3::uuid, tenant_id, username, created_by, created_at FROM case_watchers
+WHERE tenant_id=$1 AND case_id::text=$2
+ON CONFLICT (case_id, username) DO NOTHING`, tenantID, sourceCaseID, target.CaseID); err != nil {
+		return nil, nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM case_watchers WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, sourceCaseID); err != nil {
+		return nil, nil, err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE case_ticket_links src SET case_id=$3::uuid
 WHERE src.tenant_id=$1 AND src.case_id::text=$2
   AND NOT EXISTS (

@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case discussion comments, @mentions and watchers (migration 109): adds
+  `case_comments` (sanitized plain-text body plus JSONB mentions) and
+  `case_watchers`. Adds `GET/POST /api/cases/{case_id}/comments` with unique
+  `@username` mention extraction (max 20, email-like text ignored) and
+  `GET/POST/DELETE /api/cases/{case_id}/watchers` (username defaults to the
+  caller; operator/admin writes, audit `CASE_COMMENT_ADD`,
+  `CASE_WATCH_ADD`/`CASE_WATCH_REMOVE`). New comments dispatch notifications
+  through tenant notification routes to non-actor watchers (`CASE-WATCH`) and
+  mentioned users (`CASE-MENTION`). Comments/watchers transfer and dedupe on
+  case merge, participate in DSAR export/purge, and the Cases tab adds a
+  Discussion panel with read-only viewer mode. Handler/notify/live Postgres
+  tests and Playwright `case-discussion` coverage added.
 - SOC case approval-chain policies (migration 108): adds
   `case_approval_policies` (tenant `required_approvals` 1-5, default 1) and
   `case_approvals` (one vote per distinct approver per case). Adds

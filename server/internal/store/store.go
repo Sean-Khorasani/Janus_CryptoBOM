@@ -217,6 +217,11 @@ type Store interface {
 	ListCaseEvidence(ctx context.Context, tenantID, caseID string) ([]CaseEvidence, error)
 	CreateCaseEvidence(ctx context.Context, e *CaseEvidence) (*CaseEvidence, error)
 	DeleteCaseEvidence(ctx context.Context, tenantID, evidenceID string) (bool, error)
+	ListCaseComments(ctx context.Context, tenantID, caseID string) ([]CaseComment, error)
+	CreateCaseComment(ctx context.Context, c *CaseComment) (*CaseComment, error)
+	ListCaseWatchers(ctx context.Context, tenantID, caseID string) ([]CaseWatcher, error)
+	AddCaseWatcher(ctx context.Context, w *CaseWatcher) (bool, error)
+	RemoveCaseWatcher(ctx context.Context, tenantID, caseID, username string) (bool, error)
 	ListCaseTicketLinks(ctx context.Context, tenantID, caseID string) ([]CaseTicketLink, error)
 	GetCaseTicketLink(ctx context.Context, tenantID, caseID, linkID string) (*CaseTicketLink, error)
 	CreateCaseTicketLink(ctx context.Context, l *CaseTicketLink) (*CaseTicketLink, error)
@@ -2791,6 +2796,29 @@ CREATE TABLE IF NOT EXISTS case_approvals (
 );
 CREATE INDEX IF NOT EXISTS idx_case_approvals_tenant
   ON case_approvals(tenant_id, case_id);
+`},
+	{109, "SOC case comments, mentions and watchers", `
+CREATE TABLE IF NOT EXISTS case_comments (
+  comment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id  TEXT NOT NULL DEFAULT 'default',
+  case_id    UUID NOT NULL REFERENCES soc_cases(case_id) ON DELETE CASCADE,
+  actor      TEXT NOT NULL DEFAULT '',
+  body       TEXT NOT NULL,
+  mentions   JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_case_comments_case
+  ON case_comments(tenant_id, case_id, created_at);
+CREATE TABLE IF NOT EXISTS case_watchers (
+  case_id    UUID NOT NULL REFERENCES soc_cases(case_id) ON DELETE CASCADE,
+  tenant_id  TEXT NOT NULL DEFAULT 'default',
+  username   TEXT NOT NULL,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (case_id, username)
+);
+CREATE INDEX IF NOT EXISTS idx_case_watchers_tenant
+  ON case_watchers(tenant_id, username);
 `},
 }
 
@@ -7381,6 +7409,8 @@ type TenantDataExport struct {
 	PermissionGroups       json.RawMessage `json:"permission_groups"`
 	BreakGlassAccounts     json.RawMessage `json:"break_glass_accounts"`
 	CaseEvidence           json.RawMessage `json:"case_evidence"`
+	CaseComments           json.RawMessage `json:"case_comments"`
+	CaseWatchers           json.RawMessage `json:"case_watchers"`
 	CaseTicketLinks        json.RawMessage `json:"case_ticket_links"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
@@ -7514,6 +7544,8 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.CaseApprovalPolicies, `SELECT * FROM case_approval_policies WHERE tenant_id=$1`, nil},
 		{&out.CaseApprovals, `SELECT * FROM case_approvals WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseEvidence, `SELECT * FROM case_evidence WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.CaseComments, `SELECT * FROM case_comments WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.CaseWatchers, `SELECT * FROM case_watchers WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.CaseTicketLinks, `SELECT * FROM case_ticket_links WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Departments, `SELECT * FROM departments WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.TenantMemberships, `SELECT * FROM tenant_memberships
@@ -7639,6 +7671,8 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"case_approval_policies", `DELETE FROM case_approval_policies WHERE tenant_id=$1`},
 		{"case_approvals", `DELETE FROM case_approvals WHERE tenant_id=$1`},
 		{"case_evidence", `DELETE FROM case_evidence WHERE tenant_id=$1`},
+		{"case_comments", `DELETE FROM case_comments WHERE tenant_id=$1`},
+		{"case_watchers", `DELETE FROM case_watchers WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
 		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},

@@ -273,6 +273,26 @@ func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
 		a.socCaseEvidence(w, r, caseID)
 		return
 	}
+	if strings.HasSuffix(rawPath, "/comments") {
+		rawCaseID := strings.TrimSuffix(rawPath, "/comments")
+		caseID, err := url.PathUnescape(rawCaseID)
+		if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		a.socCaseComments(w, r, caseID)
+		return
+	}
+	if strings.HasSuffix(rawPath, "/watchers") {
+		rawCaseID := strings.TrimSuffix(rawPath, "/watchers")
+		caseID, err := url.PathUnescape(rawCaseID)
+		if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		a.socCaseWatchers(w, r, caseID)
+		return
+	}
 	if idx := strings.LastIndex(rawPath, "/tickets"); idx > 0 && (idx+len("/tickets") == len(rawPath) || rawPath[idx+len("/tickets")] == '/') {
 		rawCaseID := rawPath[:idx]
 		caseID, err := url.PathUnescape(rawCaseID)
