@@ -2323,6 +2323,111 @@ paths:
         '200': { description: Deleted custom dashboard }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Dashboard not found in caller tenant }
+  /api/cases:
+    get:
+      tags: [Fleet & inventory]
+      summary: List tenant SOC cases ordered by priority, due time and recency
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [new, triaged, in_progress, pending_approval, resolved, closed] } }
+        - { name: priority, in: query, schema: { type: string, enum: [low, medium, high, critical] } }
+        - { name: queue, in: query, schema: { type: string, maxLength: 64 } }
+        - { name: assignee, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: overdue, in: query, schema: { type: string, enum: [true, false] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+      responses:
+        '200':
+          description: SOC cases (X-Total-Count header)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SOCCase' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Fleet & inventory]
+      summary: Create a tenant SOC case (operator/admin; audit-logged)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, queue]
+              properties:
+                title: { type: string, maxLength: 200 }
+                summary: { type: string, maxLength: 2000 }
+                status: { type: string, enum: [new, triaged, in_progress, pending_approval, resolved, closed], default: new }
+                priority: { type: string, enum: [low, medium, high, critical], default: medium }
+                queue: { type: string, maxLength: 64, default: triage }
+                assignee: { type: string, maxLength: 120 }
+                due_at: { type: string, format: date-time }
+                finding_ids:
+                  type: array
+                  maxItems: 50
+                  items: { type: string }
+      responses:
+        '201':
+          description: Created SOC case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SOCCase' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/cases/{case_id}:
+    get:
+      tags: [Fleet & inventory]
+      summary: Get a caller-tenant SOC case
+      parameters:
+        - { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: SOC case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SOCCase' }
+        '404': { description: Case not found in caller tenant }
+    put:
+      tags: [Fleet & inventory]
+      summary: Replace a caller-tenant SOC case (operator/admin; audit-logged)
+      parameters:
+        - { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, status, priority, queue]
+              properties:
+                title: { type: string, maxLength: 200 }
+                summary: { type: string, maxLength: 2000 }
+                status: { type: string, enum: [new, triaged, in_progress, pending_approval, resolved, closed] }
+                priority: { type: string, enum: [low, medium, high, critical] }
+                queue: { type: string, maxLength: 64 }
+                assignee: { type: string, maxLength: 120 }
+                due_at: { type: string, format: date-time }
+                finding_ids:
+                  type: array
+                  maxItems: 50
+                  items: { type: string }
+      responses:
+        '200':
+          description: Updated SOC case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SOCCase' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Case not found in caller tenant }
+    delete:
+      tags: [Fleet & inventory]
+      summary: Delete a caller-tenant SOC case (operator/admin; audit-logged)
+      parameters:
+        - { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted SOC case }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Case not found in caller tenant }
   /api/export/cyclonedx:
     get:
       tags: [Exports]
@@ -3025,6 +3130,26 @@ components:
         widgets:
           type: array
           items: { $ref: '#/components/schemas/DashboardWidget' }
+        created_by: { type: string }
+        updated_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SOCCase:
+      type: object
+      properties:
+        case_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        status: { type: string, enum: [new, triaged, in_progress, pending_approval, resolved, closed] }
+        priority: { type: string, enum: [low, medium, high, critical] }
+        queue: { type: string }
+        assignee: { type: string }
+        due_at: { type: string, format: date-time }
+        overdue: { type: boolean }
+        finding_ids:
+          type: array
+          items: { type: string }
         created_by: { type: string }
         updated_by: { type: string }
         created_at: { type: string, format: date-time }

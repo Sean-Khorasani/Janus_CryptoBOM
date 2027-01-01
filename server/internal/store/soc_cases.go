@@ -1,0 +1,249 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// SOCCase is a tenant-scoped security operations case with queue, priority,
+// optional SLA due time and linked finding IDs.
+type SOCCase struct {
+	CaseID     string     `json:"case_id"`
+	TenantID   string     `json:"tenant_id,omitempty"`
+	Title      string     `json:"title"`
+	Summary    string     `json:"summary,omitempty"`
+	Status     string     `json:"status"`
+	Priority   string     `json:"priority"`
+	Queue      string     `json:"queue"`
+	Assignee   string     `json:"assignee,omitempty"`
+	DueAt      *time.Time `json:"due_at,omitempty"`
+	Overdue    bool       `json:"overdue"`
+	FindingIDs []string   `json:"finding_ids"`
+	CreatedBy  string     `json:"created_by,omitempty"`
+	UpdatedBy  string     `json:"updated_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+// SOCCaseFilter narrows tenant case listings.
+type SOCCaseFilter struct {
+	Status   string
+	Priority string
+	Queue    string
+	Assignee string
+	Overdue  *bool
+	Query    string
+}
+
+const socCaseColumns = `case_id::text, tenant_id, title, summary, status, priority,
+	queue, assignee, due_at, finding_ids::text, created_by, updated_by,
+	created_at, updated_at`
+
+func socCaseOverdue(status string, dueAt *time.Time, now time.Time) bool {
+	return dueAt != nil && status != "resolved" && status != "closed" && dueAt.Before(now)
+}
+
+func scanSOCCase(row pgx.Row) (*SOCCase, error) {
+	var c SOCCase
+	var raw string
+	if err := row.Scan(&c.CaseID, &c.TenantID, &c.Title, &c.Summary,
+		&c.Status, &c.Priority, &c.Queue, &c.Assignee, &c.DueAt, &raw,
+		&c.CreatedBy, &c.UpdatedBy, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(raw) == "" {
+		c.FindingIDs = []string{}
+	} else if err := json.Unmarshal([]byte(raw), &c.FindingIDs); err != nil {
+		return nil, err
+	}
+	if c.FindingIDs == nil {
+		c.FindingIDs = []string{}
+	}
+	c.Overdue = socCaseOverdue(c.Status, c.DueAt, time.Now().UTC())
+	return &c, nil
+}
+
+func marshalCaseFindingIDs(ids []string) (string, error) {
+	if ids == nil {
+		ids = []string{}
+	}
+	b, err := json.Marshal(ids)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// ListSOCCases returns tenant cases ordered by priority, due time and recency.
+func (p *Postgres) ListSOCCases(ctx context.Context, tenantID string, filter SOCCaseFilter) ([]SOCCase, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	args := []any{tenantID}
+	query := `SELECT ` + socCaseColumns + ` FROM soc_cases WHERE tenant_id=$1`
+	if filter.Status != "" {
+		args = append(args, filter.Status)
+		query += ` AND status=$` + fmt.Sprint(len(args))
+	}
+	if filter.Priority != "" {
+		args = append(args, filter.Priority)
+		query += ` AND priority=$` + fmt.Sprint(len(args))
+	}
+	if filter.Queue != "" {
+		args = append(args, filter.Queue)
+		query += ` AND queue=$` + fmt.Sprint(len(args))
+	}
+	if filter.Assignee != "" {
+		args = append(args, filter.Assignee)
+		query += ` AND assignee=$` + fmt.Sprint(len(args))
+	}
+	if filter.Overdue != nil {
+		if *filter.Overdue {
+			query += ` AND status NOT IN ('resolved','closed') AND due_at IS NOT NULL AND due_at < now()`
+		} else {
+			query += ` AND (status IN ('resolved','closed') OR due_at IS NULL OR due_at >= now())`
+		}
+	}
+	if filter.Query != "" {
+		args = append(args, filter.Query)
+		n := fmt.Sprint(len(args))
+		query += ` AND (strpos(lower(title), lower($` + n + `)) > 0` +
+			` OR strpos(lower(summary), lower($` + n + `)) > 0` +
+			` OR strpos(lower(queue), lower($` + n + `)) > 0` +
+			` OR strpos(lower(assignee), lower($` + n + `)) > 0)`
+	}
+	query += ` ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
+ due_at ASC NULLS LAST, created_at DESC, case_id ASC`
+	rows, err := p.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SOCCase
+	for rows.Next() {
+		c, err := scanSOCCase(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *c)
+	}
+	return out, rows.Err()
+}
+
+// GetSOCCase returns one tenant case or pgx.ErrNoRows.
+func (p *Postgres) GetSOCCase(ctx context.Context, tenantID, caseID string) (*SOCCase, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	row := p.pool.QueryRow(ctx, `SELECT `+socCaseColumns+`
+FROM soc_cases WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, caseID)
+	return scanSOCCase(row)
+}
+
+// CreateSOCCase inserts a tenant case.
+func (p *Postgres) CreateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error) {
+	if c == nil {
+		return nil, errors.New("nil SOC case")
+	}
+	if c.TenantID == "" {
+		c.TenantID = "default"
+	}
+	if c.CaseID == "" {
+		c.CaseID = uuid.NewString()
+	}
+	raw, err := marshalCaseFindingIDs(c.FindingIDs)
+	if err != nil {
+		return nil, err
+	}
+	row := p.pool.QueryRow(ctx, `INSERT INTO soc_cases
+(case_id, tenant_id, title, summary, status, priority, queue, assignee,
+ due_at, finding_ids, created_by, updated_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12)
+RETURNING `+socCaseColumns,
+		c.CaseID, c.TenantID, c.Title, c.Summary, c.Status, c.Priority,
+		c.Queue, c.Assignee, c.DueAt, raw, c.CreatedBy, c.UpdatedBy)
+	return scanSOCCase(row)
+}
+
+// UpdateSOCCase replaces mutable fields for a tenant case.
+func (p *Postgres) UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error) {
+	if c == nil {
+		return nil, errors.New("nil SOC case")
+	}
+	if c.TenantID == "" {
+		c.TenantID = "default"
+	}
+	raw, err := marshalCaseFindingIDs(c.FindingIDs)
+	if err != nil {
+		return nil, err
+	}
+	row := p.pool.QueryRow(ctx, `UPDATE soc_cases SET
+ title=$3, summary=$4, status=$5, priority=$6, queue=$7, assignee=$8,
+ due_at=$9, finding_ids=$10::jsonb, updated_by=$11, updated_at=now()
+WHERE tenant_id=$1 AND case_id::text=$2
+RETURNING `+socCaseColumns,
+		c.TenantID, c.CaseID, c.Title, c.Summary, c.Status, c.Priority,
+		c.Queue, c.Assignee, c.DueAt, raw, c.UpdatedBy)
+	return scanSOCCase(row)
+}
+
+// DeleteSOCCase removes a tenant case; false when not found.
+func (p *Postgres) DeleteSOCCase(ctx context.Context, tenantID, caseID string) (bool, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx,
+		`DELETE FROM soc_cases WHERE tenant_id=$1 AND case_id::text=$2`, tenantID, caseID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// FindMissingTenantFindingIDs returns the input IDs that are not findings in
+// the caller tenant. Non-existent and cross-tenant IDs are both reported.
+func (p *Postgres) FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `SELECT cf.finding_id
+FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid
+WHERE a.tenant_id=$1 AND cf.finding_id IN (SELECT jsonb_array_elements_text($2::jsonb))`,
+		tenantID, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	found := make(map[string]bool, len(ids))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		found[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, id := range ids {
+		if !found[id] {
+			missing = append(missing, id)
+		}
+	}
+	return missing, nil
+}

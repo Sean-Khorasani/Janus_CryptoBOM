@@ -139,6 +139,8 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/risk-register/", api.riskRegisterItem)
 	mux.HandleFunc("/api/dashboards", api.customDashboards)
 	mux.HandleFunc("/api/dashboards/", api.customDashboardItem)
+	mux.HandleFunc("/api/cases", api.socCases)
+	mux.HandleFunc("/api/cases/", api.socCaseItem)
 	mux.HandleFunc("/api/readiness/config", api.readinessConfig)
 	mux.HandleFunc("/api/assets", api.assets)
 	mux.HandleFunc("/api/assets/metadata", api.assetMetadataList)

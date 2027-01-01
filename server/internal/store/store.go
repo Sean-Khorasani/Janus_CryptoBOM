@@ -149,6 +149,12 @@ type Store interface {
 	CreateCustomDashboard(ctx context.Context, d *CustomDashboard) (*CustomDashboard, error)
 	UpdateCustomDashboard(ctx context.Context, d *CustomDashboard) (*CustomDashboard, error)
 	DeleteCustomDashboard(ctx context.Context, tenantID, dashboardID string) (bool, error)
+	ListSOCCases(ctx context.Context, tenantID string, filter SOCCaseFilter) ([]SOCCase, error)
+	GetSOCCase(ctx context.Context, tenantID, caseID string) (*SOCCase, error)
+	CreateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
+	UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
+	DeleteSOCCase(ctx context.Context, tenantID, caseID string) (bool, error)
+	FindMissingTenantFindingIDs(ctx context.Context, tenantID string, ids []string) ([]string, error)
 	CreateAgentEnrollmentToken(ctx context.Context, t *AgentEnrollmentToken) error
 	ListAgentEnrollmentTokens(ctx context.Context) ([]AgentEnrollmentToken, error)
 	ListAgentEnrollmentTokensForTenant(ctx context.Context, tenantID string) ([]AgentEnrollmentToken, error)
@@ -2276,6 +2282,28 @@ CREATE TABLE IF NOT EXISTS custom_dashboards (
 );
 CREATE INDEX IF NOT EXISTS idx_custom_dashboards_tenant
   ON custom_dashboards(tenant_id, updated_at DESC);
+`},
+	{83, "Tenant SOC cases with queue, priority, SLA due and linked findings", `
+CREATE TABLE IF NOT EXISTS soc_cases (
+  case_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id   TEXT NOT NULL DEFAULT 'default',
+  title       TEXT NOT NULL,
+  summary     TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL DEFAULT 'new',
+  priority    TEXT NOT NULL DEFAULT 'medium',
+  queue       TEXT NOT NULL DEFAULT 'triage',
+  assignee    TEXT NOT NULL DEFAULT '',
+  due_at      TIMESTAMPTZ,
+  finding_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_by  TEXT NOT NULL DEFAULT '',
+  updated_by  TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (status IN ('new','triaged','in_progress','pending_approval','resolved','closed')),
+  CHECK (priority IN ('low','medium','high','critical'))
+);
+CREATE INDEX IF NOT EXISTS idx_soc_cases_tenant
+  ON soc_cases(tenant_id, status, priority, due_at);
 `},
 }
 
@@ -6708,6 +6736,7 @@ type TenantDataExport struct {
 	MitigationWindows      json.RawMessage `json:"mitigation_windows"`
 	RiskRegister           json.RawMessage `json:"risk_register"`
 	CustomDashboards       json.RawMessage `json:"custom_dashboards"`
+	SocCases               json.RawMessage `json:"soc_cases"`
 	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
 	TenantLLMConfigs       json.RawMessage `json:"tenant_llm_configs"`
 	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
@@ -6821,6 +6850,7 @@ FROM export_jobs WHERE tenant_id=$1 ORDER BY created_at DESC`, nil},
 		{&out.MitigationWindows, `SELECT * FROM mitigation_windows WHERE tenant_id=$1 ORDER BY starts_at DESC`, nil},
 		{&out.RiskRegister, `SELECT * FROM risk_register_entries WHERE tenant_id=$1 ORDER BY score DESC, updated_at DESC`, nil},
 		{&out.CustomDashboards, `SELECT * FROM custom_dashboards WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.SocCases, `SELECT * FROM soc_cases WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
 		{&out.FindingComments, `SELECT * FROM finding_comments WHERE finding_id IN (` + findingTenant + `) ORDER BY created_at`, nil},
 		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
@@ -6937,6 +6967,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"mitigation_windows", `DELETE FROM mitigation_windows WHERE tenant_id=$1`},
 		{"risk_register_entries", `DELETE FROM risk_register_entries WHERE tenant_id=$1`},
 		{"custom_dashboards", `DELETE FROM custom_dashboards WHERE tenant_id=$1`},
+		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
 		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
 		{"agent_update_policies", `DELETE FROM agent_update_policies WHERE tenant_id=$1`},

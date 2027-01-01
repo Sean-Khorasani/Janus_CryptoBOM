@@ -1,0 +1,295 @@
+package httpapi
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/janus-cbom/janus/server/internal/store"
+)
+
+type socCaseMockStore struct {
+	*handlerMockStore
+	cases    map[string][]store.SOCCase
+	findings map[string]map[string]bool
+	nextID   int
+	audits   []store.AuditLog
+}
+
+func newSOCCaseMockStore() *socCaseMockStore {
+	return &socCaseMockStore{
+		handlerMockStore: &handlerMockStore{},
+		cases:            map[string][]store.SOCCase{},
+		findings:         map[string]map[string]bool{},
+	}
+}
+
+func (m *socCaseMockStore) caseOverdue(c store.SOCCase) bool {
+	return c.DueAt != nil && c.Status != "resolved" && c.Status != "closed" && c.DueAt.Before(time.Now().UTC())
+}
+
+func (m *socCaseMockStore) ListSOCCases(_ context.Context, tenantID string, filter store.SOCCaseFilter) ([]store.SOCCase, error) {
+	var out []store.SOCCase
+	for _, c := range m.cases[tenantID] {
+		if filter.Status != "" && c.Status != filter.Status {
+			continue
+		}
+		if filter.Priority != "" && c.Priority != filter.Priority {
+			continue
+		}
+		if filter.Queue != "" && c.Queue != filter.Queue {
+			continue
+		}
+		if filter.Assignee != "" && c.Assignee != filter.Assignee {
+			continue
+		}
+		if filter.Overdue != nil && m.caseOverdue(c) != *filter.Overdue {
+			continue
+		}
+		if filter.Query != "" {
+			haystack := strings.ToLower(c.Title + c.Summary + c.Queue + c.Assignee)
+			if !strings.Contains(haystack, strings.ToLower(filter.Query)) {
+				continue
+			}
+		}
+		c.Overdue = m.caseOverdue(c)
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (m *socCaseMockStore) GetSOCCase(_ context.Context, tenantID, caseID string) (*store.SOCCase, error) {
+	for i := range m.cases[tenantID] {
+		if m.cases[tenantID][i].CaseID == caseID {
+			c := m.cases[tenantID][i]
+			c.Overdue = m.caseOverdue(c)
+			return &c, nil
+		}
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *socCaseMockStore) CreateSOCCase(_ context.Context, c *store.SOCCase) (*store.SOCCase, error) {
+	m.nextID++
+	saved := *c
+	saved.CaseID = fmt.Sprintf("case-%d", m.nextID)
+	saved.Overdue = m.caseOverdue(saved)
+	saved.CreatedAt = time.Now().UTC()
+	saved.UpdatedAt = saved.CreatedAt
+	m.cases[saved.TenantID] = append(m.cases[saved.TenantID], saved)
+	return &saved, nil
+}
+
+func (m *socCaseMockStore) UpdateSOCCase(_ context.Context, c *store.SOCCase) (*store.SOCCase, error) {
+	for i := range m.cases[c.TenantID] {
+		if m.cases[c.TenantID][i].CaseID == c.CaseID {
+			saved := *c
+			saved.CreatedBy = m.cases[c.TenantID][i].CreatedBy
+			saved.CreatedAt = m.cases[c.TenantID][i].CreatedAt
+			saved.Overdue = m.caseOverdue(saved)
+			saved.UpdatedAt = time.Now().UTC()
+			m.cases[c.TenantID][i] = saved
+			return &saved, nil
+		}
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *socCaseMockStore) DeleteSOCCase(_ context.Context, tenantID, caseID string) (bool, error) {
+	rows := m.cases[tenantID]
+	for i := range rows {
+		if rows[i].CaseID == caseID {
+			m.cases[tenantID] = append(rows[:i], rows[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (m *socCaseMockStore) FindMissingTenantFindingIDs(_ context.Context, tenantID string, ids []string) ([]string, error) {
+	var missing []string
+	for _, id := range ids {
+		if !m.findings[tenantID][id] {
+			missing = append(missing, id)
+		}
+	}
+	return missing, nil
+}
+
+func (m *socCaseMockStore) InsertAuditLog(_ context.Context, al *store.AuditLog) error {
+	m.audits = append(m.audits, *al)
+	return nil
+}
+
+func TestSOCCasesCRUDFiltersValidationAndAudit(t *testing.T) {
+	st := newSOCCaseMockStore()
+	past := time.Now().UTC().Add(-time.Hour)
+	st.cases["tenant-a"] = []store.SOCCase{
+		{CaseID: "case-existing", TenantID: "tenant-a", Title: "Legacy RSA exposure", Summary: "Triage host", Status: "new", Priority: "high", Queue: "triage", Assignee: "alice", DueAt: &past, FindingIDs: []string{"f-a"}, CreatedBy: "alice"},
+	}
+	st.cases["tenant-b"] = []store.SOCCase{
+		{CaseID: "case-other", TenantID: "tenant-b", Title: "Other case", Status: "new", Priority: "low", Queue: "triage", FindingIDs: []string{}, CreatedBy: "bob"},
+	}
+	st.findings["tenant-a"] = map[string]bool{"f-a": true, "f-a2": true}
+	st.findings["tenant-b"] = map[string]bool{"f-b": true}
+	api := &API{store: st}
+
+	// Tenant-scoped list and filters.
+	w := httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "1" || !strings.Contains(w.Body.String(), "Legacy RSA exposure") || strings.Contains(w.Body.String(), "Other case") || !strings.Contains(w.Body.String(), `"overdue":true`) {
+		t.Fatalf("list = %d %q %s", w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
+	}
+	for _, query := range []string{"?status=new", "?priority=high", "?queue=triage", "?assignee=alice", "?overdue=true", "?q=rsa"} {
+		w = httptest.NewRecorder()
+		api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases"+query, "", "viewer", "viewer", "tenant-a"))
+		if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "1" {
+			t.Fatalf("filter %q = %d %q %s", query, w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
+		}
+	}
+	w = httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases?overdue=false", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "0" {
+		t.Fatalf("overdue=false = %d %q %s", w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
+	}
+	for _, query := range []string{"?status=bogus", "?priority=bogus", "?queue=" + strings.Repeat("q", 65), "?assignee=" + strings.Repeat("a", 121), "?overdue=maybe", "?q=" + strings.Repeat("z", 201)} {
+		w = httptest.NewRecorder()
+		api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases"+query, "", "viewer", "viewer", "tenant-a"))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("bad filter %q = %d", query, w.Code)
+		}
+	}
+
+	// Viewer cannot write.
+	body := `{"title":"New incident","summary":"Investigate","priority":"critical","queue":"incident","assignee":"bob","due_at":"2030-01-01T00:00:00Z","finding_ids":["f-a"]}`
+	w = httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodPost, "/api/cases", body, "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("viewer POST = %d", w.Code)
+	}
+
+	manyIDs := make([]string, 51)
+	for i := range manyIDs {
+		manyIDs[i] = fmt.Sprintf(`"id-%d"`, i)
+	}
+	for _, bad := range []string{
+		`not-json`,
+		`{"title":"","priority":"high"}`,
+		fmt.Sprintf(`{"title":"%s","priority":"high"}`, strings.Repeat("t", 201)),
+		fmt.Sprintf(`{"title":"x","summary":"%s","priority":"high"}`, strings.Repeat("s", 2001)),
+		`{"title":"x","status":"bogus","priority":"high"}`,
+		`{"title":"x","priority":"bogus"}`,
+		fmt.Sprintf(`{"title":"x","priority":"high","queue":"%s"}`, strings.Repeat("q", 65)),
+		fmt.Sprintf(`{"title":"x","priority":"high","assignee":"%s"}`, strings.Repeat("a", 121)),
+		`{"title":"x","priority":"high","due_at":"tomorrow"}`,
+		`{"title":"x","priority":"high","finding_ids":[""]}`,
+		`{"title":"x","priority":"high","finding_ids":[` + strings.Join(manyIDs, ",") + `]}`,
+	} {
+		w = httptest.NewRecorder()
+		api.socCases(w, iamCtxRequest(http.MethodPost, "/api/cases", bad, "op-a", "operator", "tenant-a"))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("bad body %q = %d %s", bad, w.Code, w.Body.String())
+		}
+	}
+	for _, ids := range []string{`["unknown-id"]`, `["f-b"]`} {
+		w = httptest.NewRecorder()
+		api.socCases(w, iamCtxRequest(http.MethodPost, "/api/cases", `{"title":"x","priority":"high","finding_ids":`+ids+`}`, "op-a", "operator", "tenant-a"))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unknown finding_ids for tenant") {
+			t.Fatalf("unknown findings %s = %d %s", ids, w.Code, w.Body.String())
+		}
+	}
+
+	// Create defaults status/priority/queue and dedupes finding IDs.
+	w = httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodPost, "/api/cases",
+		`{"title":"New incident","summary":"Investigate","queue":"incident","assignee":"bob","due_at":"2030-01-01T00:00:00Z","finding_ids":["f-a","f-a"," f-a2 "]}`, "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", w.Code, w.Body.String())
+	}
+	resp := w.Body.String()
+	for _, want := range []string{`"case_id":"case-1"`, `"status":"new"`, `"priority":"medium"`, `"queue":"incident"`, `"overdue":false`, `"finding_ids":["f-a","f-a2"]`, `"created_by":"op-a"`, `"updated_by":"op-a"`} {
+		if !strings.Contains(resp, want) {
+			t.Fatalf("create response missing %s: %s", want, resp)
+		}
+	}
+	if len(st.audits) != 1 || st.audits[0].Action != "CASE_CREATE" || !strings.Contains(st.audits[0].Details, "case_id=case-1 priority=medium status=new queue=incident") {
+		t.Fatalf("create audit = %+v", st.audits)
+	}
+
+	// Get single + tenant isolation.
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodGet, "/api/cases/case-1", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "New incident") {
+		t.Fatalf("get = %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodGet, "/api/cases/case-other", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant get = %d", w.Code)
+	}
+
+	// Update validation, roles, tenant isolation and success.
+	updateBody := `{"title":"New incident","summary":"Investigated","status":"pending_approval","priority":"high","queue":"incident","assignee":"carol","due_at":"2030-06-01T00:00:00Z","finding_ids":["f-a2"]}`
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPut, "/api/cases/case-1", updateBody, "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("viewer PUT = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPut, "/api/cases/case-1", `{"title":"x","priority":"high","queue":"q"}`, "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("PUT missing status = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPut, "/api/cases/missing", updateBody, "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("missing PUT = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPut, "/api/cases/case-1", `{"title":"x","status":"triaged","priority":"low","queue":"triage","finding_ids":["f-b"]}`, "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("PUT cross-tenant findings = %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPut, "/api/cases/case-1", updateBody, "op-b", "operator", "tenant-a"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"pending_approval"`) || !strings.Contains(w.Body.String(), `"updated_by":"op-b"`) || !strings.Contains(w.Body.String(), `"finding_ids":["f-a2"]`) {
+		t.Fatalf("update = %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPut, "/api/cases/case-other", updateBody, "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant update = %d", w.Code)
+	}
+
+	// Delete + tenant isolation.
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodDelete, "/api/cases/case-other", "", "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant delete = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodDelete, "/api/cases/case-1", "", "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) {
+		t.Fatalf("delete = %d %s", w.Code, w.Body.String())
+	}
+	if len(st.audits) != 3 || st.audits[1].Action != "CASE_UPDATE" || st.audits[2].Action != "CASE_DELETE" || !strings.Contains(st.audits[2].Details, "case_id=case-1") {
+		t.Fatalf("audits = %+v", st.audits)
+	}
+
+	w = httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodPatch, "/api/cases", "", "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PATCH collection = %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	api.socCaseItem(w, iamCtxRequest(http.MethodPost, "/api/cases/case-1", "", "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST item = %d", w.Code)
+	}
+}

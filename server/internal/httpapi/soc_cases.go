@@ -1,0 +1,313 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/janus-cbom/janus/server/internal/store"
+)
+
+const maxCaseFindingIDs = 50
+
+var socCaseStatuses = map[string]bool{
+	"new":              true,
+	"triaged":          true,
+	"in_progress":      true,
+	"pending_approval": true,
+	"resolved":         true,
+	"closed":           true,
+}
+
+var socCasePriorities = map[string]bool{
+	"low":      true,
+	"medium":   true,
+	"high":     true,
+	"critical": true,
+}
+
+type socCaseRequest struct {
+	Title      string   `json:"title"`
+	Summary    string   `json:"summary"`
+	Status     string   `json:"status"`
+	Priority   string   `json:"priority"`
+	Queue      string   `json:"queue"`
+	Assignee   string   `json:"assignee"`
+	DueAt      string   `json:"due_at"`
+	FindingIDs []string `json:"finding_ids"`
+}
+
+func parseSOCCaseRequest(r *http.Request, defaultStatus, defaultPriority, defaultQueue string) (*store.SOCCase, string) {
+	var req socCaseRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		return nil, "invalid JSON body"
+	}
+	req.Title = strings.TrimSpace(req.Title)
+	req.Summary = strings.TrimSpace(req.Summary)
+	req.Status = strings.TrimSpace(req.Status)
+	req.Priority = strings.TrimSpace(req.Priority)
+	req.Queue = strings.TrimSpace(req.Queue)
+	req.Assignee = strings.TrimSpace(req.Assignee)
+	if req.Status == "" {
+		req.Status = defaultStatus
+	}
+	if req.Priority == "" {
+		req.Priority = defaultPriority
+	}
+	if req.Queue == "" {
+		req.Queue = defaultQueue
+	}
+	if !validRiskText(req.Title, 200, false, false) {
+		return nil, "title must be 1-200 characters without control characters"
+	}
+	if !validRiskText(req.Summary, 2000, true, true) {
+		return nil, "summary must be at most 2000 characters"
+	}
+	if !socCaseStatuses[req.Status] {
+		return nil, "status must be one of new, triaged, in_progress, pending_approval, resolved, closed"
+	}
+	if !socCasePriorities[req.Priority] {
+		return nil, "priority must be one of low, medium, high, critical"
+	}
+	if !validRiskText(req.Queue, 64, false, false) {
+		return nil, "queue must be 1-64 characters without control characters"
+	}
+	if !validRiskText(req.Assignee, 120, true, false) {
+		return nil, "assignee must be at most 120 characters"
+	}
+	var dueAt *time.Time
+	if raw := strings.TrimSpace(req.DueAt); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return nil, "due_at must be an RFC3339 timestamp"
+		}
+		t = t.UTC()
+		dueAt = &t
+	}
+	if len(req.FindingIDs) > maxCaseFindingIDs {
+		return nil, fmt.Sprintf("finding_ids must contain at most %d IDs", maxCaseFindingIDs)
+	}
+	seen := make(map[string]bool, len(req.FindingIDs))
+	findingIDs := make([]string, 0, len(req.FindingIDs))
+	for _, raw := range req.FindingIDs {
+		id := strings.TrimSpace(raw)
+		if !validRiskText(id, 128, false, false) {
+			return nil, "finding_ids must contain non-empty IDs of at most 128 characters"
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		findingIDs = append(findingIDs, id)
+	}
+	return &store.SOCCase{
+		Title: req.Title, Summary: req.Summary, Status: req.Status,
+		Priority: req.Priority, Queue: req.Queue, Assignee: req.Assignee,
+		DueAt: dueAt, FindingIDs: findingIDs,
+	}, ""
+}
+
+// socCases handles GET/POST /api/cases: tenant-scoped SOC case queue.
+func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
+	if tenant == "" {
+		tenant = "default"
+	}
+	switch r.Method {
+	case http.MethodGet:
+		filter := store.SOCCaseFilter{}
+		if raw := strings.TrimSpace(r.URL.Query().Get("status")); raw != "" {
+			if !socCaseStatuses[raw] {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid status filter"})
+				return
+			}
+			filter.Status = raw
+		}
+		if raw := strings.TrimSpace(r.URL.Query().Get("priority")); raw != "" {
+			if !socCasePriorities[raw] {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid priority filter"})
+				return
+			}
+			filter.Priority = raw
+		}
+		if raw := strings.TrimSpace(r.URL.Query().Get("queue")); raw != "" {
+			if !validRiskText(raw, 64, false, false) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "queue filter must be at most 64 characters"})
+				return
+			}
+			filter.Queue = raw
+		}
+		if raw := strings.TrimSpace(r.URL.Query().Get("assignee")); raw != "" {
+			if !validRiskText(raw, 120, false, false) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "assignee filter must be at most 120 characters"})
+				return
+			}
+			filter.Assignee = raw
+		}
+		if raw := strings.TrimSpace(r.URL.Query().Get("overdue")); raw != "" {
+			switch strings.ToLower(raw) {
+			case "true":
+				value := true
+				filter.Overdue = &value
+			case "false":
+				value := false
+				filter.Overdue = &value
+			default:
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "overdue must be true or false"})
+				return
+			}
+		}
+		if raw := strings.TrimSpace(r.URL.Query().Get("q")); raw != "" {
+			if !validRiskText(raw, 200, false, true) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "q must be at most 200 characters"})
+				return
+			}
+			filter.Query = raw
+		}
+		cases, err := a.store.ListSOCCases(r.Context(), tenant, filter)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if cases == nil {
+			cases = []store.SOCCase{}
+		}
+		w.Header().Set("X-Total-Count", fmt.Sprintf("%d", len(cases)))
+		writeJSON(w, http.StatusOK, cases)
+	case http.MethodPost:
+		if !requireWriteRole(w, r) {
+			return
+		}
+		entry, problem := parseSOCCaseRequest(r, "new", "medium", "triage")
+		if problem != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
+			return
+		}
+		if len(entry.FindingIDs) > 0 {
+			missing, err := a.store.FindMissingTenantFindingIDs(r.Context(), tenant, entry.FindingIDs)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			if len(missing) > 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown finding_ids for tenant: %s", strings.Join(missing, ", "))})
+				return
+			}
+		}
+		actor := auditActor(r)
+		entry.TenantID = tenant
+		entry.CreatedBy = actor
+		entry.UpdatedBy = actor
+		saved, err := a.store.CreateSOCCase(r.Context(), entry)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		a.insertAudit(r, &store.AuditLog{
+			Action:  "CASE_CREATE",
+			Details: fmt.Sprintf("case_id=%s priority=%s status=%s queue=%s", saved.CaseID, saved.Priority, saved.Status, saved.Queue),
+		})
+		writeJSON(w, http.StatusCreated, saved)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// socCaseItem handles GET/PUT/DELETE /api/cases/{case_id}.
+func (a *API) socCaseItem(w http.ResponseWriter, r *http.Request) {
+	tenant := TenantFromContext(r.Context())
+	if tenant == "" {
+		tenant = "default"
+	}
+	rawID := strings.TrimPrefix(r.URL.Path, "/api/cases/")
+	caseID, err := url.PathUnescape(rawID)
+	if err != nil || strings.TrimSpace(caseID) == "" || strings.Contains(caseID, "/") || len(caseID) > 128 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		entry, err := a.store.GetSOCCase(r.Context(), tenant, caseID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, entry)
+	case http.MethodPut:
+		if !requireWriteRole(w, r) {
+			return
+		}
+		entry, problem := parseSOCCaseRequest(r, "", "", "")
+		if problem != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
+			return
+		}
+		if _, err := a.store.GetSOCCase(r.Context(), tenant, caseID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		if len(entry.FindingIDs) > 0 {
+			missing, err := a.store.FindMissingTenantFindingIDs(r.Context(), tenant, entry.FindingIDs)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			if len(missing) > 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown finding_ids for tenant: %s", strings.Join(missing, ", "))})
+				return
+			}
+		}
+		entry.TenantID = tenant
+		entry.CaseID = caseID
+		entry.UpdatedBy = auditActor(r)
+		saved, err := a.store.UpdateSOCCase(r.Context(), entry)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		a.insertAudit(r, &store.AuditLog{
+			Action:  "CASE_UPDATE",
+			Details: fmt.Sprintf("case_id=%s priority=%s status=%s queue=%s", saved.CaseID, saved.Priority, saved.Status, saved.Queue),
+		})
+		writeJSON(w, http.StatusOK, saved)
+	case http.MethodDelete:
+		if !requireWriteRole(w, r) {
+			return
+		}
+		deleted, err := a.store.DeleteSOCCase(r.Context(), tenant, caseID)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if !deleted {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "case not found"})
+			return
+		}
+		a.insertAudit(r, &store.AuditLog{
+			Action:  "CASE_DELETE",
+			Details: fmt.Sprintf("case_id=%s", caseID),
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "case_id": caseID})
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}

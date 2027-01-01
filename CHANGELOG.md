@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant SOC cases (migration 83): `GET/POST /api/cases` and
+  `GET/PUT/DELETE /api/cases/{case_id}` manage titles, summaries, queue,
+  priority, status workflow, assignee, RFC3339 SLA due time with computed
+  overdue flag and deduped linked finding IDs validated against caller-tenant
+  findings; list supports status/priority/queue/assignee/overdue/q filters with
+  X-Total-Count, writes require operator/admin and audit
+  `CASE_CREATE`/`UPDATE`/`DELETE`, and cases participate in DSAR export/purge.
+  Adds a Cases tab with create/edit/delete, inline status updates, filters,
+  viewer read-only mode and overdue badges. Handler/store/live Postgres tests,
+  Playwright `cases.spec.ts` and API_REFERENCE/OpenAPI/GUIDE updates included.
 - Tenant custom saved dashboards (migration 82): `GET/POST /api/dashboards`
   and `GET/PUT/DELETE /api/dashboards/{dashboard_id}` store named JSONB widget
   layouts (overview, posture trends, remediation, mitigation windows, risk
