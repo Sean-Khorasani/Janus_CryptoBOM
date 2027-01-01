@@ -295,6 +295,8 @@ func (a *API) crisisPlanByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.crisisActionItem(w, r, tenant, planID, actionID)
+	case len(parts) == 3 && parts[1] == "containment" && (parts[2] == "activate" || parts[2] == "revert"):
+		a.crisisPlanContainment(w, r, tenant, planID, parts[2])
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "crisis route not found"})
 	}

@@ -100,6 +100,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   let planSaved = false;
   let executed = false;
   let casesCreated = false;
+  let containmentActive = false;
   let planStatus = "active";
   const captured = {
     assess: [] as Array<Record<string, unknown>>,
@@ -108,6 +109,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     cases: [] as Array<Record<string, unknown>>,
     statusPuts: [] as Array<Record<string, unknown>>,
     stepUp: [] as Array<Record<string, unknown>>,
+    containment: [] as string[],
   };
 
   const currentPlan = () => {
@@ -146,6 +148,14 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
         auto_with_command: executed ? 1 : 0,
         with_case: casesCreated ? 2 : 0,
       },
+      ...(containmentActive
+        ? {
+            containment_policy_version: "crisis-plan-1",
+            previous_policy_version: "t",
+            containment_activated_at: "2027-07-01T09:20:00Z",
+            containment_activated_by: "admin-crisis",
+          }
+        : {}),
     };
   };
 
@@ -212,6 +222,16 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
           results: [{ action_id: "act-1", finding_id: "f1", status: "enqueued", command_id: "cmd-1" }],
         },
       });
+    }
+    if (path === "/api/crisis/plans/plan-1/containment/activate" && method === "POST") {
+      captured.containment.push("activate");
+      containmentActive = true;
+      return route.fulfill({ status: 200, json: currentPlan() });
+    }
+    if (path === "/api/crisis/plans/plan-1/containment/revert" && method === "POST") {
+      captured.containment.push("revert");
+      containmentActive = false;
+      return route.fulfill({ status: 200, json: currentPlan() });
     }
     if (path === "/api/crisis/plans/plan-1/cases" && method === "POST") {
       captured.cases.push((request.postDataJSON() || {}) as Record<string, unknown>);
@@ -320,6 +340,22 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(page.getByTestId("crisis-action-f2")).toContainText("case case-1");
   await expect(page.getByTestId("crisis-action-f3")).toContainText("case case-1");
   expect(captured.cases).toEqual([{}]);
+
+  // Activate and revert the tenant containment policy profile.
+  const containment = page.getByTestId("crisis-containment-status");
+  await expect(containment).toContainText("Containment policy inactive.");
+  await page.getByRole("button", { name: "Activate containment policy" }).click();
+  await expect(containment).toContainText("Containment policy active: crisis-plan-1");
+  await expect(containment).toContainText("previous t");
+  await expect(containment).toContainText("denies RSA, ECDSA");
+  await expect(containment).toContainText("activated by admin-crisis");
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
+    "Containment policy crisis-plan-1 activated; tenant policy now denies RSA",
+  );
+  await page.getByRole("button", { name: "Revert containment policy" }).click();
+  await expect(containment).toContainText("Containment policy inactive.");
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText("Containment policy reverted");
+  expect(captured.containment).toEqual(["activate", "revert"]);
 
   // Resolve and reopen plan status.
   await page.getByRole("button", { name: "Resolve plan" }).click();

@@ -53,6 +53,7 @@ type Store interface {
 	GetCrisisPlan(ctx context.Context, tenantID, planID string) (*crisis.Plan, error)
 	ListCrisisPlans(ctx context.Context, tenantID string) ([]crisis.Plan, error)
 	UpdateCrisisPlanStatus(ctx context.Context, tenantID, planID, status string, now time.Time) (*crisis.Plan, error)
+	SetCrisisPlanContainment(ctx context.Context, tenantID, planID, policyVersion, previousVersion, actor string, now time.Time) (*crisis.Plan, error)
 	UpdateCrisisAction(ctx context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
 	DrainMigrationCommands(context.Context, string) ([]*pb.MigrationCommand, error)
@@ -3030,6 +3031,13 @@ ALTER TABLE crisis_actions
   ADD COLUMN IF NOT EXISTS recipe_title TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS recipe_summary TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS recipe_payload TEXT NOT NULL DEFAULT '';
+`},
+	{121, "Crisis containment policy activation state on crisis plans", `
+ALTER TABLE crisis_plans
+  ADD COLUMN IF NOT EXISTS containment_policy_version TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS previous_policy_version TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS containment_activated_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS containment_activated_by TEXT NOT NULL DEFAULT '';
 `},
 }
 

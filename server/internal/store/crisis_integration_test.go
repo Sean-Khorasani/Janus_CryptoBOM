@@ -109,7 +109,7 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 
 	// Persist a crisis plan with prioritized actions.
 	scenario, _ := crisis.ScenarioByID("qday_public_key")
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	plan := &crisis.Plan{
 		TenantID:      tenant,
 		Title:         "Q-Day response",
@@ -227,6 +227,31 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	}
 	if _, err := pg.UpdateCrisisPlanStatus(ctx, other, plan.PlanID, crisis.PlanStatusResolved, now); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("cross-tenant status update err = %v, want ErrNoRows", err)
+	}
+
+	// Crisis containment activation state round-trip and clear.
+	activatedAt := now.Add(3 * time.Minute)
+	contained, err := pg.SetCrisisPlanContainment(ctx, tenant, plan.PlanID, "crisis-test-v1", "nist-pqc-2026.1", "op-a", activatedAt)
+	if err != nil {
+		t.Fatalf("set containment: %v", err)
+	}
+	if contained.ContainmentPolicyVersion != "crisis-test-v1" || contained.PreviousPolicyVersion != "nist-pqc-2026.1" ||
+		contained.ContainmentActivatedBy != "op-a" || contained.ContainmentActivatedAt == nil ||
+		!contained.ContainmentActivatedAt.Equal(activatedAt) {
+		t.Fatalf("contained plan = %+v", contained)
+	}
+	reloadedPlan, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID)
+	if err != nil || reloadedPlan.ContainmentPolicyVersion != "crisis-test-v1" ||
+		reloadedPlan.PreviousPolicyVersion != "nist-pqc-2026.1" || reloadedPlan.ContainmentActivatedBy != "op-a" {
+		t.Fatalf("reloaded containment plan = %+v err=%v", reloadedPlan, err)
+	}
+	if _, err := pg.SetCrisisPlanContainment(ctx, other, plan.PlanID, "x", "y", "op-b", activatedAt); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant set containment err = %v, want ErrNoRows", err)
+	}
+	cleared, err := pg.SetCrisisPlanContainment(ctx, tenant, plan.PlanID, "", "", "", activatedAt.Add(time.Minute))
+	if err != nil || cleared.ContainmentPolicyVersion != "" || cleared.PreviousPolicyVersion != "" ||
+		cleared.ContainmentActivatedAt != nil || cleared.ContainmentActivatedBy != "" {
+		t.Fatalf("cleared containment plan = %+v err=%v", cleared, err)
 	}
 
 	// DSAR export includes crisis plans/actions; purge removes them.

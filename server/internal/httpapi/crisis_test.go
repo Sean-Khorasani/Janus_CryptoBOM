@@ -38,6 +38,9 @@ type crisisMockStore struct {
 	windows          []store.MitigationWindow
 	approvalPolicy   *store.MigrationApprovalPolicy
 	policyErr        error
+	policyState      map[string]string
+	policyProfiles   map[string]map[string]string
+	policyRevisions  int
 	planSeq          int
 	caseSeq          int
 }
@@ -45,7 +48,9 @@ type crisisMockStore struct {
 func newCrisisMockStore() *crisisMockStore {
 	now := time.Now().UTC()
 	return &crisisMockStore{
-		plans: map[string]*crisis.Plan{},
+		plans:          map[string]*crisis.Plan{},
+		policyState:    map[string]string{},
+		policyProfiles: map[string]map[string]string{},
 		assets: []store.Asset{
 			{HostUUID: "h1", Hostname: "web-1"},
 			{HostUUID: "h3", Hostname: "app-1"},
@@ -135,11 +140,31 @@ func (m *crisisMockStore) GetMigrationApprovalPolicy(_ context.Context, _ string
 	cp := *m.approvalPolicy
 	return &cp, nil
 }
-func (m *crisisMockStore) GetTenantPolicyState(_ context.Context, _ string) (*store.TenantPolicyState, error) {
+func (m *crisisMockStore) GetTenantPolicyState(_ context.Context, tenantID string) (*store.TenantPolicyState, error) {
+	if version := m.policyState[tenantID]; version != "" {
+		return &store.TenantPolicyState{TenantID: tenantID, ActiveVersion: version}, nil
+	}
 	return nil, pgx.ErrNoRows
 }
-func (m *crisisMockStore) GetTenantPolicyProfile(_ context.Context, _, _ string) (*store.TenantPolicyProfile, error) {
+func (m *crisisMockStore) SetTenantPolicyState(_ context.Context, tenantID, version, _ string) error {
+	m.policyState[tenantID] = version
+	return nil
+}
+func (m *crisisMockStore) GetTenantPolicyProfile(_ context.Context, tenantID, version string) (*store.TenantPolicyProfile, error) {
+	if profiles, ok := m.policyProfiles[tenantID]; ok {
+		if raw, exists := profiles[version]; exists {
+			return &store.TenantPolicyProfile{TenantID: tenantID, Version: version, ProfileJSON: raw}, nil
+		}
+	}
 	return nil, pgx.ErrNoRows
+}
+func (m *crisisMockStore) SaveTenantPolicyProfileRevision(_ context.Context, tenantID, version, profileJSON, _, _ string) error {
+	if m.policyProfiles[tenantID] == nil {
+		m.policyProfiles[tenantID] = map[string]string{}
+	}
+	m.policyProfiles[tenantID][version] = profileJSON
+	m.policyRevisions++
+	return nil
 }
 func (m *crisisMockStore) InsertMigrationCommandWithApproval(_ context.Context, cmd *pb.MigrationCommand, _ string, requiredApprovals int, _, changeTicket string) (string, error) {
 	m.lastChangeTicket = changeTicket
@@ -245,6 +270,24 @@ func (m *crisisMockStore) UpdateCrisisPlanStatus(_ context.Context, tenantID, pl
 	} else {
 		p.ResolvedAt = nil
 	}
+	return m.GetCrisisPlan(context.Background(), tenantID, planID)
+}
+func (m *crisisMockStore) SetCrisisPlanContainment(_ context.Context, tenantID, planID, policyVersion, previousVersion, actor string, now time.Time) (*crisis.Plan, error) {
+	p, ok := m.plans[planID]
+	if !ok || (tenantID != "" && p.TenantID != tenantID) {
+		return nil, pgx.ErrNoRows
+	}
+	p.ContainmentPolicyVersion = policyVersion
+	p.PreviousPolicyVersion = previousVersion
+	if policyVersion == "" {
+		p.ContainmentActivatedAt = nil
+		p.ContainmentActivatedBy = ""
+	} else {
+		activated := now.UTC()
+		p.ContainmentActivatedAt = &activated
+		p.ContainmentActivatedBy = actor
+	}
+	p.UpdatedAt = now.UTC()
 	return m.GetCrisisPlan(context.Background(), tenantID, planID)
 }
 func (m *crisisMockStore) UpdateCrisisAction(_ context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error) {
@@ -822,6 +865,177 @@ func TestCrisisRecipeAutoClassificationAndExecution(t *testing.T) {
 	}
 	if resp.Enqueued != 0 || resp.Blocked != 1 || len(resp.Results) != 1 || !strings.Contains(resp.Results[0].Reason, "change ticket") || len(st.commands) != 2 {
 		t.Fatalf("ticket gate recipe execute = %+v commands=%d", resp, len(st.commands))
+	}
+}
+
+func TestCrisisContainmentActivationAndRevert(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	createPlan := func(body string) crisis.Plan {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", body, "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+		}
+		var p crisis.Plan
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	post := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, path, "", "op-a", "operator", "tenant-a"))
+		return rec
+	}
+
+	plan := createPlan(`{"scenario_id":"qday_public_key"}`)
+	if rec := post("/api/crisis/plans/plan-1/containment/activate"); rec.Code != http.StatusOK {
+		t.Fatalf("activate = %d %s", rec.Code, rec.Body.String())
+	}
+	var contained crisis.Plan
+	rec := post("/api/crisis/plans/plan-1/containment/activate")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already active") {
+		t.Fatalf("second activate = %d %s", rec.Code, rec.Body.String())
+	}
+	// First activation response was consumed above; fetch plan via GET.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/plan-1", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get plan = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &contained); err != nil {
+		t.Fatal(err)
+	}
+	if contained.PlanID != plan.PlanID || contained.ContainmentPolicyVersion != "crisis-plan-1" ||
+		contained.PreviousPolicyVersion != "t" || contained.ContainmentActivatedBy != "op-a" ||
+		contained.ContainmentActivatedAt == nil {
+		t.Fatalf("contained plan = %+v", contained)
+	}
+	if st.policyState["tenant-a"] != "crisis-plan-1" || st.policyRevisions != 1 {
+		t.Fatalf("policy state = %q revisions=%d", st.policyState["tenant-a"], st.policyRevisions)
+	}
+	rawProfile := st.policyProfiles["tenant-a"]["crisis-plan-1"]
+	if rawProfile == "" {
+		t.Fatal("containment policy profile was not saved")
+	}
+	var saved policy.Profile
+	if err := json.Unmarshal([]byte(rawProfile), &saved); err != nil {
+		t.Fatalf("decode containment profile: %v", err)
+	}
+	if saved.Version != "crisis-plan-1" || saved.PreferredKEM != "ML-KEM-1024" ||
+		len(saved.DeniedAlgorithms) != len(contained.Scenario.AffectedAlgorithms) ||
+		saved.DeniedAlgorithms[0] != "RSA" || saved.DeniedAlgorithms[1] != "ECDSA" {
+		t.Fatalf("containment profile = %+v", saved)
+	}
+	foundAudit := false
+	for _, al := range st.audits {
+		if al.Action == "CRISIS_CONTAINMENT_ACTIVATE" && strings.Contains(al.Details, "plan_id=plan-1 policy_version=crisis-plan-1 previous_version=t") &&
+			strings.Contains(al.Details, "denied_algorithms=RSA,ECDSA") {
+			foundAudit = true
+		}
+	}
+	if !foundAudit {
+		t.Fatalf("missing containment activation audit in %+v", st.audits)
+	}
+
+	// Revert restores the previous built-in engine profile and clears plan state.
+	rec = post("/api/crisis/plans/plan-1/containment/revert")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revert = %d %s", rec.Code, rec.Body.String())
+	}
+	var reverted crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &reverted); err != nil {
+		t.Fatal(err)
+	}
+	if reverted.ContainmentPolicyVersion != "" || reverted.PreviousPolicyVersion != "" ||
+		reverted.ContainmentActivatedAt != nil || reverted.ContainmentActivatedBy != "" {
+		t.Fatalf("reverted plan = %+v", reverted)
+	}
+	if st.policyState["tenant-a"] != "t" {
+		t.Fatalf("policy state after revert = %q, want t", st.policyState["tenant-a"])
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_CONTAINMENT_REVERT" ||
+		!strings.Contains(last.Details, "plan_id=plan-1 restored_version=t containment_version=crisis-plan-1") {
+		t.Fatalf("revert audit = %+v", last)
+	}
+	if rec := post("/api/crisis/plans/plan-1/containment/revert"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "no active containment policy") {
+		t.Fatalf("repeat revert = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Merge scenario deny patterns with an existing tenant policy's deny list
+	// and revert to that tenant policy profile.
+	baseProfile := policy.Profile{Version: "base-v1", PreferredKEM: "ML-KEM-1024", PreferredSignature: "ML-DSA-87", DeniedAlgorithms: []string{"MD5"}}
+	baseRaw, _ := json.Marshal(baseProfile)
+	st.policyProfiles["tenant-a"]["base-v1"] = string(baseRaw)
+	st.policyState["tenant-a"] = "base-v1"
+	plan2 := createPlan(`{"scenario_id":"rsa_broken"}`)
+	rec = post("/api/crisis/plans/" + plan2.PlanID + "/containment/activate")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("activate plan2 = %d %s", rec.Code, rec.Body.String())
+	}
+	var saved2 policy.Profile
+	if err := json.Unmarshal([]byte(st.policyProfiles["tenant-a"]["crisis-"+plan2.PlanID]), &saved2); err != nil {
+		t.Fatal(err)
+	}
+	if saved2.Version != "crisis-"+plan2.PlanID || len(saved2.DeniedAlgorithms) != 4 ||
+		saved2.DeniedAlgorithms[0] != "RSA" || saved2.DeniedAlgorithms[1] != "PKCS#1" ||
+		saved2.DeniedAlgorithms[2] != "PKCS1" || saved2.DeniedAlgorithms[3] != "MD5" || saved2.PreferredSignature != "ML-DSA-87" {
+		t.Fatalf("merged containment profile = %+v", saved2)
+	}
+	// Active policy changed externally -> revert refuses to overwrite it.
+	st.policyState["tenant-a"] = "base-v1"
+	if rec := post("/api/crisis/plans/" + plan2.PlanID + "/containment/revert"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "active policy changed") {
+		t.Fatalf("revert after external change = %d %s", rec.Code, rec.Body.String())
+	}
+	st.policyState["tenant-a"] = "crisis-" + plan2.PlanID
+	rec = post("/api/crisis/plans/" + plan2.PlanID + "/containment/revert")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revert plan2 = %d %s", rec.Code, rec.Body.String())
+	}
+	if st.policyState["tenant-a"] != "base-v1" {
+		t.Fatalf("policy state after plan2 revert = %q", st.policyState["tenant-a"])
+	}
+
+	// Resolved plans cannot activate containment; missing previous profile blocks revert.
+	plan3 := createPlan(`{"scenario_id":"qday_public_key"}`)
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPut, "/api/crisis/plans/"+plan3.PlanID, `{"status":"resolved"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve plan3 = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := post("/api/crisis/plans/" + plan3.PlanID + "/containment/activate"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "resolved") {
+		t.Fatalf("activate resolved plan = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPut, "/api/crisis/plans/"+plan3.PlanID, `{"status":"active"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK || post("/api/crisis/plans/"+plan3.PlanID+"/containment/activate").Code != http.StatusOK {
+		t.Fatalf("activate reopened plan failed")
+	}
+	delete(st.policyProfiles["tenant-a"], "base-v1")
+	if rec := post("/api/crisis/plans/" + plan3.PlanID + "/containment/revert"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "no longer available") {
+		t.Fatalf("revert missing previous profile = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Method, route and tenant gates.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/plan-1/containment/activate", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET containment = %d", rec.Code)
+	}
+	if rec := post("/api/crisis/plans/missing/containment/activate"); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing plan containment = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/plan-1/containment/bogus", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("bogus containment action = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/plan-1/containment/activate", "", "op-b", "operator", "tenant-b"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant containment = %d", rec.Code)
 	}
 }
 

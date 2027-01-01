@@ -175,11 +175,13 @@ does not trigger the TLS-protocol recipe).
 
 ## 5. API and data model
 
-Schema migration 119 adds:
+Schema migrations 119–121 add:
 
 - `crisis_plans`: tenant-scoped plan header, scenario snapshot, summary,
   business-service rollup, status, change ticket, creator, timestamps,
-  `schema_version`.
+  `schema_version`, and containment policy state (`containment_policy_version`,
+  `previous_policy_version`, `containment_activated_at`,
+  `containment_activated_by`).
 - `crisis_actions`: prioritized action rows linked to a plan, with finding,
   host, business service, owner, criticality, algorithm/target, asset/config
   path/service/profile, automation mode/reason/suggestion, priority
@@ -198,6 +200,8 @@ Endpoints (all tenant-scoped):
 | PUT | `/api/crisis/plans/{plan_id}` | operator/admin | Update plan status (`active`, `mitigating`, `resolved`); audit `CRISIS_PLAN_STATUS` |
 | PUT | `/api/crisis/plans/{plan_id}/actions/{action_id}` | operator/admin | Update action status (`open`, `in_progress`, `blocked`, `done`, `dismissed`) and optional `last_error`; audit `CRISIS_ACTION_STATUS` |
 | POST | `/api/crisis/plans/{plan_id}/execute` | operator/admin | Execute selected/all `auto` actions as signed migration commands; `{dry_run?: bool=true, change_ticket?, action_ids?}`; active requires step-up; audit `CRISIS_PLAN_EXECUTE` |
+| POST | `/api/crisis/plans/{plan_id}/containment/activate` | operator/admin | Create and activate an emergency tenant policy profile `crisis-<plan_id>` denying the scenario's affected algorithms (merged with the current profile's deny list), record previous version/actor/time on the plan; audit `CRISIS_CONTAINMENT_ACTIVATE` |
+| POST | `/api/crisis/plans/{plan_id}/containment/revert` | operator/admin | Restore the recorded previous policy version and clear containment state; refuses if the active policy was changed externally; audit `CRISIS_CONTAINMENT_REVERT` |
 | POST | `/api/crisis/plans/{plan_id}/cases` | operator/admin | Create SOC cases for non-auto actions grouped by business service; optional `{business_services?}` filter; audit `CRISIS_PLAN_CASES_CREATE` |
 
 The response JSON carries `schema_version: "janus-crisis-plan-v1"`. Plans
@@ -231,6 +235,43 @@ include scenario, summary, business services, actions, and progress
   50 findings per case (titles suffixed `(1/2)`, `(2/2)` when chunked), maps
   P0→critical, P1→high, P2→medium, P3→low, and queues cases as `incident`.
 
+### Crisis containment policy activation
+
+`POST /api/crisis/plans/{plan_id}/containment/activate` performs emergency
+policy containment without waiting for a code change:
+
+1. The current active tenant policy profile is snapshotted as
+   `previous_policy_version` on the plan.
+2. A tenant policy profile `crisis-<plan_id>` is created as a copy of the active
+   profile with `denied_algorithms` set to the scenario's affected algorithm
+   patterns merged with any existing deny list (deduplicated
+   case-insensitively). The profile is persisted with a `crisis_containment`
+   revision and activated for the tenant.
+3. Matching telemetry assessments now emit additional critical findings:
+   - `JANUS-CONTAIN-001` for components whose algorithm matches the deny list;
+   - `JANUS-CONTAIN-002` for network observations whose TLS version, cipher,
+     named group or signature algorithm matches.
+   Safe PQC patterns (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `X25519MLKEM`, `MLKEM`) are
+   never matched, so a broad pattern such as `DSA` does not flag `ML-DSA`.
+4. Plan fields `containment_policy_version`, `previous_policy_version`,
+   `containment_activated_at` and `containment_activated_by` record state;
+   activation audits `CRISIS_CONTAINMENT_ACTIVATE` and broadcasts
+   `policy_switched`.
+
+`POST /api/crisis/plans/{plan_id}/containment/revert` restores the recorded
+previous policy version, clears the plan containment fields and audits
+`CRISIS_CONTAINMENT_REVERT`. Revert refuses (`409`) when no containment policy
+is active, when the previous profile no longer exists, or when the tenant's
+active policy changed externally after activation (to avoid overwriting an
+operator's newer policy decision). Activation is refused (`409`) on resolved
+plans and when containment is already active for the plan. The Crisis Response
+UI shows containment state and offers Activate/Revert actions.
+
+Containment currently acts through policy-driven detection and the active
+profile deny list visible to profiles/exports/audits; runtime enforcement at
+agents (e.g. refusing mutations or actively blocking traffic for denied
+algorithms) remains roadmap work.
+
 ## 6. What is implemented now vs roadmap
 
 Implemented in this slice:
@@ -247,18 +288,23 @@ Implemented in this slice:
   disable) with payload validation, preconditions, idempotent no-ops and
   agent-side backup/validate/reload/rollback; recipe actions classify as `auto`
   without an LLM suggestion.
+- Emergency **containment policy activation/revert**: derives a tenant policy
+  profile with `denied_algorithms`, activates it for the tenant, emits
+  `JANUS-CONTAIN-001`/`002` findings on matching telemetry, records
+  previous-policy state on the plan and safely restores it on revert.
 - Gate-aware automatic execution of recipe actions and approved suggestions,
   plus SOC case materialization for manual/assisted actions.
 - Operator UI tab (Crisis Response) with assessment form, containment steps,
   summary cards, service/action tables (including recipe metadata), plan
-  lifecycle, dry-run/active execution with step-up, case creation, JSON API
-  and tests.
+  lifecycle, containment activate/revert, dry-run/active execution with
+  step-up, case creation, JSON API and tests.
 
 Next phases (not yet automated):
 
-1. **Containment actions executed by agents/policy:** emergency policy profile
-   activation (deny/disable broken algorithms) and broader agent-side
-   containment commands beyond config patch application.
+1. **Runtime containment enforcement beyond policy findings:** agent-side
+   refusal/blocking for denied algorithms or ciphers, broader containment
+   commands beyond config patch/recipe application, and automatic containment
+   triggers tied to monitoring signals.
 2. **Additional deterministic recipe classes:** Apache cipher directives,
    Java security properties, OpenSSL config, Windows trust store and
    certificate rotation, broader SSH PQC signature support, and separately

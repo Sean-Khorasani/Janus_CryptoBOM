@@ -23,6 +23,11 @@ type Profile struct {
 	MinimumConfidence      float64  `yaml:"minimum_confidence" json:"minimum_confidence"`
 	EffectiveDate          string   `yaml:"effective_date" json:"effective_date,omitempty"`
 	FrameworkMappings      []string `yaml:"framework_mappings" json:"framework_mappings,omitempty"`
+	// DeniedAlgorithms contains case-insensitive substring patterns denied by
+	// an active crisis containment profile (e.g. "RSA", "TLSv1.0"). Safe PQC
+	// patterns are never matched so a broad pattern like "DSA" does not flag
+	// ML-DSA.
+	DeniedAlgorithms []string `yaml:"denied_algorithms,omitempty" json:"denied_algorithms,omitempty"`
 }
 
 type Engine struct {
@@ -190,9 +195,78 @@ func (e *Engine) assessWithProfile(payload *pb.CbomTelemetryPayload, profile Pro
 	for _, obs := range payload.NetworkObservations {
 		e.assessNetwork(payload, obs, profile)
 	}
+	if len(profile.DeniedAlgorithms) > 0 {
+		e.assessContainment(payload, profile)
+	}
 	// Apply CNSA-specific rules when the CNSA profile is active
 	if strings.Contains(strings.ToLower(profile.Version), "cnsa") {
 		e.assessCNSA(payload, profile)
+	}
+}
+
+var containmentSafeAlgorithms = []string{"ML-KEM", "ML-DSA", "SLH-DSA", "X25519MLKEM", "MLKEM"}
+
+func deniedUnderContainment(value string, denied []string) bool {
+	v := strings.ToUpper(strings.TrimSpace(value))
+	if v == "" {
+		return false
+	}
+	for _, safe := range containmentSafeAlgorithms {
+		if strings.Contains(v, safe) {
+			return false
+		}
+	}
+	for _, pattern := range denied {
+		p := strings.ToUpper(strings.TrimSpace(pattern))
+		if p != "" && strings.Contains(v, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// assessContainment raises critical findings for cryptographic parameters that
+// match the active profile's crisis containment deny list. Existing findings
+// are preserved; containment findings are additional, rule-tagged evidence.
+func (e *Engine) assessContainment(payload *pb.CbomTelemetryPayload, profile Profile) {
+	for _, component := range payload.Components {
+		for _, alg := range component.Algorithms {
+			if !deniedUnderContainment(alg.Name, profile.DeniedAlgorithms) {
+				continue
+			}
+			appendFinding(payload,
+				pb.RiskSeverityCritical,
+				"Crisis containment: algorithm denied by active policy",
+				fmt.Sprintf("%s uses %s, which is denied by active policy profile %s under crisis containment. Replace or disable this use.", component.BomRef, alg.Name, profile.Version),
+				component.BomRef,
+				alg.Name,
+				"JANUS-CONTAIN-001",
+				"crisis-containment",
+				findEvidenceIDs(payload, component.BomRef),
+			)
+		}
+	}
+	for _, obs := range payload.NetworkObservations {
+		matched := ""
+		for _, candidate := range []string{obs.TlsVersion, obs.CipherSuite, obs.NamedGroup, obs.SignatureAlgorithm} {
+			if deniedUnderContainment(candidate, profile.DeniedAlgorithms) {
+				matched = candidate
+				break
+			}
+		}
+		if matched == "" {
+			continue
+		}
+		appendFinding(payload,
+			pb.RiskSeverityCritical,
+			"Crisis containment: denied cryptographic parameter observed",
+			fmt.Sprintf("%s uses %s, which is denied by active policy profile %s under crisis containment.", obs.Endpoint, matched, profile.Version),
+			obs.Endpoint,
+			matched,
+			"JANUS-CONTAIN-002",
+			"crisis-containment",
+			findEvidenceIDs(payload, obs.Endpoint),
+		)
 	}
 }
 

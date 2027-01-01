@@ -1192,12 +1192,28 @@ change-ticket policy all still apply; blocked actions record their reason;
 audit `CRISIS_PLAN_EXECUTE`). `POST /api/crisis/plans/{plan_id}/cases` materializes
 non-auto actions into SOC cases grouped per business service (50-finding chunks,
 priority P0→critical/P1→high/P2→medium/P3→low, queue `incident`, audit
-`CRISIS_PLAN_CASES_CREATE`). Plans/actions are tenant-scoped, included in DSAR
+`CRISIS_PLAN_CASES_CREATE`). `POST /api/crisis/plans/{plan_id}/containment/activate`
+snapshots the active tenant policy as `previous_policy_version`, creates a
+tenant profile `crisis-<plan_id>` copying the active profile with
+`denied_algorithms` set to the scenario's affected algorithms merged with the
+existing deny list (revision `crisis_containment`), activates it and records
+`containment_policy_version`/`containment_activated_by`/`containment_activated_at`
+on the plan (audit `CRISIS_CONTAINMENT_ACTIVATE`); matching telemetry
+assessments now add critical `JANUS-CONTAIN-001` component and
+`JANUS-CONTAIN-002` network findings for denied algorithms/TLS parameters
+while safe PQC patterns (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `X25519MLKEM`,
+`MLKEM`) are never matched. `POST
+/api/crisis/plans/{plan_id}/containment/revert` restores the previous policy
+version and clears plan containment state (audit `CRISIS_CONTAINMENT_REVERT`),
+refusing `409` when no containment is active, the previous profile is missing,
+or the active policy changed externally; activation is refused on resolved
+plans or when already active. Plans/actions are tenant-scoped, included in DSAR
 export and removed by tenant purge. The **Crisis Response** tab provides
 scenario assessment, containment checklist, service/action tables, saved plan
-selection, status changes, dry-run/active execution with step-up and case
-creation. See [CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for scenario analysis,
-requirements and the staged roadmap.
+selection, status changes, containment activate/revert, dry-run/active
+execution with step-up and case creation. See
+[CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for scenario analysis, requirements
+and the staged roadmap.
 
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
 by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,

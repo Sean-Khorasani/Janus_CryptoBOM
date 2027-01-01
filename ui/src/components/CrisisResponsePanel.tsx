@@ -125,6 +125,10 @@ type CrisisPlan = {
     auto_with_command: number;
     with_case: number;
   };
+  containment_policy_version?: string;
+  previous_policy_version?: string;
+  containment_activated_at?: string;
+  containment_activated_by?: string;
 };
 
 type ExecuteResponse = {
@@ -423,6 +427,32 @@ export function CrisisResponsePanel() {
       await Promise.all([loadPlan(planId), loadPlans()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Creating crisis cases failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const updateContainment = async (planId: string, action: "activate" | "revert") => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/containment/${action}`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const updated = (await res.json()) as CrisisPlan;
+      setPlan(updated);
+      setNotice(
+        action === "activate"
+          ? `Containment policy ${updated.containment_policy_version} activated; tenant policy now denies ${updated.scenario.affected_algorithms.join(", ")}.`
+          : "Containment policy reverted to the previous tenant policy." +
+              (updated.containment_policy_version ? "" : " No containment policy is active for this plan."),
+      );
+      await loadPlans();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Updating containment policy failed");
     } finally {
       setLoading(false);
     }
@@ -731,6 +761,52 @@ export function CrisisResponsePanel() {
                 <span className="rounded bg-[#edf1ea] px-2 py-0.5 text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]">
                   Change ticket: {plan.change_ticket}
                 </span>
+              )}
+            </div>
+          )}
+
+          {plan && (
+            <div
+              className="mt-3 rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-xs text-[#6b4e0a] dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]"
+              data-testid="crisis-containment-status"
+            >
+              {plan.containment_policy_version ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p>
+                    <strong>Containment policy active:</strong> {plan.containment_policy_version}
+                    {plan.previous_policy_version ? ` (previous ${plan.previous_policy_version})` : ""} · denies{" "}
+                    {plan.scenario.affected_algorithms.join(", ")}
+                    {plan.containment_activated_by ? ` · activated by ${plan.containment_activated_by}` : ""}
+                    {plan.containment_activated_at ? ` at ${formatTime(plan.containment_activated_at)}` : ""}
+                  </p>
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void updateContainment(plan.plan_id, "revert")}
+                      className="rounded border border-[#f0d8a8] bg-white px-2.5 py-1 font-medium text-[#6b4e0a] disabled:opacity-50 dark:border-[#5a4720] dark:bg-[#111e17] dark:text-[#fbbf24]"
+                    >
+                      Revert containment policy
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p>
+                    <strong>Containment policy inactive.</strong> Activating switches the tenant policy profile to deny the
+                    scenario&apos;s affected algorithms; matching telemetry raises JANUS-CONTAIN findings.
+                  </p>
+                  {canManage && plan.status !== "resolved" && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void updateContainment(plan.plan_id, "activate")}
+                      className="rounded border border-[#f0d8a8] bg-white px-2.5 py-1 font-medium text-[#6b4e0a] disabled:opacity-50 dark:border-[#5a4720] dark:bg-[#111e17] dark:text-[#fbbf24]"
+                    >
+                      Activate containment policy
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

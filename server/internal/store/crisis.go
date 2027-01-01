@@ -14,6 +14,7 @@ import (
 
 const crisisPlanColumns = `plan_id::text, tenant_id, title, scenario_id, severity, status,
   change_ticket, created_by, created_at, updated_at, resolved_at, schema_version,
+  containment_policy_version, previous_policy_version, containment_activated_at, containment_activated_by,
   scenario::text, summary::text, business_services::text`
 
 const crisisActionColumns = `action_id::text, finding_id, host_uuid, hostname, business_service,
@@ -29,6 +30,7 @@ func scanCrisisPlan(row interface{ Scan(...any) error }) (*crisis.Plan, error) {
 	if err := row.Scan(
 		&p.PlanID, &p.TenantID, &p.Title, &p.ScenarioID, &p.Severity, &p.Status,
 		&p.ChangeTicket, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.ResolvedAt, &p.SchemaVersion,
+		&p.ContainmentPolicyVersion, &p.PreviousPolicyVersion, &p.ContainmentActivatedAt, &p.ContainmentActivatedBy,
 		&scenarioRaw, &summaryRaw, &servicesRaw,
 	); err != nil {
 		return nil, err
@@ -298,6 +300,32 @@ SET status=$3,
     resolved_at = CASE WHEN $3 = 'resolved' THEN COALESCE(resolved_at, $4) ELSE NULL END,
     updated_at = $4
 WHERE tenant_id=$1 AND plan_id::text=$2`, tenantID, planID, status, now)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, pgx.ErrNoRows
+	}
+	return p.GetCrisisPlan(ctx, tenantID, planID)
+}
+
+// SetCrisisPlanContainment records (or clears, when policyVersion is empty)
+// the crisis containment policy state on a tenant plan.
+func (p *Postgres) SetCrisisPlanContainment(ctx context.Context, tenantID, planID, policyVersion, previousVersion, actor string, now time.Time) (*crisis.Plan, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	tag, err := p.pool.Exec(ctx, `UPDATE crisis_plans
+SET containment_policy_version=$3,
+    previous_policy_version=$4,
+    containment_activated_at = CASE WHEN $3 = '' THEN NULL ELSE $5::timestamptz END,
+    containment_activated_by = CASE WHEN $3 = '' THEN '' ELSE $6 END,
+    updated_at = $5::timestamptz
+WHERE tenant_id=$1 AND plan_id::text=$2`, tenantID, planID, policyVersion, previousVersion, now, actor)
 	if err != nil {
 		return nil, err
 	}

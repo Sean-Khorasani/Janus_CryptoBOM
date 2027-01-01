@@ -192,6 +192,14 @@ type Plan struct {
 	BusinessServices []BusinessService `json:"business_services"`
 	Actions          []Action          `json:"actions"`
 	Progress         PlanProgress      `json:"progress"`
+	// Crisis containment policy state: when active, the tenant policy profile
+	// has been switched to ContainmentPolicyVersion (denying the scenario's
+	// affected algorithms) and PreviousPolicyVersion records the pre-crisis
+	// profile for revert.
+	ContainmentPolicyVersion string     `json:"containment_policy_version,omitempty"`
+	PreviousPolicyVersion    string     `json:"previous_policy_version,omitempty"`
+	ContainmentActivatedAt   *time.Time `json:"containment_activated_at,omitempty"`
+	ContainmentActivatedBy   string     `json:"containment_activated_by,omitempty"`
 }
 
 // PriorityLevelForScore maps a 0-100 priority score to P0-P3.

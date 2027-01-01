@@ -7,6 +7,26 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis containment policy activation and revert (JT-083): migration 121 adds
+  `containment_policy_version`, `previous_policy_version`,
+  `containment_activated_at` and `containment_activated_by` to `crisis_plans`.
+  `POST /api/crisis/plans/{id}/containment/activate` snapshots the active
+  tenant policy version, saves and activates a tenant profile
+  `crisis-<plan_id>` copying the active profile with `denied_algorithms` =
+  scenario affected algorithms merged with existing deny patterns (revision
+  `crisis_containment`), and records actor/time/versions on the plan (audit
+  `CRISIS_CONTAINMENT_ACTIVATE`, `policy_switched` broadcast).
+  `POST /api/crisis/plans/{id}/containment/revert` restores the previous
+  policy and clears containment state (audit `CRISIS_CONTAINMENT_REVERT`),
+  refusing when no containment is active, the previous profile is gone, or the
+  active policy changed externally. Policy profiles gained
+  `denied_algorithms`; assessment now emits critical `JANUS-CONTAIN-001`
+  (component algorithm) and `JANUS-CONTAIN-002` (network TLS parameter)
+  findings for denied values while excluding safe PQC patterns. Crisis
+  Response UI shows containment state with Activate/Revert actions. Added
+  policy containment tests, handler containment lifecycle tests, live
+  Postgres containment round-trip, Playwright coverage and OpenAPI/API
+  reference/GUIDE/CRISIS_RESPONSE updates.
 - Deterministic remediation recipes for crisis response (JT-048/JT-083):
   migration 120 adds `recipe_id`, `recipe_version`, `recipe_title`,
   `recipe_summary` and `recipe_payload` to `crisis_actions`. The new

@@ -1117,6 +1117,36 @@ paths:
         '403': { description: 'Operator/admin role or step-up required (code step_up_required)' }
         '404': { description: Plan not found in caller tenant }
         '409': { description: Plan is resolved; reopen it before executing actions }
+  /api/crisis/plans/{plan_id}/containment/activate:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Crisis response]
+      summary: Activate emergency policy containment for a crisis plan (operator/admin; audit CRISIS_CONTAINMENT_ACTIVATE)
+      responses:
+        '200':
+          description: Updated plan with containment_policy_version, previous_policy_version, containment_activated_at/by; tenant policy profile crisis-<plan_id> saved (denied_algorithms) and activated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisPlan' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+        '409': { description: Plan is resolved or containment policy is already active }
+  /api/crisis/plans/{plan_id}/containment/revert:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Crisis response]
+      summary: Revert crisis containment policy to the recorded previous profile (operator/admin; audit CRISIS_CONTAINMENT_REVERT)
+      responses:
+        '200':
+          description: Updated plan with containment fields cleared and previous tenant policy restored
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisPlan' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+        '409': { description: No active containment policy for the plan, previous profile unavailable, or active policy changed externally }
   /api/crisis/plans/{plan_id}/cases:
     parameters:
       - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -5437,6 +5467,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/CrisisAction' }
         progress: { $ref: '#/components/schemas/CrisisPlanProgress' }
+        containment_policy_version: { type: string, description: Active emergency containment policy profile version (crisis-<plan_id>) }
+        previous_policy_version: { type: string, description: Active tenant policy version snapshotted before containment activation }
+        containment_activated_at: { type: string, format: date-time }
+        containment_activated_by: { type: string }
     CrisisExecuteResponse:
       type: object
       properties:
