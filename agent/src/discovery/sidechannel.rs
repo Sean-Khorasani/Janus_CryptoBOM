@@ -25,6 +25,7 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
 
     for root in &cfg.scan_roots {
         let ignore_rules = super::ignore::IgnoreRules::load(Path::new(root));
+        let baseline = super::ignore::BaselineRules::load(Path::new(root));
         for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
             include_entry(e.path(), cfg)
                 && !ignore_rules.is_ignored(Path::new(root), e.path(), e.file_type().is_dir())
@@ -77,6 +78,18 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
                 }
                 for pat in &patterns {
                     if let Some(m) = pat.regex.find(stripped_line) {
+                        let policy_rule_id = format!(
+                            "sidechannel-{}",
+                            pat.title.replace(' ', "-").to_ascii_lowercase()
+                        );
+                        if baseline.is_suppressed(
+                            Path::new(root),
+                            entry.path(),
+                            &policy_rule_id,
+                            "side-channel",
+                        ) {
+                            continue;
+                        }
                         let file_hash = sha256_hex(&raw);
                         let evidence_id = Uuid::new_v4().to_string();
 
@@ -106,10 +119,7 @@ pub fn scan(cfg: &AgentConfig) -> Result<ScanResult> {
                             ),
                             asset_ref,
                             algorithm: "side-channel".to_string(),
-                            policy_rule_id: format!(
-                                "sidechannel-{}",
-                                pat.title.replace(' ', "-").to_ascii_lowercase()
-                            ),
+                            policy_rule_id,
                             evidence_ids: vec![evidence_id],
                             migration_profile: String::new(),
                         });
@@ -539,6 +549,34 @@ mod tests {
             second.findings.is_empty(),
             "same-line janus:ignore marker should suppress: {:?}",
             second.findings
+        );
+
+        // Baseline fingerprint suppresses the same finding across rescans.
+        fs::write(
+            dir.join("app/other.go"),
+            "package app\nif secret_key[0] == 0 { return }\n",
+        )
+        .unwrap();
+        let before = scan(&cfg).unwrap();
+        assert_eq!(
+            before.findings.len(),
+            1,
+            "expected one unsuppressed finding: {:?}",
+            before.findings
+        );
+        let rule = before.findings[0].policy_rule_id.clone();
+        let fp =
+            crate::discovery::ignore::finding_fingerprint("app/other.go", &rule, "side-channel");
+        fs::write(
+            dir.join(".janusbaseline"),
+            format!("{fp} accepted in baseline\n"),
+        )
+        .unwrap();
+        let third = scan(&cfg).unwrap();
+        assert!(
+            third.findings.is_empty(),
+            "baseline fingerprint should suppress finding: {:?}",
+            third.findings
         );
         let _ = fs::remove_dir_all(&dir);
     }

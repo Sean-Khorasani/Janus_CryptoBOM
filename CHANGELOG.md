@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agent `.janusbaseline` fingerprint suppression: side-channel scanning reads
+  an optional `.janusbaseline` file from each scan root containing SHA-256
+  fingerprints (`SHA-256(relative/path|policy_rule_id|algorithm)`, optional
+  `sha256:` prefix and trailing notes/comments) and skips matching findings
+  across rescans without relying on line numbers. Unit tests and a
+  side-channel integration test cover stable path normalization, baseline
+  filtering and non-matching entries; GUIDE/CHANGELOG updated.
 - Tenant data-residency tag and LLM processing consent (migration 72):
   `tenant_settings` adds optional `data_region` (`[A-Za-z0-9_.:-]{1,64}`)
   and `consent_llm_processing` (default true). Partial PUTs omitting either

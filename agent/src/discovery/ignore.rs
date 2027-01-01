@@ -4,6 +4,8 @@
 //! patterns with `/` match the path relative to the scan root.
 
 use regex::Regex;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -18,6 +20,73 @@ struct Rule {
 }
 
 const IGNORE_FILE: &str = ".janusignore";
+const BASELINE_FILE: &str = ".janusbaseline";
+
+/// Stable finding fingerprint for `.janusbaseline` suppression: SHA-256 of the
+/// relative path, policy rule id and algorithm (no line number, so the
+/// suppression survives unrelated edits/moves in the file).
+pub(crate) fn finding_fingerprint(
+    relative_path: &str,
+    policy_rule_id: &str,
+    algorithm: &str,
+) -> String {
+    let normalized = relative_path.replace('\\', "/");
+    let mut h = Sha256::new();
+    h.update(normalized.as_bytes());
+    h.update(b"|");
+    h.update(policy_rule_id.as_bytes());
+    h.update(b"|");
+    h.update(algorithm.as_bytes());
+    hex::encode(h.finalize())
+}
+
+/// Fingerprint entries from a scan root's `.janusbaseline` file. Each
+/// non-comment line starts with a 64-hex SHA-256 fingerprint (optionally
+/// prefixed with `sha256:`); text after whitespace/`#` is treated as a note.
+#[derive(Debug, Default)]
+pub struct BaselineRules {
+    fingerprints: HashSet<String>,
+}
+
+impl BaselineRules {
+    pub fn load(root: &Path) -> Self {
+        let mut fingerprints = HashSet::new();
+        let Ok(text) = fs::read_to_string(root.join(BASELINE_FILE)) else {
+            return Self { fingerprints };
+        };
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let token = line
+                .split(|c: char| c.is_whitespace() || c == '#')
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("sha256:")
+                .to_ascii_lowercase();
+            if token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit()) {
+                fingerprints.insert(token);
+            }
+        }
+        Self { fingerprints }
+    }
+
+    pub fn is_suppressed(
+        &self,
+        root: &Path,
+        path: &Path,
+        policy_rule_id: &str,
+        algorithm: &str,
+    ) -> bool {
+        if self.fingerprints.is_empty() {
+            return false;
+        }
+        let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+        let fp = finding_fingerprint(&rel, policy_rule_id, algorithm);
+        self.fingerprints.contains(&fp)
+    }
+}
 
 fn glob_to_regex(glob: &str) -> String {
     let mut out = String::new();
@@ -204,5 +273,47 @@ mod tests {
         assert!(!line_suppressed(&lines, 7));
         assert!(!line_suppressed(&lines, 8));
         assert!(line_suppressed(&lines, 9));
+    }
+
+    #[test]
+    fn baseline_fingerprints_suppress_stably() {
+        let dir = std::env::temp_dir().join(format!(
+            "janus-baseline-test-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let rule = "sidechannel-EarlyExit-Compare";
+        let fp = finding_fingerprint("src/timing.go", rule, "side-channel");
+        assert_eq!(fp.len(), 64);
+        assert_eq!(
+            fp,
+            finding_fingerprint(r"src\timing.go", rule, "side-channel")
+        );
+        fs::write(
+            dir.join(BASELINE_FILE),
+            format!("# baseline\nsha256:{fp}  accepted timing noise\nnot-a-fingerprint\n"),
+        )
+        .unwrap();
+        let rules = BaselineRules::load(&dir);
+        assert!(rules.is_suppressed(
+            &dir,
+            &dir.join("src").join("timing.go"),
+            rule,
+            "side-channel"
+        ));
+        assert!(!rules.is_suppressed(
+            &dir,
+            &dir.join("src").join("timing.go"),
+            "other-rule",
+            "side-channel"
+        ));
+        assert!(!rules.is_suppressed(
+            &dir,
+            &dir.join("src").join("other.go"),
+            rule,
+            "side-channel"
+        ));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

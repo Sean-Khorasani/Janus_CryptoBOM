@@ -378,7 +378,14 @@ Agent logging is controlled by `RUST_LOG` (`error|warn|info|debug|trace`; struct
 
 Scan-control verbs (`scan-now`, `scan-target`, `scan-pause`, `scan-resume`, `scan-cancel`) are claimed over HTTP every `JANUS_CONTROL_POLL_SECONDS` (default `3`, clamped `1`–`60`) and acknowledged with their outcome, so they take effect within one heartbeat even while a scan is running (cooperative checkpoint). Agent heartbeats are adaptive: `JANUS_HEARTBEAT_IDLE_SECONDS` (default `30`) while idle and `JANUS_HEARTBEAT_ACTIVE_SECONDS` (default `1`) while scanning; the server rate-limits heartbeats per host (120/min, 429 + `Retry-After` on overload) and coalesces unchanged progress rows. Server-side scan config is versioned: the agent validates it, applies it, and reports `version`/errors via `/api/agent/config-ack`; clearing the server config (`DELETE /api/agents/{id}/config`) restores the local `janus-agent.toml`.
 
-Place a `.janusignore` file in a scan root to exclude files/directories from static and side-channel scanning. Each line supports `#` comments, trailing `/` for directories, and `*`/`?` wildcards; patterns without `/` match any path component, while patterns with `/` match paths relative to the root (for example `*.min.js`, `fixtures/`, `**/generated/**`). Inline suppression is also supported in source comments for both static and side-channel scanners: `// janus:ignore` / `janus:ignore-line` skips matches on that line, and `// janus:ignore-next-line` on the preceding line skips matches on the next line (markers must be in comments; string literals are ignored).
+Place a `.janusignore` file in a scan root to exclude files/directories from static and side-channel scanning. Each line supports `#` comments, trailing `/` for directories, and `*`/`?` wildcards; patterns without `/` match any path component, while patterns with `/` match paths relative to the root (for example `*.min.js`, `fixtures/`, `**/generated/**`). Inline suppression is also supported in source comments for both static and side-channel scanners: `// janus:ignore` / `janus:ignore-line` skips matches on that line, and `// janus:ignore-next-line` on the preceding line skips matches on the next line (markers must be in comments; string literals are ignored). A `.janusbaseline`
+file in a scan root suppresses previously accepted side-channel findings by
+stable SHA-256 fingerprint: each non-comment line starts with a 64-hex digest
+(optionally prefixed with `sha256:`, text after whitespace/`#` is a note), where
+the digest is `SHA-256(relative/path|policy_rule_id|algorithm)` normalized to
+forward slashes. Line numbers are excluded so the baseline survives unrelated
+edits and rescans; keep the file in version control so suppressions are
+auditable.
 
 **Enrollment tokens (per-agent onboarding).** Set `JANUS_AGENT_KEY_MASTER[_FILE]` on the
 server (required for `JANUS_AGENT_AUTH_MODE=per-agent`), then mint a single-use,
