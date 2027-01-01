@@ -25,6 +25,7 @@ type CommandApproval = {
   approval_required: number;
   approval_count: number;
   requester?: string;
+  change_ticket?: string;
   issued_at: string;
   approvals?: ApprovalVote[];
 };
@@ -219,6 +220,9 @@ export function MigrationApprovalsPanel() {
                   <td className="p-2">
                     <div className="font-mono text-[11px] font-medium dark:text-[#e8ede9]">{entry.command_id.slice(0, 12)}</div>
                     <div className="text-[11px] text-[#697469] dark:text-[#8fa991]">{entry.target_service} on {entry.host_uuid.slice(0, 16)}</div>
+                    <div className="text-[11px] text-[#697469] dark:text-[#8fa991]" data-testid={`approval-change-ticket-${entry.command_id}`}>
+                      Change ticket: {entry.change_ticket || "none"}
+                    </div>
                     {(entry.approvals?.length ?? 0) > 0 && (
                       <div className="mt-0.5 text-[10px] text-[#697469] dark:text-[#8fa991]">
                         {entry.approvals?.map(v => `${v.approver}: ${v.decision}`).join("; ")}

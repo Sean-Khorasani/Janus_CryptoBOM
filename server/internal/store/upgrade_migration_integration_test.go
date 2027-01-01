@@ -241,7 +241,7 @@ VALUES ($1,$2,'Platform viewers','scoped viewers','{inventory:read}',$3,'admin')
 		TargetKem: "ML-KEM-768", TargetSignature: "ML-DSA-65", ConfigPath: "/etc/nginx.conf",
 		IssuedAtUnix: time.Now().Unix(),
 	}
-	if delivery, err := pg.InsertMigrationCommandWithApproval(ctx, cmd, tenant, 2, "maker"); err != nil || delivery != "pending_approval" {
+	if delivery, err := pg.InsertMigrationCommandWithApproval(ctx, cmd, tenant, 2, "maker", ""); err != nil || delivery != "pending_approval" {
 		t.Fatalf("post-upgrade migration approval hold = %q err=%v", delivery, err)
 	}
 

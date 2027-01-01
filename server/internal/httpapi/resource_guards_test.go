@@ -78,7 +78,7 @@ func (s *bodyLimitContractStore) GetLatestConfigHash(_ context.Context, _, _ str
 	return "hash-1", nil
 }
 
-func (s *bodyLimitContractStore) InsertMigrationCommandWithApproval(_ context.Context, _ *pb.MigrationCommand, _ string, _ int, _ string) (string, error) {
+func (s *bodyLimitContractStore) InsertMigrationCommandWithApproval(_ context.Context, _ *pb.MigrationCommand, _ string, _ int, _, _ string) (string, error) {
 	return "queued", nil
 }
 

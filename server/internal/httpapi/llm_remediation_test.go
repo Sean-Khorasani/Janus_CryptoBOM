@@ -107,7 +107,7 @@ func (m *suggestionMockStore) GetMigrationApprovalPolicy(_ context.Context, _ st
 	return nil, pgx.ErrNoRows
 }
 
-func (m *suggestionMockStore) InsertMigrationCommandWithApproval(_ context.Context, c *pb.MigrationCommand, _ string, requiredApprovals int, _ string) (string, error) {
+func (m *suggestionMockStore) InsertMigrationCommandWithApproval(_ context.Context, c *pb.MigrationCommand, _ string, requiredApprovals int, _, _ string) (string, error) {
 	m.commands = append(m.commands, c)
 	if requiredApprovals > 0 && !c.DryRun {
 		return "pending_approval", nil

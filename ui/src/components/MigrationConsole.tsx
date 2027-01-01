@@ -8,7 +8,7 @@ import { MigrationApprovalsPanel } from "./MigrationApprovalsPanel";
 interface MigrationConsoleProps {
   migrations: Migration[];
   assets: Asset[];
-  enqueueMigration: (hostUuid: string, targetService: string, configPath: string, patch: string) => Promise<string>;
+  enqueueMigration: (hostUuid: string, targetService: string, configPath: string, patch: string, changeTicket?: string) => Promise<string>;
 }
 
 function StateBadge({ state }: { state: number }) {
@@ -21,6 +21,7 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
   const [hostUuid, setHostUuid] = useState(assets[0]?.host_uuid ?? "");
   const [targetService, setTargetService] = useState("nginx");
   const [configPath, setConfigPath] = useState("");
+  const [changeTicket, setChangeTicket] = useState("");
   const [patch, setPatch] = useState("");
   const [message, setMessage] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
   const enqueue = async () => {
     setMessage("");
     try {
-      const resMessage = await enqueueMigration(hostUuid, targetService, configPath, patch);
+      const resMessage = await enqueueMigration(hostUuid, targetService, configPath, patch, changeTicket);
       setMessage(resMessage);
       setTimeout(() => {
         setMessage("");
@@ -72,7 +73,7 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
             Queue Dry Run
           </button>
         </div>
-        <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-[1fr_160px_1fr]">
+        <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-[1fr_160px_1fr_220px]">
           <label className="text-sm">
             <span className="mb-1 block text-[#697469] dark:text-[#8fa991]">Agent</span>
             <select
@@ -117,7 +118,17 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
               className="h-10 w-full rounded border border-[#dfe5dc] bg-white px-3 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9] dark:placeholder-[#6b7e6f]"
             />
           </label>
-          <label className="text-sm xl:col-span-3">
+          <label className="text-sm">
+            <span className="mb-1 block text-[#697469] dark:text-[#8fa991]">Change ticket</span>
+            <input
+              value={changeTicket}
+              onChange={(event) => setChangeTicket(event.target.value)}
+              maxLength={128}
+              placeholder="CHG0030124 (optional)"
+              className="h-10 w-full rounded border border-[#dfe5dc] bg-white px-3 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9] dark:placeholder-[#6b7e6f]"
+            />
+          </label>
+          <label className="text-sm xl:col-span-4">
             <span className="mb-1 block text-[#697469] dark:text-[#8fa991]">Unified diff, PEM certificate, or Schannel JSON payload</span>
             <textarea
               value={patch}
@@ -155,14 +166,20 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
                       onClick={() => setExpandedId(isExpanded ? null : m.command_id)}
                       className="border-b border-[#edf1ea] cursor-pointer hover:bg-gray-50 transition-colors dark:border-[#2a3a30] dark:hover:bg-[#0d1210]"
                       data-testid={`migration-row-${m.command_id}`}
-                      tabIndex={0}
-                      onKeyDown={(e) => { if (e.key === "Enter") setExpandedId(isExpanded ? null : m.command_id); }}
-                      role="button"
-                      aria-expanded={isExpanded}
-                      aria-label={`Migration ${m.command_id.slice(0, 12)}, state: ${m.state}`}
                     >
                       <td className="py-2 pr-3 font-mono text-xs dark:text-[#8fa991]">
-                        {m.command_id.slice(0, 12)}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedId(isExpanded ? null : m.command_id);
+                          }}
+                          aria-expanded={isExpanded}
+                          className="rounded font-mono underline-offset-2 hover:underline focus:outline-none focus:ring-2 focus:ring-[#3a7d44]"
+                        >
+                          {m.command_id.slice(0, 12)}
+                          <span className="sr-only"> — toggle migration details, state: {m.state}</span>
+                        </button>
                         <span className="sr-only">{m.command_id}</span>
                       </td>
                       <td className="py-2 pr-3 font-mono text-xs dark:text-[#8fa991]">{m.host_uuid.slice(0, 12)}</td>
@@ -179,6 +196,9 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
                               <h4 className="font-semibold text-gray-700 dark:text-[#e8ede9]">Transaction Details</h4>
                               <p className="dark:text-[#8fa991]"><strong className="text-gray-500 dark:text-[#6b7e6f]">Config Path:</strong> {m.config_path}</p>
                               <p className="dark:text-[#8fa991]"><strong className="text-gray-500 dark:text-[#6b7e6f]">Execution Mode:</strong> {m.dry_run ? "Dry Run (Non-mutating)" : "Active Mutation"}</p>
+                              {m.change_ticket && (
+                                <p className="dark:text-[#8fa991]" data-testid={`migration-change-ticket-${m.command_id}`}><strong className="text-gray-500 dark:text-[#6b7e6f]">Change ticket:</strong> {m.change_ticket}</p>
+                              )}
                               {m.last_error && (
                                 <div className="rounded border border-red-200 bg-red-50 p-2 text-red-700 dark:border-[#f87171] dark:bg-[#2d1518] dark:text-[#f87171]">
                                   <strong>Error:</strong> {m.last_error}

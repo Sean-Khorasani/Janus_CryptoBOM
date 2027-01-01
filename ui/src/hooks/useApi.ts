@@ -121,6 +121,7 @@ export type Migration = {
   updated_at: string;
   last_error: string;
   output: string;
+  change_ticket?: string;
   observed_tls?: {
     endpoint: string;
     protocol: string;
@@ -323,7 +324,8 @@ export function useApi(enabled = true) {
     return Math.max(0, Math.min(100, 100 - penalty));
   }, [overview]);
 
-  const enqueueMigration = async (hostUuid: string, targetService: string, configPath: string, patch: string) => {
+  const enqueueMigration = async (hostUuid: string, targetService: string, configPath: string, patch: string, changeTicket?: string) => {
+    const ticket = changeTicket?.trim();
     const response = await authedFetch("/api/migrations/enqueue", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -333,7 +335,8 @@ export function useApi(enabled = true) {
         migration_profile: migrationProfileFor(targetService),
         config_path: configPath,
         patch_unified_diff: patch,
-        dry_run: true
+        dry_run: true,
+        ...(ticket ? { change_ticket: ticket } : {})
       })
     });
     if (!response.ok) {

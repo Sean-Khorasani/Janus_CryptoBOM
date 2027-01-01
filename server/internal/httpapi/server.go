@@ -964,6 +964,7 @@ type enqueueRequest struct {
 	ConfigPath       string `json:"config_path"`
 	PatchUnifiedDiff string `json:"patch_unified_diff"`
 	DryRun           bool   `json:"dry_run"`
+	ChangeTicket     string `json:"change_ticket"`
 }
 
 func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
@@ -988,9 +989,18 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	changeTicket, ticketErr := normalizeMigrationChangeTicket(req.ChangeTicket)
+	if ticketErr != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": ticketErr})
+		return
+	}
 	if !req.DryRun {
 		actor := auditActor(r)
 		if status, code, msg := a.checkActiveMigrationWindow(r.Context(), tenant, actor, "manual", req.HostUUID, func(al *store.AuditLog) { a.insertAudit(r, al) }); status != 0 {
+			writeJSON(w, status, map[string]string{"error": msg, "code": code})
+			return
+		}
+		if status, code, msg := a.checkActiveMigrationChangeTicket(r.Context(), tenant, actor, "manual", req.HostUUID, changeTicket, func(al *store.AuditLog) { a.insertAudit(r, al) }); status != 0 {
 			writeJSON(w, status, map[string]string{"error": msg, "code": code})
 			return
 		}
@@ -1015,7 +1025,7 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 	activeProfile := a.activeProfileForTenant(r.Context())
 	cmd := a.orch.BuildCommand(req.HostUUID, req.TargetService, req.MigrationProfile, req.ConfigPath, req.PatchUnifiedDiff, hash, req.DryRun, activeProfile.PreferredKEM, activeProfile.PreferredSignature)
 	actor := auditActor(r)
-	_, approvalStatus, insErr := a.insertMigrationCommandForTenant(r.Context(), cmd, tenant, requiredApprovals, actor)
+	_, approvalStatus, insErr := a.insertMigrationCommandForTenant(r.Context(), cmd, tenant, requiredApprovals, actor, changeTicket)
 	if insErr != nil {
 		writeError(w, insErr)
 		return
@@ -1027,6 +1037,9 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 		username = "admin"
 	}
 	auditDetails := fmt.Sprintf("Service: %s, Profile: %s, Config: %s, DryRun: %t, CommandId: %s", req.TargetService, req.MigrationProfile, req.ConfigPath, req.DryRun, cmd.CommandId)
+	if changeTicket != "" {
+		auditDetails += " change_ticket=" + changeTicket
+	}
 	if requiredApprovals > 0 && !req.DryRun {
 		auditDetails += fmt.Sprintf(" approval_status=%s approval_required=%d", approvalStatus, requiredApprovals)
 	}
@@ -1043,6 +1056,7 @@ func (a *API) enqueueMigration(w http.ResponseWriter, r *http.Request) {
 			"target_service":    cmd.TargetService,
 			"migration_profile": cmd.MigrationProfile,
 			"approval_status":   approvalStatus,
+			"change_ticket":     changeTicket,
 		})
 	}
 	writeJSON(w, http.StatusAccepted, cmd)

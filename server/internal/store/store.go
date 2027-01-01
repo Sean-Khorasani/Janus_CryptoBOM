@@ -40,7 +40,7 @@ type Store interface {
 	UpsertAgent(context.Context, *pb.AgentRegistration, string, string) error
 	InsertTelemetry(context.Context, *pb.CbomTelemetryPayload) error
 	InsertMigrationCommand(context.Context, *pb.MigrationCommand) error
-	InsertMigrationCommandWithApproval(ctx context.Context, cmd *pb.MigrationCommand, tenantID string, requiredApprovals int, requestedBy string) (string, error)
+	InsertMigrationCommandWithApproval(ctx context.Context, cmd *pb.MigrationCommand, tenantID string, requiredApprovals int, requestedBy, changeTicket string) (string, error)
 	GetMigrationApprovalPolicy(ctx context.Context, tenantID string) (*MigrationApprovalPolicy, error)
 	UpsertMigrationApprovalPolicy(ctx context.Context, policy *MigrationApprovalPolicy) (*MigrationApprovalPolicy, error)
 	DeleteMigrationApprovalPolicy(ctx context.Context, tenantID string) (bool, error)
@@ -932,6 +932,7 @@ type Migration struct {
 	LastError        string                 `json:"last_error"`
 	Output           string                 `json:"output"`
 	ObservedTLS      *pb.NetworkObservation `json:"observed_tls,omitempty"`
+	ChangeTicket     string                 `json:"change_ticket,omitempty"`
 }
 
 type Webhook struct {
@@ -2950,6 +2951,12 @@ ALTER TABLE wave_plans
   ADD COLUMN IF NOT EXISTS canary_decision TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS canary_evaluated_at TIMESTAMPTZ;
 `},
+	{118, "ITSM change ticket linkage for migration commands", `
+ALTER TABLE migration_transactions
+  ADD COLUMN IF NOT EXISTS change_ticket TEXT NOT NULL DEFAULT '';
+ALTER TABLE tenant_settings
+  ADD COLUMN IF NOT EXISTS require_change_ticket BOOLEAN NOT NULL DEFAULT false;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3262,7 +3269,7 @@ ON CONFLICT (cert_id) DO UPDATE SET
 }
 
 func (p *Postgres) InsertMigrationCommand(ctx context.Context, cmd *pb.MigrationCommand) error {
-	_, err := p.InsertMigrationCommandWithApproval(ctx, cmd, "", 0, "")
+	_, err := p.InsertMigrationCommandWithApproval(ctx, cmd, "", 0, "", "")
 	return err
 }
 
@@ -4480,7 +4487,7 @@ func (p *Postgres) Migrations(ctx context.Context, tenantID string) ([]Migration
 	}
 	rows, err := p.pool.Query(ctx, `
 SELECT command_id, host_uuid, target_service, migration_profile, target_kem, target_signature, config_path,
-       state, dry_run, issued_at, updated_at, last_error, output, observed_tls
+       state, dry_run, issued_at, updated_at, last_error, output, observed_tls, change_ticket
 FROM migration_transactions
 WHERE 1=1`+hostIn+`
 ORDER BY updated_at DESC
@@ -4495,7 +4502,7 @@ LIMIT 200`, args...)
 		var obsJSON []byte
 		if err := rows.Scan(
 			&m.CommandID, &m.HostUUID, &m.TargetService, &m.MigrationProfile, &m.TargetKEM, &m.TargetSignature, &m.ConfigPath,
-			&m.State, &m.DryRun, &m.IssuedAt, &m.UpdatedAt, &m.LastError, &m.Output, &obsJSON,
+			&m.State, &m.DryRun, &m.IssuedAt, &m.UpdatedAt, &m.LastError, &m.Output, &obsJSON, &m.ChangeTicket,
 		); err != nil {
 			return nil, err
 		}
@@ -4843,6 +4850,7 @@ type TenantSettings struct {
 	ConsentBinaryAnalysis     bool      `json:"consent_binary_analysis"`
 	ConsentMemoryScraping     bool      `json:"consent_memory_scraping"`
 	EnforceMaintenanceWindows bool      `json:"enforce_maintenance_windows"`
+	RequireChangeTicket       bool      `json:"require_change_ticket"`
 	UpdatedBy                 string    `json:"updated_by,omitempty"`
 	UpdatedAt                 time.Time `json:"updated_at,omitempty"`
 }
@@ -5531,12 +5539,13 @@ func (p *Postgres) GetTenantSettings(ctx context.Context, tenantID string) (*Ten
 	var updatedAt time.Time
 	err := p.pool.QueryRow(ctx, `SELECT display_name, primary_color, support_email, support_url,
   max_api_tokens, max_local_users, legal_hold, legal_hold_reason, data_region, consent_llm_processing,
-  consent_binary_analysis, consent_memory_scraping, enforce_maintenance_windows, updated_by, updated_at
+  consent_binary_analysis, consent_memory_scraping, enforce_maintenance_windows, require_change_ticket,
+  updated_by, updated_at
 FROM tenant_settings WHERE tenant_id=$1`, tenantID).Scan(
 		&s.DisplayName, &s.PrimaryColor, &s.SupportEmail, &s.SupportURL,
 		&s.MaxAPITokens, &s.MaxLocalUsers, &s.LegalHold, &s.LegalHoldReason,
 		&s.DataRegion, &s.ConsentLLMProcessing, &s.ConsentBinaryAnalysis, &s.ConsentMemoryScraping,
-		&s.EnforceMaintenanceWindows, &updatedBy, &updatedAt)
+		&s.EnforceMaintenanceWindows, &s.RequireChangeTicket, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, nil
 	}
@@ -5559,8 +5568,8 @@ func (p *Postgres) UpsertTenantSettings(ctx context.Context, tenantID string, s 
 	err := p.pool.QueryRow(ctx, `INSERT INTO tenant_settings
 (tenant_id, display_name, primary_color, support_email, support_url, max_api_tokens, max_local_users,
  legal_hold, legal_hold_reason, data_region, consent_llm_processing, consent_binary_analysis,
- consent_memory_scraping, enforce_maintenance_windows, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now())
+ consent_memory_scraping, enforce_maintenance_windows, require_change_ticket, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   display_name=EXCLUDED.display_name,
   primary_color=EXCLUDED.primary_color,
@@ -5575,13 +5584,14 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   consent_binary_analysis=EXCLUDED.consent_binary_analysis,
   consent_memory_scraping=EXCLUDED.consent_memory_scraping,
   enforce_maintenance_windows=EXCLUDED.enforce_maintenance_windows,
+  require_change_ticket=EXCLUDED.require_change_ticket,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING updated_at`,
 		tenantID, s.DisplayName, s.PrimaryColor, s.SupportEmail, s.SupportURL,
 		s.MaxAPITokens, s.MaxLocalUsers, s.LegalHold, s.LegalHoldReason,
 		s.DataRegion, s.ConsentLLMProcessing, s.ConsentBinaryAnalysis, s.ConsentMemoryScraping,
-		s.EnforceMaintenanceWindows, updatedBy).Scan(&s.UpdatedAt)
+		s.EnforceMaintenanceWindows, s.RequireChangeTicket, updatedBy).Scan(&s.UpdatedAt)
 	if err != nil {
 		return err
 	}

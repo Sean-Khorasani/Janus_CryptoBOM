@@ -7,6 +7,28 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- ITSM change ticket linkage for migration commands (JT-047; migration 118 adds
+  `migration_transactions.change_ticket` and tenant setting
+  `require_change_ticket`, default false). `POST /api/migrations/enqueue` and
+  LLM remediation `POST /api/llm/suggestions/{id}/apply` accept an optional
+  `change_ticket` (trimmed; ≤128 chars, no control characters; `400` on
+  malformed values). When `require_change_ticket` is enabled, active
+  (`dry_run:false`) commands without a ticket return `409` with
+  `code=migration_change_ticket_required`, settings lookup failures fail closed
+  with `503` `code=migration_change_ticket_unavailable`, refusals audit
+  `MIGRATION_CHANGE_TICKET_BLOCKED`, and dry-run is never gated (autonomous LLM
+  active applies have no ticket and fail closed). The ticket is stored on the
+  command, returned by `GET /api/migrations` and in approval views
+  (`GET /api/migrations/approvals`, vote responses), and recorded in
+  `ENQUEUE_MIGRATION`/`LLM_APPLY_REMEDIATION` audits as `change_ticket=...`.
+  Tenant Settings adds a Require ITSM change ticket checkbox (partial PUT
+  preserves it; audit `TENANT_SETTINGS_UPDATE` includes it); the Migration
+  Console accepts an optional change ticket on enqueue and shows tickets in row
+  details, and the approvals panel shows each command's change ticket.
+  Migration Console rows also use a keyboard-accessible expand button with
+  proper table semantics (axe clean). OpenAPI, API reference and GUIDE updated;
+  tests cover ticket validation/policy/fail-closed/LLM/approval-view behavior,
+  live Postgres persistence and Playwright UI flows with axe checks.
 - Wave rollback campaigns and canary promotion/auto-rollback (JT-047; migration
   117 adds `rolled_back_at`, `rolled_back_by`, `rollback_reason`,
   `canary_decision` and `canary_evaluated_at` to `wave_plans`). Adds terminal

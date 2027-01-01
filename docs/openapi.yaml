@@ -1050,7 +1050,7 @@ paths:
   /api/migrations/enqueue:
     post:
       tags: [Migrations]
-      summary: Enqueue an HMAC-signed migration (operator/admin; dry_run=false requires X-Janus-Step-Up and passes maintenance/blackout window gate)
+      summary: Enqueue an HMAC-signed migration (operator/admin; dry_run=false requires X-Janus-Step-Up and passes maintenance/blackout window and ITSM change ticket gates)
       parameters:
         - { name: X-Janus-Step-Up, in: header, required: false, schema: { type: string }, description: MFA step-up token required when dry_run=false; 403 code=step_up_required otherwise }
       requestBody:
@@ -1067,15 +1067,17 @@ paths:
                 config_path: { type: string }
                 patch_unified_diff: { type: string }
                 dry_run: { type: boolean, default: true }
+                change_ticket: { type: string, maxLength: 128, description: Optional ITSM change ticket reference (required for dry_run=false when the tenant require_change_ticket setting is enabled; no control characters) }
       responses:
         '202':
           description: Command queued (held for approval when m-of-n policy applies; see X-Janus-Approval-Status)
           headers:
             X-Janus-Approval-Status: { schema: { type: string, enum: [pending, approved, not_required] } }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: 'Active migration blocked by maintenance/blackout calendar (code migration_blackout_window or outside_maintenance_window)' }
-        '503': { description: 'Maintenance window or approval policy lookup failed (code migration_window_unavailable or migration_approval_policy_unavailable); active migration fails closed' }
+        '409': { description: 'Active migration blocked by maintenance/blackout calendar (code migration_blackout_window or outside_maintenance_window) or missing ITSM change ticket when tenant require_change_ticket is enabled (code migration_change_ticket_required)' }
+        '503': { description: 'Maintenance window, change ticket settings or approval policy lookup failed (code migration_window_unavailable, migration_change_ticket_unavailable or migration_approval_policy_unavailable); active migration fails closed' }
   /api/sandbox/simulate:
     post:
       tags: [Migrations]
@@ -4797,6 +4799,7 @@ components:
         consent_binary_analysis: { type: boolean, default: true, description: When false, agent config GET forces binary analysis off and config PUT requesting it returns 403 consent_required }
         consent_memory_scraping: { type: boolean, default: true, description: When false, agent config GET forces process-memory scraping off and config PUT requesting it returns 403 consent_required }
         enforce_maintenance_windows: { type: boolean, default: false, description: When true, non-dry-run migrations require an active maintenance window (blackouts always block active migrations) }
+        require_change_ticket: { type: boolean, default: false, description: When true, non-dry-run migrations require an ITSM change_ticket reference (dry-run is unaffected) }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     EnrollmentToken:
@@ -4935,6 +4938,7 @@ components:
         dry_run: { type: boolean }
         issued_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        change_ticket: { type: string, description: Linked ITSM change ticket reference when supplied at enqueue }
     Tenant:
       type: object
       properties:
@@ -5039,6 +5043,7 @@ components:
         approval_required: { type: integer }
         approval_count: { type: integer }
         requester: { type: string }
+        change_ticket: { type: string, description: Linked ITSM change ticket reference for the command }
         issued_at: { type: string, format: date-time }
         approvals:
           type: array

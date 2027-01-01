@@ -578,9 +578,9 @@ expired or wrong-user/tenant tokens return `403` with `{"code":
 deployments bypass the check. API-token sessions cannot mint step-up tokens.
 Settings & Admin shows an inline step-up form after a `step_up_required`
 response for tenant archive/restore and break-glass mint/revoke. Active
-migrations also pass through the tenant maintenance/blackout window gate and
-m-of-n command approval policy (see Migration m-of-n command approvals
-below).
+migrations also pass through the tenant maintenance/blackout window gate,
+the ITSM change-ticket gate and the m-of-n command approval policy (see
+Migration m-of-n command approvals and ITSM change ticket linkage below).
 
 **Multi-tenant memberships and tenant switcher.** Migration 88 adds
 `tenant_memberships` (`username`, `tenant_id`, `role`, `created_by`, timestamps)
@@ -1067,6 +1067,29 @@ approval counts and enqueue audits include `approval_status` and
 purged in FK-safe order. The Migrations tab adds a **Migration m-of-n
 approvals** panel (admin policy config/remove and Approve/Reject with
 self-approval/prior-voter notices; non-admins read-only).
+
+**ITSM change ticket linkage.** Migration 118 adds
+`migration_transactions.change_ticket` and tenant setting
+`require_change_ticket` (default `false`; partial `PUT /api/tenant/settings`
+preserves it when omitted and `TENANT_SETTINGS_UPDATE` audits it). Both
+`POST /api/migrations/enqueue` and LLM remediation `/apply` accept an optional
+`change_ticket` (trimmed; ≤128 chars, no control characters; malformed values
+return `400`). When `require_change_ticket` is enabled, every active
+(`dry_run:false`) command must carry a non-empty ticket or the enqueue is
+refused with `409` `code: migration_change_ticket_required`; tenant settings
+lookup errors fail closed (`503` `code: migration_change_ticket_unavailable`);
+refusals write `MIGRATION_CHANGE_TICKET_BLOCKED` audits with `source`, `host`
+and `reason` (`missing_change_ticket`/`settings_lookup_error`). Dry-run
+commands are never gated. The supplied ticket is persisted on the command,
+returned by `GET /api/migrations` and in approval views
+(`GET /api/migrations/approvals`, vote responses) so approvers can verify the
+change record before releasing an m-of-n held command, and appears in
+`ENQUEUE_MIGRATION` / `LLM_APPLY_REMEDIATION` audit details as
+`change_ticket=...`. Because autonomous LLM remediation cannot supply a
+ticket, it fails closed for active applies when the tenant requires one. The
+Migration Console accepts an optional change ticket when enqueueing and shows
+tickets in row details; the approvals panel shows the linked ticket per
+command; Tenant Settings includes the admin checkbox.
 
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
 by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,

@@ -126,6 +126,7 @@ func (a *API) applySuggestion(w http.ResponseWriter, r *http.Request, suggestion
 	var body struct {
 		DryRun        *bool  `json:"dry_run"`
 		TargetService string `json:"target_service"`
+		ChangeTicket  string `json:"change_ticket"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body) // body is optional; defaults below
 
@@ -146,7 +147,7 @@ func (a *API) applySuggestion(w http.ResponseWriter, r *http.Request, suggestion
 	}
 
 	username, _ := r.Context().Value(UserContextKey).(string)
-	cmd, status, reason := a.enqueueSuggestionCommand(r.Context(), s, body.TargetService, body.DryRun, "manual", username)
+	cmd, status, reason := a.enqueueSuggestionCommand(r.Context(), s, body.TargetService, body.DryRun, body.ChangeTicket, "manual", username)
 	if cmd == nil {
 		writeJSON(w, status, map[string]string{"error": reason})
 		return
@@ -161,7 +162,11 @@ func (a *API) applySuggestion(w http.ResponseWriter, r *http.Request, suggestion
 // "manual" (requires human approval recorded on the suggestion) or "autonomous" (the
 // governor is the authority — approval is not required, controls gate it upstream).
 // Returns (nil, httpStatus, reason) on refusal; (cmd, 202, "") on success.
-func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggestion, targetService string, dryRunReq *bool, mode, actor string) (*pb.MigrationCommand, int, string) {
+func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggestion, targetService string, dryRunReq *bool, changeTicketReq, mode, actor string) (*pb.MigrationCommand, int, string) {
+	changeTicket, ticketErr := normalizeMigrationChangeTicket(changeTicketReq)
+	if ticketErr != "" {
+		return nil, http.StatusBadRequest, ticketErr
+	}
 	if mode == "manual" {
 		if s.ReviewDecision != "approved" {
 			return nil, http.StatusConflict, "suggestion must be approved before it can be applied"
@@ -212,6 +217,9 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 		if status, _, msg := a.checkActiveMigrationWindow(ctx, tenant, actor, "llm_remediation_"+mode, f.HostUUID, func(al *store.AuditLog) { insertAuditFor(ctx, a.store, al) }); status != 0 {
 			return nil, status, msg
 		}
+		if status, _, msg := a.checkActiveMigrationChangeTicket(ctx, tenant, actor, "llm_remediation_"+mode, f.HostUUID, changeTicket, func(al *store.AuditLog) { insertAuditFor(ctx, a.store, al) }); status != 0 {
+			return nil, status, msg
+		}
 		policyApprovals, polErr := a.lookupMigrationApprovalRequirement(ctx, tenant)
 		if polErr != nil {
 			return nil, http.StatusServiceUnavailable, "migration approval policy lookup failed; active migration refused"
@@ -227,7 +235,7 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 	hash, _ := a.store.GetLatestConfigHash(ctx, f.HostUUID, configPath)
 	ap := a.activeProfileForTenant(ctx)
 	cmd := a.orch.BuildCommand(f.HostUUID, service, profile, configPath, s.CandidatePatch, hash, dryRun, ap.PreferredKEM, ap.PreferredSignature)
-	_, approvalStatus, insErr := a.insertMigrationCommandForTenant(ctx, cmd, tenant, requiredApprovals, actor)
+	_, approvalStatus, insErr := a.insertMigrationCommandForTenant(ctx, cmd, tenant, requiredApprovals, actor, changeTicket)
 	if insErr != nil {
 		slog.Error("llm remediation: persist migration command", "error", insErr, "suggestion_id", s.SuggestionID)
 		return nil, http.StatusInternalServerError, "internal server error"
@@ -235,6 +243,9 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 
 	auditDetails := fmt.Sprintf("mode=%s suggestion=%s finding=%s host=%s command=%s dry_run=%t target=%s",
 		mode, s.SuggestionID, s.FindingID, f.HostUUID, cmd.CommandId, dryRun, target)
+	if changeTicket != "" {
+		auditDetails += " change_ticket=" + changeTicket
+	}
 	if requiredApprovals > 0 && !dryRun {
 		auditDetails += fmt.Sprintf(" approval_status=%s approval_required=%d", approvalStatus, requiredApprovals)
 	}
@@ -258,7 +269,7 @@ func (a *API) enqueueSuggestionCommand(ctx context.Context, s *store.LLMSuggesti
 // (e.g. a non-allowlisted patch the governor's own check also catches) are logged, not
 // fatal — the suggestion still stands for manual handling.
 func (a *API) autoApplyRemediation(ctx context.Context, s *store.LLMSuggestion, dryRun bool) error {
-	cmd, status, reason := a.enqueueSuggestionCommand(ctx, s, "", &dryRun, "autonomous", "system:autoremediation")
+	cmd, status, reason := a.enqueueSuggestionCommand(ctx, s, "", &dryRun, "", "autonomous", "system:autoremediation")
 	if cmd == nil {
 		slog.Warn("autonomous remediation skipped", "suggestion_id", s.SuggestionID, "status", status, "reason", reason)
 		return fmt.Errorf("autonomous enqueue refused: %s", reason)

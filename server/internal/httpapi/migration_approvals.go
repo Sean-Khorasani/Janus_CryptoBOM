@@ -55,8 +55,8 @@ func (a *API) lookupMigrationApprovalRequirement(ctx context.Context, tenant str
 
 // insertMigrationCommandForTenant persists a command with policy-aware
 // approval hold semantics via the store's atomic approval-aware insert.
-func (a *API) insertMigrationCommandForTenant(ctx context.Context, cmd *pb.MigrationCommand, tenant string, requiredApprovals int, requestedBy string) (deliveryStatus, approvalStatus string, err error) {
-	deliveryStatus, err = a.store.InsertMigrationCommandWithApproval(ctx, cmd, tenant, requiredApprovals, requestedBy)
+func (a *API) insertMigrationCommandForTenant(ctx context.Context, cmd *pb.MigrationCommand, tenant string, requiredApprovals int, requestedBy, changeTicket string) (deliveryStatus, approvalStatus string, err error) {
+	deliveryStatus, err = a.store.InsertMigrationCommandWithApproval(ctx, cmd, tenant, requiredApprovals, requestedBy, changeTicket)
 	if err != nil {
 		return "", "", err
 	}

@@ -53,6 +53,7 @@ type MigrationCommandApprovalView struct {
 	ApprovalRequired int                 `json:"approval_required"`
 	ApprovalCount    int                 `json:"approval_count"`
 	Requester        string              `json:"requester,omitempty"`
+	ChangeTicket     string              `json:"change_ticket,omitempty"`
 	IssuedAt         time.Time           `json:"issued_at"`
 	Approvals        []MigrationApproval `json:"approvals"`
 }
@@ -115,7 +116,7 @@ func (p *Postgres) DeleteMigrationApprovalPolicy(ctx context.Context, tenantID s
 // delivery_status='pending_approval' and approval_status='pending' until m-of-n
 // approval. Otherwise it is immediately deliverable ('queued') and returns
 // "queued". Duplicate command IDs are a no-op returning existing delivery status.
-func (p *Postgres) InsertMigrationCommandWithApproval(ctx context.Context, cmd *pb.MigrationCommand, tenantID string, requiredApprovals int, requestedBy string) (string, error) {
+func (p *Postgres) InsertMigrationCommandWithApproval(ctx context.Context, cmd *pb.MigrationCommand, tenantID string, requiredApprovals int, requestedBy, changeTicket string) (string, error) {
 	if cmd == nil {
 		return "", errors.New("nil migration command")
 	}
@@ -141,8 +142,8 @@ func (p *Postgres) InsertMigrationCommandWithApproval(ctx context.Context, cmd *
 INSERT INTO migration_transactions (
   command_id, host_uuid, target_service, migration_profile, target_kem,
   target_signature, config_path, state, dry_run, issued_at, updated_at,
-  command_payload, delivery_status, approval_status, approval_required, requested_by
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), now(), $11::jsonb, $12, $13, $14, $15)
+  command_payload, delivery_status, approval_status, approval_required, requested_by, change_ticket
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10), now(), $11::jsonb, $12, $13, $14, $15, $16)
 ON CONFLICT (command_id) DO NOTHING`,
 		cmd.CommandId,
 		cmd.HostUuid,
@@ -159,6 +160,7 @@ ON CONFLICT (command_id) DO NOTHING`,
 		approvalStatus,
 		approvalRequired,
 		requestedBy,
+		changeTicket,
 	)
 	if err != nil {
 		return "", err
@@ -199,11 +201,11 @@ func (p *Postgres) GetMigrationCommandApproval(ctx context.Context, tenantID, co
 	var v MigrationCommandApprovalView
 	err := p.pool.QueryRow(ctx, `SELECT mt.command_id, a.tenant_id, mt.host_uuid, mt.target_service, mt.config_path,
        mt.dry_run, mt.delivery_status, COALESCE(mt.approval_status,''), COALESCE(mt.approval_required,0),
-       COALESCE(mt.requested_by,''), mt.issued_at
+       COALESCE(mt.requested_by,''), COALESCE(mt.change_ticket,''), mt.issued_at
 FROM migration_transactions mt JOIN assets a ON a.host_uuid=mt.host_uuid
 WHERE mt.command_id=$1 AND a.tenant_id=$2`, commandID, tenantID).Scan(
 		&v.CommandID, &v.TenantID, &v.HostUUID, &v.TargetService, &v.ConfigPath,
-		&v.DryRun, &v.DeliveryStatus, &v.ApprovalStatus, &v.ApprovalRequired, &v.Requester, &v.IssuedAt)
+		&v.DryRun, &v.DeliveryStatus, &v.ApprovalStatus, &v.ApprovalRequired, &v.Requester, &v.ChangeTicket, &v.IssuedAt)
 	if err != nil {
 		return nil, err
 	}

@@ -66,8 +66,9 @@ func (m *migApprovalMockStore) DeleteMigrationApprovalPolicy(_ context.Context, 
 	return true, nil
 }
 
-func (m *migApprovalMockStore) InsertMigrationCommandWithApproval(_ context.Context, c *pb.MigrationCommand, tenantID string, requiredApprovals int, requestedBy string) (string, error) {
+func (m *migApprovalMockStore) InsertMigrationCommandWithApproval(_ context.Context, c *pb.MigrationCommand, tenantID string, requiredApprovals int, requestedBy, changeTicket string) (string, error) {
 	m.cmdsCount++
+	m.lastChangeTicket = changeTicket
 	m.seq++
 	if c.CommandId == "" {
 		c.CommandId = fmt.Sprintf("cmd-%d", m.seq)
@@ -84,7 +85,7 @@ func (m *migApprovalMockStore) InsertMigrationCommandWithApproval(_ context.Cont
 		CommandID: c.CommandId, TenantID: tenantID, HostUUID: c.HostUuid,
 		TargetService: c.TargetService, ConfigPath: c.ConfigPath, DryRun: c.DryRun,
 		DeliveryStatus: delivery, ApprovalStatus: approvalStatus, ApprovalRequired: req,
-		Requester: requestedBy, IssuedAt: time.Now().UTC(), Approvals: []store.MigrationApproval{},
+		Requester: requestedBy, ChangeTicket: changeTicket, IssuedAt: time.Now().UTC(), Approvals: []store.MigrationApproval{},
 	}
 	m.cmds[c.CommandId] = v
 	m.commands = m.cmdsCount
@@ -380,7 +381,7 @@ func TestMigrationApprovalPolicyAndMofNCommandWorkflow(t *testing.T) {
 	}
 	ctx := context.WithValue(context.Background(), TenantContextKey, "tenant-a")
 	ctx = context.WithValue(ctx, UserContextKey, "llm-applier")
-	llmCmd, status, reason := api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(false), "manual", "llm-applier")
+	llmCmd, status, reason := api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(false), "", "manual", "llm-applier")
 	if llmCmd == nil || status != http.StatusAccepted {
 		t.Fatalf("LLM policy-gated enqueue = status=%d reason=%q", status, reason)
 	}

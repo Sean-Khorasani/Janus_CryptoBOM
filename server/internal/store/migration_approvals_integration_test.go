@@ -62,7 +62,7 @@ func TestMigrationApprovalsAndDrainIsolationLive(t *testing.T) {
 	}
 
 	// Ungated wrapper stays queued immediately.
-	delivery, err := pg.InsertMigrationCommandWithApproval(ctx, mkCmd(tenant+"-ungated", host, false), tenant, 0, "maker")
+	delivery, err := pg.InsertMigrationCommandWithApproval(ctx, mkCmd(tenant+"-ungated", host, false), tenant, 0, "maker", "")
 	if err != nil || delivery != "queued" {
 		t.Fatalf("ungated insert delivery = %q err=%v", delivery, err)
 	}
@@ -74,7 +74,7 @@ func TestMigrationApprovalsAndDrainIsolationLive(t *testing.T) {
 
 	// 2-of-N policy command held out of drain until threshold.
 	c1 := mkCmd(fmt.Sprintf("%s-c1", tenant), host, false)
-	delivery, err = pg.InsertMigrationCommandWithApproval(ctx, c1, tenant, 2, "maker-admin")
+	delivery, err = pg.InsertMigrationCommandWithApproval(ctx, c1, tenant, 2, "maker-admin", "CHG-1001")
 	if err != nil || delivery != "pending_approval" {
 		t.Fatalf("gated insert delivery = %q err=%v", delivery, err)
 	}
@@ -88,7 +88,7 @@ func TestMigrationApprovalsAndDrainIsolationLive(t *testing.T) {
 	}
 	// Restore delivery_status to pending_approval via admin vote flow (it should have stayed pending_approval anyway).
 	view, err := pg.GetMigrationCommandApproval(ctx, tenant, c1.CommandId)
-	if err != nil || view.ApprovalStatus != "pending" || view.ApprovalRequired != 2 || view.Requester != "maker-admin" {
+	if err != nil || view.ApprovalStatus != "pending" || view.ApprovalRequired != 2 || view.Requester != "maker-admin" || view.ChangeTicket != "CHG-1001" {
 		t.Fatalf("gated view = %+v err=%v", view, err)
 	}
 	// Cross-tenant lookup returns ErrNoRows.
@@ -133,13 +133,13 @@ func TestMigrationApprovalsAndDrainIsolationLive(t *testing.T) {
 	// Rejection is immediate and permanently non-deliverable.
 	c2 := mkCmd(fmt.Sprintf("%s-c2", tenant), host, true)
 	// Dry-run commands never enter m-of-n hold even when requiredApprovals > 0.
-	delivery, err = pg.InsertMigrationCommandWithApproval(ctx, c2, tenant, 2, "maker-admin")
+	delivery, err = pg.InsertMigrationCommandWithApproval(ctx, c2, tenant, 2, "maker-admin", "")
 	if err != nil || delivery != "queued" {
 		t.Fatalf("dry-run with approval policy delivery = %q err=%v", delivery, err)
 	}
 	_, _ = pg.DrainMigrationCommands(ctx, host)
 	c3 := mkCmd(fmt.Sprintf("%s-c3", tenant), host, false)
-	if _, err := pg.InsertMigrationCommandWithApproval(ctx, c3, tenant, 2, "maker-admin"); err != nil {
+	if _, err := pg.InsertMigrationCommandWithApproval(ctx, c3, tenant, 2, "maker-admin", "CHG-1003"); err != nil {
 		t.Fatalf("insert c3: %v", err)
 	}
 	if _, err := pg.DecideMigrationCommandApproval(ctx, tenant, c3.CommandId, "approve", "admin-1", "", now); err != nil {
@@ -160,7 +160,7 @@ func TestMigrationApprovalsAndDrainIsolationLive(t *testing.T) {
 		t.Fatalf("pending list = %+v err=%v", pendingList, err)
 	}
 	approvedList, err := pg.ListMigrationCommandApprovals(ctx, tenant, "approved")
-	if err != nil || len(approvedList) != 1 || approvedList[0].CommandID != c1.CommandId {
+	if err != nil || len(approvedList) != 1 || approvedList[0].CommandID != c1.CommandId || approvedList[0].ChangeTicket != "CHG-1001" {
 		t.Fatalf("approved list = %+v err=%v", approvedList, err)
 	}
 	rejectedList, err := pg.ListMigrationCommandApprovals(ctx, tenant, "rejected")

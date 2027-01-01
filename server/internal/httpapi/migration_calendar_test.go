@@ -21,18 +21,19 @@ import (
 
 type calendarMockStore struct {
 	store.Store
-	windows      []store.MitigationWindow
-	settings     *store.TenantSettings
-	windowErr    error
-	settingsErr  error
-	policy       *store.MigrationApprovalPolicy
-	policyErr    error
-	hostOwners   map[string]string
-	hash         string
-	commands     int
-	lastCmdDry   *bool
-	lastDelivery string
-	audits       []store.AuditLog
+	windows          []store.MitigationWindow
+	settings         *store.TenantSettings
+	windowErr        error
+	settingsErr      error
+	policy           *store.MigrationApprovalPolicy
+	policyErr        error
+	hostOwners       map[string]string
+	hash             string
+	commands         int
+	lastCmdDry       *bool
+	lastDelivery     string
+	lastChangeTicket string
+	audits           []store.AuditLog
 }
 
 func (m *calendarMockStore) ListMitigationWindows(_ context.Context, tenantID string, from, to *time.Time) ([]store.MitigationWindow, error) {
@@ -104,11 +105,12 @@ func (m *calendarMockStore) GetMigrationApprovalPolicy(_ context.Context, _ stri
 }
 
 func (m *calendarMockStore) InsertMigrationCommand(_ context.Context, c *pb.MigrationCommand) error {
-	_, err := m.InsertMigrationCommandWithApproval(context.Background(), c, "", 0, "")
+	_, err := m.InsertMigrationCommandWithApproval(context.Background(), c, "", 0, "", "")
 	return err
 }
 
-func (m *calendarMockStore) InsertMigrationCommandWithApproval(_ context.Context, c *pb.MigrationCommand, _ string, requiredApprovals int, _ string) (string, error) {
+func (m *calendarMockStore) InsertMigrationCommandWithApproval(_ context.Context, c *pb.MigrationCommand, _ string, requiredApprovals int, _, changeTicket string) (string, error) {
+	m.lastChangeTicket = changeTicket
 	m.commands++
 	dry := c.DryRun
 	m.lastCmdDry = &dry
@@ -267,12 +269,12 @@ func TestMigrationWindowGateOnManualAndLLMEnqueue(t *testing.T) {
 	ctx := context.WithValue(context.Background(), TenantContextKey, "tenant-a")
 	ctx = context.WithValue(ctx, UserContextKey, "op-applier")
 	beforeLLM := st.commands
-	cmd, status, reason := api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(false), "manual", "op-applier")
+	cmd, status, reason := api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(false), "", "manual", "op-applier")
 	if cmd != nil || status != http.StatusConflict || !strings.Contains(reason, "blackout window") || st.commands != beforeLLM {
 		t.Fatalf("LLM active apply during blackout = cmd=%v status=%d reason=%q commands=%d", cmd, status, reason, st.commands)
 	}
 	// LLM dry-run during blackout is allowed.
-	dryCmd, status, _ := api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(true), "manual", "op-applier")
+	dryCmd, status, _ := api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(true), "", "manual", "op-applier")
 	if dryCmd == nil || status != http.StatusAccepted || !dryCmd.DryRun {
 		t.Fatalf("LLM dry-run during blackout should be allowed: status=%d", status)
 	}
@@ -281,13 +283,13 @@ func TestMigrationWindowGateOnManualAndLLMEnqueue(t *testing.T) {
 	st.windowErr = errors.New("db connection lost")
 	st.windows = nil
 	beforeFailClosed := st.commands
-	cmd, status, reason = api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(false), "manual", "op-applier")
+	cmd, status, reason = api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(false), "", "manual", "op-applier")
 	if cmd != nil || status != http.StatusServiceUnavailable || st.commands != beforeFailClosed {
 		t.Fatalf("window lookup error must fail closed: status=%d reason=%q commands=%d", status, reason, st.commands)
 	}
 	st.windowErr = nil
 	st.settingsErr = errors.New("settings db down")
-	_, status, _ = api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(false), "manual", "op-applier")
+	_, status, _ = api.enqueueSuggestionCommand(ctx, sug, "nginx", boolPtr(false), "", "manual", "op-applier")
 	if status != http.StatusServiceUnavailable || st.commands != beforeFailClosed {
 		t.Fatalf("settings lookup error must fail closed: status=%d commands=%d", status, st.commands)
 	}

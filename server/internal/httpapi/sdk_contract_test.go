@@ -134,7 +134,7 @@ func (m *sdkContractStore) GetMigrationApprovalPolicy(_ context.Context, _ strin
 	return m.approvalPolicy, nil
 }
 
-func (m *sdkContractStore) InsertMigrationCommandWithApproval(_ context.Context, cmd *pb.MigrationCommand, _ string, requiredApprovals int, _ string) (string, error) {
+func (m *sdkContractStore) InsertMigrationCommandWithApproval(_ context.Context, cmd *pb.MigrationCommand, _ string, requiredApprovals int, _, _ string) (string, error) {
 	m.commands = append(m.commands, cmd)
 	if requiredApprovals > 0 && !cmd.DryRun {
 		return "pending_approval", nil

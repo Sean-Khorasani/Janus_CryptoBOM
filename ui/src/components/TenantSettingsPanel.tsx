@@ -15,6 +15,7 @@ type TenantSettings = {
   consent_binary_analysis: boolean;
   consent_memory_scraping: boolean;
   enforce_maintenance_windows?: boolean;
+  require_change_ticket?: boolean;
   updated_by?: string;
 };
 
@@ -49,6 +50,7 @@ export function TenantSettingsPanel() {
   const [consentBinary, setConsentBinary] = useState(true);
   const [consentMemory, setConsentMemory] = useState(true);
   const [enforceMaintenance, setEnforceMaintenance] = useState(false);
+  const [requireChangeTicket, setRequireChangeTicket] = useState(false);
   const [updatedBy, setUpdatedBy] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -68,6 +70,7 @@ export function TenantSettingsPanel() {
     setConsentBinary(settings.consent_binary_analysis !== false);
     setConsentMemory(settings.consent_memory_scraping !== false);
     setEnforceMaintenance(Boolean(settings.enforce_maintenance_windows));
+    setRequireChangeTicket(Boolean(settings.require_change_ticket));
     setUpdatedBy(settings.updated_by || "");
   };
 
@@ -110,6 +113,7 @@ export function TenantSettingsPanel() {
           consent_binary_analysis: consentBinary,
           consent_memory_scraping: consentMemory,
           enforce_maintenance_windows: enforceMaintenance,
+          require_change_ticket: requireChangeTicket,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -182,6 +186,10 @@ export function TenantSettingsPanel() {
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
             <input aria-label="Enforce maintenance windows" type="checkbox" checked={enforceMaintenance} disabled={!canManage} onChange={event => setEnforceMaintenance(event.target.checked)} />
             <span>Require an active maintenance window for active (non-dry-run) migrations (active blackout windows always block migrations; dry-run is unaffected)</span>
+          </label>
+          <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <input aria-label="Require ITSM change ticket" type="checkbox" checked={requireChangeTicket} disabled={!canManage} onChange={event => setRequireChangeTicket(event.target.checked)} />
+            <span>Require an ITSM change ticket (`change_ticket`) for active (non-dry-run) migrations; dry-run is unaffected</span>
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
             <input aria-label="Legal hold" type="checkbox" checked={legalHold} disabled={!canManage} onChange={event => setLegalHold(event.target.checked)} />
