@@ -646,10 +646,13 @@ status, prompt registry metadata + offline injection-defense eval report,
 offline prompt dry-run rendering, per-model usage/cost, analysis jobs - provider
 calls active only when an LLM provider is configured), and **Settings & Admin** (system health/version and release
 checks, local-user CRUD, scoped API-token issue/revoke with one-time plaintext
-display, tenant list/create, OIDC SSO provider configuration, audit-log
-filter/verify/export, agent enrollment tokens, documentation/setup links, and
-tenant-scoped agent diagnostics download; admin-only sections are hidden with
-an access notice for other roles). Fleet Command includes the Tenant Settings,
+display, tenant list/create, data lifecycle controls (tenant retention policy
+and manual purge with confirmation, legal-hold status, confirmed tenant
+archive/restore, DSAR data export and PostgreSQL backup/restore command
+reference), OIDC SSO provider configuration, audit-log filter/verify/export,
+agent enrollment tokens, documentation/setup links, and tenant-scoped agent
+diagnostics download; admin-only sections are hidden with an access notice for
+other roles). Fleet Command includes the Tenant Settings,
 Tenant LLM Configuration, Agent Update Rollout and Notification Routes panels.
 All data shown is scoped to the signed-in user's tenant (WP-020).
 

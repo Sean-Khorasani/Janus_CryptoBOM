@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Settings & Admin data-lifecycle panel: tenant retention days/auto-purge
+  editing (`POST /api/retention`), confirmation-gated manual purge reporting
+  purged records, legal-hold status and purge disable state (`/api/tenant/settings`),
+  DSAR tenant export launch (`/api/tenant/data-export`), confirmation-gated
+  tenant archive/restore with typed tenant-id confirmation
+  (`/api/tenant/archive`/`restore`) and PostgreSQL backup/restore command
+  reference. Playwright `admin-lifecycle.spec.ts` covers save, purge, legal
+  hold refresh, export popup and archive/restore; existing admin specs pass.
 - Prometheus exemplars on the HTTP latency histogram: when OTLP tracing is
   active, `janus_http_request_duration_seconds_bucket` samples include
   `# {trace_id="<id>"} <value> <timestamp>` for the latest sampled request in
