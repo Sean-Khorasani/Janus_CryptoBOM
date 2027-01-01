@@ -6,7 +6,8 @@ test("tenant settings panel saves branding, quotas and legal hold", async ({ pag
     tenant_id: "default", display_name: "Acme SOC", primary_color: "#2f6fed",
     support_email: "soc@acme.example", support_url: "https://support.acme.example",
     max_api_tokens: 5, max_local_users: 10, legal_hold: false, legal_hold_reason: "",
-    data_region: "eu-central-1", consent_llm_processing: true, updated_by: "admin",
+    data_region: "eu-central-1", consent_llm_processing: true,
+    consent_binary_analysis: true, consent_memory_scraping: true, updated_by: "admin",
   };
   await page.route("**/api/**", route => {
     const request = route.request();
@@ -45,12 +46,15 @@ test("tenant settings panel saves branding, quotas and legal hold", async ({ pag
   await expect(page.getByLabel("Legal hold reason")).toBeDisabled();
   await expect(page.getByLabel("Data region")).toHaveValue("eu-central-1");
   await expect(page.getByLabel("Allow LLM evidence processing")).toBeChecked();
+  await expect(page.getByLabel("Allow binary analysis")).toBeChecked();
+  await expect(page.getByLabel("Allow process-memory scraping")).toBeChecked();
 
   await page.getByLabel("Display name").fill("Acme Security");
   await page.getByLabel("Support email").fill("security@acme.example");
   await page.getByLabel("Max API tokens").fill("8");
   await page.getByLabel("Data region").fill("us-east-1");
   await page.getByLabel("Allow LLM evidence processing").uncheck();
+  await page.getByLabel("Allow process-memory scraping").uncheck();
   await page.getByLabel("Legal hold", { exact: true }).check();
   await page.getByLabel("Legal hold reason").fill("case-42");
   await page.getByRole("button", { name: "Save tenant settings" }).click();
@@ -59,7 +63,7 @@ test("tenant settings panel saves branding, quotas and legal hold", async ({ pag
     display_name: "Acme Security", primary_color: "#2f6fed", support_email: "security@acme.example",
     support_url: "https://support.acme.example", max_api_tokens: 8, max_local_users: 10,
     legal_hold: true, legal_hold_reason: "case-42", data_region: "us-east-1",
-    consent_llm_processing: false,
+    consent_llm_processing: false, consent_binary_analysis: true, consent_memory_scraping: false,
   });
   await expect(page.getByLabel("Display name")).toHaveValue("Acme Security");
   await expect(page.getByLabel("Data region")).toHaveValue("us-east-1");

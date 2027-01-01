@@ -481,8 +481,11 @@ litigation data cannot be erased until an admin lifts the hold. The hold
 state/reason is returned by `GET /api/tenant/settings`, included in DSAR
 exports, and recorded in `TENANT_SETTINGS_UPDATE` audit details. Fleet Command
 includes a **Tenant Settings** panel for admins to edit data-residency
-`data_region` tag and `consent_llm_processing` (when disabled, LLM
-analyze/batch/proxy return `403 consent_required`), display name, primary
+`data_region` tag, `consent_llm_processing` (when disabled, LLM
+analyze/batch/proxy return `403 consent_required`), `consent_binary_analysis`
+and `consent_memory_scraping` (when disabled, agent remote-config GET forces
+the capability off and config PUT requesting it returns `403
+consent_required`), display name, primary
 color, support contacts, API-token/local-user quotas and legal hold (reason
 required while held); viewers see the same values read-only.
 

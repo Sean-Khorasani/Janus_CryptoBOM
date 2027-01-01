@@ -395,6 +395,7 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
             </div>
             <div className="mt-4 grid gap-2 text-xs md:grid-cols-2">
               {[
+                ["enable_binary_analysis","Binary analysis","Inspects PE/ELF/Mach-O binaries for cryptographic usage; disable to skip binary parsing."],
                 ["enable_runtime_discovery","Runtime process/service discovery","Reads process and service metadata; may require additional OS permissions."],
                 ["enable_process_memory_scraping","Process-memory scraping","High-sensitivity opt-in; requires runtime discovery and elevated permissions."],
                 ["enable_plugin_discovery","Approved plugin discovery","Runs only locally configured, approved discovery plugins under their resource limits."],

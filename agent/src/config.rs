@@ -119,6 +119,8 @@ pub struct AgentConfig {
     #[serde(default)]
     pub include_extensions: Vec<String>,
     pub network_targets: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enable_binary_analysis: bool,
     #[serde(default)]
     pub enable_runtime_discovery: bool,
     #[serde(default)]
@@ -296,6 +298,7 @@ impl Default for AgentConfig {
             exclude_dirs: vec![],
             include_extensions: vec![],
             network_targets: vec![],
+            enable_binary_analysis: true,
             enable_runtime_discovery: false,
             enable_process_memory_scraping: false,
             enable_plugin_discovery: false,
@@ -837,6 +840,7 @@ mod tests {
         let cfg = AgentConfig::default();
 
         assert!(cfg.passive());
+        assert!(cfg.enable_binary_analysis);
         assert!(!cfg.enable_runtime_discovery);
         assert!(!cfg.enable_process_memory_scraping);
         assert!(!cfg.enable_plugin_discovery);

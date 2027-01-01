@@ -705,6 +705,7 @@ type AgentScanConfig struct {
 	MaxFileBytes                uint64     `json:"max_file_bytes"`
 	MaxBinaryBytes              uint64     `json:"max_binary_bytes"`
 	NetworkTargets              []string   `json:"network_targets"`
+	EnableBinaryAnalysis        bool       `json:"enable_binary_analysis"`
 	EnableRuntimeDiscovery      bool       `json:"enable_runtime_discovery"`
 	EnableProcessMemoryScraping bool       `json:"enable_process_memory_scraping"`
 	EnablePluginDiscovery       bool       `json:"enable_plugin_discovery"`
@@ -2067,6 +2068,10 @@ CREATE TABLE IF NOT EXISTS tenant_feature_flags (
 ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS data_region TEXT NOT NULL DEFAULT '';
 ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS consent_llm_processing BOOLEAN NOT NULL DEFAULT true;
 `},
+	{73, "Tenant consent for binary analysis and process-memory scraping", `
+ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS consent_binary_analysis BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS consent_memory_scraping BOOLEAN NOT NULL DEFAULT true;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3114,6 +3119,7 @@ func (p *Postgres) GetAgentScanConfig(ctx context.Context, hostUUID string) (*Ag
 		HostUUID: hostUUID, ScanRoots: []string{}, ExcludeDirs: []string{},
 		IncludeExtensions: []string{}, ScanIntervalSeconds: scanconfig.DefaultScanIntervalSeconds,
 		MaxFileBytes: scanconfig.DefaultMaxFileBytes, MaxBinaryBytes: scanconfig.DefaultMaxBinaryBytes, NetworkTargets: []string{},
+		EnableBinaryAnalysis: true,
 	}
 	var raw []byte
 	var version, appliedVersion int64
@@ -3841,27 +3847,31 @@ var (
 )
 
 type TenantSettings struct {
-	TenantID             string    `json:"tenant_id"`
-	DisplayName          string    `json:"display_name"`
-	PrimaryColor         string    `json:"primary_color"`
-	SupportEmail         string    `json:"support_email"`
-	SupportURL           string    `json:"support_url"`
-	MaxAPITokens         int       `json:"max_api_tokens"`
-	MaxLocalUsers        int       `json:"max_local_users"`
-	LegalHold            bool      `json:"legal_hold"`
-	LegalHoldReason      string    `json:"legal_hold_reason,omitempty"`
-	DataRegion           string    `json:"data_region,omitempty"`
-	ConsentLLMProcessing bool      `json:"consent_llm_processing"`
-	UpdatedBy            string    `json:"updated_by,omitempty"`
-	UpdatedAt            time.Time `json:"updated_at,omitempty"`
+	TenantID              string    `json:"tenant_id"`
+	DisplayName           string    `json:"display_name"`
+	PrimaryColor          string    `json:"primary_color"`
+	SupportEmail          string    `json:"support_email"`
+	SupportURL            string    `json:"support_url"`
+	MaxAPITokens          int       `json:"max_api_tokens"`
+	MaxLocalUsers         int       `json:"max_local_users"`
+	LegalHold             bool      `json:"legal_hold"`
+	LegalHoldReason       string    `json:"legal_hold_reason,omitempty"`
+	DataRegion            string    `json:"data_region,omitempty"`
+	ConsentLLMProcessing  bool      `json:"consent_llm_processing"`
+	ConsentBinaryAnalysis bool      `json:"consent_binary_analysis"`
+	ConsentMemoryScraping bool      `json:"consent_memory_scraping"`
+	UpdatedBy             string    `json:"updated_by,omitempty"`
+	UpdatedAt             time.Time `json:"updated_at,omitempty"`
 }
 
 // DefaultTenantSettings returns tenant settings defaults for tenants without a row.
 func DefaultTenantSettings(tenantID string) *TenantSettings {
 	return &TenantSettings{
-		TenantID:             tenantID,
-		PrimaryColor:         "#11845b",
-		ConsentLLMProcessing: true,
+		TenantID:              tenantID,
+		PrimaryColor:          "#11845b",
+		ConsentLLMProcessing:  true,
+		ConsentBinaryAnalysis: true,
+		ConsentMemoryScraping: true,
 	}
 }
 
@@ -4475,11 +4485,13 @@ func (p *Postgres) GetTenantSettings(ctx context.Context, tenantID string) (*Ten
 	var updatedBy string
 	var updatedAt time.Time
 	err := p.pool.QueryRow(ctx, `SELECT display_name, primary_color, support_email, support_url,
-  max_api_tokens, max_local_users, legal_hold, legal_hold_reason, data_region, consent_llm_processing, updated_by, updated_at
+  max_api_tokens, max_local_users, legal_hold, legal_hold_reason, data_region, consent_llm_processing,
+  consent_binary_analysis, consent_memory_scraping, updated_by, updated_at
 FROM tenant_settings WHERE tenant_id=$1`, tenantID).Scan(
 		&s.DisplayName, &s.PrimaryColor, &s.SupportEmail, &s.SupportURL,
 		&s.MaxAPITokens, &s.MaxLocalUsers, &s.LegalHold, &s.LegalHoldReason,
-		&s.DataRegion, &s.ConsentLLMProcessing, &updatedBy, &updatedAt)
+		&s.DataRegion, &s.ConsentLLMProcessing, &s.ConsentBinaryAnalysis, &s.ConsentMemoryScraping,
+		&updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, nil
 	}
@@ -4501,8 +4513,9 @@ func (p *Postgres) UpsertTenantSettings(ctx context.Context, tenantID string, s 
 	}
 	err := p.pool.QueryRow(ctx, `INSERT INTO tenant_settings
 (tenant_id, display_name, primary_color, support_email, support_url, max_api_tokens, max_local_users,
- legal_hold, legal_hold_reason, data_region, consent_llm_processing, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
+ legal_hold, legal_hold_reason, data_region, consent_llm_processing, consent_binary_analysis,
+ consent_memory_scraping, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   display_name=EXCLUDED.display_name,
   primary_color=EXCLUDED.primary_color,
@@ -4514,12 +4527,15 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   legal_hold_reason=EXCLUDED.legal_hold_reason,
   data_region=EXCLUDED.data_region,
   consent_llm_processing=EXCLUDED.consent_llm_processing,
+  consent_binary_analysis=EXCLUDED.consent_binary_analysis,
+  consent_memory_scraping=EXCLUDED.consent_memory_scraping,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING updated_at`,
 		tenantID, s.DisplayName, s.PrimaryColor, s.SupportEmail, s.SupportURL,
 		s.MaxAPITokens, s.MaxLocalUsers, s.LegalHold, s.LegalHoldReason,
-		s.DataRegion, s.ConsentLLMProcessing, updatedBy).Scan(&s.UpdatedAt)
+		s.DataRegion, s.ConsentLLMProcessing, s.ConsentBinaryAnalysis, s.ConsentMemoryScraping,
+		updatedBy).Scan(&s.UpdatedAt)
 	if err != nil {
 		return err
 	}

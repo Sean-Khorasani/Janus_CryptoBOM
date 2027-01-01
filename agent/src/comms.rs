@@ -36,6 +36,7 @@ pub struct RemoteScanConfig {
     pub max_binary_bytes: Option<u64>,
     #[serde(default)]
     pub network_targets: Vec<String>,
+    pub enable_binary_analysis: Option<bool>,
     pub enable_runtime_discovery: Option<bool>,
     pub enable_process_memory_scraping: Option<bool>,
     pub enable_plugin_discovery: Option<bool>,
@@ -187,6 +188,9 @@ pub fn apply_remote_scan_config(
         candidate.max_binary_bytes = value;
     }
     candidate.network_targets = remote.network_targets.clone();
+    if let Some(value) = remote.enable_binary_analysis {
+        candidate.enable_binary_analysis = value;
+    }
     if let Some(value) = remote.enable_runtime_discovery {
         candidate.enable_runtime_discovery = value;
     }
@@ -1001,6 +1005,7 @@ mod remote_config_tests {
             max_file_bytes: Some(1024 * 1024),
             max_binary_bytes: Some(8 * 1024 * 1024),
             network_targets: vec![],
+            enable_binary_analysis: Some(false),
             enable_runtime_discovery: Some(false),
             enable_process_memory_scraping: Some(true),
             enable_plugin_discovery: Some(false),
@@ -1010,6 +1015,7 @@ mod remote_config_tests {
         assert_eq!(candidate.scan_roots, vec!["/srv/app".to_string()]);
         assert_eq!(candidate.scan_interval_seconds, 300);
         assert_eq!(candidate.exclude_dirs, vec![".git".to_string()]);
+        assert!(!candidate.enable_binary_analysis);
         assert!(!candidate.enable_process_memory_scraping);
 
         let mut empty_roots = base.clone();

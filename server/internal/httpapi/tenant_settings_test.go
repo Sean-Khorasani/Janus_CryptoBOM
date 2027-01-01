@@ -77,7 +77,7 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &defaults); err != nil {
 		t.Fatal(err)
 	}
-	if defaults.TenantID != "tenant-a" || defaults.PrimaryColor != "#11845b" || defaults.MaxAPITokens != 0 || !defaults.ConsentLLMProcessing || defaults.DataRegion != "" {
+	if defaults.TenantID != "tenant-a" || defaults.PrimaryColor != "#11845b" || defaults.MaxAPITokens != 0 || !defaults.ConsentLLMProcessing || !defaults.ConsentBinaryAnalysis || !defaults.ConsentMemoryScraping || defaults.DataRegion != "" {
 		t.Fatalf("default settings = %+v", defaults)
 	}
 
@@ -161,7 +161,7 @@ func TestTenantDataRegionAndLLMConsentSettings(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings",
-		`{"display_name":"EU","data_region":" eu-central-1 ","consent_llm_processing":false}`,
+		`{"display_name":"EU","data_region":" eu-central-1 ","consent_llm_processing":false,"consent_binary_analysis":false,"consent_memory_scraping":false}`,
 		"admin-a", "admin", "tenant-a"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update region/consent: %d %s", rec.Code, rec.Body.String())
@@ -170,7 +170,7 @@ func TestTenantDataRegionAndLLMConsentSettings(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.DataRegion != "eu-central-1" || saved.ConsentLLMProcessing {
+	if saved.DataRegion != "eu-central-1" || saved.ConsentLLMProcessing || saved.ConsentBinaryAnalysis || saved.ConsentMemoryScraping {
 		t.Fatalf("saved region/consent = %+v", saved)
 	}
 
@@ -185,7 +185,7 @@ func TestTenantDataRegionAndLLMConsentSettings(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &preserved); err != nil {
 		t.Fatal(err)
 	}
-	if preserved.DataRegion != "eu-central-1" || preserved.ConsentLLMProcessing {
+	if preserved.DataRegion != "eu-central-1" || preserved.ConsentLLMProcessing || preserved.ConsentBinaryAnalysis || preserved.ConsentMemoryScraping {
 		t.Fatalf("new fields were not preserved: %+v", preserved)
 	}
 
@@ -202,7 +202,7 @@ func TestTenantDataRegionAndLLMConsentSettings(t *testing.T) {
 
 	// Disabled consent blocks LLM evidence-processing entry points only for that tenant.
 	st.settings["tenant-a"] = &preserved
-	api2 := &API{store: st}
+	api2 := &API{store: st, revoked: newRevocationCache()}
 	for name, call := range map[string]func(http.ResponseWriter, *http.Request){
 		"llmAnalyze":      api2.llmAnalyze,
 		"llmAnalyzeBatch": api2.llmAnalyzeBatch,

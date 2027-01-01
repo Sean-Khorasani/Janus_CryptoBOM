@@ -112,6 +112,7 @@ func (a *API) agentRemoteConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	applyHostConsentToScanConfig(cfg, a.tenantSettingsForHost(r.Context(), hostUUID))
 	writeJSON(w, http.StatusOK, cfg)
 }
 

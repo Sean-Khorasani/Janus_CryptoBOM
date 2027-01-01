@@ -12,6 +12,8 @@ type TenantSettings = {
   legal_hold_reason?: string;
   data_region?: string;
   consent_llm_processing: boolean;
+  consent_binary_analysis: boolean;
+  consent_memory_scraping: boolean;
   updated_by?: string;
 };
 
@@ -43,6 +45,8 @@ export function TenantSettingsPanel() {
   const [legalHoldReason, setLegalHoldReason] = useState("");
   const [dataRegion, setDataRegion] = useState("");
   const [consentLLM, setConsentLLM] = useState(true);
+  const [consentBinary, setConsentBinary] = useState(true);
+  const [consentMemory, setConsentMemory] = useState(true);
   const [updatedBy, setUpdatedBy] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -59,6 +63,8 @@ export function TenantSettingsPanel() {
     setLegalHoldReason(settings.legal_hold_reason || "");
     setDataRegion(settings.data_region || "");
     setConsentLLM(settings.consent_llm_processing !== false);
+    setConsentBinary(settings.consent_binary_analysis !== false);
+    setConsentMemory(settings.consent_memory_scraping !== false);
     setUpdatedBy(settings.updated_by || "");
   };
 
@@ -98,6 +104,8 @@ export function TenantSettingsPanel() {
           legal_hold_reason: legalHoldReason,
           data_region: dataRegion,
           consent_llm_processing: consentLLM,
+          consent_binary_analysis: consentBinary,
+          consent_memory_scraping: consentMemory,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -158,6 +166,14 @@ export function TenantSettingsPanel() {
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
             <input aria-label="Allow LLM evidence processing" type="checkbox" checked={consentLLM} disabled={!canManage} onChange={event => setConsentLLM(event.target.checked)} />
             <span>Allow LLM evidence processing for this tenant (required for analyze/batch/proxy; disabling returns consent_required)</span>
+          </label>
+          <label className="flex items-center gap-2">
+            <input aria-label="Allow binary analysis" type="checkbox" checked={consentBinary} disabled={!canManage} onChange={event => setConsentBinary(event.target.checked)} />
+            <span>Allow binary analysis</span>
+          </label>
+          <label className="flex items-center gap-2">
+            <input aria-label="Allow process-memory scraping" type="checkbox" checked={consentMemory} disabled={!canManage} onChange={event => setConsentMemory(event.target.checked)} />
+            <span>Allow process-memory scraping</span>
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
             <input aria-label="Legal hold" type="checkbox" checked={legalHold} disabled={!canManage} onChange={event => setLegalHold(event.target.checked)} />

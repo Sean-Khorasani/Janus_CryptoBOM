@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant consent controls for binary analysis and process-memory scraping
+  (migration 73): `consent_binary_analysis` and `consent_memory_scraping`
+  (default true) are validated/audited/preserved in tenant settings, exposed in
+  Fleet Command Tenant Settings, and enforced on agent remote/fleet config:
+  GET responses force disabled capabilities off, PUT requests attempting to
+  enable a non-consented capability return `403 consent_required`. Agent
+  `AgentScanConfig.EnableBinaryAnalysis` (Go) / `enable_binary_analysis`
+  (Rust config + remote apply, default true) lets operators skip binary
+  parsing when consent is withdrawn; Config panel adds the checkbox. Tests:
+  Go handler + live Postgres settings test, Rust config/comms tests, UI build
+  and Playwright tenant-settings/agent-fleet/accessibility specs.
 - Agent `.janusbaseline` fingerprint suppression: side-channel scanning reads
   an optional `.janusbaseline` file from each scan root containing SHA-256
   fingerprints (`SHA-256(relative/path|policy_rule_id|algorithm)`, optional

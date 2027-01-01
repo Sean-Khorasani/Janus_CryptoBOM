@@ -110,7 +110,7 @@ test("agent config drift indicator and rollback to local", async ({ page }) => {
           updated_by: "admin", last_error: "scan_roots must contain at least one valid path",
           policy_version: "", scan_roots: ["/srv/app"], exclude_dirs: [".git"],
           include_extensions: [], scan_interval_seconds: 300, max_file_bytes: 2097152,
-          max_binary_bytes: 16777216, network_targets: [], enable_runtime_discovery: false,
+          max_binary_bytes: 16777216, network_targets: [], enable_binary_analysis: true, enable_runtime_discovery: false,
           enable_process_memory_scraping: false, enable_plugin_discovery: false,
           enable_active_tls_probing: false,
         },

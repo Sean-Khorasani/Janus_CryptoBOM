@@ -85,14 +85,18 @@ pub async fn collect(
     components.extend(static_result.components);
     evidence.extend(static_result.evidence);
 
-    status::set_phase("Binary PE/ELF Inspection");
-    let binary_result = binary::scan(cfg)?;
-    status::log_event(&format!(
-        "Binary inspection completed, cataloged {} components",
-        binary_result.components.len()
-    ));
-    components.extend(binary_result.components);
-    evidence.extend(binary_result.evidence);
+    if cfg.enable_binary_analysis {
+        status::set_phase("Binary PE/ELF Inspection");
+        let binary_result = binary::scan(cfg)?;
+        status::log_event(&format!(
+            "Binary inspection completed, cataloged {} components",
+            binary_result.components.len()
+        ));
+        components.extend(binary_result.components);
+        evidence.extend(binary_result.evidence);
+    } else {
+        status::log_event("Binary inspection disabled by configuration");
+    }
 
     status::set_phase("Dependency Analysis");
     let dependency_result = dependency::scan(cfg)?;

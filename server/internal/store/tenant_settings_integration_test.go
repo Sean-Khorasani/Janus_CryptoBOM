@@ -21,13 +21,14 @@ func TestTenantSettingsRegionAndConsentLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
-	if !defaults.ConsentLLMProcessing || defaults.DataRegion != "" {
+	if !defaults.ConsentLLMProcessing || !defaults.ConsentBinaryAnalysis || !defaults.ConsentMemoryScraping || defaults.DataRegion != "" {
 		t.Fatalf("unexpected default settings: %+v", defaults)
 	}
 
 	in := &TenantSettings{
 		DisplayName: "EU SOC", PrimaryColor: "#2f6fed",
 		DataRegion: "eu-central-1", ConsentLLMProcessing: false,
+		ConsentBinaryAnalysis: false, ConsentMemoryScraping: false,
 	}
 	if err := pg.UpsertTenantSettings(ctx, tenantA, in, "admin-a"); err != nil {
 		t.Fatalf("upsert: %v", err)
@@ -36,14 +37,14 @@ func TestTenantSettingsRegionAndConsentLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	if got.DataRegion != "eu-central-1" || got.ConsentLLMProcessing || got.UpdatedBy != "admin-a" || got.DisplayName != "EU SOC" {
+	if got.DataRegion != "eu-central-1" || got.ConsentLLMProcessing || got.ConsentBinaryAnalysis || got.ConsentMemoryScraping || got.UpdatedBy != "admin-a" || got.DisplayName != "EU SOC" {
 		t.Fatalf("loaded settings: %+v", got)
 	}
 	other, err := pg.GetTenantSettings(ctx, tenantB)
 	if err != nil {
 		t.Fatalf("other tenant: %v", err)
 	}
-	if !other.ConsentLLMProcessing || other.DataRegion != "" || other.DisplayName != "" {
+	if !other.ConsentLLMProcessing || !other.ConsentBinaryAnalysis || !other.ConsentMemoryScraping || other.DataRegion != "" || other.DisplayName != "" {
 		t.Fatalf("tenant isolation failed: %+v", other)
 	}
 }

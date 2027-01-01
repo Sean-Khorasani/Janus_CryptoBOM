@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -107,7 +108,9 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &fields)
 		_, hasConsent := fields["consent_llm_processing"]
 		_, hasRegion := fields["data_region"]
-		if !hasConsent || !hasRegion {
+		_, hasBinary := fields["consent_binary_analysis"]
+		_, hasMemory := fields["consent_memory_scraping"]
+		if !hasConsent || !hasRegion || !hasBinary || !hasMemory {
 			existing, gerr := a.store.GetTenantSettings(r.Context(), tenant)
 			if gerr == nil && existing != nil {
 				if !hasConsent {
@@ -116,8 +119,22 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 				if !hasRegion {
 					s.DataRegion = existing.DataRegion
 				}
-			} else if !hasConsent {
-				s.ConsentLLMProcessing = true
+				if !hasBinary {
+					s.ConsentBinaryAnalysis = existing.ConsentBinaryAnalysis
+				}
+				if !hasMemory {
+					s.ConsentMemoryScraping = existing.ConsentMemoryScraping
+				}
+			} else {
+				if !hasConsent {
+					s.ConsentLLMProcessing = true
+				}
+				if !hasBinary {
+					s.ConsentBinaryAnalysis = true
+				}
+				if !hasMemory {
+					s.ConsentMemoryScraping = true
+				}
 			}
 		}
 		if msg := validateTenantSettings(&s); msg != "" {
@@ -134,7 +151,9 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 		if s.LegalHold {
 			details += " legal_hold_reason=" + s.LegalHoldReason
 		}
-		details += " data_region=" + s.DataRegion + " consent_llm_processing=" + strconv.FormatBool(s.ConsentLLMProcessing)
+		details += " data_region=" + s.DataRegion + " consent_llm_processing=" + strconv.FormatBool(s.ConsentLLMProcessing) +
+			" consent_binary_analysis=" + strconv.FormatBool(s.ConsentBinaryAnalysis) +
+			" consent_memory_scraping=" + strconv.FormatBool(s.ConsentMemoryScraping)
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "TENANT_SETTINGS_UPDATE",
@@ -143,6 +162,37 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// tenantSettingsForHost resolves the owning tenant for an agent host and loads
+// its consent settings; nil means defaults apply.
+func (a *API) tenantSettingsForHost(ctx context.Context, hostUUID string) *store.TenantSettings {
+	tenant := ""
+	if owner, err := a.store.AssetTenant(ctx, hostUUID); err == nil {
+		tenant = owner
+	}
+	if tenant == "" {
+		tenant = "default"
+	}
+	settings, err := a.store.GetTenantSettings(ctx, tenant)
+	if err != nil || settings == nil {
+		return nil
+	}
+	return settings
+}
+
+// applyHostConsentToScanConfig forces opt-in scan capabilities off when their
+// tenant consent is disabled.
+func applyHostConsentToScanConfig(cfg *store.AgentScanConfig, settings *store.TenantSettings) {
+	if cfg == nil || settings == nil {
+		return
+	}
+	if !settings.ConsentBinaryAnalysis {
+		cfg.EnableBinaryAnalysis = false
+	}
+	if !settings.ConsentMemoryScraping {
+		cfg.EnableProcessMemoryScraping = false
 	}
 }
 

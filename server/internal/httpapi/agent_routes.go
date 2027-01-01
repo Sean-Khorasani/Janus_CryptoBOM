@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -141,16 +142,47 @@ func (a *API) agentConfig(w http.ResponseWriter, r *http.Request, hostUUID strin
 			writeError(w, err)
 			return
 		}
+		applyHostConsentToScanConfig(cfg, a.tenantSettingsForHost(r.Context(), hostUUID))
 		writeJSON(w, http.StatusOK, cfg)
 	case http.MethodPut:
 		if !agentMutationAllowed(r) {
 			http.Error(w, "forbidden: operator or admin role required", http.StatusForbidden)
 			return
 		}
-		var cfg store.AgentScanConfig
-		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<16))
+		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
+		}
+		var cfg store.AgentScanConfig
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		var present map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &present)
+		if _, ok := present["enable_binary_analysis"]; !ok {
+			cfg.EnableBinaryAnalysis = true
+			if existing, err := a.store.GetAgentScanConfig(r.Context(), hostUUID); err == nil && existing != nil && existing.Configured {
+				cfg.EnableBinaryAnalysis = existing.EnableBinaryAnalysis
+			}
+		}
+		settings := a.tenantSettingsForHost(r.Context(), hostUUID)
+		if settings != nil {
+			if cfg.EnableBinaryAnalysis && !settings.ConsentBinaryAnalysis {
+				writeJSON(w, http.StatusForbidden, map[string]string{
+					"error": "binary analysis consent is disabled for this tenant",
+					"code":  "consent_required",
+				})
+				return
+			}
+			if cfg.EnableProcessMemoryScraping && !settings.ConsentMemoryScraping {
+				writeJSON(w, http.StatusForbidden, map[string]string{
+					"error": "process-memory scraping consent is disabled for this tenant",
+					"code":  "consent_required",
+				})
+				return
+			}
 		}
 		cfg.HostUUID = hostUUID
 		cfg.Configured = true
