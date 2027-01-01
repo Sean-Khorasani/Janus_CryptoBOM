@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SCIM 2.0 bulk operations: `POST /scim/v2/Bulk` supports RFC 7644 bulk
+  requests for `/Users` and `/Groups` (POST/PUT/PATCH/DELETE) with up to 100
+  operations and a 1 MiB payload limit, advertised in `ServiceProviderConfig`.
+  Operations run sequentially with per-operation `status`/`response` bodies,
+  partial execution without rollback, optional `failOnErrors` stopping,
+  `bulkId:<value>` references to successfully created resources in later
+  paths/data, and a `SCIM_BULK` audit summary. SCIM bulk handler tests cover
+  discovery/validation/role gates, workflow/bulkId substitution/failOnErrors,
+  tenant isolation and audit entries; OpenAPI/API reference/GUIDE updated.
 - Department-scoped SOC case RBAC: department-scoped permission groups may now
   include `cases:read` and `cases:write`. `GET /api/cases` filters to cases
   with at least one linked finding where every linked finding's asset

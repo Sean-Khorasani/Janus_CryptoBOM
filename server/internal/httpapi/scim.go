@@ -195,6 +195,12 @@ func (a *API) scimDispatch(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeSCIMError(w, http.StatusMethodNotAllowed, "mutability", "creating SCIM groups is not supported; roles are fixed (admin, operator, viewer)")
 		}
+	case p == "/scim/v2/Bulk":
+		if r.Method != http.MethodPost {
+			writeSCIMError(w, http.StatusMethodNotAllowed, "", "method not allowed")
+			return
+		}
+		a.scimBulk(w, r, base)
 	case strings.HasPrefix(p, groupsPath+"/"):
 		id, err := url.PathUnescape(strings.TrimPrefix(p, groupsPath+"/"))
 		if err != nil || id == "" || strings.Contains(id, "/") {
@@ -211,7 +217,7 @@ func (a *API) scimServiceProviderConfig(w http.ResponseWriter, _ *http.Request, 
 	writeSCIM(w, http.StatusOK, map[string]any{
 		"schemas":        []string{scimSPConfig},
 		"patch":          map[string]any{"supported": true},
-		"bulk":           map[string]any{"supported": false, "maxOperations": 0, "maxPayloadSize": 0},
+		"bulk":           map[string]any{"supported": true, "maxOperations": scimBulkMaxOps, "maxPayloadSize": scimBulkMaxPayloadBytes},
 		"filter":         map[string]any{"supported": true, "maxResults": scimMaxPageSize},
 		"changePassword": map[string]any{"supported": true},
 		"sort":           map[string]any{"supported": false},

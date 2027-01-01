@@ -380,11 +380,12 @@ default floor), and all SCIM operations emit `SCIM_*` audit entries.
 
 | Method | Path | Role | Purpose / response |
 |---|---|---|---|
-| GET | `/scim/v2/ServiceProviderConfig`, `/scim/v2/ResourceTypes`, `/scim/v2/Schemas` | admin bearer | SCIM 2.0 discovery documents |
+| GET | `/scim/v2/ServiceProviderConfig`, `/scim/v2/ResourceTypes`, `/scim/v2/Schemas` | admin bearer | SCIM 2.0 discovery documents (ServiceProviderConfig reports patch=true, filter max 200, and bulk supported with maxOperations 100 / maxPayloadSize 1 MiB) |
 | GET/POST | `/scim/v2/Users` | admin bearer | list/filter/paginate (`startIndex`, `count`, `filter=attr eq "value"` for `userName`, `externalId`, `displayName`, `id`, `active`, `emails.value`) or provision a tenant local user. Create accepts `userName`, optional `externalId`, `displayName`, `name`, `active`, `emails`, `password`; accounts without a password use the OIDC-only `!sso` placeholder and default role `viewer`; tenant user quota enforced; audit-logged |
 | GET/PUT/PATCH/DELETE | `/scim/v2/Users/{id}` | admin bearer | fetch/replace/patch/delete a user in the caller tenant (`id` is the SCIM `id`/`user_id`, `userName` also accepted). PUT/PATCH support `active`, `externalId`, `emails`, `password`, path-less object values and `remove` (userName immutable); last active admin cannot be deactivated/deleted and self-delete is rejected; session revocation applies on password change |
 | GET | `/scim/v2/Groups` | admin bearer | fixed role groups `admin`, `operator`, `viewer` with tenant members and filter/pagination (`displayName`/`id eq`) |
 | GET/PUT/PATCH | `/scim/v2/Groups/{role}` | admin bearer | read or replace/patch membership of a fixed role group (`add`/`replace`/`remove` on `members`, including `members[value eq "..."]` remove syntax). Adding to `admin`/`operator` elevates, removing from an active role demotes to `viewer`, viewer membership is implicit; last active admin protected. Group create/delete returns `405` |
+| POST | `/scim/v2/Bulk` | admin bearer | RFC 7644 bulk operations for `/Users` and `/Groups` (POST/PUT/PATCH/DELETE; max 100 operations, 1 MiB payload, `failOnErrors` partial-stop semantics); executes sequentially with per-operation `status`/`response`, supports `bulkId:<value>` references to created resources in later paths/data, audits `SCIM_BULK`; `400` invalid request/method/duplicate bulkId, `405` non-POST, `413` too many operations/oversize payload |
 
 ## Exports
 

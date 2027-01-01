@@ -743,9 +743,19 @@ adding a user to `admin`/`operator` elevates, removing demotes to `viewer`, and
 viewer membership is implicit). The last active admin per tenant cannot be
 deactivated, deleted or removed from the admin group; tenant user quotas and
 self-delete protection apply; all changes are audit-logged as `SCIM_*` without
-credential material. All SCIM routes require the `admin` role and are scoped to
-the token/session tenant. Not yet supported: custom (non-role) groups, SCIM
-bulk operations, group create/delete, and LDAP/AD directory sync.
+credential material. `POST /scim/v2/Bulk` implements RFC 7644 bulk operations
+for `/Users` and `/Groups` (POST/PUT/PATCH/DELETE) with up to 100 operations
+and a 1 MiB payload limit (`ServiceProviderConfig` advertises `bulk.supported`
+with those limits). Operations execute sequentially against the standard
+tenant-scoped handlers with per-operation `status` and optional `response`
+body; failures are isolated (partial execution, no rollback) unless
+`failOnErrors` stops after the configured number of failed operations. `bulkId`
+values on successful POST creates can be referenced as `bulkId:<value>` in
+later operation paths and data, and a summary `SCIM_BULK` audit is recorded.
+All SCIM routes require the `admin` role and are scoped to the token/session
+tenant. Not yet supported: custom (non-role) groups and group create/delete;
+LDAP/AD login and directory sync are configured separately via
+`/api/auth/ldap/login` and `/api/admin/ldap-config`.
 
 **Tenant data export and deletion (DSAR).** Tenant admins can export a
 self-service JSON bundle with `GET /api/tenant/data-export` (attachment,

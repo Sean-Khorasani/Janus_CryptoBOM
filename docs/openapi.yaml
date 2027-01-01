@@ -2712,6 +2712,59 @@ paths:
       summary: Creating custom SCIM groups is not supported (fixed role groups only)
       responses:
         '405': { description: SCIM error (mutability) }
+  /scim/v2/Bulk:
+    post:
+      tags: [SCIM]
+      summary: SCIM 2.0 bulk operations for Users/Groups (max 100 operations, 1 MiB; failOnErrors; bulkId references)
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              required: [Operations]
+              properties:
+                schemas:
+                  type: array
+                  items: { type: string }
+                failOnErrors: { type: integer, minimum: 0 }
+                Operations:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [method, path]
+                    properties:
+                      method: { type: string, enum: [POST, PUT, PATCH, DELETE] }
+                      bulkId: { type: string, maxLength: 64 }
+                      version: { type: string }
+                      path: { type: string, description: Absolute /Users or /Groups path; bulkId:<value> references allowed }
+                      data: {}
+      responses:
+        '200':
+          description: SCIM BulkResponse with per-operation status and optional response body
+          content:
+            application/scim+json:
+              schema:
+                type: object
+                properties:
+                  schemas:
+                    type: array
+                    items: { type: string }
+                  operations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        method: { type: string }
+                        bulkId: { type: string }
+                        version: { type: string }
+                        location: { type: string }
+                        status: { type: string }
+                        response: {}
+        '400': { description: SCIM error (invalidSyntax, invalidValue) }
+        '405': { description: Method not allowed }
+        '413': { description: Too many operations or bulk payload exceeds maximum size }
   /scim/v2/Groups/{role}:
     parameters:
       - { name: role, in: path, required: true, schema: { type: string, enum: [admin, operator, viewer] } }
