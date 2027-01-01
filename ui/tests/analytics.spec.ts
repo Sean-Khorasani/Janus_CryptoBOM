@@ -3,6 +3,25 @@ import { expect, test } from "@playwright/test";
 test("Analytics shows posture trends, snapshot capture and scan diff", async ({ page }) => {
   let snapshotCalls = 0;
   let diffHostQuery = "";
+  let remediationDaysQuery = "";
+  const remediation = {
+    tenant_id: "default",
+    days: 30,
+    since: "2026-12-03T00:00:00Z",
+    until: "2027-01-02T00:00:00Z",
+    daily: [
+      { date: "2027-01-01", created: 2, resolved: 1, reopened: 0, resolved_on_time: 1, resolved_late: 0, open: 5, net_change: 1 },
+      { date: "2027-01-02", created: 0, resolved: 1, reopened: 1, resolved_on_time: 0, resolved_late: 1, open: 5, net_change: 0 },
+    ],
+    totals: {
+      created: 2, resolved: 2, reopened: 1, resolved_on_time: 1, resolved_late: 1, open: 5, closed: 4,
+      open_at_window_start: 5, net_change: 0, velocity_per_day: 0.0666666667, mean_time_to_remediate_hours: 14.5, window_days: 30,
+    },
+    sla: {
+      assigned_total: 4, open_overdue: 1, closed_late: 1, closed_on_time: 1, breached_total: 2, on_track_total: 2,
+      breach_rate_pct: 50, due_next_7_days: 1, due_next_30_days: 2,
+    },
+  };
   const points = [
     {
       snapshot_id: 1, captured_at: "2027-01-01T00:00:00Z", assets: 4, components: 10, findings: 7,
@@ -90,6 +109,10 @@ test("Analytics shows posture trends, snapshot capture and scan diff", async ({ 
       points.push(created);
       return route.fulfill({ status: 201, json: created });
     }
+    if (path === "/api/analytics/remediation") {
+      remediationDaysQuery = url.searchParams.get("days") || "";
+      return route.fulfill({ status: 200, json: remediation });
+    }
     if (path === "/api/analytics/scan-diff") {
       diffHostQuery = url.searchParams.get("host_uuid") || "";
       return route.fulfill({ status: 200, json: scanDiff });
@@ -108,6 +131,18 @@ test("Analytics shows posture trends, snapshot capture and scan diff", async ({ 
   await expect(page.getByText("Findings change").locator("..")).toContainText("+5");
   await expect(page.getByText("Critical change").locator("..")).toContainText("+2");
   await expect(page.getByRole("table", { name: "Posture snapshots" })).toContainText("72");
+
+  await expect(page.getByRole("heading", { name: "Remediation burn-down, velocity & SLA" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Open findings burn-down over 30 days" })).toBeVisible();
+  await expect(page.getByText("0.07 per day")).toBeVisible();
+  await expect(page.getByText("Mean time to remediate", { exact: true }).locator("..")).toContainText("14.5h");
+  await expect(page.getByText("SLA breaches", { exact: true }).locator("..")).toContainText("2 / 4");
+  await expect(page.getByText("SLA breaches", { exact: true }).locator("..")).toContainText("50.0% breach rate");
+  await expect(page.getByText(/SLA: 1 open overdue, 1 closed late, 1 closed on time; 1 due in the next 7 days and 2 in the next 30 days/)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Remediation daily activity" })).toContainText("2027-01-02");
+  expect(remediationDaysQuery).toBe("30");
+  await page.getByLabel("Trend window days").selectOption("7");
+  await expect.poll(() => remediationDaysQuery).toBe("7");
 
   await page.getByRole("button", { name: "Capture snapshot" }).click();
   await expect.poll(() => snapshotCalls).toBe(1);

@@ -1766,6 +1766,40 @@ paths:
                     allOf: [{ $ref: '#/components/schemas/PostureDelta' }]
                     nullable: true
         '400': { $ref: '#/components/responses/BadRequest' }
+  /api/analytics/remediation:
+    get:
+      tags: [Fleet & inventory]
+      summary: Tenant remediation burn-down, velocity, mean time to remediate and SLA history
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 365, default: 30 } }
+      responses:
+        '200':
+          description: Daily remediation points, totals and SLA summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant_id: { type: string }
+                  days: { type: integer }
+                  since: { type: string, format: date-time }
+                  until: { type: string, format: date-time }
+                  daily:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        date: { type: string }
+                        created: { type: integer }
+                        resolved: { type: integer }
+                        reopened: { type: integer }
+                        resolved_on_time: { type: integer }
+                        resolved_late: { type: integer }
+                        open: { type: integer }
+                        net_change: { type: integer }
+                  totals: { type: object }
+                  sla: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/analytics/scan-diff:
     get:
       tags: [Fleet & inventory]

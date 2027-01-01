@@ -130,6 +130,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/search", api.search)
 	mux.HandleFunc("/api/analytics/snapshot", api.postureSnapshot)
 	mux.HandleFunc("/api/analytics/trends", api.postureTrends)
+	mux.HandleFunc("/api/analytics/remediation", api.remediationAnalytics)
 	mux.HandleFunc("/api/analytics/scan-diff", api.scanDiff)
 	mux.HandleFunc("/api/readiness/config", api.readinessConfig)
 	mux.HandleFunc("/api/assets", api.assets)

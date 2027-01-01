@@ -38,6 +38,50 @@ type TrendsResponse = {
   deltas: TrendDelta | null;
 };
 
+type RemediationDailyPoint = {
+  date: string;
+  created: number;
+  resolved: number;
+  reopened: number;
+  resolved_on_time: number;
+  resolved_late: number;
+  open: number;
+  net_change: number;
+};
+
+type RemediationResponse = {
+  tenant_id: string;
+  days: number;
+  since: string;
+  until: string;
+  daily: RemediationDailyPoint[];
+  totals: {
+    created: number;
+    resolved: number;
+    reopened: number;
+    resolved_on_time: number;
+    resolved_late: number;
+    open: number;
+    closed: number;
+    open_at_window_start: number;
+    net_change: number;
+    velocity_per_day: number;
+    mean_time_to_remediate_hours: number | null;
+    window_days: number;
+  };
+  sla: {
+    assigned_total: number;
+    open_overdue: number;
+    closed_late: number;
+    closed_on_time: number;
+    breached_total: number;
+    on_track_total: number;
+    breach_rate_pct: number | null;
+    due_next_7_days: number;
+    due_next_30_days: number;
+  };
+};
+
 type FindingSummary = {
   finding_id: string;
   severity: number;
@@ -112,6 +156,9 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
   const [diff, setDiff] = useState<ScanDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState("");
+  const [remediation, setRemediation] = useState<RemediationResponse | null>(null);
+  const [remediationLoading, setRemediationLoading] = useState(true);
+  const [remediationError, setRemediationError] = useState("");
 
   useEffect(() => {
     if (!hostUUID && assets.length > 0) setHostUUID(assets[0].host_uuid);
@@ -136,6 +183,28 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
     void loadTrends();
   }, [loadTrends]);
 
+  const loadRemediation = useCallback(async () => {
+    setRemediationError("");
+    setRemediationLoading(true);
+    try {
+      const response = await fetch(`/api/analytics/remediation?days=${days}`, { headers: authHeaders() });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = (await response.json()) as RemediationResponse;
+      if (!data || !Array.isArray(data.daily) || !data.totals || !data.sla) {
+        throw new Error("Unexpected remediation analytics response");
+      }
+      setRemediation(data);
+    } catch (err) {
+      setRemediationError(err instanceof Error ? err.message : "Could not load remediation analytics");
+    } finally {
+      setRemediationLoading(false);
+    }
+  }, [days]);
+
+  useEffect(() => {
+    void loadRemediation();
+  }, [loadRemediation]);
+
   const captureSnapshot = async () => {
     setSnapshotBusy(true);
     setSnapshotStatus("");
@@ -150,6 +219,7 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
       const snap = (await response.json()) as TrendPoint;
       setSnapshotStatus(`Snapshot captured: readiness ${snap.readiness_score}, findings ${snap.findings}`);
       await loadTrends();
+      await loadRemediation();
     } catch (err) {
       setSnapshotError(err instanceof Error ? err.message : "Snapshot capture failed");
     } finally {
@@ -203,6 +273,31 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
 
   const lastPoints = useMemo(() => points.slice(-10).reverse(), [points]);
 
+  const burnChart = useMemo(() => {
+    const daily = remediation?.daily ?? [];
+    if (daily.length === 0) return null;
+    const width = 520;
+    const height = 150;
+    const padX = 12;
+    const padY = 12;
+    const plotW = width - padX * 2;
+    const plotH = height - padY * 2;
+    const maxOpen = Math.max(1, ...daily.map(point => point.open));
+    const step = daily.length > 1 ? plotW / (daily.length - 1) : 0;
+    const coords = daily.map((point, index) => {
+      const x = daily.length > 1 ? padX + step * index : width / 2;
+      const y = padY + plotH * (1 - Math.max(0, point.open) / maxOpen);
+      return { x, y, point };
+    });
+    const polyline = coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+    return { width, height, coords, polyline, maxOpen };
+  }, [remediation]);
+
+  const recentRemediationDays = useMemo(
+    () => (remediation?.daily ?? []).slice(-14).reverse(),
+    [remediation]
+  );
+
   return (
     <section aria-labelledby="analytics-heading" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -232,8 +327,8 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
           </label>
           <button
             type="button"
-            onClick={() => void loadTrends()}
-            disabled={trendsLoading}
+            onClick={() => { void loadTrends(); void loadRemediation(); }}
+            disabled={trendsLoading || remediationLoading}
             className="flex items-center gap-1.5 rounded border border-[#dfe5dc] bg-white px-3 py-1.5 text-xs font-medium text-[#17211c] hover:bg-[#edf1ea] disabled:opacity-50 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#e8ede9] dark:hover:bg-[#22302a]"
           >
             <RefreshCw size={13} aria-hidden="true" />
@@ -357,6 +452,112 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
             </div>
           </div>
         )}
+      </div>
+
+      <div className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
+        <h3 className="text-sm font-semibold text-[#17211c] dark:text-[#e8ede9]">Remediation burn-down, velocity &amp; SLA</h3>
+        <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#a8bbab]">
+          Open-finding burn-down, created/resolved velocity, mean time to remediate and SLA due/breach history from lifecycle events and assignments.
+        </p>
+        {remediationError && (
+          <div role="alert" className="mt-3 rounded border border-[#efb7a5] bg-[#fff4ee] px-3 py-2 text-xs text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">
+            {remediationError}
+          </div>
+        )}
+        {remediationLoading && !remediation ? (
+          <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading remediation analytics...</p>
+        ) : remediation ? (
+          <div className="mt-3 space-y-4">
+            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+                <dt className="text-xs text-[#697469] dark:text-[#8fa991]">Open findings</dt>
+                <dd className="mt-1 text-xl font-semibold text-[#17211c] dark:text-[#e8ede9]">{remediation.totals.open}</dd>
+              </div>
+              <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+                <dt className="text-xs text-[#697469] dark:text-[#8fa991]">Resolved in window</dt>
+                <dd className="mt-1 text-xl font-semibold text-[#17211c] dark:text-[#e8ede9]">{remediation.totals.resolved}</dd>
+                <dd className="text-[11px] text-[#697469] dark:text-[#8fa991]">{remediation.totals.velocity_per_day.toFixed(2)} per day</dd>
+              </div>
+              <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+                <dt className="text-xs text-[#697469] dark:text-[#8fa991]">Reopened</dt>
+                <dd className="mt-1 text-xl font-semibold text-[#17211c] dark:text-[#e8ede9]">{remediation.totals.reopened}</dd>
+              </div>
+              <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+                <dt className="text-xs text-[#697469] dark:text-[#8fa991]">Mean time to remediate</dt>
+                <dd className="mt-1 text-xl font-semibold text-[#17211c] dark:text-[#e8ede9]">
+                  {remediation.totals.mean_time_to_remediate_hours === null
+                    ? "-"
+                    : `${remediation.totals.mean_time_to_remediate_hours.toFixed(1)}h`}
+                </dd>
+              </div>
+              <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+                <dt className="text-xs text-[#697469] dark:text-[#8fa991]">SLA breaches</dt>
+                <dd className="mt-1 text-xl font-semibold text-[#17211c] dark:text-[#e8ede9]">
+                  {remediation.sla.breached_total} / {remediation.sla.assigned_total}
+                </dd>
+                <dd className="text-[11px] text-[#697469] dark:text-[#8fa991]">
+                  {remediation.sla.breach_rate_pct === null ? "no assignments" : `${remediation.sla.breach_rate_pct.toFixed(1)}% breach rate`}
+                </dd>
+              </div>
+            </dl>
+            <p className="text-xs text-[#4d594f] dark:text-[#a8bbab]">
+              SLA: {remediation.sla.open_overdue} open overdue, {remediation.sla.closed_late} closed late,{" "}
+              {remediation.sla.closed_on_time} closed on time; {remediation.sla.due_next_7_days} due in the next 7 days and{" "}
+              {remediation.sla.due_next_30_days} in the next 30 days.
+            </p>
+            {burnChart && (
+              <svg
+                viewBox={`0 0 ${burnChart.width} ${burnChart.height}`}
+                role="img"
+                aria-label={`Open findings burn-down over ${remediation.days} days`}
+                className="h-40 w-full rounded border border-[#edf1ea] bg-[#f7f8f5] dark:border-[#2a3a30] dark:bg-[#0d1210]"
+              >
+                <polyline
+                  fill="none"
+                  stroke="#11845b"
+                  strokeWidth="2.5"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  points={burnChart.polyline}
+                />
+                {burnChart.coords.map(coord => (
+                  <circle key={coord.point.date} cx={coord.x} cy={coord.y} r="2.5" fill="#11845b">
+                    <title>{`${coord.point.date}: ${coord.point.open} open (${coord.point.created} created, ${coord.point.resolved} resolved)`}</title>
+                  </circle>
+                ))}
+              </svg>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs" aria-label="Remediation daily activity">
+                <caption className="sr-only">Recent remediation daily activity and SLA closures</caption>
+                <thead className="text-[#4d594f] dark:text-[#a8bbab]">
+                  <tr>
+                    <th scope="col" className="py-1 pr-3">Date</th>
+                    <th scope="col" className="py-1 pr-3">Open</th>
+                    <th scope="col" className="py-1 pr-3">Created</th>
+                    <th scope="col" className="py-1 pr-3">Resolved</th>
+                    <th scope="col" className="py-1 pr-3">Reopened</th>
+                    <th scope="col" className="py-1 pr-3">On time</th>
+                    <th scope="col" className="py-1 pr-3">Late</th>
+                  </tr>
+                </thead>
+                <tbody className="text-[#17211c] dark:text-[#e8ede9]">
+                  {recentRemediationDays.map(point => (
+                    <tr key={point.date} className="border-t border-[#edf1ea] dark:border-[#2a3a30]">
+                      <td className="py-1 pr-3 font-mono">{point.date}</td>
+                      <td className="py-1 pr-3 font-semibold">{point.open}</td>
+                      <td className="py-1 pr-3">{point.created}</td>
+                      <td className="py-1 pr-3">{point.resolved}</td>
+                      <td className="py-1 pr-3">{point.reopened}</td>
+                      <td className="py-1 pr-3">{point.resolved_on_time}</td>
+                      <td className="py-1 pr-3">{point.resolved_late}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">

@@ -672,9 +672,12 @@ per-agent scan config, diagnostics, tenant settings, rollout policy,
 notification routes), **Agility** (crypto-agility scorecard - hardcode index,
 blast radius, negotiation coverage), **Analytics** (tenant posture trend
 snapshots with readiness/findings/critical/stalled deltas, SVG readiness trend
-chart, recent snapshot table, manual snapshot capture, and scan-to-scan
-component/finding diff for a selected host with new/removed/changed and
-resolved/regressed items, and an operator/admin Scheduled reports panel to
+chart, recent snapshot table, manual snapshot capture, remediation burn-down /
+velocity / mean-time-to-remediate and SLA on-time/overdue history
+(`GET /api/analytics/remediation`, SVG burn-down chart and daily activity
+table), scan-to-scan component/finding diff for a selected host with
+new/removed/changed and resolved/regressed items, and an operator/admin
+Scheduled reports panel to
 create, enable/disable, run now and delete signed-webhook report schedules),
 **Wave Plans** (phased migration planning
 with readiness checklist + dependency ordering), **LLM Analysis** (provider

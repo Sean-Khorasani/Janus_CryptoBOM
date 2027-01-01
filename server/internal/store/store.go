@@ -244,6 +244,7 @@ type Store interface {
 	DeleteWavePlan(ctx context.Context, planID string) error
 	RecordLifecycleEvent(ctx context.Context, evt *FindingLifecycleEvent) error
 	ListLifecycleEvents(ctx context.Context, findingID string) ([]FindingLifecycleEvent, error)
+	TenantLifecycleEvents(ctx context.Context, tenantID string, since time.Time) ([]FindingLifecycleEvent, error)
 	AddFindingComment(ctx context.Context, c *FindingComment) error
 	ListFindingComments(ctx context.Context, findingID string) ([]FindingComment, error)
 	UpsertFindingAssignment(ctx context.Context, a *FindingAssignment) error
@@ -8111,6 +8112,35 @@ SELECT event_id, finding_id, host_uuid, event_type, from_status, to_status, acto
 FROM finding_lifecycle_events
 WHERE finding_id = $1
 ORDER BY occurred_at ASC`, findingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []FindingLifecycleEvent
+	for rows.Next() {
+		var e FindingLifecycleEvent
+		if err := rows.Scan(&e.EventID, &e.FindingID, &e.HostUUID, &e.EventType,
+			&e.FromStatus, &e.ToStatus, &e.Actor, &e.Reason, &e.OccurredAt); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}
+
+// TenantLifecycleEvents returns lifecycle events for all findings belonging to
+// assets in the given tenant since the supplied timestamp (remediation
+// analytics/SLA history). Results are ordered chronologically.
+func (p *Postgres) TenantLifecycleEvents(ctx context.Context, tenantID string, since time.Time) ([]FindingLifecycleEvent, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `
+SELECT e.event_id, e.finding_id, e.host_uuid, e.event_type, e.from_status, e.to_status, e.actor, e.reason, e.occurred_at
+FROM finding_lifecycle_events e
+JOIN assets a ON a.host_uuid = e.host_uuid
+WHERE a.tenant_id = $1 AND e.occurred_at >= $2
+ORDER BY e.occurred_at ASC`, tenantID, since)
 	if err != nil {
 		return nil, err
 	}

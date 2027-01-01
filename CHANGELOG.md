@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Remediation burn-down, velocity and SLA history:
+  `GET /api/analytics/remediation?days=1..365` computes tenant-scoped daily
+  points (created, resolved, reopened, on-time/late closures, end-of-day open
+  count, net change), totals (open/closed, velocity per day, mean time to
+  remediate) and SLA summary (open overdue, closed late/on time, breach rate,
+  due in next 7/30 days) from current findings, `finding_lifecycle_events`
+  (new `TenantLifecycleEvents` store query) and `finding_assignments`.
+  Analytics & Reporting adds a remediation burn-down card with KPI tiles, SVG
+  burn-down chart and daily activity table; Go handler tests and live
+  PostgreSQL tenant isolation/window test pass; Playwright `analytics.spec.ts`
+  covers rendering and window refresh. API_REFERENCE/OpenAPI/GUIDE/ARCHITECTURE
+  updated.
 - Findings saved views and triage undo: findings table adds a Saved views bar
   to save/update, apply and delete named views of search text, SLA-breach
   filter and sort order (tenant-scoped browser local storage, survives
