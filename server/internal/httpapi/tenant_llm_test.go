@@ -123,13 +123,13 @@ func TestTenantLLMConfigValidationMaskingPreservationAndAudit(t *testing.T) {
 	}
 
 	// Valid create with API key; response masks the key and stores ciphertext only.
-	putBody := `{"enabled":true,"capability_mode":"suggest_remediation","base_url":"https://provider.example/v1/","api_key":"sk-live-secret-123","model_analysis":"m1","model_remediation":"m2","max_requests_per_minute":30,"max_tokens_per_request":1200,"timeout_seconds":45}`
+	putBody := `{"enabled":true,"capability_mode":"suggest_remediation","base_url":"https://provider.example/v1/","api_key":"unit-test-api-key","model_analysis":"m1","model_remediation":"m2","max_requests_per_minute":30,"max_tokens_per_request":1200,"timeout_seconds":45}`
 	w = httptest.NewRecorder()
 	api.tenantLLMConfig(w, iamCtxRequest(http.MethodPut, "/api/tenant/llm-config", putBody, "admin-a", "admin", "tenant-a"))
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT valid: %d %s", w.Code, w.Body.String())
 	}
-	if strings.Contains(w.Body.String(), "sk-live-secret-123") || strings.Contains(w.Body.String(), "v1:") ||
+	if strings.Contains(w.Body.String(), "unit-test-api-key") || strings.Contains(w.Body.String(), "v1:") ||
 		strings.Contains(w.Body.String(), "api_key_ciphertext") {
 		t.Fatalf("PUT response leaked secret/ciphertext: %s", w.Body.String())
 	}
@@ -145,11 +145,11 @@ func TestTenantLLMConfigValidationMaskingPreservationAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.APIKeyCiphertext == "" || strings.Contains(stored.APIKeyCiphertext, "sk-live-secret-123") {
+	if stored.APIKeyCiphertext == "" || strings.Contains(stored.APIKeyCiphertext, "unit-test-api-key") {
 		t.Fatalf("stored ciphertext invalid: %q", stored.APIKeyCiphertext)
 	}
 	plain, err := decryptTenantSecret(api.tenantSecretKey(), stored.APIKeyCiphertext)
-	if err != nil || plain != "sk-live-secret-123" {
+	if err != nil || plain != "unit-test-api-key" {
 		t.Fatalf("stored ciphertext decrypt = %q err=%v", plain, err)
 	}
 
@@ -214,7 +214,7 @@ func TestTenantLLMConfigValidationMaskingPreservationAndAudit(t *testing.T) {
 	for _, al := range st.audits {
 		if al.Action == "TENANT_LLM_CONFIG_UPDATE" && al.TenantID == "tenant-a" {
 			seenUpdate = true
-			if strings.Contains(al.Details, "sk-live-secret-123") || strings.Contains(al.Details, "v1:") {
+			if strings.Contains(al.Details, "unit-test-api-key") || strings.Contains(al.Details, "v1:") {
 				t.Fatalf("audit leaked secret: %+v", al)
 			}
 		}
