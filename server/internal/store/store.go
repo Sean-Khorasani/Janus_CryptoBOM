@@ -140,6 +140,8 @@ type Store interface {
 	RevokeComplianceExceptionTenant(ctx context.Context, exceptionID, tenantID string) error
 	CreateTenant(ctx context.Context, t *Tenant) error
 	ListTenants(ctx context.Context) ([]Tenant, error)
+	ExportTenantData(ctx context.Context, tenantID string) (*TenantDataExport, error)
+	PurgeTenantData(ctx context.Context, tenantID string) (map[string]int64, error)
 	GetAgentDiagnostics(ctx context.Context, hostUUID string) (string, error)
 	UpdateAgentDiagnostics(ctx context.Context, hostUUID, logs string) error
 	GetWebhooks(ctx context.Context, tenantID string) ([]Webhook, error)
@@ -4246,6 +4248,214 @@ func (p *Postgres) CreateTenant(ctx context.Context, t *Tenant) error {
 }
 
 // ListTenants returns all tenants, newest first.
+// TenantDataExport is a tenant-scoped DSAR/export bundle. Secret material
+// (password hashes, MFA secrets, API/enrollment token hashes, OIDC client
+// secrets, agent key material, LLM API keys) is stripped from every section.
+type TenantDataExport struct {
+	ExportVersion          int             `json:"export_version"`
+	ExportedAt             time.Time       `json:"exported_at"`
+	TenantID               string          `json:"tenant_id"`
+	Tenant                 *Tenant         `json:"tenant,omitempty"`
+	TenantSettings         json.RawMessage `json:"tenant_settings"`
+	TenantPolicyProfiles   json.RawMessage `json:"tenant_policy_profiles"`
+	TenantPolicyState      json.RawMessage `json:"tenant_policy_state"`
+	ReadinessConfigs       json.RawMessage `json:"tenant_readiness_configs"`
+	OIDCConfigs            json.RawMessage `json:"tenant_oidc_configs"`
+	OIDCIdentities         json.RawMessage `json:"oidc_identities"`
+	LocalUsers             json.RawMessage `json:"local_users"`
+	SCIMProfiles           json.RawMessage `json:"scim_user_profiles"`
+	APITokens              json.RawMessage `json:"api_tokens"`
+	EnrollmentTokens       json.RawMessage `json:"agent_enrollment_tokens"`
+	AgentCredentials       json.RawMessage `json:"agent_credentials"`
+	Assets                 json.RawMessage `json:"assets"`
+	ScanRuns               json.RawMessage `json:"scan_runs"`
+	TelemetrySummary       json.RawMessage `json:"telemetry_summary"`
+	Findings               json.RawMessage `json:"crypto_findings"`
+	FindingComments        json.RawMessage `json:"finding_comments"`
+	FindingAssignments     json.RawMessage `json:"finding_assignments"`
+	FindingLifecycleEvents json.RawMessage `json:"finding_lifecycle_events"`
+	FindingOutcomes        json.RawMessage `json:"finding_outcomes"`
+	AuditLogs              json.RawMessage `json:"audit_logs"`
+	FleetConfigs           json.RawMessage `json:"fleet_configs"`
+	ConfigProfiles         json.RawMessage `json:"config_profiles"`
+	RetentionPolicies      json.RawMessage `json:"fleet_retention_policies"`
+	ComplianceExceptions   json.RawMessage `json:"compliance_exceptions"`
+	WavePlans              json.RawMessage `json:"wave_plans"`
+	Webhooks               json.RawMessage `json:"fleet_webhooks"`
+	NotificationRoutes     json.RawMessage `json:"notification_routes"`
+	NotificationDeliveries json.RawMessage `json:"notification_deliveries"`
+	Notes                  string          `json:"notes,omitempty"`
+}
+
+// exportJSON aggregates a SELECT (aliased as t) into a JSON array, optionally
+// stripping sensitive columns from each row with PostgreSQL jsonb `-`.
+func (p *Postgres) exportJSON(ctx context.Context, selectSQL string, strip []string, args ...any) (json.RawMessage, error) {
+	expr := "to_jsonb(t)"
+	for _, col := range strip {
+		expr += fmt.Sprintf(" - '%s'", strings.ReplaceAll(col, "'", ""))
+	}
+	var raw []byte
+	q := "SELECT COALESCE(json_agg(" + expr + "), '[]'::json) FROM (" + selectSQL + ") t"
+	if err := p.pool.QueryRow(ctx, q, args...).Scan(&raw); err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		raw = []byte("[]")
+	}
+	return json.RawMessage(raw), nil
+}
+
+// ExportTenantData collects a tenant's data for DSAR/portability export.
+// Raw telemetry payload JSON blobs are summarized (metadata only).
+func (p *Postgres) ExportTenantData(ctx context.Context, tenantID string) (*TenantDataExport, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var t Tenant
+	if err := p.pool.QueryRow(ctx, `SELECT tenant_id, name, status, created_at FROM tenants WHERE tenant_id=$1`, tenantID).
+		Scan(&t.TenantID, &t.Name, &t.Status, &t.CreatedAt); err != nil {
+		return nil, err
+	}
+	out := &TenantDataExport{
+		ExportVersion: 1,
+		ExportedAt:    time.Now().UTC(),
+		TenantID:      tenantID,
+		Tenant:        &t,
+		Notes:         "Raw telemetry_payloads payload/cyclone_dx blobs are excluded (summary metadata included); secret hashes/keys are stripped.",
+	}
+	assetTenant := "SELECT host_uuid FROM assets WHERE tenant_id=$1"
+	findingTenant := "SELECT cf.finding_id FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1"
+	sections := []struct {
+		dst   *json.RawMessage
+		sql   string
+		strip []string
+	}{
+		{&out.TenantSettings, `SELECT * FROM tenant_settings WHERE tenant_id=$1`, nil},
+		{&out.TenantPolicyProfiles, `SELECT * FROM tenant_policy_profiles WHERE tenant_id=$1 ORDER BY version`, nil},
+		{&out.TenantPolicyState, `SELECT * FROM tenant_policy_state WHERE tenant_id=$1`, nil},
+		{&out.ReadinessConfigs, `SELECT * FROM tenant_readiness_configs WHERE tenant_id=$1`, nil},
+		{&out.OIDCConfigs, `SELECT * FROM tenant_oidc_configs WHERE tenant_id=$1`, []string{"client_secret"}},
+		{&out.OIDCIdentities, `SELECT * FROM oidc_identities WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.LocalUsers, `SELECT * FROM local_users WHERE tenant_id=$1 ORDER BY username`, []string{"password_hash", "mfa_secret"}},
+		{&out.SCIMProfiles, `SELECT p.* FROM scim_user_profiles p JOIN local_users u ON u.username=p.username WHERE u.tenant_id=$1 ORDER BY p.username`, nil},
+		{&out.APITokens, `SELECT * FROM api_tokens WHERE tenant_id=$1 ORDER BY created_at`, []string{"token_hash"}},
+		{&out.EnrollmentTokens, `SELECT * FROM agent_enrollment_tokens WHERE tenant_id=$1 ORDER BY created_at`, []string{"token_hash"}},
+		{&out.AgentCredentials, `SELECT * FROM agent_credentials WHERE tenant_id=$1 ORDER BY enrolled_at`, []string{"key_enc"}},
+		{&out.Assets, `SELECT * FROM assets WHERE tenant_id=$1 ORDER BY host_uuid`, nil},
+		{&out.ScanRuns, `SELECT * FROM scan_runs WHERE host_uuid IN (` + assetTenant + `) ORDER BY scan_finished DESC`, nil},
+		{&out.TelemetrySummary, `SELECT telemetry_id, host_uuid, scan_started, scan_finished, component_count, finding_count, network_observation_count, received_at FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `) ORDER BY received_at DESC`, nil},
+		{&out.Findings, `SELECT cf.* FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1 ORDER BY cf.created_at`, nil},
+		{&out.FindingComments, `SELECT * FROM finding_comments WHERE finding_id IN (` + findingTenant + `) ORDER BY created_at`, nil},
+		{&out.FindingAssignments, `SELECT * FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`, nil},
+		{&out.FindingLifecycleEvents, `SELECT * FROM finding_lifecycle_events WHERE finding_id IN (` + findingTenant + `) ORDER BY occurred_at`, nil},
+		{&out.FindingOutcomes, `SELECT * FROM finding_outcomes WHERE finding_id IN (` + findingTenant + `) ORDER BY recorded_at`, nil},
+		{&out.AuditLogs, `SELECT * FROM audit_logs WHERE tenant_id=$1 ORDER BY seq`, nil},
+		{&out.FleetConfigs, `SELECT * FROM fleet_configs WHERE tenant_id=$1`, []string{"llm_api_key"}},
+		{&out.ConfigProfiles, `SELECT * FROM config_profiles WHERE tenant_id=$1 ORDER BY name`, []string{"llm_api_key"}},
+		{&out.RetentionPolicies, `SELECT * FROM fleet_retention_policies WHERE tenant_id=$1`, nil},
+		{&out.ComplianceExceptions, `SELECT * FROM compliance_exceptions WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.WavePlans, `SELECT * FROM wave_plans WHERE tenant_id=$1 ORDER BY created_at`, nil},
+		{&out.Webhooks, `SELECT * FROM fleet_webhooks WHERE tenant_id=$1 ORDER BY created_at`, []string{"secret_token"}},
+		{&out.NotificationRoutes, `SELECT * FROM notification_routes WHERE tenant_id=$1 ORDER BY created_at`, []string{"config"}},
+		{&out.NotificationDeliveries, `SELECT * FROM notification_deliveries WHERE tenant_id=$1 ORDER BY created_at`, nil},
+	}
+	for _, sec := range sections {
+		raw, err := p.exportJSON(ctx, sec.sql, sec.strip, tenantID)
+		if err != nil {
+			return nil, fmt.Errorf("export tenant data: %w", err)
+		}
+		*sec.dst = raw
+	}
+	return out, nil
+}
+
+// PurgeTenantData erases a tenant's operational data in one transaction,
+// returning per-table deleted row counts. The tenant row is retained with
+// status='purged' and audit_logs are retained as the compliance/tamper-evident
+// trail (the caller records the purge audit event after commit).
+func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[string]int64, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `UPDATE tenants SET status='purged' WHERE tenant_id=$1`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, pgx.ErrNoRows
+	}
+	counts := map[string]int64{}
+	del := func(name, q string) error {
+		tag, err := tx.Exec(ctx, q, tenantID)
+		if err != nil {
+			return fmt.Errorf("purge %s: %w", name, err)
+		}
+		counts[name] = tag.RowsAffected()
+		return nil
+	}
+	assetTenant := `SELECT host_uuid FROM assets WHERE tenant_id=$1`
+	findingTenant := `SELECT cf.finding_id FROM crypto_findings cf JOIN assets a ON a.host_uuid=cf.host_uuid WHERE a.tenant_id=$1`
+	scanTenant := `SELECT sr.scan_id FROM scan_runs sr JOIN assets a ON a.host_uuid=sr.host_uuid WHERE a.tenant_id=$1`
+	steps := []struct{ name, sql string }{
+		{"credential_overrides", `DELETE FROM credential_overrides WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
+		{"ws_tickets", `DELETE FROM ws_tickets WHERE tenant=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
+		{"llm_analysis_jobs", `DELETE FROM llm_analysis_jobs WHERE finding_id IN (` + findingTenant + `)`},
+		{"finding_comments", `DELETE FROM finding_comments WHERE finding_id IN (` + findingTenant + `)`},
+		{"finding_assignments", `DELETE FROM finding_assignments WHERE finding_id IN (` + findingTenant + `)`},
+		{"finding_outcomes", `DELETE FROM finding_outcomes WHERE finding_id IN (` + findingTenant + `)`},
+		{"finding_lifecycle_events", `DELETE FROM finding_lifecycle_events WHERE finding_id IN (` + findingTenant + `)`},
+		{"scan_components", `DELETE FROM scan_components WHERE scan_id IN (` + scanTenant + `)`},
+		{"finding_occurrences", `DELETE FROM finding_occurrences WHERE scan_id IN (` + scanTenant + `)`},
+		{"telemetry_payloads", `DELETE FROM telemetry_payloads WHERE host_uuid IN (` + assetTenant + `)`},
+		{"crypto_findings", `DELETE FROM crypto_findings WHERE host_uuid IN (` + assetTenant + `)`},
+		{"scan_runs", `DELETE FROM scan_runs WHERE host_uuid IN (` + assetTenant + `)`},
+		{"agent_commands", `DELETE FROM agent_commands WHERE host_uuid IN (` + assetTenant + `)`},
+		{"agent_connection_sessions", `DELETE FROM agent_connection_sessions WHERE host_uuid IN (` + assetTenant + `)`},
+		{"agent_diagnostics", `DELETE FROM agent_diagnostics WHERE host_uuid IN (` + assetTenant + `)`},
+		{"agent_profile_mappings", `DELETE FROM agent_profile_mappings WHERE host_uuid IN (` + assetTenant + `)`},
+		{"agent_progress_events", `DELETE FROM agent_progress_events WHERE host_uuid IN (` + assetTenant + `)`},
+		{"agent_scan_configs", `DELETE FROM agent_scan_configs WHERE host_uuid IN (` + assetTenant + `)`},
+		{"agility_metrics", `DELETE FROM agility_metrics WHERE host_uuid IN (` + assetTenant + `)`},
+		{"migration_transactions", `DELETE FROM migration_transactions WHERE host_uuid IN (` + assetTenant + `)`},
+		{"tls_certificates", `DELETE FROM tls_certificates WHERE host_uuid IN (` + assetTenant + `)`},
+		{"agent_credentials", `DELETE FROM agent_credentials WHERE tenant_id=$1`},
+		{"assets", `DELETE FROM assets WHERE tenant_id=$1`},
+		{"notification_deliveries", `DELETE FROM notification_deliveries WHERE tenant_id=$1`},
+		{"notification_routes", `DELETE FROM notification_routes WHERE tenant_id=$1`},
+		{"fleet_webhooks", `DELETE FROM fleet_webhooks WHERE tenant_id=$1`},
+		{"compliance_exceptions", `DELETE FROM compliance_exceptions WHERE tenant_id=$1`},
+		{"wave_plans", `DELETE FROM wave_plans WHERE tenant_id=$1`},
+		{"config_profiles", `DELETE FROM config_profiles WHERE tenant_id=$1`},
+		{"fleet_configs", `DELETE FROM fleet_configs WHERE tenant_id=$1`},
+		{"fleet_retention_policies", `DELETE FROM fleet_retention_policies WHERE tenant_id=$1`},
+		{"agent_enrollment_tokens", `DELETE FROM agent_enrollment_tokens WHERE tenant_id=$1`},
+		{"tenant_policy_profiles", `DELETE FROM tenant_policy_profiles WHERE tenant_id=$1`},
+		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},
+		{"tenant_readiness_configs", `DELETE FROM tenant_readiness_configs WHERE tenant_id=$1`},
+		{"tenant_oidc_configs", `DELETE FROM tenant_oidc_configs WHERE tenant_id=$1`},
+		{"tenant_settings", `DELETE FROM tenant_settings WHERE tenant_id=$1`},
+		{"oidc_auth_states", `DELETE FROM oidc_auth_states WHERE tenant_id=$1`},
+		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
+		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
+		{"api_tokens", `DELETE FROM api_tokens WHERE tenant_id=$1`},
+		{"local_users", `DELETE FROM local_users WHERE tenant_id=$1`},
+	}
+	for _, step := range steps {
+		if err := del(step.name, step.sql); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return counts, nil
+}
+
 func (p *Postgres) ListTenants(ctx context.Context) ([]Tenant, error) {
 	rows, err := p.pool.Query(ctx,
 		`SELECT tenant_id, name, status, created_at FROM tenants ORDER BY created_at DESC`)

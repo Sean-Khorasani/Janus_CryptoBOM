@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant data export and purge APIs for DSAR/self-service lifecycle:
+  `GET /api/tenant/data-export` returns a tenant-scoped JSON bundle with
+  password/MFA hashes, token hashes, OIDC client secrets, agent key material,
+  webhook secrets and LLM API keys stripped (raw telemetry payload blobs
+  summarized) and is audit-logged; `DELETE /api/tenant/data?confirm=<tenant>`
+  atomically purges the caller tenant's operational data with per-table counts,
+  retains a `status=purged` tenant tombstone plus the append-only `audit_logs`
+  trail, records `TENANT_DATA_PURGE`, requires admin and rejects `default` or
+  missing/mismatched confirmation. Handler tests cover role gating, tenant
+  scoping, secret-free fixtures, confirmation/tombstone guards, 404/500 paths
+  and audit entries; live PostgreSQL run verified export sections, secret
+  stripping, purge counts, tombstone, retained audit and default-tenant 409.
 - SCIM 2.0 provisioning API under `/scim/v2` (tenant-scoped admin bearer
   credential): discovery (`ServiceProviderConfig`, `ResourceTypes`,
   `Schemas`), `Users` list/filter/paginate/create/read/replace/patch/delete

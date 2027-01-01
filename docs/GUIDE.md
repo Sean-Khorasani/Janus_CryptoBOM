@@ -471,6 +471,22 @@ credential material. All SCIM routes require the `admin` role and are scoped to
 the token/session tenant. Not yet supported: custom (non-role) groups, SCIM
 bulk operations, group create/delete, and LDAP/AD directory sync.
 
+**Tenant data export and deletion (DSAR).** Tenant admins can export a
+self-service JSON bundle with `GET /api/tenant/data-export` (attachment,
+`Cache-Control: no-store`; secrets such as password/MFA hashes, API/enrollment
+token hashes, OIDC client secrets, agent key material, webhook secrets and LLM
+API keys are stripped server-side; raw `telemetry_payloads` blobs are
+represented by summary metadata) and audit-logged as `TENANT_DATA_EXPORT`.
+`DELETE /api/tenant/data?confirm=<tenant_id>` (or body
+`{"confirm":"<tenant_id>"}`) atomically purges the caller tenant's operational
+data (users, tokens, credentials, assets with cascaded telemetry/findings/
+scans/commands, policies, settings, OIDC/SCIM state and integrations), returns
+per-table deleted counts and records `TENANT_DATA_PURGE`. The `default` tenant
+cannot be purged (`409`); the tenant row is retained with `status="purged"` and
+the append-only `audit_logs` trail is kept as the tamper-evident compliance
+record so the purge itself remains auditable. Both endpoints require the
+`admin` role and are scoped to the caller's tenant.
+
 **Dashboard tabs (nine):** **Overview** (fleet stats, quantum-readiness score,
 stalled agents, crypto-exposure graph), **CBOM** (paginated component catalog +
 CycloneDX/CSV/SARIF exports), **Compliance** (NIST/CNSA assessment matrix +

@@ -204,6 +204,9 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/admin/oidc-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOIDCConfig)))
 	mux.Handle("/api/admin/enrollment-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminEnrollmentTokens)))
 	mux.HandleFunc("/api/tenant/settings", api.tenantSettings)
+	// Tenant data subject export and purge (admin-only, caller tenant).
+	mux.Handle("/api/tenant/data-export", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataExport)))
+	mux.Handle("/api/tenant/data", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataDelete)))
 	// Migration wave planning (WAVE-01/WP-022)
 	mux.Handle("/api/waves", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlans)))
 	mux.Handle("/api/waves/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.wavePlanByID)))

@@ -1005,6 +1005,31 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Active enrollment token not found in caller tenant }
+  /api/tenant/data-export:
+    get:
+      tags: [Tenants]
+      summary: Export caller-tenant data bundle for DSAR/portability (admin only; secrets stripped; audit-logged)
+      responses:
+        '200':
+          description: JSON attachment (Cache-Control no-store) containing tenant-scoped data sections
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDataExport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Tenant not found }
+  /api/tenant/data:
+    delete:
+      tags: [Tenants]
+      summary: Irreversibly purge caller-tenant operational data (admin only; confirm required; audit trail and tombstone retained)
+      parameters:
+        - { name: confirm, in: query, required: false, schema: { type: string }, description: 'Must equal the caller tenant id; may instead be supplied as a JSON body confirm field' }
+      responses:
+        '200':
+          description: Purged with per-table deleted counts, tenant_id and audit_retained=true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Tenant not found }
+        '409': { description: Default tenant cannot be purged }
   /scim/v2/ServiceProviderConfig:
     get:
       tags: [SCIM]
@@ -1708,6 +1733,48 @@ components:
         id: { type: string }
         name: { type: string }
         created_at: { type: string, format: date-time }
+    TenantDataExport:
+      type: object
+      properties:
+        export_version: { type: integer }
+        exported_at: { type: string, format: date-time }
+        tenant_id: { type: string }
+        tenant:
+          type: object
+          properties:
+            tenant_id: { type: string }
+            name: { type: string }
+            status: { type: string }
+            created_at: { type: string, format: date-time }
+        tenant_settings: { type: array, items: { type: object } }
+        tenant_policy_profiles: { type: array, items: { type: object } }
+        tenant_policy_state: { type: array, items: { type: object } }
+        tenant_readiness_configs: { type: array, items: { type: object } }
+        tenant_oidc_configs: { type: array, items: { type: object } }
+        oidc_identities: { type: array, items: { type: object } }
+        local_users: { type: array, items: { type: object } }
+        scim_user_profiles: { type: array, items: { type: object } }
+        api_tokens: { type: array, items: { type: object } }
+        agent_enrollment_tokens: { type: array, items: { type: object } }
+        agent_credentials: { type: array, items: { type: object } }
+        assets: { type: array, items: { type: object } }
+        scan_runs: { type: array, items: { type: object } }
+        telemetry_summary: { type: array, items: { type: object } }
+        crypto_findings: { type: array, items: { type: object } }
+        finding_comments: { type: array, items: { type: object } }
+        finding_assignments: { type: array, items: { type: object } }
+        finding_lifecycle_events: { type: array, items: { type: object } }
+        finding_outcomes: { type: array, items: { type: object } }
+        audit_logs: { type: array, items: { type: object } }
+        fleet_configs: { type: array, items: { type: object } }
+        config_profiles: { type: array, items: { type: object } }
+        fleet_retention_policies: { type: array, items: { type: object } }
+        compliance_exceptions: { type: array, items: { type: object } }
+        wave_plans: { type: array, items: { type: object } }
+        fleet_webhooks: { type: array, items: { type: object } }
+        notification_routes: { type: array, items: { type: object } }
+        notification_deliveries: { type: array, items: { type: object } }
+        notes: { type: string }
     SCIMUser:
       type: object
       properties:

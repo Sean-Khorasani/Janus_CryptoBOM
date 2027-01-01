@@ -34,6 +34,14 @@ logs remain append-only; operators can export inventory/compliance/audit data vi
 the documented APIs and remove a deployment's data with their database/backup
 lifecycle.
 
+Tenant admins can handle tenant-scoped data-subject/access and erasure requests
+with `GET /api/tenant/data-export` (a JSON bundle with secret hashes/keys
+stripped and raw telemetry payload blobs summarized) and `DELETE /api/tenant/data`
+with explicit `confirm=<tenant_id>` (blocked for the `default` tenant). The purge
+removes operational tenant data in one transaction while retaining the tenant
+tombstone (`status="purged"`) and the append-only audit trail, including
+`TENANT_DATA_EXPORT`/`TENANT_DATA_PURGE` records.
+
 ## LLM and evidence snippets
 
 Optional LLM analysis may send bounded redacted source/evidence snippets and
