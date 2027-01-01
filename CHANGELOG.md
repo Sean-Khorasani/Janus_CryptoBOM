@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Dashboard web performance budgets (JT-077): `ui/performance-budget.json`
+  defines deterministic gzip/raw asset-size budgets (entry JS 245,000 bytes
+  gzip, all JS 265,000, all CSS 20,000, all dist gzip 320,000, all dist raw
+  1,400,000) and `scripts/check-web-budgets.py` measures `ui/dist` with
+  `gzip.compress(level=9, mtime=0)`, prints a PASS/FAIL table (or `--json`),
+  fails closed with exit 1 on budget violations and exit 2 on missing dist or
+  invalid budget. Wired into `make web-budgets`, `make linux-gate` and the CI
+  `Dashboard build` job; documented in `docs/PERFORMANCE.md` (linked from the
+  README table) with current headroom and explicit limits (asset-size gate,
+  not field LCP/INP measurement).
 - Developer environment and repository hygiene doctor (JT-076):
   `scripts/dev-doctor.sh` (`make doctor`) checks required/optional toolchains,
   git identity and branch state, dirty/untracked hints, that internal planning

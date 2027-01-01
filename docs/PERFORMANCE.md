@@ -1,0 +1,54 @@
+# Web performance budgets
+
+The production dashboard build (`ui/dist`) is gated by deterministic gzip/raw
+asset-size budgets in [`ui/performance-budget.json`](../ui/performance-budget.json),
+checked by [`scripts/check-web-budgets.py`](../scripts/check-web-budgets.py).
+
+## Current budgets
+
+| Metric | Budget | Checked by |
+|---|---|---|
+| Entry JS bundle (gzip, `assets/index-*.js`) | 245,000 bytes | `entry_js_gzip_bytes` |
+| All JS assets (gzip) | 265,000 bytes | `total_js_gzip_bytes` |
+| All CSS assets (gzip) | 20,000 bytes | `total_css_gzip_bytes` |
+| All dist files (gzip) | 320,000 bytes | `total_dist_gzip_bytes` |
+| All dist files (raw) | 1,400,000 bytes | `total_dist_raw_bytes` |
+
+At the time of writing the single-file dashboard bundle is roughly 205 KB gzip
+for JS and 11 KB gzip for CSS (~68% of the total gzip budget), leaving headroom
+for new features while catching accidental bundle growth (for example pulling a
+large dependency into the main chunk without code-splitting).
+
+## How it runs
+
+```bash
+cd ui && npm run build
+python3 scripts/check-web-budgets.py          # table + exit 0/1
+python3 scripts/check-web-budgets.py --json   # machine-readable result
+```
+
+`make web-budgets` runs the checker against `ui/dist`; it is part of
+`make linux-gate` (after `make ui`) and the CI `Dashboard build` job runs it
+after `npm run build`. The script fails closed (exit 1) when any metric exceeds
+its budget and exit 2 when the dist directory or budget file is missing/invalid.
+To intentionally change a budget, update `ui/performance-budget.json` in the
+same change with a short rationale.
+
+Budgeting notes:
+
+- Gzip sizes are measured with Python `gzip.compress(level=9, mtime=0)` so
+  measurements are deterministic across runs.
+- The entry JS metric looks for `assets/index-*.js` (falling back to the largest
+  JS asset if the bundler changes naming).
+- Budgets are intentionally asset-size gates, not field performance metrics.
+  They do not measure LCP/INP, network latency or runtime rendering cost. For
+  runtime profiling use the in-product request latency logging and browser
+  DevTools Performance panel; adding Lighthouse CI or field RUM remains a
+  larger lab/infrastructure item.
+
+## Current large-fleet UX context
+
+Server-side pagination, keyset cursors, fleet table virtualization
+(`useVirtualRows`) and global search/saved views keep the dashboard usable with
+10,000+ assets. If you add a large table or component, prefer lazy/dynamic
+imports so it does not inflate the entry bundle past the gzip budget above.

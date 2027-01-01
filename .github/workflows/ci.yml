@@ -152,6 +152,8 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Check web performance budgets
+        run: python3 scripts/check-web-budgets.py
 
   docs-and-contracts:
     name: Docs, OpenAPI and proto drift
