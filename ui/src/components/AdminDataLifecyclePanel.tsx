@@ -152,6 +152,17 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
     }
   };
 
+  const exportROPA = async () => {
+    setStatus("");
+    setError("");
+    try {
+      await openAuthenticatedResource("/api/tenant/ropa", "application/json");
+      setStatus(`ROPA record opened for ${tenantId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "ROPA export failed");
+    }
+  };
+
   const runTenantAction = async () => {
     if (!tenantAction || confirmTenantInput !== tenantId) return;
     setTenantActionBusy(true);
@@ -271,6 +282,10 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
               <button type="button" className={buttonClass} onClick={() => void exportTenantData()}>
                 <Download size={13} aria-hidden="true" />
                 Export tenant data (DSAR)
+              </button>
+              <button type="button" className={buttonClass} onClick={() => void exportROPA()}>
+                <Download size={13} aria-hidden="true" />
+                Download ROPA record
               </button>
               {tenantStatus !== "purged" && (
                 tenantStatus === "archived" ? (

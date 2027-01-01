@@ -672,6 +672,13 @@ sha256=<HMAC-SHA256(raw body, secret_token)>`. Last run time/status/error are
 recorded on the schedule; create/update/delete/run actions are audit-logged
 without secret material.
 
+**Record of Processing Activities (ROPA).** Tenant admins can download a
+machine-readable ROPA JSON record from `GET /api/tenant/ropa` (also exposed as
+“Download ROPA record” in the Settings & Admin data lifecycle panel). It
+summarizes the tenant's data region, retention policy, legal hold, LLM/binary/
+memory consent settings, configured LLM provider host/models (never secrets),
+processing activities and DSAR endpoints for privacy documentation.
+
 **SBOM/CBOM import.** Operators/admins can post a CycloneDX JSON
 SBOM/CBOM (≤8 MiB, up to 5000 components including nested ones) to
 `POST /api/imports/cyclonedx?host_uuid=<id>` or `?source=<label>`; imported

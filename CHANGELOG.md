@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant Record of Processing Activities (ROPA) export: admin-only
+  `GET /api/tenant/ropa` (no-store JSON attachment) generates a machine-readable
+  `janus-ropa-v1` record from live tenant settings/retention/LLM summary without
+  secrets, covering data region, legal hold, retention, LLM/binary/memory
+  consents, processor host/models/source/active state, five processing
+  activities and DSAR endpoints. Settings & Admin data lifecycle panel adds
+  “Download ROPA record”; Go handler/RBAC/redaction tests and Playwright
+  admin-lifecycle coverage added; API_REFERENCE/OpenAPI/GUIDE/ARCHITECTURE
+  updated.
 - Tenant consent controls for binary analysis and process-memory scraping
   (migration 73): `consent_binary_analysis` and `consent_memory_scraping`
   (default true) are validated/audited/preserved in tenant settings, exposed in

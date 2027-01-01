@@ -1429,6 +1429,13 @@ paths:
               schema: { $ref: '#/components/schemas/AgentUpdatePolicy' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/tenant/ropa:
+    get:
+      tags: [Tenants]
+      summary: Machine-readable Record of Processing Activities for the caller tenant (admin; no secret values)
+      responses:
+        '200': { description: ROPA JSON attachment with retention, consent, processors, activities and DSAR endpoints }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/tenant/data-export:
     get:
       tags: [Tenants]

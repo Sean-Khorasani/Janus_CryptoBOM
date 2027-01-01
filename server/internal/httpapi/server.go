@@ -246,6 +246,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/tenant/llm-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantLLMConfig)))
 	mux.Handle("/api/tenant/feature-flags", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantFeatureFlags)))
 	// Tenant data subject export and purge (admin-only, caller tenant).
+	mux.Handle("/api/tenant/ropa", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantROPA)))
 	mux.Handle("/api/tenant/data-export", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataExport)))
 	mux.Handle("/api/tenant/data", RequireRole([]string{"admin"})(http.HandlerFunc(api.tenantDataDelete)))
 	// Migration wave planning (WAVE-01/WP-022)
