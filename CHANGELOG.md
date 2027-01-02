@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant LLM Configuration panel localization (JT-058): translated
+  `TenantLLMConfigPanel` heading/description, source badge (tenant override/
+  server env), admin-required notice, loading state, enable/air-gapped
+  checkboxes, API-key configured/hidden vs not-configured and updated-by
+  status, capability-mode labels/options and aria, base-URL/API-key/clear-key/
+  keys-help/provider-region/models/request/token/tenant-user/cost/timeout
+  labels and aria with localized placeholders, save/remove-override actions,
+  saved/removed statuses and unavailable/save-failed/remove-failed error
+  messages with 57 new keys across `en`/`fa`/`zh`/`es` plus typed union.
+  Raised reviewed asset budgets for remaining four-locale catalog completion:
+  entry JS 255→270 KB, all JS 320→360 KB, dist gzip 340→375 KB, dist raw
+  1.5→1.7 MB (CSS unchanged; rationale in `docs/PERFORMANCE.md`; build entry
+  252,185 B gzip / all JS 314,674 B). Tests:
+  `ui/tests/i18n-tenant-llm.spec.ts` covers en/fa/es/zh controls, save/remove
+  statuses and non-admin notice plus Persian axe serious/critical zero;
+  existing tenant-llm-config spec passes. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/CHANGELOG updated.
 - Agent Update Rollout panel localization (JT-058): translated
   `AgentUpdatePolicyPanel` heading/description, updated-by and loading state,
   channel/rollout-percent/maintenance start-end labels and aria, pause

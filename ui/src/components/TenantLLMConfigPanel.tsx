@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n";
 
 type TenantLLMConfig = {
   tenant_id?: string;
@@ -39,6 +40,7 @@ async function responseError(response: Response): Promise<string> {
 }
 
 export function TenantLLMConfigPanel() {
+  const { t, tf } = useI18n();
   const role = (typeof localStorage !== "undefined" && localStorage.getItem("janus_role")) || "";
   const canManage = role === "admin";
   const [enabled, setEnabled] = useState(false);
@@ -97,7 +99,7 @@ export function TenantLLMConfigPanel() {
       if (!response.ok) throw new Error(await responseError(response));
       apply((await response.json()) as TenantLLMConfig);
     } catch (error) {
-      setStatus(`Tenant LLM config unavailable: ${error instanceof Error ? error.message : "request failed"}`);
+      setStatus(tf("llm_config.unavailable", { detail: error instanceof Error ? error.message : t("common.request_failed") }));
     } finally {
       setLoading(false);
     }
@@ -138,9 +140,9 @@ export function TenantLLMConfigPanel() {
       });
       if (!response.ok) throw new Error(await responseError(response));
       apply((await response.json()) as TenantLLMConfig);
-      setStatus("Tenant LLM configuration saved");
+      setStatus(t("llm_config.saved"));
     } catch (error) {
-      setStatus(`Save failed: ${error instanceof Error ? error.message : "request failed"}`);
+      setStatus(tf("llm_config.save_failed", { detail: error instanceof Error ? error.message : t("common.request_failed") }));
     } finally {
       setSaving(false);
     }
@@ -156,9 +158,9 @@ export function TenantLLMConfigPanel() {
       });
       if (!response.ok) throw new Error(await responseError(response));
       await load();
-      setStatus("Tenant LLM override removed (using server env configuration)");
+      setStatus(t("llm_config.removed"));
     } catch (error) {
-      setStatus(`Remove failed: ${error instanceof Error ? error.message : "request failed"}`);
+      setStatus(tf("llm_config.remove_failed", { detail: error instanceof Error ? error.message : t("common.request_failed") }));
     } finally {
       setSaving(false);
     }
@@ -175,25 +177,25 @@ export function TenantLLMConfigPanel() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id="tenant-llm-heading" className="text-base font-semibold text-[#17211c] dark:text-[#e8ede9]">
-            Tenant LLM Configuration
+            {t("llm_config.title")}
           </h2>
           <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#a8bbab]">
-            Tenant-scoped provider URL, encrypted API key, models and request/token/cost budgets. Enable air-gapped mode to restrict calls to loopback/private endpoints (no API key required). Falls back to server env when no override exists.
+            {t("llm_config.description")}
           </p>
         </div>
         <span className="rounded bg-[#edf1ea] px-2 py-0.5 text-[11px] font-medium text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]">
-          {source === "tenant" ? "Tenant override" : "Server env"}
+          {source === "tenant" ? t("llm_config.source_tenant") : t("llm_config.source_env")}
         </span>
       </div>
 
       {!canManage && (
         <p className="mt-3 rounded border border-[#f0d8a8] bg-[#fff8e8] px-3 py-2 text-xs text-[#6b4e0a] dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]">
-          Admin role required to change tenant LLM configuration.
+          {t("llm_config.admin_required")}
         </p>
       )}
 
       {loading ? (
-        <p className="mt-3 text-xs text-[#4d594f] dark:text-[#a8bbab]">Loading LLM configuration...</p>
+        <p className="mt-3 text-xs text-[#4d594f] dark:text-[#a8bbab]">{t("llm_config.loading")}</p>
       ) : (
         <div className="mt-4 space-y-4">
           <div className="flex flex-wrap items-center gap-4 text-xs text-[#17211c] dark:text-[#e8ede9]">
@@ -203,9 +205,9 @@ export function TenantLLMConfigPanel() {
                 checked={enabled}
                 disabled={!canManage}
                 onChange={event => setEnabled(event.target.checked)}
-                aria-label="Enable tenant LLM"
+                aria-label={t("llm_config.enable")}
               />
-              Enable tenant LLM
+              {t("llm_config.enable")}
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -213,33 +215,33 @@ export function TenantLLMConfigPanel() {
                 checked={airGapped}
                 disabled={!canManage}
                 onChange={event => setAirGapped(event.target.checked)}
-                aria-label="Air-gapped LLM provider"
+                aria-label={t("llm_config.air_gapped_aria")}
               />
-              Air-gapped (local/private provider only)
+              {t("llm_config.air_gapped_label")}
             </label>
             <span className="text-[#4d594f] dark:text-[#a8bbab]">
-              API key: {apiKeyConfigured ? "configured (hidden)" : "not configured"}
+              {t("llm_config.api_key")} {apiKeyConfigured ? t("llm_config.api_key_configured") : t("llm_config.api_key_not_configured")}
             </span>
-            {updatedBy && <span className="text-[#4d594f] dark:text-[#a8bbab]">Updated by {updatedBy}</span>}
+            {updatedBy && <span className="text-[#4d594f] dark:text-[#a8bbab]">{tf("llm_config.updated_by", { user: updatedBy })}</span>}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Capability mode
+              {t("llm_config.capability_mode")}
               <select
                 value={mode}
                 disabled={!canManage}
                 onChange={event => setMode(event.target.value)}
                 className={inputClass}
-                aria-label="Tenant LLM capability mode"
+                aria-label={t("llm_config.capability_mode_aria")}
               >
-                <option value="disabled">Disabled</option>
-                <option value="analysis_only">Analysis only</option>
-                <option value="suggest_remediation">Suggest remediation</option>
+                <option value="disabled">{t("llm_config.mode_disabled")}</option>
+                <option value="analysis_only">{t("llm_config.mode_analysis_only")}</option>
+                <option value="suggest_remediation">{t("llm_config.mode_suggest_remediation")}</option>
               </select>
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Provider base URL
+              {t("llm_config.base_url")}
               <input
                 type="url"
                 value={baseUrl}
@@ -247,11 +249,11 @@ export function TenantLLMConfigPanel() {
                 onChange={event => setBaseUrl(event.target.value)}
                 placeholder="https://api.openai.com/v1"
                 className={inputClass}
-                aria-label="Tenant LLM base URL"
+                aria-label={t("llm_config.base_url_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              API key (leave blank to keep)
+              {t("llm_config.api_key_input")}
               <input
                 type="password"
                 value={apiKey}
@@ -259,7 +261,7 @@ export function TenantLLMConfigPanel() {
                 onChange={event => setApiKey(event.target.value)}
                 autoComplete="new-password"
                 className={inputClass}
-                aria-label="Tenant LLM API key"
+                aria-label={t("llm_config.api_key_aria")}
               />
             </label>
             <div className="flex flex-col justify-end gap-2 text-xs text-[#17211c] dark:text-[#e8ede9]">
@@ -269,51 +271,51 @@ export function TenantLLMConfigPanel() {
                   checked={clearApiKey}
                   disabled={!canManage || apiKey.length > 0}
                   onChange={event => setClearApiKey(event.target.checked)}
-                  aria-label="Clear stored tenant LLM API key"
+                  aria-label={t("llm_config.clear_key_aria")}
                 />
-                Clear stored API key
+                {t("llm_config.clear_key")}
               </label>
               <span className="text-[11px] text-[#4d594f] dark:text-[#a8bbab]">
-                Keys are encrypted at rest and never returned by the API.
+                {t("llm_config.keys_help")}
               </span>
             </div>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Provider region (data residency)
+              {t("llm_config.provider_region")}
               <input
                 type="text"
                 value={providerRegion}
                 disabled={!canManage}
                 onChange={event => setProviderRegion(event.target.value)}
-                placeholder="e.g. eu-central-1"
+                placeholder={t("llm_config.provider_region_placeholder")}
                 maxLength={64}
                 className={inputClass}
-                aria-label="Tenant LLM provider region"
+                aria-label={t("llm_config.provider_region_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Analysis model
+              {t("llm_config.model_analysis")}
               <input
                 type="text"
                 value={modelAnalysis}
                 disabled={!canManage}
                 onChange={event => setModelAnalysis(event.target.value)}
                 className={inputClass}
-                aria-label="Tenant analysis model"
+                aria-label={t("llm_config.model_analysis_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Remediation model
+              {t("llm_config.model_remediation")}
               <input
                 type="text"
                 value={modelRemediation}
                 disabled={!canManage}
                 onChange={event => setModelRemediation(event.target.value)}
                 className={inputClass}
-                aria-label="Tenant remediation model"
+                aria-label={t("llm_config.model_remediation_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Max requests per minute (0 = unlimited)
+              {t("llm_config.max_rpm")}
               <input
                 type="number"
                 min={0}
@@ -322,11 +324,11 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setMaxRpm(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM max requests per minute"
+                aria-label={t("llm_config.max_rpm_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Max output tokens per request (0 = default)
+              {t("llm_config.max_tokens")}
               <input
                 type="number"
                 min={0}
@@ -335,11 +337,11 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setMaxTokens(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM max tokens per request"
+                aria-label={t("llm_config.max_tokens_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Max tokens per day - tenant (0 = unlimited)
+              {t("llm_config.max_tokens_day")}
               <input
                 type="number"
                 min={0}
@@ -348,11 +350,11 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setMaxTokensPerDay(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM max tokens per day"
+                aria-label={t("llm_config.max_tokens_day_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Max tokens per day - per user (0 = unlimited)
+              {t("llm_config.max_tokens_user_day")}
               <input
                 type="number"
                 min={0}
@@ -361,11 +363,11 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setMaxTokensPerUserPerDay(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM max tokens per user per day"
+                aria-label={t("llm_config.max_tokens_user_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Input cost per 1M tokens (USD)
+              {t("llm_config.input_cost")}
               <input
                 type="number"
                 min={0}
@@ -375,11 +377,11 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setInputCostPerMillion(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM input cost per million USD"
+                aria-label={t("llm_config.input_cost_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Output cost per 1M tokens (USD)
+              {t("llm_config.output_cost")}
               <input
                 type="number"
                 min={0}
@@ -389,11 +391,11 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setOutputCostPerMillion(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM output cost per million USD"
+                aria-label={t("llm_config.output_cost_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Max daily cost (USD, 0 = unlimited)
+              {t("llm_config.max_daily_cost")}
               <input
                 type="number"
                 min={0}
@@ -403,11 +405,11 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setMaxCostPerDay(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM max cost USD per day"
+                aria-label={t("llm_config.max_daily_cost_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Max daily cost per user (USD, 0 = unlimited)
+              {t("llm_config.max_user_daily_cost")}
               <input
                 type="number"
                 min={0}
@@ -417,11 +419,11 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setMaxCostPerUserDay(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM max cost USD per user per day"
+                aria-label={t("llm_config.max_user_daily_cost_aria")}
               />
             </label>
             <label className="text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Timeout seconds
+              {t("llm_config.timeout")}
               <input
                 type="number"
                 min={5}
@@ -430,7 +432,7 @@ export function TenantLLMConfigPanel() {
                 disabled={!canManage}
                 onChange={event => setTimeoutSeconds(Number(event.target.value))}
                 className={inputClass}
-                aria-label="Tenant LLM timeout seconds"
+                aria-label={t("llm_config.timeout_aria")}
               />
             </label>
           </div>
@@ -443,7 +445,7 @@ export function TenantLLMConfigPanel() {
                 onClick={() => void save()}
                 className="rounded bg-[#17211c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]"
               >
-                Save LLM config
+                {t("llm_config.save")}
               </button>
               <button
                 type="button"
@@ -451,7 +453,7 @@ export function TenantLLMConfigPanel() {
                 onClick={() => void removeOverride()}
                 className="rounded border border-[#dfe5dc] px-3 py-1.5 text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#a8bbab] dark:hover:bg-[#22302a]"
               >
-                Remove override
+                {t("llm_config.remove")}
               </button>
             </div>
           )}

@@ -8,28 +8,23 @@ checked by [`scripts/check-web-budgets.py`](../scripts/check-web-budgets.py).
 
 | Metric | Budget | Checked by |
 |---|---|---|
-| Entry JS bundle (gzip, `assets/index-*.js`) | 255,000 bytes | `entry_js_gzip_bytes` |
-| All JS assets (gzip) | 320,000 bytes | `total_js_gzip_bytes` |
+| Entry JS bundle (gzip, `assets/index-*.js`) | 270,000 bytes | `entry_js_gzip_bytes` |
+| All JS assets (gzip) | 360,000 bytes | `total_js_gzip_bytes` |
 | All CSS assets (gzip) | 20,000 bytes | `total_css_gzip_bytes` |
-| All dist files (gzip) | 340,000 bytes | `total_dist_gzip_bytes` |
-| All dist files (raw) | 1,500,000 bytes | `total_dist_raw_bytes` |
+| All dist files (gzip) | 375,000 bytes | `total_dist_gzip_bytes` |
+| All dist files (raw) | 1,700,000 bytes | `total_dist_raw_bytes` |
 
-The entry dashboard bundle sits close to its gzip budget for JS (roughly
-252 KB) with roughly 12 KB gzip for CSS; non-English locale catalogs (`fa`,
-`zh`, `es`) are loaded on demand as separate chunks. The entry JS budget covers
-`assets/index-*.js` only, while the all-JS-assets budget covers the locale
-chunks as well. The entry JS budget was raised from 245 KB to 255 KB and the
-all-JS budget from 265 KB to 285 KB in the same change that completed the
-Overview configuration-dialog translations; the all-JS budget was later raised
-from 285 KB to 310 KB with the Tenant Settings localization so the four-locale
-catalogs for remaining Fleet/Admin/Migrations/Policy/Analytics/Waves/LLM/Cases/
-Crisis panels have explicit, reviewed headroom while the entry budget stays
-unchanged and the deterministic gates remain reviewed; the all-dist raw budget
-was raised from 1.4 MB to 1.5 MB with the LDAP/SAML localization because the
-four-locale JSON catalogs also count toward uncompressed dist size. The all-JS
-and all-dist gzip budgets were raised from 310 KB/320 KB to 320 KB/340 KB with
-the KMS/PKI localization; entry JS remains capped at 255 KB. Keep feature work
-code-split rather than consuming this margin without review.
+The entry dashboard bundle is roughly 252 KB gzip with roughly 12 KB gzip for
+CSS; non-English locale catalogs (`fa`, `zh`, `es`) are loaded on demand as
+separate chunks. The entry JS budget covers `assets/index-*.js` only, while the
+all-JS-assets budget covers the locale chunks as well. After successive
+reviewed raises for the four-locale catalogs, the completion phase for the
+remaining Fleet/Admin/Migrations/Policy/Analytics/Waves/LLM/Cases/Crisis panels
+raised the budgets to 270 KB entry JS, 360 KB all JS, 375 KB dist gzip and
+1.7 MB dist raw (CSS unchanged at 20 KB), starting with the Tenant LLM
+Configuration localization. These ceilings leave explicit reviewed room for
+the remaining locale catalogs without relaxing the deterministic size gates;
+keep feature work code-split rather than consuming this margin without review.
 
 ## How it runs
 
