@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Kubernetes manifest crypto import (JT-051): added `POST
+  /api/imports/kubernetes` (operator/admin) parsing single/multi-document
+  YAML/JSON manifests (including `List`, max 8 MiB / 1000 objects) into a
+  tenant synthetic asset (`host_uuid` or deterministic `source` → `k8s-…`).
+  Scans Ingress TLS annotations and `spec.tls[].secretName`, ConfigMap crypto
+  config text (skipping sensitive keys), and workload container env/args for
+  weak TLS protocol/cipher tokens, emits synthetic components and deterministic
+  `K8S-TLS-WEAK-PROTOCOL` / `K8S-TLS-WEAK-CIPHER` findings (severity 4,
+  `enable-tls13-hybrid`), runs tenant policy assessment, inserts telemetry and
+  audits `KUBERNETES_IMPORT`; Kubernetes `Secret` data and unrelated resources
+  are skipped. Added `kubernetes_import_test.go` covering mixed manifests,
+  component/algorithm/finding mapping, secret non-ingestion, tenant identity
+  guards, validation/role guards and token helpers; updated OpenAPI,
+  API_REFERENCE, GUIDE, ARCHITECTURE, CHANGELOG.
 - Crisis verify post-migration TLS handshake correlation (JT-083): added
   `policy.DeniedByPattern` (case-insensitive deny matching with safe-PQC
   exclusions, shared with containment assessment) and

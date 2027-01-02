@@ -1543,6 +1543,8 @@ maps to policy role and numeric parameter sets to key bits; SPDX packages also
 run local advisory checks), so imports produce findings as well as inventory.
 This lets CI or external scanners feed inventory without an installed agent.
 
+**Kubernetes manifest import.** Operator/admin `POST /api/imports/kubernetes` accepts single or multi-document YAML/JSON manifests (including `List`, up to 8 MiB / 1000 objects) identified by `?host_uuid=<id>` (cross-tenant `404`) or deterministic `?source=<label>` (`k8s-<hash>`). It scans Ingress TLS annotations and `spec.tls` secret references, ConfigMap crypto config text (skipping sensitive config keys such as passwords/tokens/private keys), and workload container env/args for weak TLS protocol/cipher settings (`TLSv1.0/1.1`, `SSLv2/v3`, `1.0/1.1`, `VersionTLS10/11`, `RC4`, `3DES`, `DES`, `NULL`, `EXPORT`, `MD5`, `anon`), creating synthetic components and deterministic `K8S-TLS-WEAK-PROTOCOL` / `K8S-TLS-WEAK-CIPHER` findings (severity 4, `enable-tls13-hybrid`), then runs the tenant policy profile, inserts telemetry and audits `KUBERNETES_IMPORT`. Kubernetes `Secret` data and unrelated resources are intentionally not parsed or echoed in findings.
+
 **Keyset cursor pagination.** `GET /api/assets`, `/api/components` and
 `/api/findings` support offset paging plus opaque keyset cursors for their
 default orderings (`last_seen desc, host_uuid asc`; `scan_finished desc,
