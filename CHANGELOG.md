@@ -7,6 +7,29 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Git/PR diff crypto review import (JT-051): added operator/admin
+  `POST /api/imports/git-diff` accepting unified diffs (max 4 MiB / 200
+  changed files / 20000 added lines) with optional provider/repository/
+  change_id/title metadata and tenant-safe `host_uuid` / deterministic
+  `source` (`git-<hash>`) identity. Parses hunks and added lines only
+  (comment prefixes and removed lines skipped), creates one `source-file`
+  component per unique non-deleted changed file, and detects weak TLS
+  protocols/ciphers (honoring negated tokens and CLI flags), disabled TLS
+  verification (env/shell flags plus `InsecureSkipVerify: true`,
+  `rejectUnauthorized: false`, `verify=False`, etc.), legacy crypto-policy,
+  weak hash/cipher algorithm usage and ECB mode, undersized RSA key sizes
+  and added private key material (raw line content never echoed). Emits
+  deterministic `GIT-TLS-WEAK-PROTOCOL`, `GIT-TLS-WEAK-CIPHER`,
+  `GIT-TLS-VERIFY-DISABLED`, `GIT-CRYPTO-POLICY-LEGACY` (severity 4,
+  `enable-tls13-hybrid`), `GIT-WEAK-ALGORITHM`, `GIT-WEAK-KEY-SIZE`
+  (severity 4, `pqc-certificate-migration`) and `GIT-PRIVATE-KEY-MATERIAL`
+  (severity 4, `rotate-baked-keys`) findings, runs active policy
+  assessment, inserts telemetry and audits `GIT_DIFF_IMPORT`; returns
+  file/component/weak/finding counts, per-rule map, truncation flag and a
+  PR-ready `comment_body` summary. Tests cover multi-file diff mapping,
+  line references, comment/removed/deleted exclusions, sensitive content
+  non-echo, validation/limits/role/tenant guards and simple import;
+  OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE/CHANGELOG updated.
 - Container image archive and layer scanning import (JT-051): added
   operator/admin `POST /api/imports/container-image` accepting Docker save
   (`manifest.json`) or OCI image layout (`oci-layout`/`index.json`) tar or

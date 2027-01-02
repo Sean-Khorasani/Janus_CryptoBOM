@@ -3211,6 +3211,32 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: host_uuid belongs to another tenant }
         '413': { description: Archive, image, layer, entry, file, package or finding limits exceeded or body too large }
+  /api/imports/git-diff:
+    post:
+      tags: [Fleet & inventory]
+      summary: Import a unified Git/PR diff into a tenant synthetic asset with added-line crypto findings and a PR comment body (operator/admin)
+      parameters:
+        - { name: host_uuid, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: source, in: query, schema: { type: string, maxLength: 128 } }
+        - { name: hostname, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: provider, in: query, schema: { type: string, maxLength: 32, default: generic } }
+        - { name: repository, in: query, schema: { type: string, maxLength: 128 } }
+        - { name: change_id, in: query, schema: { type: string, maxLength: 64 } }
+        - { name: title, in: query, schema: { type: string, maxLength: 200 } }
+      requestBody:
+        required: true
+        content:
+          text/x-diff:
+            schema: { type: string, description: Unified Git diff (with diff --git/---/+++ headers and hunks), up to 4 MiB / 200 changed files / 20000 added lines }
+          text/plain:
+            schema: { type: string, description: Unified Git diff text }
+      responses:
+        '201':
+          description: Imported; returns provider, repository, change_id, title, host_uuid, files, components, weak_settings, findings, findings_truncated, rules counts and a PR-ready comment_body markdown summary; audits GIT_DIFF_IMPORT
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: host_uuid belongs to another tenant }
+        '413': { description: Too many changed files (max 200), too many added lines (max 20000) or body too large }
   /api/oauth2/token:
     post:
       tags: [Auth]
