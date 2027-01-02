@@ -1460,6 +1460,80 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden', description: Role forbidden, feature disabled, LLM consent missing or data-residency mismatch }
         '404': { description: Plan not found in caller tenant }
         '405': { description: Method not allowed; use POST }
+  /api/crisis/plans/{plan_id}/narratives:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Crisis response]
+      summary: List persisted narrative snapshots for a plan newest first (operator/admin; summaries omit report body)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Narrative snapshots with X-Total-Count; report body omitted
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    narrative_id: { type: string, format: uuid }
+                    tenant_id: { type: string }
+                    plan_id: { type: string, format: uuid }
+                    created_by: { type: string }
+                    source: { type: string }
+                    model: { type: string }
+                    review_status: { type: string, enum: [pending_review, approved, rejected] }
+                    review_note: { type: string }
+                    reviewed_by: { type: string }
+                    reviewed_at: { type: string, format: date-time }
+                    created_at: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+        '405': { description: Method not allowed; use GET }
+  /api/crisis/narratives/{narrative_id}:
+    parameters:
+      - { name: narrative_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Crisis response]
+      summary: Read a persisted narrative snapshot with reviewer sign-off state (operator/admin, tenant-scoped)
+      responses:
+        '200':
+          description: Stored narrative response with report payload and review state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisNarrativeResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Narrative not found in caller tenant }
+        '405': { description: Method not allowed; use GET }
+  /api/crisis/narratives/{narrative_id}/review:
+    parameters:
+      - { name: narrative_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Crisis response]
+      summary: Record reviewer approval or rejection of a persisted narrative (operator/admin; audit CRISIS_NARRATIVE_REVIEW)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approved, rejected] }
+                note: { type: string, maxLength: 500, description: Reviewer note; required when rejecting and must not contain control characters }
+      responses:
+        '200':
+          description: Updated narrative response with review_status/reviewed_by/reviewed_at/review_note
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisNarrativeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Narrative not found in caller tenant }
+        '405': { description: Method not allowed; use POST }
   /api/crisis/plans/{plan_id}/cases:
     parameters:
       - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -6271,6 +6345,7 @@ components:
       type: object
       properties:
         schema_version: { type: string, example: janus-crisis-narrative-v1 }
+        narrative_id: { type: string, format: uuid, description: Persisted narrative snapshot id }
         plan_id: { type: string, format: uuid }
         generated_at: { type: string, format: date-time }
         source: { type: string, enum: [llm, deterministic_fallback] }
@@ -6289,6 +6364,10 @@ components:
         tokens_in: { type: integer }
         tokens_out: { type: integer }
         latency_ms: { type: integer }
+        review_status: { type: string, enum: [pending_review, approved, rejected] }
+        review_note: { type: string }
+        reviewed_by: { type: string }
+        reviewed_at: { type: string, format: date-time }
         guardrails: { $ref: '#/components/schemas/CrisisNarrativeGuardrails' }
     CrisisRequest:
       type: object

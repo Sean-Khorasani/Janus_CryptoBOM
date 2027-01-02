@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
+
 	"github.com/janus-cbom/janus/server/internal/crisis"
 	"github.com/janus-cbom/janus/server/internal/llm"
 	"github.com/janus-cbom/janus/server/internal/store"
@@ -33,6 +35,7 @@ type crisisNarrativeGuardrails struct {
 
 type crisisNarrativeResponse struct {
 	SchemaVersion        string                    `json:"schema_version"`
+	NarrativeID          string                    `json:"narrative_id,omitempty"`
 	PlanID               string                    `json:"plan_id"`
 	GeneratedAt          time.Time                 `json:"generated_at"`
 	Source               string                    `json:"source"`
@@ -51,6 +54,10 @@ type crisisNarrativeResponse struct {
 	TokensIn             int                       `json:"tokens_in,omitempty"`
 	TokensOut            int                       `json:"tokens_out,omitempty"`
 	LatencyMS            int                       `json:"latency_ms,omitempty"`
+	ReviewStatus         string                    `json:"review_status,omitempty"`
+	ReviewNote           string                    `json:"review_note,omitempty"`
+	ReviewedBy           string                    `json:"reviewed_by,omitempty"`
+	ReviewedAt           *time.Time                `json:"reviewed_at,omitempty"`
 	Guardrails           crisisNarrativeGuardrails `json:"guardrails"`
 }
 
@@ -366,10 +373,12 @@ func (a *API) crisisPlanNarrative(w http.ResponseWriter, r *http.Request, tenant
 	}
 	resp := crisisNarrativeResponse{
 		SchemaVersion:        crisisNarrativeSchemaVersion,
+		NarrativeID:          uuid.NewString(),
 		PlanID:               plan.PlanID,
 		GeneratedAt:          now,
 		AdvisoryOnly:         true,
 		HumanReviewRequired:  true,
+		ReviewStatus:         "pending_review",
 		KeyRisks:             []string{},
 		RecommendedNextSteps: []string{},
 		Citations:            []string{},
@@ -428,11 +437,24 @@ func (a *API) crisisPlanNarrative(w http.ResponseWriter, r *http.Request, tenant
 		resp.Guardrails.CitationsValid = true
 	}
 	resp.Guardrails.CitationCount = len(resp.Citations)
+	report, err := json.Marshal(resp)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := a.store.CreateCrisisNarrative(r.Context(), &store.CrisisNarrativeRecord{
+		NarrativeID: resp.NarrativeID, TenantID: tenant, PlanID: plan.PlanID, CreatedBy: actor,
+		Source: resp.Source, Model: resp.Model, ReviewStatus: resp.ReviewStatus,
+		Report: report, CreatedAt: now,
+	}); err != nil {
+		writeError(w, err)
+		return
+	}
 	a.insertAudit(r, &store.AuditLog{
 		Username: actor,
 		Action:   "CRISIS_NARRATIVE",
-		Details: fmt.Sprintf("plan_id=%s source=%s model=%s llm_attempted=%t llm_validated=%t citations=%d injection_markers=%d fallback_reason=%s tenant=%s",
-			plan.PlanID, resp.Source, resp.Model, resp.Guardrails.LLMAttempted, resp.Guardrails.LLMValidated,
+		Details: fmt.Sprintf("narrative_id=%s plan_id=%s source=%s model=%s llm_attempted=%t llm_validated=%t citations=%d injection_markers=%d fallback_reason=%s tenant=%s",
+			resp.NarrativeID, plan.PlanID, resp.Source, resp.Model, resp.Guardrails.LLMAttempted, resp.Guardrails.LLMValidated,
 			len(resp.Citations), resp.Guardrails.InjectionMarkerCount, resp.FallbackReason, tenant),
 	})
 	writeJSON(w, http.StatusOK, resp)

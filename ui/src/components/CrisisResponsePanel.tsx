@@ -237,6 +237,7 @@ type CrisisTriggerOutcome = {
 
 type CrisisNarrativeResponse = {
   schema_version: string;
+  narrative_id?: string;
   plan_id: string;
   generated_at: string;
   source: string;
@@ -249,6 +250,10 @@ type CrisisNarrativeResponse = {
   recommended_next_steps: string[];
   citations: string[];
   fallback_reason?: string;
+  review_status?: string;
+  review_note?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
   evidence_sha256: string;
   guardrails: {
     bounded_evidence: boolean;
@@ -364,6 +369,7 @@ export function CrisisResponsePanel() {
   const [editingTriggerId, setEditingTriggerId] = useState("");
   const [triggerOutcome, setTriggerOutcome] = useState<CrisisTriggerOutcome | null>(null);
   const [narrative, setNarrative] = useState<CrisisNarrativeResponse | null>(null);
+  const [narrativeReviewNote, setNarrativeReviewNote] = useState("");
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [stepUpBusy, setStepUpBusy] = useState(false);
   const [stepUpError, setStepUpError] = useState("");
@@ -858,11 +864,35 @@ export function CrisisResponsePanel() {
       if (!res.ok) throw new Error(await errorMessage(res));
       const data = (await res.json()) as CrisisNarrativeResponse;
       setNarrative(data);
+      setNarrativeReviewNote(data.review_note || "");
       setNotice(
         `Generated advisory narrative (${data.source}${data.fallback_reason ? `: ${data.fallback_reason}` : ""}).`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Generating crisis narrative failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const reviewNarrative = async (decision: "approved" | "rejected") => {
+    if (!narrative?.narrative_id) return;
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/narratives/${encodeURIComponent(narrative.narrative_id)}/review`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ decision, note: narrativeReviewNote.trim() }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as CrisisNarrativeResponse;
+      setNarrative(data);
+      setNarrativeReviewNote(data.review_note || "");
+      setNotice(`Narrative ${data.narrative_id || narrative.narrative_id} ${data.review_status}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Reviewing crisis narrative failed");
     } finally {
       setLoading(false);
     }
@@ -1804,15 +1834,32 @@ export function CrisisResponsePanel() {
                 <div>
                   <h3 className="text-sm font-semibold dark:text-[#e8ede9]">Advisory crisis narrative</h3>
                   <p className="mt-0.5 text-[#4d594f] dark:text-[#8fa991]">
+                    {narrative.narrative_id ? `Narrative ${narrative.narrative_id} · ` : ""}
                     {narrative.llm_used ? "LLM-assisted" : "Deterministic fallback"}
                     {narrative.model ? ` · model ${narrative.model}` : ""}
                     {narrative.fallback_reason ? ` · fallback ${narrative.fallback_reason}` : ""}
                     {` · generated ${formatTime(narrative.generated_at)}`}
                   </p>
                 </div>
-                <span className="rounded bg-[#dbeafe] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#1e40af] dark:bg-[#152238] dark:text-[#60a5fa]">
-                  {narrative.llm_used ? "LLM-assisted" : "deterministic fallback"}
-                </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="rounded bg-[#dbeafe] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#1e40af] dark:bg-[#152238] dark:text-[#60a5fa]">
+                    {narrative.llm_used ? "LLM-assisted" : "deterministic fallback"}
+                  </span>
+                  {narrative.review_status && (
+                    <span
+                      data-testid="crisis-narrative-review-status"
+                      className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                        narrative.review_status === "approved"
+                          ? "bg-[#dff3e9] text-[#0f6847] dark:bg-[#0f2a1a] dark:text-[#4ade80]"
+                          : narrative.review_status === "rejected"
+                            ? "bg-[#ffe3dc] text-[#8b2d16] dark:bg-[#2d1518] dark:text-[#f87171]"
+                            : "bg-[#fff0d6] text-[#7a3e00] dark:bg-[#2d1f0f] dark:text-[#fbbf24]"
+                      }`}
+                    >
+                      {narrative.review_status.replace("_", " ")}
+                    </span>
+                  )}
+                </div>
               </div>
               <p className="mt-2 text-[#17211c] dark:text-[#e8ede9]" data-testid="crisis-narrative-summary">
                 {narrative.executive_summary}
@@ -1850,6 +1897,44 @@ export function CrisisResponsePanel() {
                 schema validated · citations valid · injection markers {narrative.guardrails.injection_marker_count}
                 {narrative.guardrails.injection_detected ? " (detected)" : ""}
               </p>
+              {narrative.narrative_id && (
+                <div className="mt-2 flex flex-wrap items-end gap-2 rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
+                  <label className="flex min-w-64 flex-1 flex-col gap-1">
+                    <span className="font-medium dark:text-[#e8ede9]">Narrative review note</span>
+                    <input
+                      aria-label="Narrative review note"
+                      value={narrativeReviewNote}
+                      maxLength={500}
+                      onChange={event => setNarrativeReviewNote(event.target.value)}
+                      placeholder="Required when rejecting"
+                      className="h-8 rounded border border-[#dfe5dc] px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void reviewNarrative("approved")}
+                    className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]"
+                  >
+                    Approve narrative
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void reviewNarrative("rejected")}
+                    className="rounded border border-[#efb7a5] px-3 py-1.5 font-medium text-[#8b2d16] disabled:opacity-50 dark:border-[#f87171] dark:text-[#f87171]"
+                  >
+                    Reject narrative
+                  </button>
+                  {(narrative.reviewed_by || narrative.review_note) && (
+                    <p className="text-[11px] text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-narrative-review-meta">
+                      {narrative.reviewed_by ? `Reviewed by ${narrative.reviewed_by}` : ""}
+                      {narrative.reviewed_at ? ` at ${formatTime(narrative.reviewed_at)}` : ""}
+                      {narrative.review_note ? ` · ${narrative.review_note}` : ""}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

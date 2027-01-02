@@ -1170,8 +1170,12 @@ creating plans/commands, sending alerts or changing policy. `GET
 generates an advisory narrative for a saved plan using the configured tenant
 LLM when available (or a deterministic fallback) with bounded DLP-sanitized
 evidence, injection quarantine/detection, strict schema/citation validation,
-guardrail metadata and audit; the output is advisory only and requires human
-review. Automatic containment triggers (`/api/crisis/triggers`,
+guardrail metadata and audit; the output is advisory only, persisted as a
+narrative snapshot (`GET /api/crisis/plans/{plan_id}/narratives` and
+`GET /api/crisis/narratives/{narrative_id}`), and requires human review
+(`POST /api/crisis/narratives/{narrative_id}/review` with
+`approved`/`rejected` + optional/required note, audit
+`CRISIS_NARRATIVE_REVIEW`). Automatic containment triggers (`/api/crisis/triggers`,
 `/{rule_id}`, `/{rule_id}/evaluate`) let operators define tenant rules by
 built-in scenario or custom affected algorithms with minimum severity/count
 thresholds, cooldown, and optional automatic containment activation. A

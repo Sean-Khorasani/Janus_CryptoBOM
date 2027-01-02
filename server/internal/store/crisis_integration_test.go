@@ -25,6 +25,7 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	host := tenant + "-host"
 	otherHost := other + "-host"
 	t.Cleanup(func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_narratives WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_actions WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_plans WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_drills WHERE tenant_id IN ($1,$2)`, tenant, other)
@@ -554,7 +555,60 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 		t.Fatalf("reopened synced action = %+v", syncedAction)
 	}
 
-	// DSAR export includes crisis plans/actions/drills/trigger rules; purge removes them.
+	// Crisis narrative snapshots: create/list/get/review isolation and errors.
+	narrativeID := uuid.NewString()
+	narrativeReport := json.RawMessage(`{"schema_version":"janus-crisis-narrative-v1","narrative_id":"` + narrativeID + `","plan_id":"` + plan.PlanID + `","review_status":"pending_review"}`)
+	narrative := &CrisisNarrativeRecord{
+		NarrativeID: narrativeID, TenantID: tenant, PlanID: plan.PlanID, CreatedBy: "op-a",
+		Source: "deterministic_fallback", ReviewStatus: "pending_review", Report: narrativeReport,
+		CreatedAt: now.Add(9 * time.Minute),
+	}
+	if err := pg.CreateCrisisNarrative(ctx, narrative); err != nil {
+		t.Fatalf("create crisis narrative: %v", err)
+	}
+	if narrative.NarrativeID != narrativeID || narrative.ReviewStatus != "pending_review" || len(narrative.Report) != 0 {
+		t.Fatalf("created narrative = %+v", narrative)
+	}
+	narrativeList, err := pg.ListCrisisNarratives(ctx, tenant, plan.PlanID, 10)
+	if err != nil || len(narrativeList) != 1 || narrativeList[0].NarrativeID != narrativeID ||
+		narrativeList[0].CreatedBy != "op-a" || narrativeList[0].Source != "deterministic_fallback" ||
+		narrativeList[0].ReviewStatus != "pending_review" || len(narrativeList[0].Report) != 0 ||
+		narrativeList[0].CreatedAt.IsZero() {
+		t.Fatalf("list crisis narratives = %+v err=%v", narrativeList, err)
+	}
+	loadedNarrative, err := pg.GetCrisisNarrative(ctx, tenant, narrativeID)
+	var loadedNarrativeReport map[string]any
+	if err != nil || loadedNarrative.PlanID != plan.PlanID || loadedNarrative.CreatedBy != "op-a" ||
+		loadedNarrative.ReviewStatus != "pending_review" || !json.Valid(loadedNarrative.Report) ||
+		json.Unmarshal(loadedNarrative.Report, &loadedNarrativeReport) != nil ||
+		loadedNarrativeReport["narrative_id"] != narrativeID || loadedNarrativeReport["plan_id"] != plan.PlanID {
+		t.Fatalf("loaded crisis narrative = %+v report=%s err=%v", loadedNarrative, string(loadedNarrative.Report), err)
+	}
+	if _, err := pg.GetCrisisNarrative(ctx, other, narrativeID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant narrative get err = %v, want ErrNoRows", err)
+	}
+	if otherList, err := pg.ListCrisisNarratives(ctx, other, plan.PlanID, 10); err != nil || len(otherList) != 0 {
+		t.Fatalf("cross-tenant narrative list = %+v err=%v", otherList, err)
+	}
+	if _, err := pg.ReviewCrisisNarrative(ctx, tenant, narrativeID, "maybe", "", "op-b", now); err == nil {
+		t.Fatal("invalid narrative review decision should fail")
+	}
+	if _, err := pg.ReviewCrisisNarrative(ctx, other, narrativeID, "approved", "", "op-b", now); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant narrative review err = %v, want ErrNoRows", err)
+	}
+	reviewedAt := now.Add(10 * time.Minute)
+	reviewedNarrative, err := pg.ReviewCrisisNarrative(ctx, tenant, narrativeID, "approved", "Reviewed by commander", "op-b", reviewedAt)
+	if err != nil || reviewedNarrative.ReviewStatus != "approved" || reviewedNarrative.ReviewNote != "Reviewed by commander" ||
+		reviewedNarrative.ReviewedBy != "op-b" || reviewedNarrative.ReviewedAt == nil || !reviewedNarrative.ReviewedAt.Equal(reviewedAt) {
+		t.Fatalf("reviewed narrative = %+v err=%v", reviewedNarrative, err)
+	}
+	reloadedNarrative, err := pg.GetCrisisNarrative(ctx, tenant, narrativeID)
+	if err != nil || reloadedNarrative.ReviewStatus != "approved" || reloadedNarrative.ReviewNote != "Reviewed by commander" ||
+		reloadedNarrative.ReviewedBy != "op-b" || reloadedNarrative.ReviewedAt == nil || len(reloadedNarrative.Report) == 0 {
+		t.Fatalf("reloaded reviewed narrative = %+v err=%v", reloadedNarrative, err)
+	}
+
+	// DSAR export includes crisis plans/actions/drills/trigger rules/narratives; purge removes them.
 	exp, err := pg.ExportTenantData(ctx, tenant)
 	if err != nil {
 		t.Fatalf("export tenant data: %v", err)
@@ -574,11 +628,15 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	if err := json.Unmarshal(exp.CrisisTriggerRules, &exportedRules); err != nil || len(exportedRules) != 1 || exportedRules[0]["rule_id"] != rule.RuleID {
 		t.Fatalf("exported crisis trigger rules = %s err=%v", string(exp.CrisisTriggerRules), err)
 	}
+	var exportedNarratives []map[string]any
+	if err := json.Unmarshal(exp.CrisisNarratives, &exportedNarratives); err != nil || len(exportedNarratives) != 1 || exportedNarratives[0]["narrative_id"] != narrativeID {
+		t.Fatalf("exported crisis narratives = %s err=%v", string(exp.CrisisNarratives), err)
+	}
 	counts, err := pg.PurgeTenantData(ctx, tenant)
 	if err != nil {
 		t.Fatalf("purge tenant data: %v", err)
 	}
-	if counts["crisis_actions"] != 2 || counts["crisis_plans"] != 1 || counts["crisis_drills"] != 1 || counts["crisis_trigger_rules"] != 1 {
+	if counts["crisis_actions"] != 2 || counts["crisis_plans"] != 1 || counts["crisis_drills"] != 1 || counts["crisis_trigger_rules"] != 1 || counts["crisis_narratives"] != 1 {
 		t.Fatalf("purge crisis counts = %+v", counts)
 	}
 	if _, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID); !errors.Is(err, pgx.ErrNoRows) {
@@ -589,5 +647,8 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	}
 	if _, err := pg.GetCrisisTriggerRule(ctx, tenant, rule.RuleID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("trigger rule after purge err = %v, want ErrNoRows", err)
+	}
+	if _, err := pg.GetCrisisNarrative(ctx, tenant, narrativeID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("narrative after purge err = %v, want ErrNoRows", err)
 	}
 }

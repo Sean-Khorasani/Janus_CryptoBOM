@@ -117,6 +117,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     drillDetails: [] as string[],
     drillExports: [] as string[],
     narratives: [] as Array<{ plan_id: string; body: Record<string, unknown> }>,
+    narrativeReviews: [] as Array<{ id: string; body: Record<string, unknown> }>,
   };
   const drillHistory: Array<Record<string, unknown>> = [];
   const drillReports = new Map<string, Record<string, unknown>>();
@@ -185,6 +186,30 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
         : {}),
     };
   };
+
+  const narrativeBase = () => ({
+    schema_version: "janus-crisis-narrative-v1",
+    narrative_id: "narr-1",
+    plan_id: "plan-1",
+    generated_at: "2027-07-01T09:25:30Z",
+    source: "llm",
+    llm_used: true,
+    advisory_only: true,
+    human_review_required: true,
+    model: "gpt-4o-mini",
+    executive_summary: "Prioritize Payments and verify remediation before resolving the Q-Day plan.",
+    key_risks: ["RSA exposure remains in Payments.", "Containment policy is inactive."],
+    recommended_next_steps: ["Activate containment if approved.", "Run fresh scans and review verification evidence."],
+    citations: ["plan:plan-1", "scenario:qday_public_key", "service:Payments"],
+    evidence_sha256: "a".repeat(64),
+    review_status: "pending_review",
+    guardrails: {
+      bounded_evidence: true, max_evidence_bytes: 65536, dlp_sanitized: true,
+      injection_detected: false, injection_marker_count: 0, llm_attempted: true,
+      llm_validated: true, schema_valid: true, citations_valid: true, citation_count: 3,
+      prompt_name: "crisis-narrative", prompt_version: "1.0",
+    },
+  });
 
   await page.route("**/api/**", route => {
     const request = route.request();
@@ -340,28 +365,19 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     if (path === "/api/crisis/plans/plan-1/narrative" && method === "POST") {
       const body = (request.postDataJSON() || {}) as Record<string, unknown>;
       captured.narratives.push({ plan_id: "plan-1", body });
+      return route.fulfill({ status: 200, json: narrativeBase() });
+    }
+    if (path === "/api/crisis/narratives/narr-1/review" && method === "POST") {
+      const body = (request.postDataJSON() || {}) as Record<string, unknown>;
+      captured.narrativeReviews.push({ id: "narr-1", body });
       return route.fulfill({
         status: 200,
         json: {
-          schema_version: "janus-crisis-narrative-v1",
-          plan_id: "plan-1",
-          generated_at: "2027-07-01T09:25:30Z",
-          source: "llm",
-          llm_used: true,
-          advisory_only: true,
-          human_review_required: true,
-          model: "gpt-4o-mini",
-          executive_summary: "Prioritize Payments and verify remediation before resolving the Q-Day plan.",
-          key_risks: ["RSA exposure remains in Payments.", "Containment policy is inactive."],
-          recommended_next_steps: ["Activate containment if approved.", "Run fresh scans and review verification evidence."],
-          citations: ["plan:plan-1", "scenario:qday_public_key", "service:Payments"],
-          evidence_sha256: "a".repeat(64),
-          guardrails: {
-            bounded_evidence: true, max_evidence_bytes: 65536, dlp_sanitized: true,
-            injection_detected: false, injection_marker_count: 0, llm_attempted: true,
-            llm_validated: true, schema_valid: true, citations_valid: true, citation_count: 3,
-            prompt_name: "crisis-narrative", prompt_version: "1.0",
-          },
+          ...narrativeBase(),
+          review_status: String(body.decision || "pending_review"),
+          review_note: String(body.note || ""),
+          reviewed_by: "admin-crisis",
+          reviewed_at: "2027-07-01T09:27:00Z",
         },
       });
     }
@@ -602,6 +618,16 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     "Generated advisory narrative (llm).",
   );
   expect(captured.narratives).toEqual([{ plan_id: "plan-1", body: {} }]);
+  await expect(page.getByTestId("crisis-narrative-review-status")).toHaveText("pending review");
+  await page.getByLabel("Narrative review note").fill("Reviewed by incident commander");
+  await page.getByRole("button", { name: "Approve narrative" }).click();
+  await expect(page.getByTestId("crisis-narrative-review-status")).toHaveText("approved");
+  await expect(page.getByTestId("crisis-narrative-review-meta")).toContainText("Reviewed by admin-crisis");
+  await expect(page.getByTestId("crisis-narrative-review-meta")).toContainText("Reviewed by incident commander");
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText("Narrative narr-1 approved.");
+  expect(captured.narrativeReviews).toEqual([
+    { id: "narr-1", body: { decision: "approved", note: "Reviewed by incident commander" } },
+  ]);
 
   // Resolve and reopen plan status.
   await page.getByRole("button", { name: "Resolve plan" }).click();

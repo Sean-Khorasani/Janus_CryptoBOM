@@ -417,9 +417,21 @@ execute commands, activate policy or bypass gates (`advisory_only: true`,
   `llm_attempted`, `llm_validated`, `schema_valid`, `citations_valid`,
   `citation_count`, prompt name/version). `CRISIS_NARRATIVE` is audited with
   source/model/guardrail counts.
+- **Persistence and reviewer sign-off:** each generated narrative is stored
+  in `crisis_narratives` (migration 136) as an immutable response snapshot
+  (`narrative_id`, source/model, full report JSON, `review_status` default
+  `pending_review`, created_by/at; DSAR export + tenant purge). `GET
+  /api/crisis/plans/{plan_id}/narratives` lists summaries newest first
+  (`limit` 1-100), `GET /api/crisis/narratives/{narrative_id}` returns the
+  stored report and review state, and `POST
+  /api/crisis/narratives/{narrative_id}/review` records `approved`/`rejected`
+  with an optional note (required when rejecting, <=500 chars, no control
+  chars), reviewed_by/reviewed_at and `CRISIS_NARRATIVE_REVIEW` audit. Review
+  state does not alter the stored generated text or plan/action state.
 - **UI:** Crisis Response saved-plan actions include **Generate narrative**,
-  rendering source/model/fallback, executive summary, key risks, next steps,
-  citations and the guardrail summary.
+  rendering source/model/fallback, narrative id, review status,
+  executive summary, key risks, next steps, citations, guardrail summary and
+  review note/Approve/Reject controls with reviewer metadata.
 
 ### Per-priority SLA timers
 
@@ -645,9 +657,10 @@ Next phases (not yet automated):
 6. **LLM-assisted planning with guardrails:** advisory narrative summaries,
    key risks and next steps are grounded in the deterministic plan with bounded
    evidence, DLP, injection quarantine, strict schema/citation validation,
-   deterministic fallback, provenance and human-review flags; remaining work is
-   persisted reviewer sign-off/edit history and multi-audience variants. LLM
-   output never bypasses execution gates.
+   deterministic fallback, provenance, persisted snapshots, reviewer
+   approve/reject sign-off and UI review controls; remaining work is manual
+   narrative editing and multi-audience variants. LLM output never bypasses
+   execution gates.
 7. **Scale and metrics:** crisis-specific Prometheus metrics, alert rules
    (`JanusCrisisContainmentActive`, `JanusCrisisAutoActionsPending`,
    `JanusCrisisBlockedActions`, `JanusCrisisCriticalServices`,

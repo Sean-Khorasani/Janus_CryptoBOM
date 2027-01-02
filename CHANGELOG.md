@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Persisted crisis narrative snapshots with reviewer sign-off (JT-083):
+  migration 136 adds tenant-scoped `crisis_narratives` (plan FK cascade, source,
+  model, full report JSONB, review status/note/reviewer/time; DSAR export +
+  purge). Narrative generation now stores each snapshot and returns
+  `narrative_id`/`review_status: pending_review`; added
+  `GET /api/crisis/plans/{plan_id}/narratives`,
+  `GET /api/crisis/narratives/{narrative_id}` and
+  `POST /api/crisis/narratives/{narrative_id}/review`
+  (`approved`/`rejected`, note required on rejection, max 500 without control
+  chars, audit `CRISIS_NARRATIVE_REVIEW`). Crisis Response UI adds review
+  status badge, review note input, Approve/Reject controls and reviewer
+  metadata. Tests cover handler list/get/review validation/tenant isolation/
+  audit/persistence, live Postgres snapshot/review/DSAR/purge and Playwright
+  review flow; OpenAPI/API_REFERENCE/GUIDE/CRISIS_RESPONSE updated.
 - Live telemetry-driven crisis trigger evaluation (JT-083): gRPC
   `StreamTelemetry` now invokes a wired `EvaluateCrisisTriggersOnTelemetry`
   hook after storing each payload (detached goroutine tracked by the graceful

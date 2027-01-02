@@ -66,6 +66,10 @@ type Store interface {
 	DeleteCrisisTriggerRule(ctx context.Context, tenantID, ruleID string) (bool, error)
 	ListDueCrisisTriggerRules(ctx context.Context, now time.Time) ([]CrisisTriggerRule, error)
 	MarkCrisisTriggerFired(ctx context.Context, tenantID, ruleID, planID string, now time.Time) error
+	CreateCrisisNarrative(ctx context.Context, n *CrisisNarrativeRecord) error
+	GetCrisisNarrative(ctx context.Context, tenantID, narrativeID string) (*CrisisNarrativeRecord, error)
+	ListCrisisNarratives(ctx context.Context, tenantID, planID string, limit int) ([]CrisisNarrativeRecord, error)
+	ReviewCrisisNarrative(ctx context.Context, tenantID, narrativeID, decision, note, actor string, now time.Time) (*CrisisNarrativeRecord, error)
 	CrisisResponseMetrics(ctx context.Context) ([]CrisisTenantMetrics, error)
 	GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
@@ -3365,6 +3369,24 @@ CREATE TABLE IF NOT EXISTS crisis_trigger_rules (
 );
 CREATE INDEX IF NOT EXISTS idx_crisis_trigger_rules_tenant
   ON crisis_trigger_rules(tenant_id, enabled);
+`},
+	{136, "Crisis narrative snapshots and reviewer sign-off", `
+CREATE TABLE IF NOT EXISTS crisis_narratives (
+  narrative_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  plan_id UUID NOT NULL REFERENCES crisis_plans(plan_id) ON DELETE CASCADE,
+  created_by TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  review_status TEXT NOT NULL DEFAULT 'pending_review',
+  review_note TEXT NOT NULL DEFAULT '',
+  reviewed_by TEXT NOT NULL DEFAULT '',
+  reviewed_at TIMESTAMPTZ,
+  report JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_crisis_narratives_plan
+  ON crisis_narratives(tenant_id, plan_id, created_at DESC);
 `},
 }
 
@@ -8268,6 +8290,7 @@ type TenantDataExport struct {
 	CrisisActions             json.RawMessage `json:"crisis_actions"`
 	CrisisDrills              json.RawMessage `json:"crisis_drills"`
 	CrisisTriggerRules        json.RawMessage `json:"crisis_trigger_rules"`
+	CrisisNarratives          json.RawMessage `json:"crisis_narratives"`
 	Notes                     string          `json:"notes,omitempty"`
 }
 
@@ -8403,6 +8426,7 @@ ORDER BY username, tenant_id`, nil},
 		{&out.CrisisActions, `SELECT * FROM crisis_actions WHERE tenant_id=$1 ORDER BY plan_id, priority_rank, action_id`, nil},
 		{&out.CrisisDrills, `SELECT * FROM crisis_drills WHERE tenant_id=$1 ORDER BY created_at DESC, drill_id`, nil},
 		{&out.CrisisTriggerRules, `SELECT * FROM crisis_trigger_rules WHERE tenant_id=$1 ORDER BY created_at, rule_id`, nil},
+		{&out.CrisisNarratives, `SELECT * FROM crisis_narratives WHERE tenant_id=$1 ORDER BY created_at, narrative_id`, nil},
 	}
 	for _, sec := range sections {
 		raw, err := p.exportJSON(ctx, sec.sql, sec.strip, tenantID)
@@ -8524,6 +8548,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"migration_approval_policies", `DELETE FROM migration_approval_policies WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
+		{"crisis_narratives", `DELETE FROM crisis_narratives WHERE tenant_id=$1`},
 		{"crisis_actions", `DELETE FROM crisis_actions WHERE tenant_id=$1`},
 		{"crisis_plans", `DELETE FROM crisis_plans WHERE tenant_id=$1`},
 		{"crisis_drills", `DELETE FROM crisis_drills WHERE tenant_id=$1`},

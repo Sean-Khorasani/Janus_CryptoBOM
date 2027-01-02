@@ -40,6 +40,9 @@ type crisisMockStore struct {
 	ruleSeq          int
 	wavePlans        []store.WavePlan
 	slaPolicies      []store.CaseSLAPolicy
+	narratives       map[string]*store.CrisisNarrativeRecord
+	narrativeOrder   []string
+	narrativeSeq     int
 	audits           []store.AuditLog
 	cases            []store.SOCCase
 	commands         []*pb.MigrationCommand
@@ -65,6 +68,7 @@ func newCrisisMockStore() *crisisMockStore {
 		plans:          map[string]*crisis.Plan{},
 		drills:         map[string]*store.CrisisDrill{},
 		rules:          map[string]*store.CrisisTriggerRule{},
+		narratives:     map[string]*store.CrisisNarrativeRecord{},
 		policyState:    map[string]string{},
 		policyProfiles: map[string]map[string]string{},
 		assets: []store.Asset{
@@ -288,6 +292,100 @@ func (m *crisisMockStore) UpdateCrisisPlanStatus(_ context.Context, tenantID, pl
 	}
 	return m.GetCrisisPlan(context.Background(), tenantID, planID)
 }
+func cloneCrisisNarrativeRecord(n *store.CrisisNarrativeRecord, withReport bool) store.CrisisNarrativeRecord {
+	c := *n
+	if withReport {
+		c.Report = append(json.RawMessage(nil), n.Report...)
+	} else {
+		c.Report = nil
+	}
+	if n.ReviewedAt != nil {
+		t := *n.ReviewedAt
+		c.ReviewedAt = &t
+	}
+	return c
+}
+
+func (m *crisisMockStore) CreateCrisisNarrative(_ context.Context, n *store.CrisisNarrativeRecord) error {
+	if n == nil {
+		return fmt.Errorf("nil crisis narrative")
+	}
+	if n.NarrativeID == "" {
+		m.narrativeSeq++
+		n.NarrativeID = fmt.Sprintf("narr-%d", m.narrativeSeq)
+	}
+	if n.TenantID == "" {
+		n.TenantID = "default"
+	}
+	if n.ReviewStatus == "" {
+		n.ReviewStatus = "pending_review"
+	}
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = time.Now().UTC()
+	}
+	c := cloneCrisisNarrativeRecord(n, true)
+	if len(c.Report) == 0 {
+		c.Report = json.RawMessage(`{}`)
+	}
+	m.narratives[c.NarrativeID] = &c
+	m.narrativeOrder = append([]string{c.NarrativeID}, m.narrativeOrder...)
+	n.Report = nil
+	return nil
+}
+
+func (m *crisisMockStore) GetCrisisNarrative(_ context.Context, tenantID, narrativeID string) (*store.CrisisNarrativeRecord, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	n, ok := m.narratives[narrativeID]
+	if !ok || n.TenantID != tenantID {
+		return nil, pgx.ErrNoRows
+	}
+	c := cloneCrisisNarrativeRecord(n, true)
+	return &c, nil
+}
+
+func (m *crisisMockStore) ListCrisisNarratives(_ context.Context, tenantID, planID string, limit int) ([]store.CrisisNarrativeRecord, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	out := []store.CrisisNarrativeRecord{}
+	for _, id := range m.narrativeOrder {
+		n := m.narratives[id]
+		if n == nil || n.TenantID != tenantID || n.PlanID != planID {
+			continue
+		}
+		out = append(out, cloneCrisisNarrativeRecord(n, false))
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (m *crisisMockStore) ReviewCrisisNarrative(_ context.Context, tenantID, narrativeID, decision, note, actor string, now time.Time) (*store.CrisisNarrativeRecord, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	n, ok := m.narratives[narrativeID]
+	if !ok || n.TenantID != tenantID {
+		return nil, pgx.ErrNoRows
+	}
+	n.ReviewStatus = strings.ToLower(strings.TrimSpace(decision))
+	n.ReviewNote = note
+	n.ReviewedBy = actor
+	t := now.UTC()
+	n.ReviewedAt = &t
+	c := cloneCrisisNarrativeRecord(n, false)
+	return &c, nil
+}
+
 func (m *crisisMockStore) ListCaseSLAPolicies(_ context.Context, tenantID string) ([]store.CaseSLAPolicy, error) {
 	if tenantID == "" {
 		tenantID = "default"
@@ -2833,7 +2931,8 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &fallback); err != nil {
 		t.Fatal(err)
 	}
-	if fallback.SchemaVersion != crisisNarrativeSchemaVersion || fallback.PlanID != plan.PlanID ||
+	if fallback.SchemaVersion != crisisNarrativeSchemaVersion || fallback.NarrativeID == "" ||
+		fallback.PlanID != plan.PlanID || fallback.ReviewStatus != "pending_review" ||
 		fallback.Source != "deterministic_fallback" || fallback.LLMUsed || !fallback.AdvisoryOnly ||
 		!fallback.HumanReviewRequired || fallback.FallbackReason != "llm_disabled" || fallback.Model != "" ||
 		!strings.Contains(fallback.ExecutiveSummary, "Q-Day narrative plan") ||
@@ -2854,9 +2953,16 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 	}
 	last := st.audits[len(st.audits)-1]
 	if last.Action != "CRISIS_NARRATIVE" || last.TenantID != "tenant-a" || last.Username != "op-a" ||
+		!strings.Contains(last.Details, "narrative_id="+fallback.NarrativeID) ||
 		!strings.Contains(last.Details, "plan_id="+plan.PlanID) || !strings.Contains(last.Details, "source=deterministic_fallback") ||
 		!strings.Contains(last.Details, "fallback_reason=llm_disabled") || !strings.Contains(last.Details, "llm_attempted=false") {
 		t.Fatalf("fallback narrative audit = %+v", last)
+	}
+	if storedNarrative := st.narratives[fallback.NarrativeID]; storedNarrative == nil || storedNarrative.PlanID != plan.PlanID ||
+		storedNarrative.CreatedBy != "op-a" || storedNarrative.ReviewStatus != "pending_review" ||
+		storedNarrative.Source != "deterministic_fallback" || len(storedNarrative.Report) == 0 ||
+		!strings.Contains(string(storedNarrative.Report), `"narrative_id":"`+fallback.NarrativeID+`"`) {
+		t.Fatalf("stored fallback narrative = %+v", storedNarrative)
 	}
 
 	// Valid LLM output is strictly validated and returned.
@@ -2906,6 +3012,7 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 		t.Fatal(err)
 	}
 	if llmResp.Source != "llm" || !llmResp.LLMUsed || llmResp.Model != "gpt-4o-mini" ||
+		llmResp.NarrativeID == "" || llmResp.NarrativeID == fallback.NarrativeID || llmResp.ReviewStatus != "pending_review" ||
 		llmResp.FallbackReason != "" || !strings.Contains(llmResp.ExecutiveSummary, "Advisory narrative for plan "+plan.PlanID) ||
 		len(llmResp.KeyRisks) != 1 || len(llmResp.RecommendedNextSteps) != 2 ||
 		len(llmResp.Citations) != 3 || llmResp.Citations[0] != "plan:"+plan.PlanID ||
@@ -2948,6 +3055,156 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 		!strings.Contains(last.Details, "llm_validated=false") || !strings.Contains(last.Details, "fallback_reason=llm_error") {
 		t.Fatalf("invalid LLM fallback audit = %+v", last)
 	}
+	// Persisted narrative history listing and detail are tenant-scoped.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/"+plan.PlanID+"/narratives", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Total-Count") != "3" {
+		t.Fatalf("list narratives = %d count=%q body=%s", rec.Code, rec.Header().Get("X-Total-Count"), rec.Body.String())
+	}
+	var history []store.CrisisNarrativeRecord
+	if err := json.Unmarshal(rec.Body.Bytes(), &history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 3 || history[0].NarrativeID == "" || history[0].Report != nil || history[0].PlanID != plan.PlanID ||
+		history[0].ReviewStatus != "pending_review" || history[len(history)-1].NarrativeID != fallback.NarrativeID {
+		t.Fatalf("narrative history = %+v", history)
+	}
+	for _, path := range []string{
+		"/api/crisis/plans/" + plan.PlanID + "/narratives?limit=0",
+		"/api/crisis/plans/" + plan.PlanID + "/narratives?limit=101",
+		"/api/crisis/plans/" + plan.PlanID + "/narratives?limit=x",
+	} {
+		rec = httptest.NewRecorder()
+		api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, path, "", "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("list narratives %s = %d, want 400", path, rec.Code)
+		}
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/"+plan.PlanID+"/narratives?limit=1", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Total-Count") != "1" {
+		t.Fatalf("limited narrative history = %d count=%q", rec.Code, rec.Header().Get("X-Total-Count"))
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &history); err != nil || len(history) != 1 {
+		t.Fatalf("limited narrative history body = %s err=%v", rec.Body.String(), err)
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/missing/narratives", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing plan narratives = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+plan.PlanID+"/narratives", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST plan narratives = %d", rec.Code)
+	}
+
+	narrativeHandler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisNarrativeByID))
+	doNarrativeReq := func(method, path, body, role, tenant string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		narrativeHandler.ServeHTTP(w, iamCtxRequest(method, path, body, "op-a", role, tenant))
+		return w
+	}
+	detailPath := "/api/crisis/narratives/" + llmResp.NarrativeID
+	w = doNarrativeReq(http.MethodGet, detailPath, "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET narrative detail = %d %s", w.Code, w.Body.String())
+	}
+	var detail crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.NarrativeID != llmResp.NarrativeID || detail.PlanID != plan.PlanID || detail.ReviewStatus != "pending_review" ||
+		detail.ExecutiveSummary != llmResp.ExecutiveSummary || len(detail.Citations) != 3 || detail.Guardrails.PromptName != "crisis-narrative" {
+		t.Fatalf("narrative detail = %+v", detail)
+	}
+	if w := doNarrativeReq(http.MethodGet, detailPath, "", "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer narrative detail = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodGet, detailPath, "", "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant narrative detail = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodPost, detailPath, "{}", "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST narrative detail = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodGet, detailPath+"/review", "", "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET narrative review = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodGet, detailPath+"/nope", "", "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown narrative route = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodGet, "/api/crisis/narratives/", "", "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("empty narrative id = %d", w.Code)
+	}
+
+	reviewPath := detailPath + "/review"
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{bad`, http.StatusBadRequest},
+		{`{}`, http.StatusBadRequest},
+		{`{"decision":"maybe"}`, http.StatusBadRequest},
+		{`{"decision":"rejected"}`, http.StatusBadRequest},
+		{`{"decision":"approved","note":"` + strings.Repeat("n", 501) + `"}`, http.StatusBadRequest},
+		{`{"decision":"approved","note":"bad\nnote"}`, http.StatusBadRequest},
+	} {
+		if w := doNarrativeReq(http.MethodPost, reviewPath, tc.body, "operator", "tenant-a"); w.Code != tc.code {
+			t.Fatalf("review validation %s = %d %s, want %d", tc.body, w.Code, w.Body.String(), tc.code)
+		}
+	}
+	if w := doNarrativeReq(http.MethodPost, reviewPath, `{"decision":"approved"}`, "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer review = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodPost, "/api/crisis/narratives/missing/review", `{"decision":"approved"}`, "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("missing narrative review = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodPost, reviewPath, `{"decision":"approved"}`, "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant review = %d", w.Code)
+	}
+	w = doNarrativeReq(http.MethodPost, reviewPath, `{"decision":"approved","note":"Reviewed by incident commander"}`, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("approve narrative = %d %s", w.Code, w.Body.String())
+	}
+	var approved crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &approved); err != nil {
+		t.Fatal(err)
+	}
+	if approved.NarrativeID != llmResp.NarrativeID || approved.ReviewStatus != "approved" ||
+		approved.ReviewNote != "Reviewed by incident commander" || approved.ReviewedBy != "op-a" ||
+		approved.ReviewedAt == nil || approved.ExecutiveSummary != llmResp.ExecutiveSummary ||
+		approved.Guardrails.CitationCount != 3 || !approved.AdvisoryOnly || !approved.HumanReviewRequired {
+		t.Fatalf("approved narrative = %+v", approved)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_NARRATIVE_REVIEW" ||
+		!strings.Contains(last.Details, "narrative_id="+llmResp.NarrativeID) ||
+		!strings.Contains(last.Details, "plan_id="+plan.PlanID) || !strings.Contains(last.Details, "decision=approved") ||
+		!strings.Contains(last.Details, "reviewer=op-a") || !strings.Contains(last.Details, "tenant=tenant-a") {
+		t.Fatalf("narrative review audit = %+v", last)
+	}
+	// Rejected reviews require a reason; rejected status persists and is returned by detail.
+	w = doNarrativeReq(http.MethodPost, "/api/crisis/narratives/"+fallback.NarrativeID+"/review", `{"decision":"rejected","note":"Needs updated containment evidence"}`, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("reject narrative = %d %s", w.Code, w.Body.String())
+	}
+	var rejected crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &rejected); err != nil {
+		t.Fatal(err)
+	}
+	if rejected.ReviewStatus != "rejected" || rejected.ReviewNote != "Needs updated containment evidence" ||
+		rejected.ReviewedBy != "op-a" || rejected.ReviewedAt == nil || rejected.NarrativeID != fallback.NarrativeID {
+		t.Fatalf("rejected narrative = %+v", rejected)
+	}
+	w = doNarrativeReq(http.MethodGet, detailPath, "", "operator", "tenant-a")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"review_status":"approved"`) ||
+		!strings.Contains(w.Body.String(), `"reviewed_by":"op-a"`) {
+		t.Fatalf("approved narrative detail after review = %d %s", w.Code, w.Body.String())
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_NARRATIVE_REVIEW" ||
+		!strings.Contains(last.Details, "decision=rejected") || !strings.Contains(last.Details, "note_chars=34") {
+		t.Fatalf("rejected narrative audit = %+v", last)
+	}
+
 	// Narrative generation never mutates the plan or actions.
 	if stored := st.plans[plan.PlanID]; stored == nil || stored.Status != crisis.PlanStatusActive ||
 		len(stored.Actions) != len(plan.Actions) {

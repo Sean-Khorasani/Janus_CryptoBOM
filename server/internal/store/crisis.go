@@ -806,6 +806,133 @@ RETURNING p.plan_id::text`, tenantID, planIDs, now)
 	return result, nil
 }
 
+// CrisisNarrativeRecord persists a generated advisory crisis narrative
+// snapshot plus its reviewer sign-off state. Report is the full JSON response
+// stored at generation time and is omitted from list summaries.
+type CrisisNarrativeRecord struct {
+	NarrativeID  string          `json:"narrative_id"`
+	TenantID     string          `json:"tenant_id"`
+	PlanID       string          `json:"plan_id"`
+	CreatedBy    string          `json:"created_by,omitempty"`
+	Source       string          `json:"source"`
+	Model        string          `json:"model,omitempty"`
+	ReviewStatus string          `json:"review_status"`
+	ReviewNote   string          `json:"review_note,omitempty"`
+	ReviewedBy   string          `json:"reviewed_by,omitempty"`
+	ReviewedAt   *time.Time      `json:"reviewed_at,omitempty"`
+	Report       json.RawMessage `json:"report,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+}
+
+// CreateCrisisNarrative stores a generated narrative snapshot.
+func (p *Postgres) CreateCrisisNarrative(ctx context.Context, n *CrisisNarrativeRecord) error {
+	if n == nil {
+		return errors.New("nil crisis narrative")
+	}
+	if n.TenantID == "" {
+		n.TenantID = "default"
+	}
+	if n.NarrativeID == "" {
+		n.NarrativeID = uuid.NewString()
+	}
+	if n.ReviewStatus == "" {
+		n.ReviewStatus = "pending_review"
+	}
+	if n.Source == "" {
+		n.Source = "deterministic_fallback"
+	}
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = time.Now().UTC()
+	}
+	if len(n.Report) == 0 {
+		n.Report = json.RawMessage(`{}`)
+	}
+	_, err := p.pool.Exec(ctx, `INSERT INTO crisis_narratives
+(narrative_id, tenant_id, plan_id, created_by, source, model, review_status, review_note, reviewed_by, reviewed_at, report, created_at)
+VALUES ($1::uuid,$2,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12)`,
+		n.NarrativeID, n.TenantID, n.PlanID, n.CreatedBy, n.Source, n.Model, n.ReviewStatus,
+		n.ReviewNote, n.ReviewedBy, n.ReviewedAt, string(n.Report), n.CreatedAt)
+	if err != nil {
+		return err
+	}
+	n.Report = nil
+	return nil
+}
+
+// GetCrisisNarrative returns one tenant-scoped narrative snapshot including report.
+func (p *Postgres) GetCrisisNarrative(ctx context.Context, tenantID, narrativeID string) (*CrisisNarrativeRecord, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var n CrisisNarrativeRecord
+	var report string
+	err := p.pool.QueryRow(ctx, `SELECT narrative_id::text, tenant_id, plan_id::text, created_by, source, model,
+  review_status, review_note, reviewed_by, reviewed_at, report::text, created_at
+FROM crisis_narratives WHERE tenant_id=$1 AND narrative_id::text=$2`, tenantID, narrativeID).Scan(
+		&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model,
+		&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &report, &n.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	n.Report = json.RawMessage(report)
+	return &n, nil
+}
+
+// ListCrisisNarratives returns tenant/plan narrative summaries newest first.
+func (p *Postgres) ListCrisisNarratives(ctx context.Context, tenantID, planID string, limit int) ([]CrisisNarrativeRecord, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	rows, err := p.pool.Query(ctx, `SELECT narrative_id::text, tenant_id, plan_id::text, created_by, source, model,
+  review_status, review_note, reviewed_by, reviewed_at, created_at
+FROM crisis_narratives WHERE tenant_id=$1 AND plan_id::text=$2
+ORDER BY created_at DESC, narrative_id ASC LIMIT $3`, tenantID, planID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CrisisNarrativeRecord{}
+	for rows.Next() {
+		var n CrisisNarrativeRecord
+		if err := rows.Scan(&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model,
+			&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &n.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ReviewCrisisNarrative records an approved/rejected reviewer sign-off.
+func (p *Postgres) ReviewCrisisNarrative(ctx context.Context, tenantID, narrativeID, decision, note, actor string, now time.Time) (*CrisisNarrativeRecord, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	decision = strings.ToLower(strings.TrimSpace(decision))
+	if decision != "approved" && decision != "rejected" {
+		return nil, errors.New("decision must be approved or rejected")
+	}
+	var n CrisisNarrativeRecord
+	err := p.pool.QueryRow(ctx, `UPDATE crisis_narratives
+SET review_status=$3, review_note=$4, reviewed_by=$5, reviewed_at=$6
+WHERE tenant_id=$1 AND narrative_id::text=$2
+RETURNING narrative_id::text, tenant_id, plan_id::text, created_by, source, model,
+  review_status, review_note, reviewed_by, reviewed_at, created_at`,
+		tenantID, narrativeID, decision, note, actor, now.UTC()).Scan(
+		&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model,
+		&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &n.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
 // CrisisPlanRef identifies one tenant crisis plan for background verification.
 type CrisisPlanRef struct {
 	TenantID string `json:"tenant_id"`
