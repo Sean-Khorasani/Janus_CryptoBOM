@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Database, RefreshCw, Save, Trash2 } from "lucide-react";
 import { errorMessage } from "../apiError";
-import { useFormat } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 
 type CMDBConfig = {
   configured: boolean;
@@ -45,7 +45,8 @@ const buttonClass = "inline-flex h-8 items-center gap-1.5 rounded border border-
 const primaryClass = "inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]";
 
 export function AdminCMDBPanel() {
-  const { formatDateTime: formatTime } = useFormat();
+  const { formatDateTime: formatTime, formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const [config, setConfig] = useState<CMDBConfig>({ configured: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -97,7 +98,7 @@ export function AdminCMDBPanel() {
         applyConfig({ configured: false });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load CMDB sync configuration");
+      setError(err instanceof Error ? err.message : t("cmdb.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -117,7 +118,7 @@ export function AdminCMDBPanel() {
       if (form.field_mapping.trim()) {
         const parsed = JSON.parse(form.field_mapping) as unknown;
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("Field mapping must be a JSON object of string values");
+          throw new Error(t("cmdb.invalid_mapping"));
         }
         mapping = Object.fromEntries(Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")]));
       }
@@ -138,9 +139,9 @@ export function AdminCMDBPanel() {
       if (!response.ok) throw new Error(await errorMessage(response));
       const saved = await response.json() as CMDBConfig;
       applyConfig(saved);
-      setStatus("CMDB sync configuration saved.");
+      setStatus(t("cmdb.saved"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "CMDB sync configuration save failed");
+      setError(err instanceof Error ? err.message : t("cmdb.save_failed"));
     } finally {
       setSaving(false);
     }
@@ -157,7 +158,7 @@ export function AdminCMDBPanel() {
       });
       if (!response.ok) throw new Error(await errorMessage(response));
       const result = await response.json() as CMDBSyncResult;
-      setStatus(`CMDB sync complete: ${result.matched ?? 0} matched, ${result.updated ?? 0} updated, ${result.unmatched ?? 0} unmatched, ${result.skipped ?? 0} skipped.`);
+      setStatus(tf("cmdb.sync_complete", { matched: formatNumber(result.matched ?? 0), updated: formatNumber(result.updated ?? 0), unmatched: formatNumber(result.unmatched ?? 0), skipped: formatNumber(result.skipped ?? 0) }));
       const refresh = await fetch("/api/admin/cmdb", { headers: authHeaders() });
       if (refresh.ok) {
         const refreshed = await refresh.json() as CMDBConfig;
@@ -166,7 +167,7 @@ export function AdminCMDBPanel() {
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "CMDB sync failed");
+      setError(err instanceof Error ? err.message : t("cmdb.sync_failed"));
     } finally {
       setSyncing(false);
     }
@@ -183,9 +184,9 @@ export function AdminCMDBPanel() {
       });
       if (!response.ok) throw new Error(await errorMessage(response));
       applyConfig({ configured: false });
-      setStatus("CMDB sync configuration deleted.");
+      setStatus(t("cmdb.deleted"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "CMDB sync configuration delete failed");
+      setError(err instanceof Error ? err.message : t("cmdb.delete_failed"));
     } finally {
       setSaving(false);
     }
@@ -196,65 +197,65 @@ export function AdminCMDBPanel() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 id="admin-cmdb-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
-            <Database size={16} aria-hidden="true" /> CMDB inventory sync
+            <Database size={16} aria-hidden="true" /> {t("cmdb.title")}
           </h3>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-            Fetch ServiceNow CMDB or Device42 inventory records and apply mapped owner, business service, criticality and tags to existing tenant assets. Passwords are masked after saving.
+            {t("cmdb.description")}
           </p>
         </div>
         <button type="button" className={buttonClass} onClick={() => void load()} disabled={loading}>
-          <RefreshCw size={13} aria-hidden="true" /> Refresh CMDB
+          <RefreshCw size={13} aria-hidden="true" /> {t("cmdb.refresh")}
         </button>
       </div>
       {error && <div role="alert" className="mt-2 rounded border border-[#efd2c8] bg-[#fff4ee] px-3 py-2 text-xs text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{error}</div>}
       {status && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{status}</div>}
       {loading ? (
-        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading CMDB sync configuration...</p>
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("cmdb.loading")}</p>
       ) : (
         <>
           {!config.configured && (
-            <p className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">No CMDB sync configuration yet.</p>
+            <p className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{t("cmdb.not_configured")}</p>
           )}
           {config.configured && (
             <div className="mt-2 grid gap-1 rounded border border-[#edf1ea] p-2 text-[11px] dark:border-[#2a3a30] sm:grid-cols-2">
-              <div>Last sync: {config.last_sync_status || "-"} {config.last_synced_at ? `(${formatTime(config.last_synced_at)})` : ""}</div>
-              <div>Counts: {config.last_matched ?? 0} matched / {config.last_updated ?? 0} updated / {config.last_unmatched ?? 0} unmatched / {config.last_skipped ?? 0} skipped</div>
-              <div>Password: {config.password_configured ? "configured (masked)" : "not set"}</div>
-              {config.last_sync_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">Last error: {config.last_sync_error}</div>}
+              <div>{tf("cmdb.last_sync", { status: config.last_sync_status || "-", at: config.last_synced_at ? ` (${formatTime(config.last_synced_at)})` : "" })}</div>
+              <div>{tf("cmdb.counts", { matched: formatNumber(config.last_matched ?? 0), updated: formatNumber(config.last_updated ?? 0), unmatched: formatNumber(config.last_unmatched ?? 0), skipped: formatNumber(config.last_skipped ?? 0) })}</div>
+              <div>{t("cmdb.password")} {config.password_configured ? t("cmdb.password_masked") : t("cmdb.password_not_set")}</div>
+              {config.last_sync_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">{t("cmdb.last_error")} {config.last_sync_error}</div>}
             </div>
           )}
-          <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void save(event)} aria-label="CMDB sync configuration">
+          <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void save(event)} aria-label={t("cmdb.form_aria")}>
             <label className="flex flex-col gap-1">
-              <span>Provider</span>
-              <select aria-label="CMDB provider" className={inputClass} value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value })}>
+              <span>{t("cmdb.provider")}</span>
+              <select aria-label={t("cmdb.provider_aria")} className={inputClass} value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value })}>
                 <option value="servicenow">servicenow</option>
                 <option value="device42">device42</option>
               </select>
             </label>
             <label className="flex flex-col gap-1">
-              <span>Base URL</span>
-              <input aria-label="CMDB base URL" className={inputClass} required value={form.base_url} onChange={event => setForm({ ...form, base_url: event.target.value })} placeholder={form.provider === "servicenow" ? "https://instance.service-now.com" : "https://cmdb.example"} />
+              <span>{t("cmdb.base_url")}</span>
+              <input aria-label={t("cmdb.base_url_aria")} className={inputClass} required value={form.base_url} onChange={event => setForm({ ...form, base_url: event.target.value })} placeholder={form.provider === "servicenow" ? "https://instance.service-now.com" : "https://cmdb.example"} />
             </label>
             <label className="flex flex-col gap-1">
-              <span>Resource (ServiceNow table or Device42 path)</span>
-              <input aria-label="CMDB resource" className={inputClass} value={form.resource} onChange={event => setForm({ ...form, resource: event.target.value })} placeholder={form.provider === "servicenow" ? "cmdb_ci" : "/api/1.0/devices/"} />
+              <span>{t("cmdb.resource")}</span>
+              <input aria-label={t("cmdb.resource_aria")} className={inputClass} value={form.resource} onChange={event => setForm({ ...form, resource: event.target.value })} placeholder={form.provider === "servicenow" ? "cmdb_ci" : "/api/1.0/devices/"} />
             </label>
             <label className="flex flex-col gap-1">
-              <span>Query (ServiceNow sysparm_query)</span>
-              <input aria-label="CMDB query" className={inputClass} value={form.query} disabled={form.provider !== "servicenow"} onChange={event => setForm({ ...form, query: event.target.value })} placeholder="install_status=1" />
+              <span>{t("cmdb.query")}</span>
+              <input aria-label={t("cmdb.query_aria")} className={inputClass} value={form.query} disabled={form.provider !== "servicenow"} onChange={event => setForm({ ...form, query: event.target.value })} placeholder="install_status=1" />
             </label>
             <label className="flex flex-col gap-1">
-              <span>Username</span>
-              <input aria-label="CMDB username" className={inputClass} required value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} placeholder="svc-janus" />
+              <span>{t("cmdb.username")}</span>
+              <input aria-label={t("cmdb.username_aria")} className={inputClass} required value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} placeholder="svc-janus" />
             </label>
             <label className="flex flex-col gap-1">
-              <span>Password (masked)</span>
-              <input aria-label="CMDB password" type="password" autoComplete="new-password" className={`${inputClass} font-mono`} value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} placeholder={config.password_configured ? "configured — leave blank to keep" : "password"} />
+              <span>{t("cmdb.password_label")}</span>
+              <input aria-label={t("cmdb.password_aria")} type="password" autoComplete="new-password" className={`${inputClass} font-mono`} value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} placeholder={config.password_configured ? t("cmdb.password_placeholder_configured") : t("cmdb.password_placeholder")} />
             </label>
             <label className="flex flex-col gap-1 sm:col-span-3">
-              <span>Field mapping JSON (optional; keys hostname, owner, business_service, criticality, tags)</span>
+              <span>{t("cmdb.field_mapping")}</span>
               <textarea
-                aria-label="CMDB field mapping JSON"
+                aria-label={t("cmdb.field_mapping_aria")}
                 rows={3}
                 className="rounded border border-[#dfe5dc] bg-white p-2 font-mono text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
                 value={form.field_mapping}
@@ -264,20 +265,20 @@ export function AdminCMDBPanel() {
             </label>
             {config.password_configured && (
               <label className="flex items-center gap-2 sm:col-span-3">
-                <input type="checkbox" aria-label="Clear CMDB password" checked={form.clear_password} onChange={event => setForm({ ...form, clear_password: event.target.checked })} />
-                <span>Clear stored password</span>
+                <input type="checkbox" aria-label={t("cmdb.clear_password_aria")} checked={form.clear_password} onChange={event => setForm({ ...form, clear_password: event.target.checked })} />
+                <span>{t("cmdb.clear_password")}</span>
               </label>
             )}
             <div className="flex flex-wrap items-end gap-2 sm:col-span-3">
               <button type="submit" className={primaryClass} disabled={saving}>
-                <Save size={13} aria-hidden="true" /> {saving ? "Saving..." : "Save CMDB config"}
+                <Save size={13} aria-hidden="true" /> {saving ? t("cmdb.saving") : t("cmdb.save")}
               </button>
               <button type="button" className={buttonClass} disabled={!config.configured || syncing} onClick={() => void syncNow()}>
-                <RefreshCw size={13} aria-hidden="true" /> {syncing ? "Syncing..." : "Sync CMDB now"}
+                <RefreshCw size={13} aria-hidden="true" /> {syncing ? t("cmdb.syncing") : t("cmdb.sync")}
               </button>
               {config.configured && (
                 <button type="button" className={buttonClass} disabled={saving} onClick={() => void removeConfig()}>
-                  <Trash2 size={13} aria-hidden="true" /> Delete CMDB config
+                  <Trash2 size={13} aria-hidden="true" /> {t("cmdb.delete")}
                 </button>
               )}
             </div>

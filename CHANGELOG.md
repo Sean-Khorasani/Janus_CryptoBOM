@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Admin Policy Git sync and CMDB inventory sync panel localization
+  (JT-058): translated `AdminPolicyGitPanel` heading/description, refresh and
+  loading states, unconfigured notice, last-sync/revision/proposal/token/
+  commit-status write-back/last-write-back/error summary labels with masked
+  token and enabled/disabled state, all form labels/aria/placeholders,
+  clear-token and write-back checkboxes, save/sync/delete actions and
+  saved/staged/deleted/error messages; translated `AdminCMDBPanel` heading/
+  description, refresh/loading/unconfigured states, last-sync/counts/
+  password-masked/error summary labels with localized counts, all form
+  labels/aria/placeholders, field-mapping JSON validation error, clear-
+  password checkbox, save/sync/delete actions and saved/sync-complete/
+  deleted/error messages with 93 new keys across `en`/`fa`/`zh`/`es` plus
+  typed union. Tests: `ui/tests/i18n-admin-integrations.spec.ts` covers
+  en/fa/es/zh panels, localized save/sync/delete/error paths and Persian axe
+  serious/critical zero; existing policy-git/cmdb-sync specs pass; build
+  entry 248,523 B gzip / all JS 293,780 B within budgets. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Tenant memberships and OIDC SSO panel localization (JT-058): translated
   `TenantMembershipsPanel` heading/description, admin-required notice, grant
   form labels/aria/button/loading state, memberships table aria/headers,
