@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
+use std::collections::HashSet;
 use tokio_stream::iter;
 
 pub struct SyncSummary {
@@ -41,6 +42,10 @@ pub struct RemoteScanConfig {
     pub enable_process_memory_scraping: Option<bool>,
     pub enable_plugin_discovery: Option<bool>,
     pub enable_active_tls_probing: Option<bool>,
+    #[serde(default)]
+    pub policy_version: String,
+    #[serde(default)]
+    pub denied_algorithms: Vec<String>,
 }
 
 /// A scan-control command as returned by GET /api/agent/scan-command.
@@ -138,6 +143,68 @@ pub fn apply_control_command(command: &ControlCommand) -> Option<ControlOutcome>
         },
     };
     Some(outcome)
+}
+
+pub const MAX_CONTAINMENT_PATTERNS: usize = 64;
+pub const MAX_CONTAINMENT_PATTERN_LEN: usize = 128;
+pub const MAX_POLICY_VERSION_LEN: usize = 128;
+
+/// Validate and normalize a containment deny list: trim entries, drop empties,
+/// dedupe case-insensitively, bound count/length and reject control characters.
+pub fn normalize_denied_algorithms(
+    patterns: &[String],
+) -> std::result::Result<Vec<String>, String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in patterns {
+        let pattern = raw.trim();
+        if pattern.is_empty() {
+            continue;
+        }
+        if pattern.chars().count() > MAX_CONTAINMENT_PATTERN_LEN {
+            return Err(format!(
+                "containment pattern exceeds {MAX_CONTAINMENT_PATTERN_LEN} characters"
+            ));
+        }
+        if pattern.chars().any(|c| c.is_control()) {
+            return Err("containment pattern contains a control character".to_string());
+        }
+        if seen.insert(pattern.to_ascii_uppercase()) {
+            out.push(pattern.to_string());
+        }
+    }
+    if out.len() > MAX_CONTAINMENT_PATTERNS {
+        return Err(format!(
+            "containment policy has more than {MAX_CONTAINMENT_PATTERNS} patterns"
+        ));
+    }
+    Ok(out)
+}
+
+/// Apply the server-pushed containment policy to `candidate`. A response with
+/// an empty `policy_version` is treated as not-authoritative (backward
+/// compatible) and leaves the candidate unchanged. Validation happens before
+/// mutation so an invalid policy never clears an active deny list.
+pub fn apply_remote_containment(
+    candidate: &mut AgentConfig,
+    remote: &RemoteScanConfig,
+) -> std::result::Result<(), String> {
+    let version = remote.policy_version.trim();
+    if version.is_empty() {
+        return Ok(());
+    }
+    if version.chars().count() > MAX_POLICY_VERSION_LEN {
+        return Err(format!(
+            "containment policy version exceeds {MAX_POLICY_VERSION_LEN} characters"
+        ));
+    }
+    if version.chars().any(|c| c.is_control()) {
+        return Err("containment policy version contains a control character".to_string());
+    }
+    let patterns = normalize_denied_algorithms(&remote.denied_algorithms)?;
+    candidate.denied_algorithms = patterns;
+    candidate.containment_policy_version = version.to_string();
+    Ok(())
 }
 
 /// Validate and apply a remote scan configuration to `candidate` (normally a
@@ -1010,6 +1077,8 @@ mod remote_config_tests {
             enable_process_memory_scraping: Some(true),
             enable_plugin_discovery: Some(false),
             enable_active_tls_probing: Some(false),
+            policy_version: String::new(),
+            denied_algorithms: vec![],
         };
         apply_remote_scan_config(&mut candidate, &base).expect("valid config");
         assert_eq!(candidate.scan_roots, vec!["/srv/app".to_string()]);
@@ -1029,6 +1098,69 @@ mod remote_config_tests {
         let mut bad_sizes = base;
         bad_sizes.max_file_bytes = Some(10);
         assert!(apply_remote_scan_config(&mut candidate, &bad_sizes).is_err());
+    }
+
+    #[test]
+    fn remote_containment_policy_normalizes_and_preserves_on_invalid() {
+        let mut cfg = AgentConfig::default();
+        let mut remote = RemoteScanConfig {
+            configured: false,
+            version: 0,
+            scan_roots: vec![],
+            exclude_dirs: vec![],
+            include_extensions: vec![],
+            scan_interval_seconds: None,
+            max_file_bytes: None,
+            max_binary_bytes: None,
+            network_targets: vec![],
+            enable_binary_analysis: None,
+            enable_runtime_discovery: None,
+            enable_process_memory_scraping: None,
+            enable_plugin_discovery: None,
+            enable_active_tls_probing: None,
+            policy_version: " crisis-plan-1 ".to_string(),
+            denied_algorithms: vec![
+                " RSA ".to_string(),
+                "ecdsa".to_string(),
+                "".to_string(),
+                "RSA".to_string(),
+            ],
+        };
+        apply_remote_containment(&mut cfg, &remote).expect("apply containment");
+        assert_eq!(cfg.containment_policy_version, "crisis-plan-1");
+        assert_eq!(
+            cfg.denied_algorithms,
+            vec!["RSA".to_string(), "ecdsa".to_string()]
+        );
+
+        // Inputs with no policy version are backward-compatible no-ops.
+        let mut legacy = remote.clone();
+        legacy.policy_version.clear();
+        legacy.denied_algorithms = vec!["TLSv1.0".to_string()];
+        apply_remote_containment(&mut cfg, &legacy).expect("legacy no-op");
+        assert_eq!(cfg.containment_policy_version, "crisis-plan-1");
+        assert_eq!(cfg.denied_algorithms.len(), 2);
+
+        // Invalid policy leaves the previously applied containment intact.
+        let mut bad = remote.clone();
+        bad.policy_version = "crisis-plan-2".to_string();
+        bad.denied_algorithms = vec!["bad\npattern".to_string()];
+        assert!(apply_remote_containment(&mut cfg, &bad).is_err());
+        assert_eq!(cfg.containment_policy_version, "crisis-plan-1");
+        assert_eq!(cfg.denied_algorithms.len(), 2);
+
+        let mut too_many = remote.clone();
+        too_many.denied_algorithms = (0..=MAX_CONTAINMENT_PATTERNS)
+            .map(|i| format!("ALG-{i}"))
+            .collect();
+        assert!(apply_remote_containment(&mut cfg, &too_many).is_err());
+
+        // A valid replacement (including an empty deny list) clears containment.
+        remote.policy_version = "baseline-1".to_string();
+        remote.denied_algorithms.clear();
+        apply_remote_containment(&mut cfg, &remote).expect("clear containment");
+        assert_eq!(cfg.containment_policy_version, "baseline-1");
+        assert!(cfg.denied_algorithms.is_empty());
     }
 
     #[test]

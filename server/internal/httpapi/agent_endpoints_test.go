@@ -131,6 +131,73 @@ func TestAgentRemoteConfigReturnsPerAgentConfig(t *testing.T) {
 	}
 }
 
+type agentPolicyMockStore struct {
+	*agentEndpointsMockStore
+	hostTenants map[string]string
+	states      map[string]string
+	profiles    map[string]string
+}
+
+func (m *agentPolicyMockStore) AssetTenant(_ context.Context, hostUUID string) (string, error) {
+	return m.hostTenants[hostUUID], nil
+}
+
+func (m *agentPolicyMockStore) GetTenantPolicyState(_ context.Context, tenantID string) (*store.TenantPolicyState, error) {
+	if v := m.states[tenantID]; v != "" {
+		return &store.TenantPolicyState{TenantID: tenantID, ActiveVersion: v}, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *agentPolicyMockStore) GetTenantPolicyProfile(_ context.Context, tenantID, version string) (*store.TenantPolicyProfile, error) {
+	if raw, ok := m.profiles[tenantID+"|"+version]; ok {
+		return &store.TenantPolicyProfile{TenantID: tenantID, Version: version, ProfileJSON: raw}, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func TestAgentRemoteConfigIncludesActiveContainmentPolicy(t *testing.T) {
+	st := &agentPolicyMockStore{
+		agentEndpointsMockStore: &agentEndpointsMockStore{},
+		hostTenants:             map[string]string{"host-1": "tenant-a", "host-2": "tenant-b"},
+		states:                  map[string]string{"tenant-a": "crisis-plan-1", "tenant-b": "baseline-1"},
+		profiles: map[string]string{
+			"tenant-a|crisis-plan-1": `{"version":"crisis-plan-1","denied_algorithms":["RSA","ECDSA","RSA"]}`,
+			"tenant-a|baseline-1":    `{"version":"baseline-1"}`,
+			"tenant-b|baseline-1":    `{"version":"baseline-1"}`,
+		},
+	}
+	api := &API{store: st}
+	fetch := func(hostUUID string) store.AgentScanConfig {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/agent/config?host_uuid="+hostUUID, nil)
+		rr := httptest.NewRecorder()
+		api.agentRemoteConfig(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", hostUUID, rr.Code, rr.Body.String())
+		}
+		var cfg store.AgentScanConfig
+		if err := json.NewDecoder(rr.Body).Decode(&cfg); err != nil {
+			t.Fatalf("decode %s: %v", hostUUID, err)
+		}
+		return cfg
+	}
+	cfg := fetch("host-1")
+	if cfg.Configured || cfg.PolicyVersion != "crisis-plan-1" || strings.Join(cfg.DeniedAlgorithms, ",") != "RSA,ECDSA" {
+		t.Fatalf("tenant-a containment config = %+v", cfg)
+	}
+	other := fetch("host-2")
+	if other.PolicyVersion != "baseline-1" || len(other.DeniedAlgorithms) != 0 {
+		t.Fatalf("tenant-b policy leaked or wrong: %+v", other)
+	}
+	// Reverting the active profile clears the pushed deny list.
+	st.states["tenant-a"] = "baseline-1"
+	cleared := fetch("host-1")
+	if cleared.PolicyVersion != "baseline-1" || len(cleared.DeniedAlgorithms) != 0 {
+		t.Fatalf("cleared containment config = %+v", cleared)
+	}
+}
+
 func TestAgentRemoteConfigUnconfiguredByDefault(t *testing.T) {
 	api := newTestAPI(&handlerMockStore{})
 	api.store = &agentEndpointsMockStore{}

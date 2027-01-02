@@ -7,6 +7,22 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agent-side crisis containment runtime enforcement (JT-083): `GET
+  /api/agent/config` now always includes the host tenant's active policy
+  `policy_version` and normalized `denied_algorithms` list (independent of
+  scan-config `configured` state; reverting the policy sends an empty list that
+  clears local containment). Agents validate and apply it (≤64 patterns, ≤128
+  chars, no control characters, dedupe; invalid updates preserve the active
+  policy), allow local `denied_algorithms` config for offline use, emit
+  `JANUS-CONTAIN-001`/`002` containment findings from `janus-agent check` and
+  local reports via `assess_with_denied` (safe PQC tokens exempt), and the
+  mutation engine refuses signed commands whose `target_kem`/`target_signature`
+  matches denied patterns or whose unified-diff patch introduces denied
+  algorithms in non-comment lines (pre-existing lines, `!`/`-` cipher
+  exclusions, comments and safe PQC tokens allowed; deterministic signed
+  recipes are target-checked only). Added server handler tenant-isolation tests,
+  agent comms/policy/mutation tests (149 Rust tests passing), and
+  CRISIS_RESPONSE/GUIDE/API reference/OpenAPI updates.
 - Deterministic `apache.tls_ciphers` crisis remediation recipe (JT-048/JT-083):
   matches Apache cipher findings and replaces active `SSLCipherSuite` directives
   with an AEAD-only cipher list preserving indentation, line endings and

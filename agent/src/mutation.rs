@@ -105,6 +105,7 @@ impl MutationEngine {
             anyhow::bail!("target service {} is not allowed", cmd.target_service);
         }
         ensure_supported_service(&cmd.target_service)?;
+        self.enforce_containment_targets(cmd)?;
         if cmd
             .target_service
             .eq_ignore_ascii_case("windows-trust-store")
@@ -170,10 +171,9 @@ impl MutationEngine {
             )
         } else {
             let patch = Patch::from_str(&cmd.patch_unified_diff).context("parse unified diff")?;
-            (
-                apply(&original, &patch).context("apply unified diff")?,
-                String::new(),
-            )
+            let applied = apply(&original, &patch).context("apply unified diff")?;
+            self.enforce_containment_content(&original, &applied)?;
+            (applied, String::new())
         };
 
         if cmd.dry_run {
@@ -299,6 +299,48 @@ impl MutationEngine {
             ));
         }
         None
+    }
+
+    /// Enforces the active crisis-containment policy against the command's
+    /// requested target algorithms (safe PQC tokens are exempt).
+    fn enforce_containment_targets(&self, cmd: &MigrationCommand) -> Result<()> {
+        if self.cfg.denied_algorithms.is_empty() {
+            return Ok(());
+        }
+        for (field, value) in [
+            ("target_kem", cmd.target_kem.as_str()),
+            ("target_signature", cmd.target_signature.as_str()),
+        ] {
+            if containment_denied(value, &self.cfg.denied_algorithms) {
+                anyhow::bail!(
+                    "containment policy {} denies command {} {} (patterns: {})",
+                    self.cfg.containment_policy_version,
+                    field,
+                    value,
+                    self.cfg.denied_algorithms.join(",")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Enforces the active containment policy against configuration lines newly
+    /// introduced by a unified-diff patch. Deterministic recipes are signed
+    /// server-authored transformations and checked via their target algorithms
+    /// only.
+    fn enforce_containment_content(&self, original: &str, patched: &str) -> Result<()> {
+        if self.cfg.denied_algorithms.is_empty() {
+            return Ok(());
+        }
+        if let Some(pattern) = added_denied_pattern(original, patched, &self.cfg.denied_algorithms)
+        {
+            anyhow::bail!(
+                "containment policy {} denies configuration change introducing {}",
+                self.cfg.containment_policy_version,
+                pattern
+            );
+        }
+        Ok(())
     }
 
     fn checked_config_path(&self, raw: &str) -> Result<PathBuf> {
@@ -593,6 +635,75 @@ fn ensure_supported_service(service: &str) -> Result<()> {
         "nginx" | "apache" | "ssh" | "windows-trust-store" | "windows-schannel-policy" => Ok(()),
         other => anyhow::bail!("no migration adapter for service {other}"),
     }
+}
+
+const CONTAINMENT_SAFE_TOKENS: &[&str] = &["ML-KEM", "ML-DSA", "SLH-DSA", "X25519MLKEM", "MLKEM"];
+
+fn safe_containment_value(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase();
+    CONTAINMENT_SAFE_TOKENS
+        .iter()
+        .any(|token| upper.contains(token))
+}
+
+fn containment_denied(value: &str, denied: &[String]) -> bool {
+    let upper = value.trim().to_ascii_uppercase();
+    if upper.is_empty() || safe_containment_value(&upper) {
+        return false;
+    }
+    denied.iter().any(|pattern| {
+        let p = pattern.trim().to_ascii_uppercase();
+        !p.is_empty() && upper.contains(&p)
+    })
+}
+
+fn line_denied_pattern(line: &str, denied: &[String]) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('#')
+        || trimmed.starts_with(';')
+        || trimmed.starts_with("//")
+    {
+        return None;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if safe_containment_value(&upper) {
+        return None;
+    }
+    for raw in denied {
+        let pattern = raw.trim();
+        if pattern.is_empty() {
+            continue;
+        }
+        let needle = pattern.to_ascii_uppercase();
+        if safe_containment_value(&needle) {
+            continue;
+        }
+        let mut offset = 0;
+        while let Some(rel) = upper[offset..].find(&needle) {
+            let abs = offset + rel;
+            // OpenSSL cipher strings negate/remove algorithms with `!`/`-`.
+            let negated = abs > 0 && matches!(upper.as_bytes()[abs - 1], b'!' | b'-');
+            if !negated {
+                return Some(pattern.to_string());
+            }
+            offset = abs + needle.len();
+        }
+    }
+    None
+}
+
+fn added_denied_pattern(original: &str, patched: &str, denied: &[String]) -> Option<String> {
+    let original_lines: std::collections::HashSet<&str> = original.lines().collect();
+    for line in patched.lines() {
+        if original_lines.contains(line) {
+            continue;
+        }
+        if let Some(pattern) = line_denied_pattern(line, denied) {
+            return Some(pattern);
+        }
+    }
+    None
 }
 
 fn atomic_write(path: &Path, contents: &[u8], permission_source: Option<&Path>) -> Result<()> {
@@ -1216,6 +1327,129 @@ mod tests {
         mac.update(canonical_command(&cmd).as_bytes());
         cmd.signed_directive = hex::encode(mac.finalize().into_bytes()).into_bytes();
         cmd
+    }
+
+    #[test]
+    fn containment_policy_blocks_denied_patterns_and_preserves_safe_pqc() {
+        let dir = TestDir::new();
+        let mut engine = active_engine(&dir, "nginx");
+        engine.cfg.denied_algorithms = vec!["RSA".to_string(), "TLSv1.0".to_string()];
+        engine.cfg.containment_policy_version = "crisis-test-1".to_string();
+        // Denied diff-introduced algorithm is refused.
+        let err = engine
+            .enforce_containment_content(
+                "ssl_protocols TLSv1.2;\nssl_ciphers HIGH:!RC4;\n",
+                "ssl_protocols TLSv1.0;\nssl_ciphers HIGH:!RC4;\n",
+            )
+            .expect_err("TLSv1.0 introduction must be denied");
+        assert!(
+            err.to_string().contains("TLSv1.0"),
+            "unexpected error: {err}"
+        );
+        // Pre-existing denied values are allowed (not newly introduced).
+        engine
+            .enforce_containment_content(
+                "ssl_protocols TLSv1.0;\nssl_ciphers HIGH;\n",
+                "ssl_protocols TLSv1.0;\nssl_ciphers HIGH:!RC4;\n",
+            )
+            .expect("unchanged legacy line should not block unrelated remediation");
+        // Exclusions (!RSA) and comments do not trigger the guard.
+        engine
+            .enforce_containment_content("ssl_ciphers HIGH;\n", "ssl_ciphers HIGH:!RSA;\n")
+            .expect("negated cipher exclusion should be allowed");
+        engine
+            .enforce_containment_content("", "# TLSv1.0 removed\nssl_protocols TLSv1.3;\n")
+            .expect("comment lines should be ignored");
+        engine
+            .enforce_containment_content("", "ssl_ciphers ECDHE+AESGCM:!aNULL\n")
+            .expect("safe cipher line allowed");
+        // Safe PQC tokens survive a broad denied pattern like DSA.
+        engine.cfg.denied_algorithms = vec!["DSA".to_string()];
+        engine
+            .enforce_containment_content("", "HostKeyAlgorithms ML-DSA-65\n")
+            .expect("ML-DSA must not be treated as denied DSA");
+    }
+
+    #[tokio::test]
+    async fn containment_policy_blocks_denied_command_target_and_diff_execution() {
+        let dir = TestDir::new();
+        let config = dir.0.join("nginx.conf");
+        let original = "ssl_protocols TLSv1.2;\nssl_ciphers HIGH:!RC4;\n";
+        fs::write(&config, original).expect("write original config");
+        let mut engine = active_engine(&dir, "nginx");
+        engine.cfg.denied_algorithms = vec!["RSA".to_string(), "TLSv1.0".to_string()];
+        engine.cfg.containment_policy_version = "crisis-test-1".to_string();
+
+        let denied_patch = "--- a/nginx.conf\n+++ b/nginx.conf\n@@ -1,2 +1,2 @@\n-ssl_protocols TLSv1.2;\n+ssl_protocols TLSv1.0;\n ssl_ciphers HIGH:!RC4;\n";
+        let report = engine
+            .execute(signed_command_with_payload(
+                &engine,
+                "nginx",
+                &config,
+                denied_patch,
+                true,
+            ))
+            .await;
+        assert_eq!(report.state, MigrationState::Failed as i32);
+        assert!(
+            report.error_vector.contains(
+                "containment policy crisis-test-1 denies configuration change introducing TLSv1.0"
+            ),
+            "{}",
+            report.error_vector
+        );
+        assert_eq!(fs::read_to_string(&config).expect("read config"), original);
+
+        // Allowed patch still applies in dry-run.
+        let allowed_patch = "--- a/nginx.conf\n+++ b/nginx.conf\n@@ -1,2 +1,2 @@\n-ssl_protocols TLSv1.2;\n+ssl_protocols TLSv1.3;\n ssl_ciphers HIGH:!RC4;\n";
+        let ok = engine
+            .execute(signed_command_with_payload(
+                &engine,
+                "nginx",
+                &config,
+                allowed_patch,
+                true,
+            ))
+            .await;
+        assert_eq!(
+            ok.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            ok.error_vector
+        );
+
+        // Denied command target algorithm is refused after signature verification.
+        let mut cmd = signed_command_with_payload(&engine, "nginx", &config, allowed_patch, true);
+        cmd.target_kem = "RSA-2048".to_string();
+        let mut mac = Hmac::<Sha256>::new_from_slice(engine.cfg.command_signing_key.as_bytes())
+            .expect("create test HMAC");
+        mac.update(canonical_command(&cmd).as_bytes());
+        cmd.signed_directive = hex::encode(mac.finalize().into_bytes()).into_bytes();
+        let report = engine.execute(cmd).await;
+        assert_eq!(report.state, MigrationState::Failed as i32);
+        assert!(
+            report
+                .error_vector
+                .contains("containment policy crisis-test-1 denies command target_kem RSA-2048"),
+            "{}",
+            report.error_vector
+        );
+
+        // Safe PQC target is accepted even when a broad pattern substring exists.
+        engine.cfg.denied_algorithms = vec!["DSA".to_string()];
+        let mut cmd = signed_command_with_payload(&engine, "nginx", &config, allowed_patch, true);
+        cmd.target_signature = "ML-DSA-65".to_string();
+        let mut mac = Hmac::<Sha256>::new_from_slice(engine.cfg.command_signing_key.as_bytes())
+            .expect("create test HMAC");
+        mac.update(canonical_command(&cmd).as_bytes());
+        cmd.signed_directive = hex::encode(mac.finalize().into_bytes()).into_bytes();
+        let report = engine.execute(cmd).await;
+        assert_eq!(
+            report.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            report.error_vector
+        );
     }
 
     #[cfg(unix)]

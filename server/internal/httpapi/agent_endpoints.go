@@ -113,6 +113,16 @@ func (a *API) agentRemoteConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	applyHostConsentToScanConfig(cfg, a.tenantSettingsForHost(r.Context(), hostUUID))
+	// Push the active tenant containment policy with every config response so
+	// agents enforce denied algorithms locally even when no scan-config override
+	// is saved (configured=false still carries policy_version/denied_algorithms).
+	hostTenant := "default"
+	if owner, terr := a.store.AssetTenant(r.Context(), hostUUID); terr == nil && owner != "" {
+		hostTenant = owner
+	}
+	profile := a.activeProfileForTenantID(r.Context(), hostTenant)
+	cfg.PolicyVersion = profile.Version
+	cfg.DeniedAlgorithms = mergeDeniedAlgorithms(profile.DeniedAlgorithms)
 	writeJSON(w, http.StatusOK, cfg)
 }
 

@@ -4,7 +4,19 @@ use crate::proto::{
 };
 use uuid::Uuid;
 
+/// Backwards-compatible assessment entry point without containment patterns
+/// (used by unit/benchmark tests; runtime call sites pass the active deny list
+/// through `assess_with_denied`).
+#[allow(dead_code)]
 pub fn assess(payload: &mut CbomTelemetryPayload) {
+    assess_with_denied(payload, &[]);
+}
+
+/// Runs the standard local assessment plus crisis-containment findings for any
+/// denied algorithm/parameter patterns (mirrors the server's
+/// `JANUS-CONTAIN-001`/`JANUS-CONTAIN-002` rules, including safe PQC
+/// exclusions, so local check/report output matches server assessment).
+pub fn assess_with_denied(payload: &mut CbomTelemetryPayload, denied: &[String]) {
     let components = payload.components.clone();
     for component in &components {
         for alg in &component.algorithms {
@@ -14,6 +26,91 @@ pub fn assess(payload: &mut CbomTelemetryPayload) {
     let network = payload.network_observations.clone();
     for obs in &network {
         assess_network(payload, obs);
+    }
+    if !denied.is_empty() {
+        assess_containment(payload, denied);
+    }
+}
+
+const CONTAINMENT_SAFE_ALGORITHMS: &[&str] =
+    &["ML-KEM", "ML-DSA", "SLH-DSA", "X25519MLKEM", "MLKEM"];
+
+fn safe_containment_algorithm(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase();
+    CONTAINMENT_SAFE_ALGORITHMS
+        .iter()
+        .any(|token| upper.contains(token))
+}
+
+fn denied_under_containment(value: &str, denied: &[String]) -> bool {
+    let upper = value.trim().to_ascii_uppercase();
+    if upper.is_empty() || safe_containment_algorithm(&upper) {
+        return false;
+    }
+    denied.iter().any(|pattern| {
+        let p = pattern.trim().to_ascii_uppercase();
+        !p.is_empty() && upper.contains(&p)
+    })
+}
+
+fn assess_containment(payload: &mut CbomTelemetryPayload, denied: &[String]) {
+    let components = payload.components.clone();
+    for component in &components {
+        for alg in &component.algorithms {
+            if !denied_under_containment(&alg.name, denied) {
+                continue;
+            }
+            let evidence_ids = find_evidence_ids(payload, &component.bom_ref);
+            let description = format!(
+                "{} uses {}, which is denied by active policy under crisis containment. Replace or disable this use.",
+                component.bom_ref, alg.name
+            );
+            push_finding(
+                payload,
+                RiskSeverity::Critical,
+                "Crisis containment: algorithm denied by active policy",
+                &description,
+                &component.bom_ref,
+                &alg.name,
+                "JANUS-CONTAIN-001",
+                "crisis-containment",
+                evidence_ids,
+            );
+        }
+    }
+    let network = payload.network_observations.clone();
+    for obs in &network {
+        let mut matched = "";
+        for candidate in [
+            obs.tls_version.as_str(),
+            obs.cipher_suite.as_str(),
+            obs.named_group.as_str(),
+            obs.signature_algorithm.as_str(),
+        ] {
+            if denied_under_containment(candidate, denied) {
+                matched = candidate;
+                break;
+            }
+        }
+        if matched.is_empty() {
+            continue;
+        }
+        let evidence_ids = find_evidence_ids(payload, &obs.endpoint);
+        let description = format!(
+            "{} uses {}, which is denied by active policy under crisis containment.",
+            obs.endpoint, matched
+        );
+        push_finding(
+            payload,
+            RiskSeverity::Critical,
+            "Crisis containment: denied cryptographic parameter observed",
+            &description,
+            &obs.endpoint,
+            matched,
+            "JANUS-CONTAIN-002",
+            "crisis-containment",
+            evidence_ids,
+        );
     }
 }
 
@@ -496,5 +593,90 @@ mod tests {
             "Weak Schannel/TLS Policy enabled in Registry"
         );
         assert_eq!(payload.findings[1].policy_rule_id, "JANUS-CLASSICAL-009");
+    }
+
+    #[test]
+    fn test_assess_with_denied_emits_containment_findings_and_excludes_safe_pqc() {
+        let mut payload = CbomTelemetryPayload::default();
+        let comp = CbomComponent {
+            bom_ref: "nginx.conf".to_string(),
+            name: "nginx".to_string(),
+            algorithms: vec![
+                CryptoAlgorithm {
+                    name: "RSA-2048".to_string(),
+                    family: "RSA".to_string(),
+                    role: CryptoRole::KeyExchange as i32,
+                    ..Default::default()
+                },
+                CryptoAlgorithm {
+                    name: "ML-DSA-65".to_string(),
+                    family: "ML-DSA".to_string(),
+                    role: CryptoRole::Signature as i32,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        payload.components.push(comp);
+        payload.network_observations.push(NetworkObservation {
+            endpoint: "tls://legacy.example:443".to_string(),
+            tls_version: "TLSv1.0".to_string(),
+            cipher_suite: "TLS_RSA_WITH_3DES_EDE_CBC_SHA".to_string(),
+            ..Default::default()
+        });
+        assess_with_denied(
+            &mut payload,
+            &[
+                "RSA".to_string(),
+                "DSA".to_string(),
+                "TLSv1.0".to_string(),
+                "3DES".to_string(),
+            ],
+        );
+        let contain: Vec<&CryptoFinding> = payload
+            .findings
+            .iter()
+            .filter(|f| f.policy_rule_id.starts_with("JANUS-CONTAIN-"))
+            .collect();
+        assert_eq!(contain.len(), 2, "findings: {:?}", payload.findings);
+        assert_eq!(contain[0].policy_rule_id, "JANUS-CONTAIN-001");
+        assert_eq!(contain[0].algorithm, "RSA-2048");
+        assert_eq!(contain[0].severity, RiskSeverity::Critical as i32);
+        assert_eq!(contain[0].asset_ref, "nginx.conf");
+        assert_eq!(contain[0].migration_profile, "crisis-containment");
+        assert_eq!(contain[1].policy_rule_id, "JANUS-CONTAIN-002");
+        assert_eq!(contain[1].algorithm, "TLSv1.0");
+        assert_eq!(contain[1].asset_ref, "tls://legacy.example:443");
+        assert!(contain.iter().all(|f| f.algorithm != "ML-DSA-65"));
+
+        // Empty deny list adds nothing, and re-running is deduped.
+        let mut plain = CbomTelemetryPayload::default();
+        assess_with_denied(&mut plain, &[]);
+        assert!(plain.findings.is_empty());
+        let before = payload.findings.len();
+        assess_with_denied(&mut payload, &["RSA".to_string(), "TLSv1.0".to_string()]);
+        let after_contain = payload
+            .findings
+            .iter()
+            .filter(|f| f.policy_rule_id.starts_with("JANUS-CONTAIN-"))
+            .count();
+        assert_eq!(after_contain, 2);
+        assert!(payload.findings.len() >= before);
+    }
+
+    #[test]
+    fn test_denied_under_containment_safe_tokens() {
+        assert!(denied_under_containment("RSA-2048", &["RSA".to_string()]));
+        assert!(denied_under_containment(
+            "TLSv1.0",
+            &["tlsv1.0".to_string()]
+        ));
+        assert!(!denied_under_containment("ML-DSA-65", &["DSA".to_string()]));
+        assert!(!denied_under_containment(
+            "X25519MLKEM768",
+            &["X25519".to_string()]
+        ));
+        assert!(!denied_under_containment("", &["RSA".to_string()]));
+        assert!(!denied_under_containment("RSA-2048", &["".to_string()]));
     }
 }

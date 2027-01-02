@@ -271,10 +271,40 @@ operator's newer policy decision). Activation is refused (`409`) on resolved
 plans and when containment is already active for the plan. The Crisis Response
 UI shows containment state and offers Activate/Revert actions.
 
-Containment currently acts through policy-driven detection and the active
-profile deny list visible to profiles/exports/audits; runtime enforcement at
-agents (e.g. refusing mutations or actively blocking traffic for denied
-algorithms) remains roadmap work.
+### Agent runtime containment enforcement
+
+Agents receive the active tenant policy's `policy_version` and
+`denied_algorithms` through `GET /api/agent/config` on every config poll,
+independent of whether a server-side scan-config override (`configured`) is
+saved. The agent validates and normalizes the list (at most 64 patterns,
+128 characters each, no control characters, case-insensitive dedupe), applies
+it as `containment_policy_version`/`denied_algorithms`, and rejects invalid
+updates without clearing the active policy. Reverting the tenant policy pushes
+the new profile version with an empty deny list and clears it. Local
+`janus-agent.toml` may also set `denied_algorithms` for offline/air-gapped use.
+
+Enforcement points:
+
+- Local `janus-agent check` and local HTML/SARIF reports run
+  `assess_with_denied` and emit critical `JANUS-CONTAIN-001` (component
+  algorithm) and `JANUS-CONTAIN-002` (network TLS parameter) findings mirroring
+  the server rules while skipping safe PQC tokens (`ML-KEM`, `ML-DSA`,
+  `SLH-DSA`, `X25519MLKEM`, `MLKEM`). The server dedupes identical containment
+  findings during upload.
+- The agent mutation engine refuses signed migration commands whose
+  `target_kem` or `target_signature` matches a denied pattern (safe PQC tokens
+  remain allowed, so a `DSA` deny list does not block `ML-DSA` targets).
+- Unified-diff patches are scanned for newly introduced denied algorithms in
+  non-comment lines before dry-run acceptance or writing. Pre-existing
+  unchanged denied lines, negated cipher exclusions (`!RSA`/`-RSA`) and safe
+  PQC tokens are allowed; deterministic `janus-recipe-v1` recipes are
+  server-authored signed transformations that stay subject to target checks but
+  are not line-scanned.
+
+Runtime containment now covers local detection findings, command-target refusal
+and diff-change refusal. Active traffic blocking/firewall enforcement, broader
+direct containment commands, and automatic containment triggers tied to
+monitoring signals remain roadmap work.
 
 ### Verification and auto-close loop
 
@@ -372,6 +402,11 @@ Implemented in this slice:
   profile with `denied_algorithms`, activates it for the tenant, emits
   `JANUS-CONTAIN-001`/`002` findings on matching telemetry, records
   previous-policy state on the plan and safely restores it on revert.
+- **Agent runtime containment enforcement**: active containment policy is
+  pushed to agents through `/api/agent/config`, drives local containment
+  findings in `janus-agent check`/local reports, and makes the agent mutation
+  engine refuse commands whose target algorithms or diff-introduced config
+  lines match denied patterns (safe PQC tokens and exclusions exempt).
 - **Verification and auto-close loop**: explicit verification re-checks
   findings and linked migration states, closes remediated actions, blocks
   failed/rolling-back commands, tracks in-progress commands, reopens
@@ -391,10 +426,11 @@ Implemented in this slice:
 
 Next phases (not yet automated):
 
-1. **Runtime containment enforcement beyond policy findings:** agent-side
-   refusal/blocking for denied algorithms or ciphers, broader containment
-   commands beyond config patch/recipe application, and automatic containment
-   triggers tied to monitoring signals.
+1. **Runtime containment enforcement expansion:** agent-side local policy
+   sync, containment findings, command-target refusal and diff-introduced
+   denied-pattern refusal are implemented; remaining work is active
+   traffic-blocking/firewall enforcement, broader direct containment commands
+   and automatic containment triggers tied to monitoring signals.
 2. **Additional deterministic recipe classes:** Java security properties,
    OpenSSL config, Windows trust store and certificate rotation, broader SSH
    PQC signature support, and separately signed/distributed recipe catalog

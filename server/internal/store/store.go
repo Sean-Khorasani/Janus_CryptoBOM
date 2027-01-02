@@ -898,6 +898,7 @@ type AgentScanConfig struct {
 	UpdatedAt                   *time.Time `json:"updated_at,omitempty"`
 	UpdatedBy                   string     `json:"updated_by,omitempty"`
 	PolicyVersion               string     `json:"policy_version"`
+	DeniedAlgorithms            []string   `json:"denied_algorithms,omitempty"`
 	ScanRoots                   []string   `json:"scan_roots"`
 	ExcludeDirs                 []string   `json:"exclude_dirs"`
 	IncludeExtensions           []string   `json:"include_extensions"`

@@ -56,7 +56,13 @@ func (a *API) tenantPolicyProfile(ctx context.Context, tenant, version string) (
 }
 
 func (a *API) activeProfileForTenant(ctx context.Context) policy.Profile {
-	tenant := TenantFromContext(ctx)
+	return a.activeProfileForTenantID(ctx, TenantFromContext(ctx))
+}
+
+// activeProfileForTenantID resolves the active policy profile for an explicit
+// tenant identifier (used by agent-facing endpoints whose request context may
+// not carry a tenant).
+func (a *API) activeProfileForTenantID(ctx context.Context, tenant string) policy.Profile {
 	version := a.policyProfileActiveVersion(ctx, tenant)
 	if p, ok := a.tenantPolicyProfile(ctx, tenant, version); ok {
 		return p

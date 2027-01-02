@@ -129,6 +129,14 @@ pub struct AgentConfig {
     pub enable_plugin_discovery: bool,
     #[serde(default)]
     pub enable_active_tls_probing: bool,
+    /// Crisis containment deny patterns (case-insensitive substrings) synced
+    /// from the active tenant policy via `/api/agent/config` or set locally.
+    /// Used by local assessment findings and the mutation runtime guard.
+    #[serde(default)]
+    pub denied_algorithms: Vec<String>,
+    /// Version of the containment policy currently applied to this agent.
+    #[serde(default)]
+    pub containment_policy_version: String,
     #[serde(default)]
     pub plugin_dirs: Vec<String>,
     #[serde(default)]
@@ -303,6 +311,8 @@ impl Default for AgentConfig {
             enable_process_memory_scraping: false,
             enable_plugin_discovery: false,
             enable_active_tls_probing: false,
+            denied_algorithms: vec![],
+            containment_policy_version: String::new(),
             plugin_dirs: vec![],
             plugin_commands: vec![],
             plugin_signing_key: None,

@@ -555,7 +555,7 @@ default floor), and all SCIM operations emit `SCIM_*` audit entries.
 |---|---|---|---|
 | POST | `/api/agent/heartbeat` | agent | scan progress, CPU/mem, phase, `files_skipped` (auth + `?host_uuid=`) |
 | POST | `/api/agent/enroll` | enrollment token | exchange a one-time TTL/host/tenant-scoped token for `agent_id` + derived `agent_key` (public + rate limited; replay/expired/revoked rejected). Tokens can be minted/listed/revoked per tenant via `/api/admin/enrollment-tokens` or the `janus-server agent token` CLI |
-| GET | `/api/agent/config` | agent | versioned scan config (HMAC token + `?host_uuid=`); includes `version`, `applied_version`, `updated_at`, `last_error`; `configured:false` means keep local TOML |
+| GET | `/api/agent/config` | agent | versioned scan config (HMAC token + `?host_uuid=`); includes `version`, `applied_version`, `updated_at`, `last_error`; `configured:false` means keep local TOML. Always also includes the host tenant's active policy `policy_version` and normalized `denied_algorithms` containment list (independent of `configured`; empty/absent deny list clears prior local containment) used by agents for local `JANUS-CONTAIN-001`/`002` findings and mutation target/diff containment enforcement |
 | POST | `/api/agent/config-ack` | agent | report applied config `version` or validation `error` (host-bound) |
 | GET | `/api/agent/scan-command` | agent | atomically claim queued scan-control verbs (`scan-now`, `scan-target`, `scan-pause`, `scan-resume`, `scan-cancel`); 204 when none |
 | POST | `/api/agent/command-ack` | agent | record terminal outcome (`command_id`, `success`, `output`) for a claimed command (host-bound) |

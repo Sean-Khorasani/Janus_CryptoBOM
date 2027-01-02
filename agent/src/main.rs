@@ -257,7 +257,7 @@ async fn main() -> Result<()> {
             evidence,
             cyclone_dx_json: cyclone_dx,
         };
-        policy::assess(&mut payload);
+        policy::assess_with_denied(&mut payload, &cfg.denied_algorithms);
 
         // Render the requested report format. Text preserves the legacy line
         // format and adds a coverage summary; JSON includes the negative-evidence
@@ -469,12 +469,12 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
         // Policy assessment is server-side during upload; only assess locally for check/offline
         // (assessment runs server-side in StreamTelemetry to avoid duplication)
         if !cfg.report_path.is_empty() {
-            policy::assess(&mut payload);
+            policy::assess_with_denied(&mut payload, &cfg.denied_algorithms);
             report::write_html_report(&cfg.report_path, &payload).context("write local report")?;
         }
         if !cfg.sarif_path.is_empty() {
             if payload.findings.is_empty() {
-                policy::assess(&mut payload);
+                policy::assess_with_denied(&mut payload, &cfg.denied_algorithms);
             }
             report::write_sarif_report(&cfg.sarif_path, &payload).context("write SARIF report")?;
         }
@@ -697,23 +697,49 @@ async fn refresh_remote_config(
 
     if !remote.configured {
         if *applied_version != 0 {
+            // Restore local scan settings while retaining the remotely applied
+            // containment policy (it is independent of scan config overrides).
+            let denied = cfg.denied_algorithms.clone();
+            let containment_version = cfg.containment_policy_version.clone();
             *cfg = local_cfg.clone();
+            cfg.denied_algorithms = denied;
+            cfg.containment_policy_version = containment_version;
             discovery::status::set_exclusions(cfg.exclude_dirs.clone());
             *applied_version = 0;
             logging::info("remote scan config cleared; restored local configuration");
         }
+        if let Err(err) = comms::apply_remote_containment(cfg, &remote) {
+            logging::warn(format!("remote containment policy rejected: {err}"));
+        }
         return;
     }
     if remote.version > 0 && remote.version == *applied_version {
+        if let Err(err) = comms::apply_remote_containment(cfg, &remote) {
+            logging::warn(format!("remote containment policy rejected: {err}"));
+        }
         return;
     }
 
     let mut candidate = local_cfg.clone();
     match comms::apply_remote_scan_config(&mut candidate, &remote) {
         Ok(()) => {
+            // Keep the currently applied containment policy unless this
+            // response carries a valid replacement.
+            candidate.denied_algorithms = cfg.denied_algorithms.clone();
+            candidate.containment_policy_version = cfg.containment_policy_version.clone();
+            if let Err(err) = comms::apply_remote_containment(&mut candidate, &remote) {
+                logging::warn(format!("remote containment policy rejected: {err}"));
+            }
             *cfg = candidate;
             discovery::status::set_exclusions(cfg.exclude_dirs.clone());
             *applied_version = remote.version;
+            if !cfg.containment_policy_version.is_empty() {
+                logging::info(format!(
+                    "containment policy version={} denied_patterns={}",
+                    cfg.containment_policy_version,
+                    cfg.denied_algorithms.len()
+                ));
+            }
             logging::info(format!(
                 "applied remote scan config version={}",
                 remote.version

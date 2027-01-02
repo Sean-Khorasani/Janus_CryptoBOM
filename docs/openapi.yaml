@@ -4520,10 +4520,26 @@ paths:
   /api/agent/config:
     get:
       tags: [Agent ingest]
-      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML
+      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML; always includes active policy_version and denied_algorithms containment list
       security: [ { agentAuth: [] } ]
       parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
-      responses: { '200': { description: Config with version/applied_version/updated_at }, '401': { $ref: '#/components/responses/Unauthorized' } }
+      responses:
+        '200':
+          description: Config with version/applied_version/updated_at plus active tenant containment policy_version and normalized denied_algorithms (independent of configured; empty deny list clears prior local containment)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean }
+                  version: { type: integer }
+                  applied_version: { type: integer }
+                  policy_version: { type: string, description: Active tenant policy version used for containment }
+                  denied_algorithms:
+                    type: array
+                    items: { type: string }
+                    description: Normalized containment deny patterns (max 64, <=128 chars each)
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/agent/config-ack:
     post:
       tags: [Agent ingest]
