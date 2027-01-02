@@ -758,6 +758,7 @@ type CrisisTenantMetrics struct {
 	CriticalBusinessServicesAffected int64
 	PendingLinkedCases               int64
 	OldestOpenPlanAgeSeconds         int64
+	SLABreachedActions               int64
 }
 
 type OperationalMetrics struct {
@@ -11337,6 +11338,35 @@ GROUP BY 1`)
 	}
 	caseRows.Close()
 	if err := caseRows.Err(); err != nil {
+		return nil, err
+	}
+
+	slaRows, err := p.pool.Query(ctx, `SELECT COALESCE(NULLIF(a.tenant_id,''),'default'), count(*)
+FROM crisis_actions a
+JOIN crisis_plans p ON p.plan_id = a.plan_id AND p.tenant_id = a.tenant_id
+LEFT JOIN case_sla_policies c ON c.tenant_id = a.tenant_id
+  AND c.priority = CASE upper(COALESCE(a.priority_level,''))
+    WHEN 'P0' THEN 'critical' WHEN 'P1' THEN 'high' WHEN 'P2' THEN 'medium' ELSE 'low' END
+WHERE a.status NOT IN ('done','dismissed')
+  AND now() > p.created_at + (
+    COALESCE(NULLIF(c.resolution_hours, 0), CASE upper(COALESCE(a.priority_level,''))
+      WHEN 'P0' THEN 4 WHEN 'P1' THEN 24 WHEN 'P2' THEN 72 ELSE 168 END) * INTERVAL '1 hour'
+  )
+GROUP BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	for slaRows.Next() {
+		var tenant string
+		var count int64
+		if err := slaRows.Scan(&tenant, &count); err != nil {
+			slaRows.Close()
+			return nil, err
+		}
+		ensure(tenant).SLABreachedActions = count
+	}
+	slaRows.Close()
+	if err := slaRows.Err(); err != nil {
 		return nil, err
 	}
 

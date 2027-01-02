@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis SLA breach metric, alert and runbook (JT-083): store
+  `CrisisResponseMetrics` now counts non-terminal actions past their priority
+  SLA due time using P0-P3 defaults and tenant `case_sla_policies` overrides;
+  `/metrics` emits `janus_crisis_sla_breached_actions{tenant}`. Added
+  `JanusCrisisSLABreached` Prometheus alert and `Crisis action SLA breached`
+  runbook; updated metrics handler/live Postgres tests and docs.
 - Persisted crisis narrative snapshots with reviewer sign-off (JT-083):
   migration 136 adds tenant-scoped `crisis_narratives` (plan FK cascade, source,
   model, full report JSONB, review status/note/reviewer/time; DSAR export +

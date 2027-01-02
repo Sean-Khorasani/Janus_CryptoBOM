@@ -450,6 +450,10 @@ migration; timers derive from the plan snapshot and tenant case SLA policies):
 - The Crisis Response UI progress line shows the breached count and each
   action row shows either `SLA due <time> (<hours>h)` or a highlighted
   `SLA breached (due <time>)` badge.
+- `/metrics` emits `janus_crisis_sla_breached_actions{tenant}` using the same
+  defaults/override rules (SQL join on `case_sla_policies`); the bundled
+  `JanusCrisisSLABreached` alert points to the
+  `Crisis action SLA breached` runbook.
 
 ### Verification and auto-close loop
 
@@ -617,9 +621,9 @@ Implemented in this slice:
 - **Crisis Prometheus metrics, alerts and dashboard**: per-tenant plan/action
   status counts, active containment plans, auto actions without a queued
   command, critical business services affected by non-resolved plans,
-  non-terminal actions linked to SOC cases, and oldest active/mitigating plan
-  age exposed on `/metrics`; bundled Prometheus alert rules with runbook
-  entries and Grafana crisis panels.
+  non-terminal actions linked to SOC cases, oldest active/mitigating plan age
+  and SLA-breached action count exposed on `/metrics`; bundled Prometheus
+  alert rules with runbook entries and Grafana crisis panels.
 - Gate-aware automatic execution of recipe actions and approved suggestions,
   plus SOC case materialization for manual/assisted actions.
 - Operator UI tab (Crisis Response) with assessment form, containment steps,

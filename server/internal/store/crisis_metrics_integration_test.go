@@ -18,6 +18,7 @@ func TestCrisisResponseMetricsLive(t *testing.T) {
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	tenant := "cm-live-" + suffix
 	t.Cleanup(func() {
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM case_sla_policies WHERE tenant_id=$1`, tenant)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_plans WHERE tenant_id=$1`, tenant)
 	})
 
@@ -56,6 +57,11 @@ func TestCrisisResponseMetricsLive(t *testing.T) {
 	if err := pg.CreateCrisisPlan(ctx, resolved); err != nil {
 		t.Fatalf("create resolved plan: %v", err)
 	}
+	if _, err := pg.UpsertCaseSLAPolicy(ctx, &CaseSLAPolicy{
+		TenantID: tenant, Priority: "critical", ResolutionHours: 1, EscalationCooldownMinutes: 60, UpdatedBy: "tester",
+	}); err != nil {
+		t.Fatalf("upsert SLA policy: %v", err)
+	}
 
 	metrics, err := pg.CrisisResponseMetrics(ctx)
 	if err != nil {
@@ -75,7 +81,8 @@ func TestCrisisResponseMetricsLive(t *testing.T) {
 		got.ActionsByStatus["open"] != 3 || got.ActionsByStatus["done"] != 1 ||
 		got.ContainmentActive != 1 || got.AutoActionsPendingCommand != 1 ||
 		got.PendingLinkedCases != 1 || got.CriticalBusinessServicesAffected != 1 ||
-		got.OldestOpenPlanAgeSeconds < 7000 || got.OldestOpenPlanAgeSeconds > 7500 {
+		got.OldestOpenPlanAgeSeconds < 7000 || got.OldestOpenPlanAgeSeconds > 7500 ||
+		got.SLABreachedActions != 1 {
 		t.Fatalf("crisis metrics = %+v", *got)
 	}
 }

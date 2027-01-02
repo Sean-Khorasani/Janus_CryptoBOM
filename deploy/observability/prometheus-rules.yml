@@ -138,6 +138,14 @@ groups:
         annotations:
           summary: "Oldest open crisis plan exceeds 24 hours"
           runbook: "docs/RUNBOOKS.md#crisis-stale-open-plan"
+      - alert: JanusCrisisSLABreached
+        expr: sum(janus_crisis_sla_breached_actions) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Crisis actions are past their priority SLA due time"
+          runbook: "docs/RUNBOOKS.md#crisis-sla-breached"
   - name: arremon-edge
     rules:
       - alert: ArremonDown

@@ -1807,6 +1807,10 @@ func (a *API) metrics(w http.ResponseWriter, r *http.Request) {
 		for _, tm := range crisisMetrics {
 			fmt.Fprintf(w, "janus_crisis_oldest_open_plan_age_seconds{tenant=\"%s\"} %d\n", promLabel(tm.TenantID), tm.OldestOpenPlanAgeSeconds)
 		}
+		fmt.Fprint(w, "\n# HELP janus_crisis_sla_breached_actions Non-terminal crisis actions past their priority SLA due time by tenant.\n# TYPE janus_crisis_sla_breached_actions gauge\n")
+		for _, tm := range crisisMetrics {
+			fmt.Fprintf(w, "janus_crisis_sla_breached_actions{tenant=\"%s\"} %d\n", promLabel(tm.TenantID), tm.SLABreachedActions)
+		}
 		fmt.Fprint(w, "\n")
 	}
 	if certHealth, err := a.store.GetCertHealth(r.Context()); err == nil && certHealth != nil {

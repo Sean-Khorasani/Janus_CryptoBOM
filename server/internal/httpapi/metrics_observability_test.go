@@ -54,7 +54,7 @@ func (m *metricsObservabilityMock) CrisisResponseMetrics(_ context.Context) ([]s
 			PlansByStatus:     map[string]int64{"active": 1},
 			ActionsByStatus:   map[string]int64{"open": 2, "in_progress": 1, "blocked": 1, "done": 1},
 			ContainmentActive: 1, AutoActionsPendingCommand: 2, CriticalBusinessServicesAffected: 3,
-			PendingLinkedCases: 2, OldestOpenPlanAgeSeconds: 3600,
+			PendingLinkedCases: 2, OldestOpenPlanAgeSeconds: 3600, SLABreachedActions: 2,
 		},
 	}, nil
 }
@@ -94,6 +94,7 @@ func TestMetricsExposeTenantQueuesLagAndCertificates(t *testing.T) {
 		`janus_crisis_critical_business_services{tenant="acme"} 3`,
 		`janus_crisis_pending_linked_cases{tenant="acme"} 2`,
 		`janus_crisis_oldest_open_plan_age_seconds{tenant="acme"} 3600`,
+		`janus_crisis_sla_breached_actions{tenant="acme"} 2`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("metrics missing %q\n%s", want, out)

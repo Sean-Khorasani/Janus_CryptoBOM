@@ -1191,7 +1191,9 @@ attach `pending`, and hosts in rolled-back canary waves are blocked with
 attach computed per-priority SLA timers (`sla_hours`/`sla_due_at`/
 `sla_breached` and `progress.sla_breached`) using P0-P3 defaults (critical 4h,
 high 24h, medium 72h, low 168h) overridden by matching tenant `case_sla_policies`
-resolution hours; `done`/`dismissed` actions are not counted breached. SOC case
+resolution hours; `done`/`dismissed` actions are not counted breached. The
+same breach count is exposed as `janus_crisis_sla_breached_actions{tenant}` on
+`/metrics` with a `JanusCrisisSLABreached` alert/runbook entry. SOC case
 ticket sync also propagates resolved/reopened external tickets into linked
 crisis actions (`case_id`): resolved marks non-terminal actions done with
 `itsm:<provider>` verification and auto-resolves completed plans, while a

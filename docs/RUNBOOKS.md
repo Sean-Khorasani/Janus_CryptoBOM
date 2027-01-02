@@ -330,3 +330,17 @@ Alert: `JanusCrisisStaleOpenPlan`.
    work to owners.
 3. Resolve the plan when all actions are done/dismissed (auto-close on verify)
    or explicitly resolve it with audit trail; confirm the age metric clears.
+
+### Crisis action SLA breached
+
+Alert: `JanusCrisisSLABreached`.
+
+1. Identify tenants with `janus_crisis_sla_breached_actions{tenant=...} > 0` and
+   open the affected crisis plans; compare `sla_due_at`/`sla_hours` with the
+   action status (done/dismissed actions are excluded from the breach count).
+2. Prioritize P0/critical then P1/high actions, confirm owners/cases or linked
+   commands, and resolve blockers (approvals, change windows, failed commands
+   or external ITSM tickets).
+3. Run Verify progress or advance linked cases; confirm actions close and the
+   SLA breached gauge returns to zero. Review tenant `case_sla_policies`
+   resolution hours if defaults do not match incident policy.
