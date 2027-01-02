@@ -30,7 +30,7 @@ see **[QUICKSTART.md](QUICKSTART.md)**.
 ```
 +----------------------------------------------------------------------------------+
 |                                  React SPA (ui/)                                 |
-|  Dark mode · accessibility scaffolding · English-only UI · WebSocket real-time              |
+|  Dark mode · a11y scaffolding · locale selector en/fa/zh/es + RTL · WebSocket real-time     |
 +----------------------------------------------------------------------------------+
                                          |
                                          | HTTPS REST + WebSocket
@@ -81,7 +81,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 
 - **Vite + React + TypeScript** — type-safe component architecture.
 - **Tailwind CSS** — utility-first styling with `dark:` variant (`[data-theme='dark']`).
-- **i18n** — localization scaffolding exists but the UI is currently locked to English while translation/RTL work is completed.
+- **i18n** — header locale selector for `en`/`fa`/`zh`/`es` with localStorage persistence, `html[lang]`/`html[dir]` updates (Persian RTL) and translated navigation/shell strings; missing component keys fall back to English while full translation coverage is expanded.
 - **a11y** - FocusTrap, SkipLink, A11yAnnouncer, keyboard navigation, labeled controls and Playwright axe-core scans of critical flows in light/dark themes (WCAG 2.1/2.2 AA targets).
 - **Real-time** — `useWebSocket` hook on `/api/ws`, 10s polling fallback.
 - Tenant finding-baseline registry (`GET/POST /api/finding-baselines`, `DELETE /api/finding-baselines/{id}`) with expiry/revocation audit; active baselines are excluded from findings and Overview scoring (`include_baselined=true` exposes them).

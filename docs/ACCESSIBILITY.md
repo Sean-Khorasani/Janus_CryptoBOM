@@ -8,8 +8,14 @@ workflows.
 
 ## Current status and known gaps
 
-- The dashboard is **English-only**; localization scaffolding exists, but other
-  languages and RTL layouts are not yet supported.
+- The dashboard ships a header locale selector for `en`, `fa`, `zh` and `es`
+  with persisted selection, `html[lang]`/`html[dir]` updates and right-to-left
+  layout for Persian (`fa`, `dir="rtl"`). Navigation, tab labels and shell
+  strings are translated; many component-level strings still fall back to
+  English, so complete translation coverage remains in progress. To contribute
+  strings, add matching keys to `ui/src/i18n/locales/en.json`,
+  `fa.json`, `zh.json`, `es.json` and `ui/src/i18n/types.ts`; missing keys fall
+  back to the English/fallback string without breaking layout.
 - Automated `@axe-core/playwright` checks (`ui/tests/accessibility.spec.ts`)
   scan Overview, Fleet Command, Settings & Admin and Compliance in light and
   dark themes and fail on any serious/critical WCAG violation; recent fixes

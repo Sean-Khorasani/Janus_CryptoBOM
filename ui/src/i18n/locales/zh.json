@@ -45,5 +45,14 @@
   "compliance.tls_13_req": "需要TLS 1.3",
   "compliance.hybrid_pqc": "混合PQC",
   "compliance.compliant": "合规",
-  "compliance.non_compliant": "不合规"
+  "compliance.non_compliant": "不合规",
+  "nav.admin": "设置与管理",
+  "nav.crisis": "危机响应",
+  "nav.cases": "案例",
+  "nav.organization": "组织",
+  "nav.agility": "敏捷性",
+  "nav.analytics": "分析",
+  "nav.waves": "波次计划",
+  "nav.llm": "LLM 分析",
+  "header.language": "语言"
 }

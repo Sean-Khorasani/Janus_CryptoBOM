@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- UI locale switcher and RTL foundation (JT-058): header language selector
+  for `en`/`fa`/`zh`/`es` with localStorage persistence and browser-locale
+  detection fallback, `html[lang]` and `html[dir]` updates (`fa` renders RTL),
+  and translated navigation/tab/shell keys across all four locales (including
+  missing `nav.admin` translations and new crisis/cases/organization/agility/
+  analytics/waves/LLM/language keys). Missing component-level keys fall back
+  to English. Added Playwright `i18n-rtl.spec.ts` verifying translation, RTL,
+  persistence across reload, zh/es switching, axe zero serious/critical
+  violations; accessibility/GUIDE/ARCHITECTURE docs updated with contribution
+  guidance and honest remaining coverage.
 - SDK retry hardening: finding status `PUT` updates are treated as
   HTTP-idempotent for bounded retry purposes in the Go, Python and TypeScript
   SDKs, so transient 502/503/504 or connection-reset errors are retried safely

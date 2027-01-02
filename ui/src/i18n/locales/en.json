@@ -46,5 +46,13 @@
   "compliance.tls_13_req": "TLS 1.3 Required",
   "compliance.hybrid_pqc": "Hybrid PQC",
   "compliance.compliant": "COMPLIANT",
-  "compliance.non_compliant": "NON-COMPLIANT"
+  "compliance.non_compliant": "NON-COMPLIANT",
+  "nav.crisis": "Crisis Response",
+  "nav.cases": "Cases",
+  "nav.organization": "Organization",
+  "nav.agility": "Agility",
+  "nav.analytics": "Analytics",
+  "nav.waves": "Wave Plans",
+  "nav.llm": "LLM Analysis",
+  "header.language": "Language"
 }

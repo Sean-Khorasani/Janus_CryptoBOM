@@ -27,19 +27,28 @@ function detectBrowserLocale(): Locale {
 }
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
-  // Localization is temporarily locked to English while the switcher is hidden
-  // (PROJECT-REVIEW.md rec 2 / B4): browser auto-detect + RTL are deferred until
-  // translation coverage and RTL layout land. detectBrowserLocale is retained
-  // for when the switcher returns.
-  void detectBrowserLocale;
-  const [locale, setLocaleState] = useState<Locale>("en");
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    try {
+      const saved = localStorage.getItem("janus_locale");
+      if (saved && saved in localeData) return saved as Locale;
+    } catch {
+      // storage may be unavailable (privacy mode / SSR)
+    }
+    return detectBrowserLocale();
+  });
 
   useEffect(() => {
     document.documentElement.lang = locale === "fa" ? "fa" : locale === "zh" ? "zh-CN" : locale === "es" ? "es" : "en";
+    document.documentElement.dir = locale === "fa" ? "rtl" : "ltr";
   }, [locale]);
 
   const setLocale = useCallback((l: Locale) => {
-    localStorage.setItem("janus_locale", l);
+    if (!(l in localeData)) return;
+    try {
+      localStorage.setItem("janus_locale", l);
+    } catch {
+      // storage may be unavailable; switching still applies for this session
+    }
     setLocaleState(l);
   }, []);
 

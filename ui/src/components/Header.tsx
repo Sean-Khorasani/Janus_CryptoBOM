@@ -5,6 +5,7 @@ import { clearSession, notifyAuthChanged } from "../auth";
 import { openAuthenticatedResource } from "../authenticatedResource";
 import { uiVersion } from "../version";
 import { GlobalSearch, type SearchHit } from "./GlobalSearch";
+import { useI18n } from "../i18n";
 
 interface HeaderProps {
   error: string;
@@ -44,6 +45,7 @@ function freshnessLabel(lastUpdated?: number | null): string {
 }
 
 export function Header({ error, authenticated, live, lastUpdated, onSearchNavigate }: HeaderProps) {
+  const { t, locale, setLocale, locales } = useI18n();
   const [user, setUser] = useState<string | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [isLoginOpen, setIsLoginOpen] = useState(!authenticated);
@@ -188,6 +190,22 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-1 text-xs">
+            <span className="sr-only">{t("header.language", "Language")}</span>
+            <select
+              data-testid="locale-select"
+              aria-label={t("header.language", "Language")}
+              value={locale}
+              onChange={event => setLocale(event.target.value as typeof locale)}
+              className="h-8 rounded border border-[#dfe5dc] bg-white px-1.5 text-xs dark:border-[#2a3a30] dark:bg-[#121a15] dark:text-[#e8ede9]"
+            >
+              {locales.map(option => (
+                <option key={option.code} value={option.code}>
+                  {option.name}
+                </option>
+              ))}
+            </select>
+          </label>
           {authenticated && <GlobalSearch onNavigate={onSearchNavigate} />}
           {user ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
