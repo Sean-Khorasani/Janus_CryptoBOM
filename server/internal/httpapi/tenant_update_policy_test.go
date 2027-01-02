@@ -454,7 +454,7 @@ func TestTenantUpdatePolicyGroupTargetingAndEligibility(t *testing.T) {
 	lastAudit := st.audits[len(st.audits)-1]
 	if lastAudit.Action != "AGENT_UPDATE_POLICY_UPDATE" ||
 		!strings.Contains(lastAudit.Details, "rollout_percent=25") ||
-		!strings.HasSuffix(lastAudit.Details, "target_groups=g1,g2") {
+		!strings.Contains(lastAudit.Details, "target_groups=g1,g2 rollout_rings=none") {
 		t.Fatalf("targeted policy audit = %+v", lastAudit)
 	}
 
@@ -468,7 +468,7 @@ func TestTenantUpdatePolicyGroupTargetingAndEligibility(t *testing.T) {
 	rec = callPolicy(http.MethodPut, `{"target_group_ids":[]}`, "admin", "tenant-a")
 	var cleared store.AgentUpdatePolicy
 	_ = json.Unmarshal(rec.Body.Bytes(), &cleared)
-	if rec.Code != http.StatusOK || len(cleared.TargetGroupIDs) != 0 || !strings.HasSuffix(st.audits[len(st.audits)-1].Details, "target_groups=all") {
+	if rec.Code != http.StatusOK || len(cleared.TargetGroupIDs) != 0 || !strings.Contains(st.audits[len(st.audits)-1].Details, "target_groups=all rollout_rings=none") {
 		t.Fatalf("cleared target groups = %d %+v audit=%+v", rec.Code, cleared.TargetGroupIDs, st.audits[len(st.audits)-1])
 	}
 
@@ -526,5 +526,157 @@ func TestTenantUpdatePolicyGroupTargetingAndEligibility(t *testing.T) {
 	dash := fetch("")
 	if rp, _ := dash["rollout_policy"].(map[string]any); rp["eligible"] != true {
 		t.Fatalf("dashboard rollout = %+v", dash)
+	}
+}
+
+func TestTenantUpdatePolicyRolloutRingsAndEligibility(t *testing.T) {
+	st := newUpdatePolicyMockStore()
+	st.groups["tenant-a"] = []store.AgentGroup{
+		{GroupID: "g1", TenantID: "tenant-a", Name: "Canary", Priority: 10, Enabled: true},
+		{GroupID: "g2", TenantID: "tenant-a", Name: "Early", Priority: 20, Enabled: true},
+	}
+	api := &API{store: st, revoked: newRevocationCache()}
+	put := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.tenantUpdatePolicy(rec, iamCtxRequest(http.MethodPut, "/api/tenant/update-policy", body, "admin-a", "admin", "tenant-a"))
+		return rec
+	}
+
+	for _, tc := range []struct {
+		body string
+		msg  string
+	}{
+		{`{"rollout_rings":[` + strings.Repeat(`{"name":"r","target_group_ids":[]},`, 10) + `{"name":"last","target_group_ids":[]}]}`, "at most 10 rings"},
+		{`{"rollout_rings":[{"name":"","target_group_ids":["g1"],"rollout_percent":10}]}`, "name is required"},
+		{`{"rollout_rings":[{"name":"` + strings.Repeat("r", 65) + `","target_group_ids":["g1"],"rollout_percent":10}]}`, "name is required"},
+		{`{"rollout_rings":[{"name":"bad\u0007","target_group_ids":["g1"],"rollout_percent":10}]}`, "name is required"},
+		{`{"rollout_rings":[{"name":"Canary","target_group_ids":["g1"],"rollout_percent":10},{"name":"canary","target_group_ids":[],"rollout_percent":100}]}`, "duplicate rollout ring name"},
+		{`{"rollout_rings":[{"name":"r","target_group_ids":["g1"],"rollout_percent":-1}]}`, "rollout_percent must be between 0 and 100"},
+		{`{"rollout_rings":[{"name":"r","target_group_ids":["g1"],"rollout_percent":101}]}`, "rollout_percent must be between 0 and 100"},
+		{`{"rollout_rings":[{"name":"r","target_group_ids":["g9"],"rollout_percent":10}]}`, "unknown rollout_rings[0].target_group_ids entry: g9"},
+		{`{"rollout_rings":[{"name":"a","target_group_ids":[],"rollout_percent":10},{"name":"b","target_group_ids":[],"rollout_percent":100}]}`, "at most one catch-all ring"},
+		{`{"rollout_rings":[{"name":"all-first","target_group_ids":[],"rollout_percent":100},{"name":"late","target_group_ids":["g1"],"rollout_percent":10}]}`, "catch-all rollout ring"},
+	} {
+		rec := put(tc.body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.msg) {
+			t.Fatalf("invalid rings %s = %d %s, want 400 %q", tc.body, rec.Code, rec.Body.String(), tc.msg)
+		}
+	}
+
+	// Save ordered rings, preserve on partial update, then clear.
+	rec := put(`{"rollout_rings":[{"name":"canary","target_group_ids":[" g1 ","g1"],"rollout_percent":10},{"name":"broad","target_group_ids":[],"rollout_percent":50}]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save rings = %d %s", rec.Code, rec.Body.String())
+	}
+	var saved store.AgentUpdatePolicy
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.RolloutRings) != 2 || saved.RolloutRings[0].Name != "canary" || saved.RolloutRings[0].RolloutPercent != 10 ||
+		strings.Join(saved.RolloutRings[0].TargetGroupIDs, ",") != "g1" ||
+		saved.RolloutRings[1].Name != "broad" || saved.RolloutRings[1].RolloutPercent != 50 || len(saved.RolloutRings[1].TargetGroupIDs) != 0 {
+		t.Fatalf("saved rings = %+v", saved.RolloutRings)
+	}
+	audit := st.audits[len(st.audits)-1]
+	if !strings.Contains(audit.Details, "rollout_rings=canary:10:1,broad:50:0") {
+		t.Fatalf("rings audit = %+v", audit)
+	}
+	rec = put(`{"rollout_percent":75}`)
+	var preserved store.AgentUpdatePolicy
+	_ = json.Unmarshal(rec.Body.Bytes(), &preserved)
+	if rec.Code != http.StatusOK || len(preserved.RolloutRings) != 2 || preserved.RolloutRings[0].Name != "canary" {
+		t.Fatalf("partial update rings = %d %+v", rec.Code, preserved.RolloutRings)
+	}
+	rec = put(`{"rollout_rings":[]}`)
+	var cleared store.AgentUpdatePolicy
+	_ = json.Unmarshal(rec.Body.Bytes(), &cleared)
+	if rec.Code != http.StatusOK || len(cleared.RolloutRings) != 0 || !strings.Contains(st.audits[len(st.audits)-1].Details, "rollout_rings=none") {
+		t.Fatalf("clear rings = %d %+v audit=%+v", rec.Code, cleared.RolloutRings, st.audits[len(st.audits)-1])
+	}
+
+	// Pure eligibility: first matching ring wins; catch-all covers other hosts;
+	// percent 0 withholds and percent 100 allows.
+	now := time.Now().UTC()
+	ringPolicy := &store.AgentUpdatePolicy{
+		Channel: "stable", RolloutPercent: 100,
+		RolloutRings: []store.AgentUpdateRing{
+			{Name: "canary", TargetGroupIDs: []string{"g1"}, RolloutPercent: 0},
+			{Name: "early", TargetGroupIDs: []string{"g2"}, RolloutPercent: 100},
+			{Name: "broad", TargetGroupIDs: []string{}, RolloutPercent: 100},
+		},
+	}
+	if agentUpdateRolloutEligibleWithGroups(ringPolicy, "h1", "stable", "9.9.9", now, []string{"g1"}) {
+		t.Fatal("canary ring at 0% must withhold")
+	}
+	if agentUpdateRolloutEligibleWithGroups(ringPolicy, "h2", "stable", "9.9.9", now, []string{"g1", "g2"}) {
+		t.Fatal("first matching ring (canary 0%) must take precedence over early ring")
+	}
+	if !agentUpdateRolloutEligibleWithGroups(ringPolicy, "h3", "stable", "9.9.9", now, []string{"g2"}) {
+		t.Fatal("early ring at 100% should allow")
+	}
+	if !agentUpdateRolloutEligibleWithGroups(ringPolicy, "h4", "stable", "9.9.9", now, []string{"g-other"}) {
+		t.Fatal("catch-all broad ring should allow unmatched hosts")
+	}
+	if ring := agentUpdateMatchingRing(ringPolicy, []string{"g2"}); ring == nil || ring.Name != "early" {
+		t.Fatalf("matching ring = %+v", ring)
+	}
+	if ring := agentUpdateMatchingRing(ringPolicy, []string{"g-other"}); ring == nil || ring.Name != "broad" {
+		t.Fatalf("catch-all ring = %+v", ring)
+	}
+	noCatchAll := &store.AgentUpdatePolicy{
+		Channel: "stable", RolloutPercent: 100,
+		RolloutRings: []store.AgentUpdateRing{
+			{Name: "canary", TargetGroupIDs: []string{"g1"}, RolloutPercent: 100},
+			{Name: "early", TargetGroupIDs: []string{"g2"}, RolloutPercent: 100},
+		},
+	}
+	if agentUpdateRolloutEligibleWithGroups(noCatchAll, "h4", "stable", "9.9.9", now, []string{"g-other"}) {
+		t.Fatal("host outside all rings must be ineligible without catch-all")
+	}
+
+	// Upgrade manifest evaluates rings per host and reports selected_ring.
+	st.policies["tenant-a"] = &store.AgentUpdatePolicy{
+		TenantID: "tenant-a", Channel: "stable", RolloutPercent: 100,
+		TargetGroupIDs: []string{}, RolloutRings: []store.AgentUpdateRing{
+			{Name: "canary", TargetGroupIDs: []string{"g1"}, RolloutPercent: 100},
+			{Name: "broad", TargetGroupIDs: []string{}, RolloutPercent: 100},
+		},
+	}
+	st.groupsByHost["tenant-a|host-1"] = []string{"g1"}
+	st.groupsByHost["tenant-a|host-2"] = []string{"g2"}
+	api.cfg = config.Config{AgentUpdateVersion: "9.9.9", CommandSigningKey: []byte("update-signing-key-0123456789abcdef")}
+	fetch := func(query string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.agentUpgradeInfo(rec, iamCtxRequest(http.MethodGet, "/api/agent/upgrade?"+query, "", "viewer-a", "viewer", "tenant-a"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("upgrade info %s = %d %s", query, rec.Code, rec.Body.String())
+		}
+		return decodeJSONMap(t, rec)
+	}
+	h1 := fetch("host_uuid=host-1&channel=stable")
+	rp1, _ := h1["rollout_policy"].(map[string]any)
+	if rp1["eligible"] != true || rp1["selected_ring"] != "canary" {
+		t.Fatalf("host-1 ring rollout = %+v", rp1)
+	}
+	if rings, ok := rp1["rollout_rings"].([]any); !ok || len(rings) != 2 {
+		t.Fatalf("host-1 rollout_rings = %+v", rp1)
+	}
+	h2 := fetch("host_uuid=host-2&channel=stable")
+	rp2, _ := h2["rollout_policy"].(map[string]any)
+	if rp2["eligible"] != true || rp2["selected_ring"] != "broad" {
+		t.Fatalf("host-2 ring rollout = %+v", rp2)
+	}
+	// Policy without catch-all withholds hosts outside every ring.
+	st.policies["tenant-a"] = &store.AgentUpdatePolicy{
+		TenantID: "tenant-a", Channel: "stable", RolloutPercent: 100,
+		RolloutRings: []store.AgentUpdateRing{
+			{Name: "canary", TargetGroupIDs: []string{"g1"}, RolloutPercent: 100},
+		},
+	}
+	h2 = fetch("host_uuid=host-2&channel=stable")
+	rp2, _ = h2["rollout_policy"].(map[string]any)
+	if rp2["eligible"] != false || rp2["selected_ring"] != "" || h2["auto_upgrade_available"] != false {
+		t.Fatalf("host-2 outside rings = %+v", h2)
 	}
 }

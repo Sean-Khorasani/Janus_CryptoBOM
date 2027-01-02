@@ -3165,6 +3165,10 @@ CREATE INDEX IF NOT EXISTS idx_plugin_registry_tenant
 ALTER TABLE agent_update_policies
   ADD COLUMN IF NOT EXISTS target_group_ids TEXT[] NOT NULL DEFAULT '{}';
 `},
+	{128, "Staged agent update rollout rings", `
+ALTER TABLE agent_update_policies
+  ADD COLUMN IF NOT EXISTS rollout_rings JSONB NOT NULL DEFAULT '[]'::jsonb;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -7831,16 +7835,26 @@ WHERE expires_at IS NOT NULL AND expires_at < now()`)
 // agents only receive update artifacts when their update channel matches,
 // rollouts are not paused, and (for staged rollouts) their deterministic
 // host_uuid bucket falls inside rollout_percent (0..100).
+// AgentUpdateRing is one ordered staged rollout ring. A host is evaluated
+// against the first ring whose target_group_ids include one of its groups, or
+// the catch-all ring with empty target_group_ids (only valid as the final ring).
+type AgentUpdateRing struct {
+	Name           string   `json:"name"`
+	TargetGroupIDs []string `json:"target_group_ids"`
+	RolloutPercent int      `json:"rollout_percent"`
+}
+
 type AgentUpdatePolicy struct {
-	TenantID         string    `json:"tenant_id"`
-	Channel          string    `json:"channel"`
-	RolloutPercent   int       `json:"rollout_percent"`
-	Paused           bool      `json:"paused"`
-	MaintenanceStart string    `json:"maintenance_start,omitempty"`
-	MaintenanceEnd   string    `json:"maintenance_end,omitempty"`
-	TargetGroupIDs   []string  `json:"target_group_ids"`
-	UpdatedBy        string    `json:"updated_by,omitempty"`
-	UpdatedAt        time.Time `json:"updated_at,omitempty"`
+	TenantID         string            `json:"tenant_id"`
+	Channel          string            `json:"channel"`
+	RolloutPercent   int               `json:"rollout_percent"`
+	Paused           bool              `json:"paused"`
+	MaintenanceStart string            `json:"maintenance_start,omitempty"`
+	MaintenanceEnd   string            `json:"maintenance_end,omitempty"`
+	TargetGroupIDs   []string          `json:"target_group_ids"`
+	RolloutRings     []AgentUpdateRing `json:"rollout_rings"`
+	UpdatedBy        string            `json:"updated_by,omitempty"`
+	UpdatedAt        time.Time         `json:"updated_at,omitempty"`
 }
 
 // DefaultAgentUpdatePolicy returns the default policy (stable channel, 100%).
@@ -7848,7 +7862,10 @@ func DefaultAgentUpdatePolicy(tenantID string) *AgentUpdatePolicy {
 	if tenantID == "" {
 		tenantID = "default"
 	}
-	return &AgentUpdatePolicy{TenantID: tenantID, Channel: "stable", RolloutPercent: 100, TargetGroupIDs: []string{}}
+	return &AgentUpdatePolicy{
+		TenantID: tenantID, Channel: "stable", RolloutPercent: 100,
+		TargetGroupIDs: []string{}, RolloutRings: []AgentUpdateRing{},
+	}
 }
 
 // GetAgentUpdatePolicy returns a tenant's update rollout policy with defaults
@@ -7860,9 +7877,10 @@ func (p *Postgres) GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*
 	pol := DefaultAgentUpdatePolicy(tenantID)
 	var updatedBy string
 	var updatedAt time.Time
-	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, updated_by, updated_at
+	var ringsRaw []byte
+	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, rollout_rings, updated_by, updated_at
 FROM agent_update_policies WHERE tenant_id=$1`, tenantID).Scan(&pol.Channel, &pol.RolloutPercent, &pol.Paused,
-		&pol.MaintenanceStart, &pol.MaintenanceEnd, &pol.TargetGroupIDs, &updatedBy, &updatedAt)
+		&pol.MaintenanceStart, &pol.MaintenanceEnd, &pol.TargetGroupIDs, &ringsRaw, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pol, nil
 	}
@@ -7871,6 +7889,14 @@ FROM agent_update_policies WHERE tenant_id=$1`, tenantID).Scan(&pol.Channel, &po
 	}
 	if pol.TargetGroupIDs == nil {
 		pol.TargetGroupIDs = []string{}
+	}
+	if len(ringsRaw) > 0 {
+		if err := json.Unmarshal(ringsRaw, &pol.RolloutRings); err != nil {
+			return nil, err
+		}
+	}
+	if pol.RolloutRings == nil {
+		pol.RolloutRings = []AgentUpdateRing{}
 	}
 	pol.UpdatedBy = updatedBy
 	pol.UpdatedAt = updatedAt
@@ -7888,9 +7914,16 @@ func (p *Postgres) UpsertAgentUpdatePolicy(ctx context.Context, tenantID string,
 	if pol.TargetGroupIDs == nil {
 		pol.TargetGroupIDs = []string{}
 	}
-	err := p.pool.QueryRow(ctx, `INSERT INTO agent_update_policies
-(tenant_id, channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+	if pol.RolloutRings == nil {
+		pol.RolloutRings = []AgentUpdateRing{}
+	}
+	ringsRaw, err := json.Marshal(pol.RolloutRings)
+	if err != nil {
+		return err
+	}
+	err = p.pool.QueryRow(ctx, `INSERT INTO agent_update_policies
+(tenant_id, channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, rollout_rings, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   channel=EXCLUDED.channel,
   rollout_percent=EXCLUDED.rollout_percent,
@@ -7898,10 +7931,11 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   maintenance_start=EXCLUDED.maintenance_start,
   maintenance_end=EXCLUDED.maintenance_end,
   target_group_ids=EXCLUDED.target_group_ids,
+  rollout_rings=EXCLUDED.rollout_rings,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING updated_at`, tenantID, pol.Channel, pol.RolloutPercent, pol.Paused,
-		pol.MaintenanceStart, pol.MaintenanceEnd, pol.TargetGroupIDs, updatedBy).Scan(&pol.UpdatedAt)
+		pol.MaintenanceStart, pol.MaintenanceEnd, pol.TargetGroupIDs, string(ringsRaw), updatedBy).Scan(&pol.UpdatedAt)
 	if err != nil {
 		return err
 	}

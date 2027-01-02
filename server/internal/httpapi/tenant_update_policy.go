@@ -3,10 +3,12 @@ package httpapi
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/janus-cbom/janus/server/internal/store"
 )
@@ -15,6 +17,34 @@ var (
 	updateChannelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 	utcClockPattern      = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 )
+
+func normalizePolicyGroupIDs(field string, raw []string, groups []store.AgentGroup) ([]string, string) {
+	if len(raw) > 50 {
+		return nil, field + " must contain at most 50 entries"
+	}
+	ids := []string{}
+	seen := map[string]bool{}
+	for _, entry := range raw {
+		id := strings.TrimSpace(entry)
+		if id == "" || len(id) > 128 || hasControlRune(id) {
+			return nil, field + " entries must be 1-128 characters without control characters"
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	known := map[string]bool{}
+	for _, g := range groups {
+		known[g.GroupID] = true
+	}
+	for _, id := range ids {
+		if !known[id] {
+			return nil, "unknown " + field + " entry: " + id
+		}
+	}
+	return ids, ""
+}
 
 // tenantUpdatePolicy handles GET/PUT /api/tenant/update-policy: per-tenant
 // agent auto-update rollout policy (channel, rollout percentage, pause).
@@ -39,6 +69,9 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		if pol.TargetGroupIDs == nil {
 			pol.TargetGroupIDs = []string{}
 		}
+		if pol.RolloutRings == nil {
+			pol.RolloutRings = []store.AgentUpdateRing{}
+		}
 		pol.TenantID = tenant
 		writeJSON(w, http.StatusOK, pol)
 	case http.MethodPut:
@@ -60,13 +93,17 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		if current.TargetGroupIDs == nil {
 			current.TargetGroupIDs = []string{}
 		}
+		if current.RolloutRings == nil {
+			current.RolloutRings = []store.AgentUpdateRing{}
+		}
 		var body struct {
-			Channel          *string   `json:"channel"`
-			RolloutPercent   *int      `json:"rollout_percent"`
-			Paused           *bool     `json:"paused"`
-			MaintenanceStart *string   `json:"maintenance_start"`
-			MaintenanceEnd   *string   `json:"maintenance_end"`
-			TargetGroupIDs   *[]string `json:"target_group_ids"`
+			Channel          *string                  `json:"channel"`
+			RolloutPercent   *int                     `json:"rollout_percent"`
+			Paused           *bool                    `json:"paused"`
+			MaintenanceStart *string                  `json:"maintenance_start"`
+			MaintenanceEnd   *string                  `json:"maintenance_end"`
+			TargetGroupIDs   *[]string                `json:"target_group_ids"`
+			RolloutRings     *[]store.AgentUpdateRing `json:"rollout_rings"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -111,40 +148,82 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if body.TargetGroupIDs != nil {
-			if len(*body.TargetGroupIDs) > 50 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "target_group_ids must contain at most 50 entries"})
-				return
-			}
-			ids := []string{}
-			seen := map[string]bool{}
-			for _, raw := range *body.TargetGroupIDs {
-				id := strings.TrimSpace(raw)
-				if id == "" || len(id) > 128 || hasControlRune(id) {
-					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "target_group_ids entries must be 1-128 characters without control characters"})
-					return
-				}
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
-				}
+		var tenantGroups []store.AgentGroup
+		groupsLoaded := false
+		loadGroups := func() ([]store.AgentGroup, error) {
+			if groupsLoaded {
+				return tenantGroups, nil
 			}
 			groups, gerr := a.store.ListAgentGroupsForTenant(ctx, tenant)
+			if gerr != nil {
+				return nil, gerr
+			}
+			tenantGroups = groups
+			groupsLoaded = true
+			return groups, nil
+		}
+		if body.TargetGroupIDs != nil {
+			groups, gerr := loadGroups()
 			if gerr != nil {
 				writeError(w, gerr)
 				return
 			}
-			known := map[string]bool{}
-			for _, g := range groups {
-				known[g.GroupID] = true
-			}
-			for _, id := range ids {
-				if !known[id] {
-					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown target_group_ids entry: " + id})
-					return
-				}
+			ids, msg := normalizePolicyGroupIDs("target_group_ids", *body.TargetGroupIDs, groups)
+			if msg != "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+				return
 			}
 			current.TargetGroupIDs = ids
+		}
+		if body.RolloutRings != nil {
+			ringsIn := *body.RolloutRings
+			if len(ringsIn) > 10 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rollout_rings must contain at most 10 rings"})
+				return
+			}
+			groups, gerr := loadGroups()
+			if gerr != nil {
+				writeError(w, gerr)
+				return
+			}
+			rings := make([]store.AgentUpdateRing, 0, len(ringsIn))
+			seenNames := map[string]bool{}
+			catchAllIndex := -1
+			for i, raw := range ringsIn {
+				name := strings.TrimSpace(raw.Name)
+				if name == "" || utf8.RuneCountInString(name) > 64 || hasControlRune(name) {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("rollout_rings[%d].name is required and must be at most 64 characters without control characters", i)})
+					return
+				}
+				key := strings.ToLower(name)
+				if seenNames[key] {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "duplicate rollout ring name: " + name})
+					return
+				}
+				seenNames[key] = true
+				if raw.RolloutPercent < 0 || raw.RolloutPercent > 100 {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("rollout_rings[%d].rollout_percent must be between 0 and 100", i)})
+					return
+				}
+				ids, msg := normalizePolicyGroupIDs(fmt.Sprintf("rollout_rings[%d].target_group_ids", i), raw.TargetGroupIDs, groups)
+				if msg != "" {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+					return
+				}
+				if len(ids) == 0 {
+					if catchAllIndex >= 0 {
+						writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rollout_rings may contain at most one catch-all ring (empty target_group_ids)"})
+						return
+					}
+					catchAllIndex = i
+				}
+				rings = append(rings, store.AgentUpdateRing{Name: name, TargetGroupIDs: ids, RolloutPercent: raw.RolloutPercent})
+			}
+			if catchAllIndex >= 0 && catchAllIndex != len(rings)-1 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "catch-all rollout ring (empty target_group_ids) must be last"})
+				return
+			}
+			current.RolloutRings = rings
 		}
 		if err := a.store.UpsertAgentUpdatePolicy(ctx, tenant, current, actor); err != nil {
 			writeError(w, err)
@@ -156,6 +235,14 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		if len(current.TargetGroupIDs) > 0 {
 			targetGroups = strings.Join(current.TargetGroupIDs, ",")
 		}
+		ringSummary := "none"
+		if len(current.RolloutRings) > 0 {
+			parts := make([]string, len(current.RolloutRings))
+			for i, ring := range current.RolloutRings {
+				parts[i] = fmt.Sprintf("%s:%d:%d", ring.Name, ring.RolloutPercent, len(ring.TargetGroupIDs))
+			}
+			ringSummary = strings.Join(parts, ",")
+		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "AGENT_UPDATE_POLICY_UPDATE",
@@ -163,7 +250,8 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 				" rollout_percent=" + intStr(int64(current.RolloutPercent)) +
 				" paused=" + boolStr(current.Paused) +
 				" maintenance=" + current.MaintenanceStart + "-" + current.MaintenanceEnd +
-				" target_groups=" + targetGroups,
+				" target_groups=" + targetGroups +
+				" rollout_rings=" + ringSummary,
 		})
 		writeJSON(w, http.StatusOK, current)
 	default:
@@ -203,6 +291,9 @@ func (a *API) agentUpdatePolicyForRequest(r *http.Request) *store.AgentUpdatePol
 	}
 	if pol.TargetGroupIDs == nil {
 		pol.TargetGroupIDs = []string{}
+	}
+	if pol.RolloutRings == nil {
+		pol.RolloutRings = []store.AgentUpdateRing{}
 	}
 	pol.TenantID = tenant
 	return pol
@@ -246,6 +337,34 @@ func agentUpdateRolloutEligibleAt(pol *store.AgentUpdatePolicy, hostUUID, reques
 	return agentUpdateRolloutEligibleWithGroups(pol, hostUUID, requestedChannel, recommendedVersion, nowUTC, nil)
 }
 
+func agentUpdateMatchingRing(pol *store.AgentUpdatePolicy, hostGroupIDs []string) *store.AgentUpdateRing {
+	if pol == nil {
+		return nil
+	}
+	for i := range pol.RolloutRings {
+		ring := &pol.RolloutRings[i]
+		if len(ring.TargetGroupIDs) == 0 {
+			return ring
+		}
+		matched := false
+		for _, want := range ring.TargetGroupIDs {
+			for _, have := range hostGroupIDs {
+				if have == want {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if matched {
+			return ring
+		}
+	}
+	return nil
+}
+
 func agentUpdateRolloutEligibleWithGroups(pol *store.AgentUpdatePolicy, hostUUID, requestedChannel, recommendedVersion string, nowUTC time.Time, hostGroupIDs []string) bool {
 	if pol == nil {
 		return true
@@ -263,7 +382,16 @@ func agentUpdateRolloutEligibleWithGroups(pol *store.AgentUpdatePolicy, hostUUID
 	if pol.Channel != "" && !strings.EqualFold(channel, pol.Channel) {
 		return false
 	}
-	if len(pol.TargetGroupIDs) > 0 {
+	percent := pol.RolloutPercent
+	hashTag := pol.Channel
+	if len(pol.RolloutRings) > 0 {
+		ring := agentUpdateMatchingRing(pol, hostGroupIDs)
+		if ring == nil {
+			return false
+		}
+		percent = ring.RolloutPercent
+		hashTag = pol.Channel + ":" + ring.Name
+	} else if len(pol.TargetGroupIDs) > 0 {
 		matched := false
 		for _, want := range pol.TargetGroupIDs {
 			for _, have := range hostGroupIDs {
@@ -280,13 +408,13 @@ func agentUpdateRolloutEligibleWithGroups(pol *store.AgentUpdatePolicy, hostUUID
 			return false
 		}
 	}
-	if pol.RolloutPercent <= 0 {
+	if percent <= 0 {
 		return false
 	}
-	if pol.RolloutPercent >= 100 {
+	if percent >= 100 {
 		return true
 	}
-	sum := sha256.Sum256([]byte(hostUUID + ":" + recommendedVersion + ":" + pol.Channel))
+	sum := sha256.Sum256([]byte(hostUUID + ":" + recommendedVersion + ":" + hashTag))
 	bucket := (int(sum[0])<<8 | int(sum[1])) % 100
-	return bucket < pol.RolloutPercent
+	return bucket < percent
 }

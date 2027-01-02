@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Staged rollout rings for agent updates (JT-050): migration 128 adds
+  `rollout_rings JSONB` to `agent_update_policies`. `GET/PUT
+  /api/tenant/update-policy` accepts optional ordered `rollout_rings` (≤10;
+  unique case-insensitive names ≤64 chars, target group IDs ≤50/deduped
+  validated against caller-tenant groups, rollout percent 0–100, at most one
+  catch-all empty-group ring allowed only last; omitted preserves rings).
+  Eligibility selects the first matching ring (or final catch-all) and applies
+  that ring's percent with a hash keyed by host/version/channel/ring name,
+  taking precedence over flat `target_group_ids`/`rollout_percent`; hosts
+  outside all rings are withheld. `/api/agent/upgrade` resolves host groups when
+  rings are configured and returns `rollout_policy.rollout_rings` and
+  `selected_ring`; audit records `rollout_rings=name:percent:groupcount,...`.
+  Added handler validation/eligibility/upgrade-manifest tests and live Postgres
+  ring round-trip/update/clear/tenant-isolation tests plus OpenAPI/API
+  reference/GUIDE/CHANGELOG updates.
 - Bulk upgrade trigger (JT-050): added agent control verb `upgrade`
   (`apply_control_command` sets an atomic update-request flag; daemon idle loop
   runs an immediate signed update check/apply when `auto_update` is enabled,

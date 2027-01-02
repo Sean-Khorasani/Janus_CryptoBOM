@@ -120,4 +120,45 @@ VALUES ($1,$1,$2,'1','x86_64',2,$3,true)`, asset.host, asset.os, asset.tenant); 
 	if err != nil || cleared.TargetGroupIDs == nil || len(cleared.TargetGroupIDs) != 0 || cleared.Channel != "canary" {
 		t.Fatalf("cleared policy = %+v err=%v", cleared, err)
 	}
+	if cleared.RolloutRings == nil || len(cleared.RolloutRings) != 0 {
+		t.Fatalf("default rings = %+v err=%v", cleared.RolloutRings, err)
+	}
+
+	// Staged rollout rings round-trip, update and clear.
+	cleared.RolloutRings = []AgentUpdateRing{
+		{Name: "canary", TargetGroupIDs: []string{gWin.GroupID}, RolloutPercent: 10},
+		{Name: "broad", TargetGroupIDs: []string{}, RolloutPercent: 100},
+	}
+	if err := pg.UpsertAgentUpdatePolicy(ctx, tenantA, cleared, "admin-c"); err != nil {
+		t.Fatalf("upsert rings: %v", err)
+	}
+	withRings, err := pg.GetAgentUpdatePolicy(ctx, tenantA)
+	if err != nil || len(withRings.RolloutRings) != 2 ||
+		withRings.RolloutRings[0].Name != "canary" || withRings.RolloutRings[0].RolloutPercent != 10 ||
+		len(withRings.RolloutRings[0].TargetGroupIDs) != 1 || withRings.RolloutRings[0].TargetGroupIDs[0] != gWin.GroupID ||
+		withRings.RolloutRings[1].Name != "broad" || len(withRings.RolloutRings[1].TargetGroupIDs) != 0 ||
+		withRings.UpdatedBy != "admin-c" {
+		t.Fatalf("stored rings = %+v err=%v", withRings.RolloutRings, err)
+	}
+	otherRings, err := pg.GetAgentUpdatePolicy(ctx, tenantB)
+	if err != nil || len(otherRings.RolloutRings) != 0 {
+		t.Fatalf("tenant B rings = %+v err=%v", otherRings.RolloutRings, err)
+	}
+	withRings.RolloutRings = []AgentUpdateRing{{Name: "early", TargetGroupIDs: []string{gProd.GroupID}, RolloutPercent: 50}}
+	if err := pg.UpsertAgentUpdatePolicy(ctx, tenantA, withRings, "admin-d"); err != nil {
+		t.Fatalf("update rings: %v", err)
+	}
+	updatedRings, err := pg.GetAgentUpdatePolicy(ctx, tenantA)
+	if err != nil || len(updatedRings.RolloutRings) != 1 || updatedRings.RolloutRings[0].Name != "early" ||
+		updatedRings.RolloutRings[0].RolloutPercent != 50 || updatedRings.RolloutRings[0].TargetGroupIDs[0] != gProd.GroupID {
+		t.Fatalf("updated rings = %+v err=%v", updatedRings.RolloutRings, err)
+	}
+	updatedRings.RolloutRings = []AgentUpdateRing{}
+	if err := pg.UpsertAgentUpdatePolicy(ctx, tenantA, updatedRings, "admin-e"); err != nil {
+		t.Fatalf("clear rings: %v", err)
+	}
+	finalRings, err := pg.GetAgentUpdatePolicy(ctx, tenantA)
+	if err != nil || finalRings.RolloutRings == nil || len(finalRings.RolloutRings) != 0 {
+		t.Fatalf("cleared rings = %+v err=%v", finalRings.RolloutRings, err)
+	}
 }

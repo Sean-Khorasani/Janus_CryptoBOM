@@ -352,16 +352,28 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 	hostUUID := strings.TrimSpace(r.URL.Query().Get("host_uuid"))
 	requestedChannel := strings.TrimSpace(r.URL.Query().Get("channel"))
 	eligible := true
+	groupLookupOK := true
+	var hostGroupIDs []string
+	needsGroups := len(policy.TargetGroupIDs) > 0 || len(policy.RolloutRings) > 0
+	if hostUUID != "" && needsGroups {
+		ids, gerr := a.store.AgentGroupIDsForHost(r.Context(), policy.TenantID, hostUUID)
+		if gerr != nil {
+			groupLookupOK = false
+		} else {
+			hostGroupIDs = ids
+		}
+	}
 	if hostUUID != "" {
-		if len(policy.TargetGroupIDs) > 0 {
-			groupIDs, gerr := a.store.AgentGroupIDsForHost(r.Context(), policy.TenantID, hostUUID)
-			if gerr != nil {
-				eligible = false
-			} else {
-				eligible = agentUpdateRolloutEligibleWithGroups(policy, hostUUID, requestedChannel, recommendedVersion, time.Now().UTC(), groupIDs)
-			}
+		if needsGroups {
+			eligible = groupLookupOK && agentUpdateRolloutEligibleWithGroups(policy, hostUUID, requestedChannel, recommendedVersion, time.Now().UTC(), hostGroupIDs)
 		} else {
 			eligible = agentUpdateRolloutEligible(policy, hostUUID, requestedChannel, recommendedVersion)
+		}
+	}
+	selectedRing := ""
+	if hostUUID != "" && groupLookupOK && len(policy.RolloutRings) > 0 {
+		if ring := agentUpdateMatchingRing(policy, hostGroupIDs); ring != nil {
+			selectedRing = ring.Name
 		}
 	}
 	var artifacts []agentUpdateArtifact
@@ -374,7 +386,7 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 	if autoUpgrade {
 		note = "Signed agent update artifacts are available for the listed platforms; agents must verify the manifest signature and artifact SHA-256 before swapping binaries."
 	} else if !eligible {
-		note = "Agent update withheld by the tenant rollout policy (channel mismatch, paused rollout, target group mismatch, outside the rollout percentage, or outside the maintenance window)."
+		note = "Agent update withheld by the tenant rollout policy (channel mismatch, paused rollout, target group/rollout ring mismatch, outside the rollout percentage, or outside the maintenance window)."
 	}
 	resp := map[string]interface{}{
 		"server_version":         version.Version,
@@ -393,6 +405,8 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 			"maintenance_end":   policy.MaintenanceEnd,
 			"maintenance_open":  agentMaintenanceWindowOpen(policy, time.Now().UTC()),
 			"target_group_ids":  policy.TargetGroupIDs,
+			"rollout_rings":     policy.RolloutRings,
+			"selected_ring":     selectedRing,
 			"eligible":          eligible,
 		},
 	}

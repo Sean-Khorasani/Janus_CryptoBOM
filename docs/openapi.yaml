@@ -6647,6 +6647,17 @@ components:
         department_id: { type: string, format: uuid, description: Optional same-tenant department assignment }
         updated_by: { type: string, readOnly: true }
         updated_at: { type: string, format: date-time, readOnly: true }
+    AgentUpdateRing:
+      type: object
+      required: [name, rollout_percent]
+      properties:
+        name: { type: string, maxLength: 64, description: Unique ring name (case-insensitive) }
+        target_group_ids:
+          type: array
+          maxItems: 50
+          items: { type: string }
+          description: Caller-tenant group IDs matched for this ring; empty is a catch-all and is only valid as the final ring
+        rollout_percent: { type: integer, minimum: 0, maximum: 100 }
     AgentUpdatePolicy:
       type: object
       properties:
@@ -6661,6 +6672,11 @@ components:
           maxItems: 50
           items: { type: string }
           description: Optional caller-tenant agent group IDs eligible for auto-update; empty allows all agents. Omitted on partial update preserves existing selection.
+        rollout_rings:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/AgentUpdateRing' }
+          description: Optional ordered staged rollout rings; when non-empty, the first ring matching the host's groups (or the final catch-all ring with empty target_group_ids) selects the rollout percent and takes precedence over target_group_ids/rollout_percent. Omitted on partial update preserves existing rings.
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     TenantDataExport:
