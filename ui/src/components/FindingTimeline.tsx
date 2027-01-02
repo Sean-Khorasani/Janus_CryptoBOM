@@ -3,7 +3,7 @@ import { X, Clock, RefreshCw, ArrowRight, RotateCcw, CheckCircle2, XCircle, Aler
 import { Empty } from "./FindingsGrid";
 import { errorMessage } from "../apiError";
 import { FocusTrap } from "../a11y/FocusTrap";
-import { useFormat } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 
 interface FindingLifecycleEvent {
   event_id: string;
@@ -27,6 +27,7 @@ function getAuthHeaders(): Record<string, string> {
 }
 
 function StatusBadge({ status }: { status: string }) {
+  const { t } = useI18n();
   if (!status) return null;
   const map: Record<string, string> = {
     open: "bg-[#fef3c7] text-[#78350f] dark:bg-[#2d2010] dark:text-[#fbbf24]",
@@ -38,7 +39,7 @@ function StatusBadge({ status }: { status: string }) {
   const cls = map[status] ?? "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]";
   return (
     <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${cls}`}>
-      {status}
+      {t(`status.${status}`, status.replace(/_/g, " "))}
     </span>
   );
 }
@@ -93,7 +94,8 @@ interface FindingComment {
 }
 
 export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
-  const { formatDate } = useFormat();
+  const { formatDate, formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const [events, setEvents] = useState<FindingLifecycleEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -140,7 +142,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
       setNewComment("");
       loadComments();
     } catch (e) {
-      setMetaMsg(e instanceof Error ? e.message : "Failed to add comment");
+      setMetaMsg(e instanceof Error ? e.message : t("timeline.failed_comment"));
     }
   };
 
@@ -152,9 +154,9 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
         body: JSON.stringify({ assigned_to: assignee.trim(), due_date: dueDate }),
       });
       if (!res.ok) throw new Error(await errorMessage(res));
-      setMetaMsg(`Assigned${assignee ? ` to ${assignee}` : ""}${dueDate ? `, due ${dueDate}` : ""}.`);
+      setMetaMsg(assignee && dueDate ? tf("timeline.assigned_to_due", { assignee, due_date: dueDate }) : assignee ? tf("timeline.assigned_to", { assignee }) : dueDate ? tf("timeline.assigned_due", { due_date: dueDate }) : t("timeline.assigned"));
     } catch (e) {
-      setMetaMsg(e instanceof Error ? e.message : "Failed to save assignment");
+      setMetaMsg(e instanceof Error ? e.message : t("timeline.failed_assignment"));
     }
   };
 
@@ -165,14 +167,14 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
       headers: getAuthHeaders(),
     })
       .then((res) => {
-        if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+        if (!res.ok) throw new Error(tf("timeline.request_failed", { status: res.status }));
         return res.json();
       })
       .then((data: FindingLifecycleEvent[]) => {
         setEvents(Array.isArray(data) ? data : []);
       })
       .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : "Failed to load timeline");
+        setError(err instanceof Error ? err.message : t("timeline.failed_load"));
       })
       .finally(() => setLoading(false));
   }, [findingId]);
@@ -184,7 +186,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
         onClick={onClose}
         role="dialog"
         aria-modal="true"
-        aria-label="Finding lifecycle history"
+        aria-label={t("timeline.history_aria")}
       >
         <div
           className="h-full w-full max-w-md bg-white shadow-2xl overflow-y-auto animate-slide-in flex flex-col text-[#17211c] dark:bg-[#1a2620] dark:text-[#e8ede9]"
@@ -194,13 +196,13 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
           <div className="flex items-center justify-between border-b border-[#dfe5dc] px-5 py-4 dark:border-[#2a3a30]">
             <div className="flex items-center gap-2">
               <Clock size={17} className="text-[#697469] dark:text-[#8fa991]" aria-hidden="true" />
-              <h3 className="text-sm font-bold tracking-tight">Finding History</h3>
+              <h3 className="text-sm font-bold tracking-tight">{t("timeline.history_title")}</h3>
             </div>
             <button
               onClick={onClose}
               type="button"
               className="rounded-md p-1 text-[#4d594f] hover:bg-[#edf1ea] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
-              aria-label="Close timeline"
+              aria-label={t("timeline.close")}
             >
               <X size={18} aria-hidden="true" />
             </button>
@@ -214,7 +216,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
 
             {loading && (
               <div className="py-8 text-center text-sm text-[#697469] dark:text-[#8fa991]">
-                Loading history...
+                {t("timeline.loading")}
               </div>
             )}
 
@@ -226,7 +228,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
             )}
 
             {!loading && !error && events.length === 0 && (
-              <Empty label="No history yet" />
+              <Empty label={t("timeline.empty")} />
             )}
 
             {!loading && !error && events.length > 0 && (
@@ -241,7 +243,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
                     <div className="rounded-md border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
                       <div className="flex items-center justify-between gap-2 mb-1.5">
                         <span className="text-xs font-semibold capitalize text-[#17211c] dark:text-[#e8ede9]">
-                          {evt.event_type.replace(/_/g, " ")}
+                          {t(`timeline.event_${evt.event_type}`, evt.event_type.replace(/_/g, " "))}
                         </span>
                         <span className="text-[10px] text-[#697469] dark:text-[#8fa991] whitespace-nowrap">
                           {formatDate(evt.occurred_at, "n/a")}
@@ -261,7 +263,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
                       <div className="text-[11px] text-[#697469] dark:text-[#8fa991]">
                         {evt.actor && (
                           <span>
-                            <span className="font-semibold text-[#4d594f] dark:text-[#6b7e6f]">by </span>
+                            <span className="font-semibold text-[#4d594f] dark:text-[#6b7e6f]">{t("timeline.by")}</span>
                             {evt.actor}
                           </span>
                         )}
@@ -279,21 +281,21 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
             <div className="mt-6 space-y-4 border-t border-[#dfe5dc] pt-4 dark:border-[#2a3a30]">
               {canManage && (
                 <div>
-                  <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-[#697469] dark:text-[#8fa991]">Assignment</h4>
+                  <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-[#697469] dark:text-[#8fa991]">{t("timeline.assignment")}</h4>
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
                       value={assignee}
                       onChange={(e) => setAssignee(e.target.value)}
-                      placeholder="Assign to (username)"
-                      aria-label="Assign finding to"
+                      placeholder={t("timeline.assign_placeholder")}
+                      aria-label={t("timeline.assign_aria")}
                       className="flex-1 min-w-[8rem] rounded border border-[#dfe5dc] px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#3a7d44] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
                     />
                     <input
                       type="date"
                       value={dueDate}
                       onChange={(e) => setDueDate(e.target.value)}
-                      aria-label="Due date"
+                      aria-label={t("timeline.due_date_aria")}
                       className="rounded border border-[#dfe5dc] px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#3a7d44] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
                     />
                     <button
@@ -301,7 +303,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
                       onClick={() => void saveAssignment()}
                       className="rounded bg-[#17211c] px-3 py-1 text-xs font-semibold text-white hover:bg-[#25322b] dark:bg-[#2a3a32] dark:hover:bg-[#3a4a42]"
                     >
-                      Save
+                      {t("timeline.save")}
                     </button>
                   </div>
                 </div>
@@ -309,10 +311,10 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
 
               <div>
                 <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-[#697469] dark:text-[#8fa991]">
-                  Comments {comments.length > 0 && `(${comments.length})`}
+                  {t("timeline.comments")}{comments.length > 0 ? tf("findings.count_suffix", { count: formatNumber(comments.length) }) : ""}
                 </h4>
                 {comments.length === 0 ? (
-                  <p className="text-xs text-[#697469] dark:text-[#8fa991]">No comments yet.</p>
+                  <p className="text-xs text-[#697469] dark:text-[#8fa991]">{t("timeline.no_comments")}</p>
                 ) : (
                   <ul className="space-y-2">
                     {comments.map((c) => (
@@ -331,8 +333,8 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
                     <textarea
                       value={newComment}
                       onChange={(e) => setNewComment(e.target.value)}
-                      placeholder="Add an investigation note…"
-                      aria-label="Add a comment"
+                      placeholder={t("timeline.comment_placeholder")}
+                      aria-label={t("timeline.comment_aria")}
                       rows={2}
                       className="w-full rounded border border-[#dfe5dc] px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#3a7d44] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
                     />
@@ -342,7 +344,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
                       disabled={!newComment.trim()}
                       className="self-end rounded bg-[#3a7d44] px-3 py-1 text-xs font-bold text-white hover:bg-[#2f6638] disabled:opacity-50 dark:bg-[#2f6638] dark:hover:bg-[#3a7d44]"
                     >
-                      Comment
+                      {t("timeline.comment")}
                     </button>
                   </div>
                 )}

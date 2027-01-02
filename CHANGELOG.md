@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Finding lifecycle timeline drawer localization (JT-058): translated
+  `FindingTimeline` dialog/title/close aria, loading/empty/error states,
+  event-type labels, status badges and actor prefix, assignment heading,
+  username/due-date fields and save action, comments heading/count,
+  empty state, comment composer and status messages with 32 new keys
+  across `en`/`fa`/`zh`/`es` plus typed union (including `status.reopened`
+  and localized comment counts). Tests: `ui/tests/i18n-timeline.spec.ts`
+  covers en/fa/es/zh timeline drawer labels, events, assignment/comments,
+  RTL and Persian axe serious/critical zero; build entry 244.2 KB gzip /
+  all JS 270.9 KB within updated budgets. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Overview agent configuration dialog localization (JT-058): translated
   `HomeAgentStatus` agent config dialog title/description/close aria, server
   and applied version metadata, localized version/warning/error/status
