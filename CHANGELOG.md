@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Bidirectional ITSM ticket status sync into crisis actions (JT-083): added
+  store `SyncCrisisActionsFromCase` transactional propagation triggered by SOC
+  case ticket sync (manual endpoint and background worker). Resolving a
+  ticket/case marks linked open/in-progress/blocked crisis actions `done` with
+  `verified_by: itsm:<provider>`, verification note/timestamp and auto-resolves
+  plans whose actions are all done/dismissed; reopening a resolved case reopens
+  done actions and resolved plans. Ticket sync responses add
+  `crisis_actions_updated`/`crisis_plan_ids`/`crisis_auto_resolved_plans`/
+  `crisis_reopened_plans`, audit `CRISIS_ACTION_ITSM_SYNC`, and log crisis-sync
+  errors without failing case/ticket sync. Tests cover handler propagation
+  (resolved/reopened/error isolation/audit) and live Postgres SQL round-trip;
+  OpenAPI/API_REFERENCE/GUIDE/CRISIS_RESPONSE updated.
 - Per-priority crisis action SLA timers (JT-083): plan/action responses now
   enrich each action with `sla_hours`, `sla_due_at` and `sla_breached` plus
   `progress.sla_breached`, using P0→critical 4h, P1→high 24h, P2→medium 72h,

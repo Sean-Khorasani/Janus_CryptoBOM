@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -649,6 +650,160 @@ WHERE tenant_id=$1 AND rule_id::text=$2`, tenantID, ruleID, planID, now.UTC())
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+// CrisisActionCaseSyncResult reports crisis action/plan updates driven by an
+// externally synchronized SOC case/ITSM ticket status.
+type CrisisActionCaseSyncResult struct {
+	ActionsUpdated    int      `json:"actions_updated"`
+	PlanIDs           []string `json:"plan_ids"`
+	AutoResolvedPlans []string `json:"auto_resolved_plans"`
+	ReopenedPlans     []string `json:"reopened_plans"`
+}
+
+func appendUniqueString(list []string, value string) []string {
+	for _, item := range list {
+		if item == value {
+			return list
+		}
+	}
+	return append(list, value)
+}
+
+// SyncCrisisActionsFromCase propagates a resolved or reopened SOC case (from
+// external ITSM ticket synchronization) into tenant crisis actions linked via
+// case_id. Resolving marks open/in-progress/blocked actions done and
+// auto-resolves completed plans; reopening marks done actions open and reopens
+// resolved plans. Dismissed actions and already-resolved plans are preserved.
+func (p *Postgres) SyncCrisisActionsFromCase(ctx context.Context, tenantID, caseID, caseStatus, note, actor string, now time.Time) (*CrisisActionCaseSyncResult, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	caseStatus = strings.ToLower(strings.TrimSpace(caseStatus))
+	result := &CrisisActionCaseSyncResult{PlanIDs: []string{}, AutoResolvedPlans: []string{}, ReopenedPlans: []string{}}
+	if caseStatus != "resolved" && caseStatus != "in_progress" {
+		return result, nil
+	}
+	now = now.UTC()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	actionIDs := []string{}
+	planIDs := []string{}
+	var rows pgx.Rows
+	if caseStatus == "resolved" {
+		rows, err = tx.Query(ctx, `SELECT a.action_id::text, a.plan_id::text
+FROM crisis_actions a
+JOIN crisis_plans p ON p.plan_id = a.plan_id AND p.tenant_id = a.tenant_id
+WHERE a.tenant_id = $1 AND a.case_id = $2
+  AND p.status <> 'resolved'
+  AND a.status NOT IN ('done','dismissed')
+ORDER BY a.plan_id, a.priority_rank
+FOR UPDATE OF a`, tenantID, caseID)
+	} else {
+		rows, err = tx.Query(ctx, `SELECT a.action_id::text, a.plan_id::text
+FROM crisis_actions a
+JOIN crisis_plans p ON p.plan_id = a.plan_id AND p.tenant_id = a.tenant_id
+WHERE a.tenant_id = $1 AND a.case_id = $2 AND a.status = 'done'
+ORDER BY a.plan_id, a.priority_rank
+FOR UPDATE OF a`, tenantID, caseID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var actionID, planID string
+		if err := rows.Scan(&actionID, &planID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		actionIDs = append(actionIDs, actionID)
+		planIDs = appendUniqueString(planIDs, planID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	result.PlanIDs = planIDs
+	if len(actionIDs) == 0 {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, err
+		}
+		return result, nil
+	}
+	if caseStatus == "resolved" {
+		tag, err := tx.Exec(ctx, `UPDATE crisis_actions
+SET status='done', last_error='', verified_at=$3, verified_by=$4, verification_note=$5, updated_at=$3
+WHERE tenant_id=$1 AND action_id::text = ANY($2::text[])`,
+			tenantID, actionIDs, now, actor, note)
+		if err != nil {
+			return nil, err
+		}
+		result.ActionsUpdated = int(tag.RowsAffected())
+		resolvedRows, err := tx.Query(ctx, `UPDATE crisis_plans p
+SET status='resolved', resolved_at=$3, updated_at=$3
+WHERE p.tenant_id=$1 AND p.plan_id::text = ANY($2::text[])
+  AND p.status IN ('active','mitigating')
+  AND NOT EXISTS (
+    SELECT 1 FROM crisis_actions a
+    WHERE a.plan_id = p.plan_id AND a.tenant_id = p.tenant_id
+      AND a.status NOT IN ('done','dismissed')
+  )
+RETURNING p.plan_id::text`, tenantID, planIDs, now)
+		if err != nil {
+			return nil, err
+		}
+		for resolvedRows.Next() {
+			var planID string
+			if err := resolvedRows.Scan(&planID); err != nil {
+				resolvedRows.Close()
+				return nil, err
+			}
+			result.AutoResolvedPlans = append(result.AutoResolvedPlans, planID)
+		}
+		if err := resolvedRows.Err(); err != nil {
+			resolvedRows.Close()
+			return nil, err
+		}
+		resolvedRows.Close()
+	} else {
+		tag, err := tx.Exec(ctx, `UPDATE crisis_actions
+SET status='open', last_error='', verified_at=$3, verified_by=$4, verification_note=$5, updated_at=$3
+WHERE tenant_id=$1 AND action_id::text = ANY($2::text[])`,
+			tenantID, actionIDs, now, actor, note)
+		if err != nil {
+			return nil, err
+		}
+		result.ActionsUpdated = int(tag.RowsAffected())
+		reopenedRows, err := tx.Query(ctx, `UPDATE crisis_plans p
+SET status='active', resolved_at=NULL, updated_at=$3
+WHERE p.tenant_id=$1 AND p.plan_id::text = ANY($2::text[])
+  AND p.status='resolved'
+RETURNING p.plan_id::text`, tenantID, planIDs, now)
+		if err != nil {
+			return nil, err
+		}
+		for reopenedRows.Next() {
+			var planID string
+			if err := reopenedRows.Scan(&planID); err != nil {
+				reopenedRows.Close()
+				return nil, err
+			}
+			result.ReopenedPlans = append(result.ReopenedPlans, planID)
+		}
+		if err := reopenedRows.Err(); err != nil {
+			reopenedRows.Close()
+			return nil, err
+		}
+		reopenedRows.Close()
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // CrisisPlanRef identifies one tenant crisis plan for background verification.

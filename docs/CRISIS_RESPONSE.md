@@ -534,9 +534,17 @@ selection, counts and dry-run flag.
 
 The Crisis Response UI adds **Notify responders** (summary event) and reports
 delivery counts. One-shot dispatch to chat/SIEM/ITSM routes and per-priority
-crisis action SLA timers are implemented; bidirectional status sync from
-externally updated Jira/ServiceNow tickets back into crisis action/case state
-remains roadmap work.
+crisis action SLA timers are implemented. Bidirectional ticket status sync also
+propagates externally updated Jira/ServiceNow ticket state back into SOC cases
+(existing sync worker/manual sync) and from resolved/reopened cases into linked
+crisis actions: resolving a case marks open/in-progress/blocked crisis actions
+linked via `case_id` as `done` with `verified_by: itsm:<provider>`, a
+verification note and timestamp, and auto-resolves completed plans; reopening a
+resolved case reopens `done` actions to `open` and reopens resolved plans.
+Sync responses include `crisis_actions_updated`, `crisis_plan_ids`,
+`crisis_auto_resolved_plans` and `crisis_reopened_plans`, with
+`CRISIS_ACTION_ITSM_SYNC` audit; a crisis-sync failure is logged without
+failing the case/ticket sync.
 
 ## 6. What is implemented now vs roadmap
 
@@ -621,10 +629,10 @@ Next phases (not yet automated):
    work is broader multi-endpoint probe scheduling and external canary health
    sources.
 4. **ITSM/SIEM/chat synchronization expansion:** crisis event dispatch to
-   Jira/ServiceNow/chat/SIEM routes and per-priority action SLA timers are
-   implemented; remaining work is bidirectional status sync from externally
-   updated tickets back into crisis actions/cases and automatic event
-   triggers.
+   Jira/ServiceNow/chat/SIEM routes, per-priority action SLA timers and
+   bidirectional ticket/case-to-crisis-action status propagation are
+   implemented; remaining work is broader automatic event triggers across
+   monitoring sources.
 5. **Pre-crisis readiness and drills:** tabletop drills, persisted
    history/export and UI readiness/gap review are implemented; remaining work
    is scheduled what-if assessments, saved baseline plans and TTSA estimates

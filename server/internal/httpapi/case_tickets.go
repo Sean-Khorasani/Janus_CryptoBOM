@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -510,13 +511,21 @@ func (a *API) caseTicketItem(w http.ResponseWriter, r *http.Request, caseID, lin
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "link_id": linkID})
 }
 
+type crisisActionCaseSyncStore interface {
+	SyncCrisisActionsFromCase(ctx context.Context, tenantID, caseID, caseStatus, note, actor string, now time.Time) (*store.CrisisActionCaseSyncResult, error)
+}
+
 type caseTicketSyncOutcome struct {
-	Link              *store.CaseTicketLink
-	CaseStatus        string
-	CaseStatusChanged bool
-	StatusCode        int
-	Error             string
-	InternalErr       error
+	Link                    *store.CaseTicketLink
+	CaseStatus              string
+	CaseStatusChanged       bool
+	CrisisActionsUpdated    int
+	CrisisPlanIDs           []string
+	CrisisAutoResolvedPlans []string
+	CrisisReopenedPlans     []string
+	StatusCode              int
+	Error                   string
+	InternalErr             error
 }
 
 func (a *API) syncCaseTicketCore(ctx context.Context, tenant, caseID, linkID, actor string) caseTicketSyncOutcome {
@@ -584,14 +593,57 @@ func (a *API) syncCaseTicketCore(ctx context.Context, tenant, caseID, linkID, ac
 			return caseTicketSyncOutcome{StatusCode: http.StatusInternalServerError, InternalErr: err}
 		}
 	}
+	out := caseTicketSyncOutcome{
+		Link: updated, CaseStatus: newStatus, CaseStatusChanged: caseStatusChanged, StatusCode: http.StatusOK,
+		CrisisPlanIDs: []string{}, CrisisAutoResolvedPlans: []string{}, CrisisReopenedPlans: []string{},
+	}
+	// Propagate resolved/reopened SOC case state into linked crisis actions
+	// when the underlying store supports the transactional sync hook.
+	crisisSyncStatus := ""
+	switch {
+	case newStatus == "resolved":
+		crisisSyncStatus = "resolved"
+	case caseStatusChanged && oldStatus == "resolved" && newStatus == "in_progress":
+		crisisSyncStatus = "in_progress"
+	}
+	if crisisSyncStatus != "" {
+		if syncer, ok := a.store.(crisisActionCaseSyncStore); ok {
+			note := fmt.Sprintf("linked SOC case %s resolved via %s ticket %s", caseID, provider, link.ExternalKey)
+			if crisisSyncStatus == "in_progress" {
+				note = fmt.Sprintf("linked SOC case %s reopened via %s ticket %s", caseID, provider, link.ExternalKey)
+			}
+			syncRes, syncErr := syncer.SyncCrisisActionsFromCase(ctx, tenant, caseID, crisisSyncStatus, note, "itsm:"+provider, now)
+			if syncErr != nil {
+				slog.Warn("crisis action ITSM sync failed", "tenant", tenant, "case_id", caseID, "status", crisisSyncStatus, "error", syncErr)
+			} else if syncRes != nil {
+				out.CrisisActionsUpdated = syncRes.ActionsUpdated
+				if syncRes.PlanIDs != nil {
+					out.CrisisPlanIDs = syncRes.PlanIDs
+				}
+				if syncRes.AutoResolvedPlans != nil {
+					out.CrisisAutoResolvedPlans = syncRes.AutoResolvedPlans
+				}
+				if syncRes.ReopenedPlans != nil {
+					out.CrisisReopenedPlans = syncRes.ReopenedPlans
+				}
+				if out.CrisisActionsUpdated > 0 || len(out.CrisisPlanIDs) > 0 {
+					insertAuditFor(ctx, a.store, &store.AuditLog{
+						TenantID: tenant, Username: actor, Action: "CRISIS_ACTION_ITSM_SYNC",
+						Details: fmt.Sprintf("case_id=%s case_status=%s provider=%s external_key=%s actions_updated=%d plan_ids=%s auto_resolved_plans=%s reopened_plans=%s tenant=%s",
+							caseID, crisisSyncStatus, provider, link.ExternalKey, out.CrisisActionsUpdated,
+							strings.Join(out.CrisisPlanIDs, ","), strings.Join(out.CrisisAutoResolvedPlans, ","),
+							strings.Join(out.CrisisReopenedPlans, ","), tenant),
+					})
+				}
+			}
+		}
+	}
 	_ = a.store.InsertAuditLog(ctx, &store.AuditLog{
 		TenantID: tenant, Username: actor, Action: "CASE_TICKET_SYNC",
-		Details: fmt.Sprintf("success=true case_id=%s link_id=%s provider=%s external_key=%s status=%s category=%s case_status=%s->%s tenant=%s",
-			caseID, linkID, provider, link.ExternalKey, fetched.Status, fetched.Category, oldStatus, newStatus, tenant),
+		Details: fmt.Sprintf("success=true case_id=%s link_id=%s provider=%s external_key=%s status=%s category=%s case_status=%s->%s crisis_actions_updated=%d tenant=%s",
+			caseID, linkID, provider, link.ExternalKey, fetched.Status, fetched.Category, oldStatus, newStatus, out.CrisisActionsUpdated, tenant),
 	})
-	return caseTicketSyncOutcome{
-		Link: updated, CaseStatus: newStatus, CaseStatusChanged: caseStatusChanged, StatusCode: http.StatusOK,
-	}
+	return out
 }
 
 // caseTicketSync handles POST /api/cases/{case_id}/tickets/{link_id}/sync.
@@ -622,5 +674,9 @@ func (a *API) caseTicketSync(w http.ResponseWriter, r *http.Request, caseID, lin
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"link": out.Link, "case_status": out.CaseStatus, "case_status_changed": out.CaseStatusChanged,
+		"crisis_actions_updated":     out.CrisisActionsUpdated,
+		"crisis_plan_ids":            out.CrisisPlanIDs,
+		"crisis_auto_resolved_plans": out.CrisisAutoResolvedPlans,
+		"crisis_reopened_plans":      out.CrisisReopenedPlans,
 	})
 }

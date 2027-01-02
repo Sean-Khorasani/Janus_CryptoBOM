@@ -4703,7 +4703,7 @@ paths:
         - { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: link_id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
-        '200': { description: Sync result with link, case_status and case_status_changed }
+        '200': { description: 'Sync result with link, case_status, case_status_changed, and crisis action propagation fields: crisis_actions_updated, crisis_plan_ids, crisis_auto_resolved_plans, crisis_reopened_plans' }
         '400': { description: Linked notification route missing or incompatible }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Ticket link or case not found in caller tenant }

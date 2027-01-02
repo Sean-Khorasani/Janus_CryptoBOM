@@ -29,6 +29,7 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_plans WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_drills WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_trigger_rules WHERE tenant_id IN ($1,$2)`, tenant, other)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM soc_cases WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_suggestions WHERE finding_id LIKE $1 OR finding_id LIKE $2`, tenant+"%", other+"%")
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_analysis_jobs WHERE finding_id LIKE $1 OR finding_id LIKE $2`, tenant+"%", other+"%")
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM telemetry_payloads WHERE host_uuid IN ($1,$2)`, host, otherHost)
@@ -487,6 +488,70 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	}
 	if deleted, err := pg.DeleteCrisisTriggerRule(ctx, tenant, customRule.RuleID); err != nil || deleted {
 		t.Fatalf("second delete custom rule = %v err=%v", deleted, err)
+	}
+
+	// Bidirectional ITSM sync: resolved SOC case marks linked crisis action done
+	// and auto-resolves the plan; reopened case reopens action and plan.
+	syncCase, err := pg.CreateSOCCase(ctx, &SOCCase{
+		TenantID: tenant, Title: "Crisis ticket sync", Status: "in_progress", Priority: "high",
+		Queue: "incident", FindingIDs: []string{}, CreatedBy: "op-a", UpdatedBy: "op-a",
+	})
+	if err != nil {
+		t.Fatalf("create sync case: %v", err)
+	}
+	if _, err := pg.UpdateCrisisPlanStatus(ctx, tenant, plan.PlanID, crisis.PlanStatusActive, now.Add(7*time.Minute)); err != nil {
+		t.Fatalf("ensure active plan for sync: %v", err)
+	}
+	for i := 0; i < len(plan.Actions)-1; i++ {
+		if _, err := pg.UpdateCrisisAction(ctx, tenant, plan.PlanID, plan.Actions[i].ActionID, crisis.ActionStatusDone, "", "", ""); err != nil {
+			t.Fatalf("mark action %d done: %v", i, err)
+		}
+	}
+	lastActionID := plan.Actions[len(plan.Actions)-1].ActionID
+	if _, err := pg.UpdateCrisisAction(ctx, tenant, plan.PlanID, lastActionID, crisis.ActionStatusInProgress, "", syncCase.CaseID, ""); err != nil {
+		t.Fatalf("link last action to case: %v", err)
+	}
+	syncAt := now.Add(8 * time.Minute)
+	syncRes, err := pg.SyncCrisisActionsFromCase(ctx, tenant, syncCase.CaseID, "resolved", "linked SOC case resolved via jira ticket SEC-9", "itsm:jira", syncAt)
+	if err != nil || syncRes.ActionsUpdated != 1 || len(syncRes.PlanIDs) != 1 || syncRes.PlanIDs[0] != plan.PlanID ||
+		len(syncRes.AutoResolvedPlans) != 1 || syncRes.AutoResolvedPlans[0] != plan.PlanID || len(syncRes.ReopenedPlans) != 0 {
+		t.Fatalf("resolved crisis sync = %+v err=%v", syncRes, err)
+	}
+	if otherRes, err := pg.SyncCrisisActionsFromCase(ctx, other, syncCase.CaseID, "resolved", "x", "itsm:jira", syncAt); err != nil || otherRes.ActionsUpdated != 0 || len(otherRes.PlanIDs) != 0 {
+		t.Fatalf("cross-tenant crisis sync = %+v err=%v", otherRes, err)
+	}
+	syncedPlan, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID)
+	if err != nil || syncedPlan.Status != crisis.PlanStatusResolved || syncedPlan.ResolvedAt == nil || syncedPlan.Progress.Done != 2 {
+		t.Fatalf("resolved synced plan = %+v err=%v", syncedPlan, err)
+	}
+	var syncedAction crisis.Action
+	for _, action := range syncedPlan.Actions {
+		if action.ActionID == lastActionID {
+			syncedAction = action
+		}
+	}
+	if syncedAction.Status != crisis.ActionStatusDone || syncedAction.LastError != "" ||
+		syncedAction.VerifiedBy != "itsm:jira" || syncedAction.VerifiedAt == nil ||
+		syncedAction.VerificationNote != "linked SOC case resolved via jira ticket SEC-9" {
+		t.Fatalf("resolved synced action = %+v", syncedAction)
+	}
+	reopenRes, err := pg.SyncCrisisActionsFromCase(ctx, tenant, syncCase.CaseID, "in_progress", "linked SOC case reopened via jira ticket SEC-9", "itsm:jira", syncAt.Add(time.Minute))
+	if err != nil || reopenRes.ActionsUpdated != 1 || len(reopenRes.PlanIDs) != 1 || reopenRes.PlanIDs[0] != plan.PlanID ||
+		len(reopenRes.ReopenedPlans) != 1 || reopenRes.ReopenedPlans[0] != plan.PlanID || len(reopenRes.AutoResolvedPlans) != 0 {
+		t.Fatalf("reopened crisis sync = %+v err=%v", reopenRes, err)
+	}
+	reopenedPlan, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID)
+	if err != nil || reopenedPlan.Status != crisis.PlanStatusActive || reopenedPlan.ResolvedAt != nil || reopenedPlan.Progress.Open != 1 {
+		t.Fatalf("reopened synced plan = %+v err=%v", reopenedPlan, err)
+	}
+	for _, action := range reopenedPlan.Actions {
+		if action.ActionID == lastActionID {
+			syncedAction = action
+		}
+	}
+	if syncedAction.Status != crisis.ActionStatusOpen || syncedAction.VerifiedBy != "itsm:jira" ||
+		syncedAction.VerificationNote != "linked SOC case reopened via jira ticket SEC-9" {
+		t.Fatalf("reopened synced action = %+v", syncedAction)
 	}
 
 	// DSAR export includes crisis plans/actions/drills/trigger rules; purge removes them.
