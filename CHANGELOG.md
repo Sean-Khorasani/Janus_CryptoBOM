@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- PKI certificate bundle import (JT-051): added operator/admin
+  `POST /api/imports/pki` accepting PEM bundles or JSON `{pem?, certificates?[]}`
+  (max 4 MiB / 200 certificates) with the same tenant-safe `host_uuid`/`source`
+  identity handling as other imports. Private key blocks are rejected and
+  non-certificate PEM blocks are ignored; parsed X.509 certificates become
+  synthetic certificate components with public-key/signature algorithm
+  metadata, and deterministic findings cover weak key sizes (RSA <2048,
+  ECDSA <256, DSA), quantum-vulnerable keys/signatures, MD5/SHA-1 signatures,
+  expired/not-yet-valid/expiring-soon validity, and invalid bundled-issuer
+  signatures. Findings run through the tenant policy profile and telemetry
+  pipeline with `PKI_IMPORT` audit; tests generate real certificates covering
+  all rules, JSON input, validation/isolation/role guards, private-key
+  rejection, certificate cap and chain verification; OpenAPI/API_REFERENCE/
+  GUIDE/ARCHITECTURE updated.
 - Guarded advisory crisis narrative (JT-083): added versioned
   `crisis-narrative` LLM prompt (v1.0) to the prompt catalog/offline dry-run
   registry and `llm.Service.GenerateCrisisNarrative` with bounded DLP-sanitized

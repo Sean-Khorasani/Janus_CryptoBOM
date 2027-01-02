@@ -2827,6 +2827,34 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: host_uuid belongs to another tenant }
         '413': { description: Too many objects (max 1000) or body too large }
+  /api/imports/pki:
+    post:
+      tags: [Fleet & inventory]
+      summary: Import PEM or JSON certificate bundles into a tenant synthetic asset with PKI crypto inventory and findings (operator/admin; private key blocks rejected)
+      parameters:
+        - { name: host_uuid, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: source, in: query, schema: { type: string, maxLength: 128 } }
+        - { name: hostname, in: query, schema: { type: string, maxLength: 120 } }
+      requestBody:
+        required: true
+        content:
+          application/x-pem-file:
+            schema: { type: string, description: One or more PEM CERTIFICATE blocks (max 4 MiB / 200 certificates) }
+          application/json:
+            schema:
+              type: object
+              properties:
+                pem: { type: string, description: PEM bundle string }
+                certificates:
+                  type: array
+                  items: { type: string, description: PEM certificate string }
+      responses:
+        '201':
+          description: Imported; returns host_uuid, certificates, components, weak_keys, weak_signatures, expired, expiring_soon, chain_errors, ignored_blocks and findings counts; audits PKI_IMPORT
+        '400': { $ref: '#/components/responses/BadRequest', description: Invalid/empty input, invalid certificate, or private key material present }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: host_uuid belongs to another tenant }
+        '413': { description: Too many certificates (max 200) or body too large }
   /api/oauth2/token:
     post:
       tags: [Auth]

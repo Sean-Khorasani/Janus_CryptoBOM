@@ -320,6 +320,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/imports/cyclonedx", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importCycloneDX)))
 	mux.Handle("/api/imports/spdx", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importSPDX)))
 	mux.Handle("/api/imports/kubernetes", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importKubernetes)))
+	mux.Handle("/api/imports/pki", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importPKI)))
 	// Local-user directory, scoped API tokens (IAM).
 	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))
