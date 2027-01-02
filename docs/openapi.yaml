@@ -3030,6 +3030,28 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: host_uuid belongs to another tenant }
         '413': { description: Too many instructions (max 1000) or body too large }
+  /api/imports/cloudformation:
+    post:
+      tags: [Fleet & inventory]
+      summary: Import a CloudFormation YAML/JSON template into a tenant synthetic asset with TLS and key crypto findings (operator/admin)
+      parameters:
+        - { name: host_uuid, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: source, in: query, schema: { type: string, maxLength: 128 } }
+        - { name: hostname, in: query, schema: { type: string, maxLength: 120 } }
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema: { type: string, description: Single CloudFormation template (YAML or JSON) up to 4 MiB / 1000 resources }
+          application/json:
+            schema: { type: object, description: CloudFormation template JSON with Resources mapping }
+      responses:
+        '201':
+          description: Imported; returns host_uuid, resources, components, weak_settings, quantum_vulnerable and findings counts; audits CLOUDFORMATION_IMPORT
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: host_uuid belongs to another tenant }
+        '413': { description: Too many resources (max 1000) or body too large }
   /api/oauth2/token:
     post:
       tags: [Auth]

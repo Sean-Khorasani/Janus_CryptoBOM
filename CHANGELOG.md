@@ -7,6 +7,25 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- CloudFormation template crypto discovery import (JT-051): added
+  operator/admin `POST /api/imports/cloudformation` accepting single YAML/JSON
+  CloudFormation templates (max 4 MiB / 1000 resources) with tenant-safe
+  `host_uuid` / deterministic `source` (`cfn-<hash>`) identity handling.
+  Creates per-resource synthetic components and recursively scans resource
+  properties (skipping sensitive keys and `UserData`, never echoing values)
+  for weak TLS protocol/security policy values (`TLSv1.0/1.1`, `SSLv2/v3`,
+  `TLS_1_0/1_1`, CloudFront legacy minimum versions, ELB legacy policy IDs),
+  opaque legacy ELB TLS policies, weak cipher tokens (`RC4`, `3DES`, `DES`,
+  `NULL`, `EXPORT`, `MD5`, `anon`, `CBC`, `SHA1`), and classical/undersized
+  KMS/ACM key specs (`RSA_1024`, RSA/ECC/Ed25519/SM2). Emits deterministic
+  `CFN-TLS-WEAK-PROTOCOL`, `CFN-TLS-WEAK-CIPHER`, `CFN-LEGACY-TLS-POLICY`,
+  `CFN-WEAK-KEY-SIZE` and `CFN-QUANTUM-VULNERABLE-KEY` findings, runs active
+  tenant policy assessment, inserts telemetry and audits
+  `CLOUDFORMATION_IMPORT`; returns resources/components/weak_settings/
+  quantum_vulnerable/findings counts. Tests cover template mapping,
+  algorithms, rule counts, secret non-echo, audit, JSON wrapper,
+  validation/isolation/role guards, resource cap and helper token parsing;
+  OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE updated.
 - Crisis narrative audience variants and manual editing (JT-083): added
   `executive`/`technical`/`regulatory` audience selection to
   `POST /api/crisis/plans/{plan_id}/narrative` via JSON `{audience}` or
