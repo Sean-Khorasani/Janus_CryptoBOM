@@ -7,6 +7,24 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Data lifecycle admin panel and step-up form localization (JT-058):
+  translated `AdminDataLifecyclePanel` heading/description with tenant slot,
+  refresh/loading states, legal-hold active/inactive badges and explanatory
+  copy with reason/blocking/guidance, retention-days label/help, auto-purge
+  checkbox, save/purge/confirm-purge/cancel controls and localized saved/
+  purged/failed statuses with localized numbers, purge confirmation warning,
+  tenant lifecycle status heading (localized unknown), DSAR/ROPA/audit-pack
+  download buttons and opened/failed statuses, archive/restore controls and
+  confirmation copy with tenant/action slots, localized confirm tenant input/
+  applying/confirm buttons, backup/restore heading and guidance; translated
+  shared `StepUpForm` form/heading/help, password/authenticator code labels/
+  aria, verifying/confirm buttons and cancel action with 63 new keys across
+  `en`/`fa`/`zh`/`es` plus typed union (backup/restore shell commands remain
+  canonical). Tests: `ui/tests/i18n-admin-lifecycle.spec.ts` covers en/fa/es/zh
+  panel state, localized save/purge/legal-hold/archive/step-up flows and
+  Persian axe serious/critical zero; existing admin-lifecycle/admin-console
+  specs pass; build entry 250,987 B gzip / all JS 307,306 B within budgets.
+  Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/CHANGELOG updated.
 - External KMS and PKI admin panel localization (JT-058): translated
   `AdminKMSPanel` heading/description, refresh/loading/unconfigured states,
   provider/endpoint/masked-token/access-key/masked-secret/session-token

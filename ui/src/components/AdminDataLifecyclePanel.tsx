@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Archive, Database, Download, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
 import { errorMessage } from "../apiError";
 import { openAuthenticatedResource } from "../authenticatedResource";
+import { useFormat, useI18n } from "../i18n";
 import { isStepUpRequiredResponse, requestStepUpToken } from "../stepUp";
 import { StepUpForm } from "./StepUpForm";
 
@@ -43,6 +44,8 @@ const buttonClass = "inline-flex h-8 items-center gap-1.5 rounded border border-
 const primaryClass = "inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]";
 
 export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged?: () => void }) {
+  const { formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const tenantId = currentTenant();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -86,7 +89,7 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
         setTenantStatus(current?.status || "");
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not load lifecycle settings");
+      setLoadError(err instanceof Error ? err.message : t("lifecycle.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -110,10 +113,10 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
         }),
       });
       if (!response.ok) throw new Error(await errorMessage(response));
-      setStatus(`Retention policy saved (${Math.max(1, Number(retentionDays) || 1)} days, auto-purge ${autoPurge ? "on" : "off"})`);
+      setStatus(tf("lifecycle.saved", { days: formatNumber(Math.max(1, Number(retentionDays) || 1)), state: autoPurge ? t("lifecycle.on") : t("lifecycle.off") }));
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save retention policy");
+      setError(err instanceof Error ? err.message : t("lifecycle.save_failed"));
     } finally {
       setSaving(false);
     }
@@ -135,12 +138,12 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
       });
       if (!response.ok) throw new Error(await errorMessage(response));
       const result = (await response.json()) as { purged_records?: number };
-      setStatus(`Purged ${result.purged_records ?? 0} expired records for tenant ${tenantId}`);
+      setStatus(tf("lifecycle.purged", { count: formatNumber(result.purged_records ?? 0), tenant: tenantId }));
       setConfirmPurge(false);
       await load();
     } catch (err) {
       setConfirmPurge(false);
-      setError(err instanceof Error ? err.message : "Purge failed");
+      setError(err instanceof Error ? err.message : t("lifecycle.purge_failed"));
     } finally {
       setPurging(false);
     }
@@ -151,9 +154,9 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
     setError("");
     try {
       await openAuthenticatedResource("/api/tenant/data-export", "application/json");
-      setStatus(`Tenant data export opened for ${tenantId}`);
+      setStatus(tf("lifecycle.export_opened", { tenant: tenantId }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Tenant data export failed");
+      setError(err instanceof Error ? err.message : t("lifecycle.export_failed"));
     }
   };
 
@@ -162,9 +165,9 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
     setError("");
     try {
       await openAuthenticatedResource("/api/tenant/ropa", "application/json");
-      setStatus(`ROPA record opened for ${tenantId}`);
+      setStatus(tf("lifecycle.ropa_opened", { tenant: tenantId }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ROPA export failed");
+      setError(err instanceof Error ? err.message : t("lifecycle.ropa_failed"));
     }
   };
 
@@ -173,9 +176,9 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
     setError("");
     try {
       await openAuthenticatedResource("/api/audit-pack", "application/json");
-      setStatus(`Audit pack opened for ${tenantId}`);
+      setStatus(tf("lifecycle.audit_opened", { tenant: tenantId }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Audit pack export failed");
+      setError(err instanceof Error ? err.message : t("lifecycle.audit_failed"));
     }
   };
 
@@ -191,7 +194,7 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
 
   const completeTenantAction = async (response: Response) => {
     if (!response.ok) throw new Error(await errorMessage(response));
-    setStatus(`Tenant ${tenantId} ${tenantAction === "archive" ? "archived" : "restored"}`);
+    setStatus(tf(tenantAction === "archive" ? "lifecycle.tenant_archived" : "lifecycle.tenant_restored", { tenant: tenantId }));
     setTenantAction(null);
     setConfirmTenantInput("");
     setStepUpPending(null);
@@ -216,7 +219,7 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
       }
       await completeTenantAction(response);
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Tenant ${tenantAction} failed`);
+      setError(err instanceof Error ? err.message : t(tenantAction === "archive" ? "lifecycle.archive_failed" : "lifecycle.restore_failed"));
     } finally {
       setTenantActionBusy(false);
     }
@@ -231,7 +234,7 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
       const response = await executeTenantAction(stepUpPending.endpoint, stepUpPending.body, token);
       await completeTenantAction(response);
     } catch (err) {
-      setStepUpError(err instanceof Error ? err.message : "Step-up failed");
+      setStepUpError(err instanceof Error ? err.message : t("lifecycle.stepup_failed"));
     } finally {
       setStepUpBusy(false);
     }
@@ -243,15 +246,15 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
         <div>
           <h3 id="admin-lifecycle-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
             <Database size={15} aria-hidden="true" />
-            Data lifecycle, retention and backup
+            {t("lifecycle.title")}
           </h3>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-            Tenant retention policy, manual purge, legal hold visibility, DSAR export and archive/restore for <span className="font-mono">{tenantId}</span>.
+            {tf("lifecycle.description", { tenant: tenantId })}
           </p>
         </div>
         <button type="button" className={buttonClass} onClick={() => void load()} disabled={loading}>
           <RefreshCw size={13} aria-hidden="true" />
-          Refresh
+          {t("lifecycle.refresh")}
         </button>
       </div>
 
@@ -260,7 +263,7 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
       {status && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{status}</div>}
 
       {loading ? (
-        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading lifecycle settings...</p>
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("lifecycle.loading")}</p>
       ) : (
         <div className="mt-3 space-y-4 text-xs">
           <div className={`flex items-start gap-2 rounded border px-3 py-2 ${
@@ -270,20 +273,20 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
           }`}>
             <ShieldAlert size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
             <div>
-              <p className="font-semibold">{legalHold ? "Legal hold active" : "No legal hold"}</p>
+              <p className="font-semibold">{legalHold ? t("lifecycle.legal_hold_active") : t("lifecycle.no_legal_hold")}</p>
               <p className="mt-0.5">
                 {legalHold
-                  ? `Reason: ${legalHoldReason || "not recorded"}. Retention purges and DSAR purge are blocked. Release legal hold in Fleet Command Tenant Settings.`
-                  : "Retention purges and DSAR purge are allowed. Enable legal hold in Fleet Command Tenant Settings when preservation is required."}
+                  ? tf("lifecycle.reason", { reason: legalHoldReason || t("lifecycle.reason_not_recorded") })
+                  : t("lifecycle.no_hold_body")}
               </p>
             </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1">
-              <span className="font-medium">Retention days</span>
+              <span className="font-medium">{t("lifecycle.retention_days")}</span>
               <input
-                aria-label="Retention days"
+                aria-label={t("lifecycle.retention_days")}
                 type="number"
                 min={1}
                 max={3650}
@@ -292,64 +295,64 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
                 className={inputClass}
               />
               <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">
-                Telemetry payloads, progress events and diagnostics older than this are purged per tenant; audit logs are append-only and never purged.
+                {t("lifecycle.retention_help")}
               </span>
             </label>
             <label className="flex items-start gap-2 pt-5">
-              <input aria-label="Auto-purge retention" type="checkbox" checked={autoPurge} onChange={event => setAutoPurge(event.target.checked)} />
-              <span>Run hourly auto-purge for this tenant</span>
+              <input aria-label={t("lifecycle.auto_purge_aria")} type="checkbox" checked={autoPurge} onChange={event => setAutoPurge(event.target.checked)} />
+              <span>{t("lifecycle.auto_purge_label")}</span>
             </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className={primaryClass} disabled={saving} onClick={() => void saveRetention()}>
-              {saving ? "Saving..." : "Save retention"}
+              {saving ? t("lifecycle.saving") : t("lifecycle.save")}
             </button>
             {!confirmPurge ? (
               <button type="button" className={buttonClass} disabled={purging || legalHold} onClick={() => setConfirmPurge(true)}>
-                Purge expired data now
+                {t("lifecycle.purge_now")}
               </button>
             ) : (
               <>
                 <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded bg-[#8b2d16] px-3 text-xs font-medium text-white disabled:opacity-50" disabled={purging} onClick={() => void purgeExpired()}>
-                  {purging ? "Purging..." : `Confirm purge for ${tenantId}`}
+                  {purging ? t("lifecycle.purging") : tf("lifecycle.confirm_purge", { tenant: tenantId })}
                 </button>
-                <button type="button" className={buttonClass} disabled={purging} onClick={() => setConfirmPurge(false)}>Cancel</button>
+                <button type="button" className={buttonClass} disabled={purging} onClick={() => setConfirmPurge(false)}>{t("action.cancel")}</button>
               </>
             )}
-            {legalHold && <span className="text-[11px] text-[#725600] dark:text-[#fbbf24]">Purge disabled while legal hold is active.</span>}
+            {legalHold && <span className="text-[11px] text-[#725600] dark:text-[#fbbf24]">{t("lifecycle.purge_disabled_hold")}</span>}
           </div>
           {confirmPurge && (
             <p role="alert" className="rounded border border-[#f0d8a8] bg-[#fff8e8] px-3 py-2 text-[11px] text-[#725600] dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]">
-              This permanently deletes expired telemetry, progress and diagnostics for tenant {tenantId}. Audit logs are retained.
+              {tf("lifecycle.confirm_purge_warning", { tenant: tenantId })}
             </p>
           )}
 
           <div className="border-t border-[#edf1ea] pt-3 dark:border-[#22302a]">
-            <p className="font-medium">Tenant lifecycle (status: {tenantStatus || "unknown"})</p>
+            <p className="font-medium">{tf("lifecycle.tenant_lifecycle", { status: tenantStatus || t("lifecycle.status_unknown") })}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button type="button" className={buttonClass} onClick={() => void exportTenantData()}>
                 <Download size={13} aria-hidden="true" />
-                Export tenant data (DSAR)
+                {t("lifecycle.export_dsar")}
               </button>
               <button type="button" className={buttonClass} onClick={() => void exportROPA()}>
                 <Download size={13} aria-hidden="true" />
-                Download ROPA record
+                {t("lifecycle.download_ropa")}
               </button>
               <button type="button" className={buttonClass} onClick={() => void exportAuditPack()}>
                 <Download size={13} aria-hidden="true" />
-                Download audit pack
+                {t("lifecycle.download_audit_pack")}
               </button>
               {tenantStatus !== "purged" && (
                 tenantStatus === "archived" ? (
                   <button type="button" className={buttonClass} onClick={() => { setTenantAction("restore"); setConfirmTenantInput(""); }}>
                     <RotateCcw size={13} aria-hidden="true" />
-                    Restore tenant
+                    {t("lifecycle.restore_tenant")}
                   </button>
                 ) : (
                   <button type="button" className={buttonClass} onClick={() => { setTenantAction("archive"); setConfirmTenantInput(""); }}>
                     <Archive size={13} aria-hidden="true" />
-                    Archive tenant
+                    {t("lifecycle.archive_tenant")}
                   </button>
                 )
               )}
@@ -357,11 +360,11 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
             {tenantAction && (
               <div className="mt-2 rounded border border-[#dfe5dc] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
                 <p className="text-[11px] text-[#4d594f] dark:text-[#a8bbab]">
-                  Type <span className="font-mono">{tenantId}</span> to confirm tenant {tenantAction}. Archived tenants are blocked from API/login until restored; DSAR export remains allowed.
+                  {tf("lifecycle.confirm_tenant_body", { tenant: tenantId, action: tenantAction === "archive" ? t("lifecycle.action_archive") : t("lifecycle.action_restore") })}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <input
-                    aria-label="Confirm tenant id"
+                    aria-label={t("lifecycle.confirm_tenant_aria")}
                     className={inputClass}
                     value={confirmTenantInput}
                     onChange={event => setConfirmTenantInput(event.target.value)}
@@ -373,7 +376,7 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
                     disabled={tenantActionBusy || confirmTenantInput !== tenantId}
                     onClick={() => void runTenantAction()}
                   >
-                    {tenantActionBusy ? "Applying..." : tenantAction === "archive" ? "Confirm archive" : "Confirm restore"}
+                    {tenantActionBusy ? t("lifecycle.applying") : tenantAction === "archive" ? t("lifecycle.confirm_archive") : t("lifecycle.confirm_restore")}
                   </button>
                   <button
                     type="button"
@@ -381,7 +384,7 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
                     disabled={tenantActionBusy || stepUpBusy}
                     onClick={() => { setTenantAction(null); setStepUpPending(null); setStepUpError(""); }}
                   >
-                    Cancel
+                    {t("action.cancel")}
                   </button>
                 </div>
                 {stepUpPending && (
@@ -397,9 +400,9 @@ export function AdminDataLifecyclePanel({ onTenantsChanged }: { onTenantsChanged
           </div>
 
           <div className="border-t border-[#edf1ea] pt-3 dark:border-[#22302a]">
-            <p className="font-medium">PostgreSQL backup and restore</p>
+            <p className="font-medium">{t("lifecycle.backup_heading")}</p>
             <p className="mt-1 text-[11px] text-[#697469] dark:text-[#8fa991]">
-              Take a backup before upgrades and verify a restore drill on a disposable database:
+              {t("lifecycle.backup_help")}
             </p>
             <pre className="mt-2 overflow-x-auto rounded border border-[#dfe5dc] bg-[#f7f8f5] p-2 font-mono text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210]">
 {`scripts/backup-postgres.sh /secure/backups

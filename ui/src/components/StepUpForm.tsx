@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useI18n } from "../i18n";
 
 type StepUpFormProps = {
   busy: boolean;
@@ -10,6 +11,7 @@ type StepUpFormProps = {
 // StepUpForm collects the password + TOTP code needed to mint a short-lived
 // step-up token for a privileged action that returned step_up_required.
 export function StepUpForm({ busy, error, onSubmit, onCancel }: StepUpFormProps) {
+  const { t } = useI18n();
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
 
@@ -21,13 +23,13 @@ export function StepUpForm({ busy, error, onSubmit, onCancel }: StepUpFormProps)
   return (
     <form
       onSubmit={submit}
-      aria-label="Step-up authentication"
+      aria-label={t("step_up.aria")}
       className="mt-2 grid gap-2 rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-xs dark:border-[#5a4720] dark:bg-[#2b2413] sm:grid-cols-3"
     >
       <div className="sm:col-span-3">
-        <p className="font-semibold text-[#725600] dark:text-[#fbbf24]">Step-up authentication required</p>
+        <p className="font-semibold text-[#725600] dark:text-[#fbbf24]">{t("step_up.required")}</p>
         <p className="mt-0.5 text-[11px] text-[#6b4e0a] dark:text-[#d9b45a]">
-          Enter your account password and authenticator code. Multi-factor authentication must be enabled on your local account.
+          {t("step_up.description")}
         </p>
       </div>
       {error && (
@@ -36,9 +38,9 @@ export function StepUpForm({ busy, error, onSubmit, onCancel }: StepUpFormProps)
         </p>
       )}
       <label className="flex flex-col gap-1">
-        <span>Account password</span>
+        <span>{t("step_up.password")}</span>
         <input
-          aria-label="Step-up password"
+          aria-label={t("step_up.password_aria")}
           type="password"
           autoComplete="current-password"
           className="h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
@@ -48,9 +50,9 @@ export function StepUpForm({ busy, error, onSubmit, onCancel }: StepUpFormProps)
         />
       </label>
       <label className="flex flex-col gap-1">
-        <span>Authenticator code</span>
+        <span>{t("step_up.code")}</span>
         <input
-          aria-label="Step-up authenticator code"
+          aria-label={t("step_up.code_aria")}
           inputMode="numeric"
           autoComplete="one-time-code"
           className="h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs font-mono dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
@@ -65,7 +67,7 @@ export function StepUpForm({ busy, error, onSubmit, onCancel }: StepUpFormProps)
           disabled={busy}
           className="inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]"
         >
-          {busy ? "Verifying..." : "Confirm step-up"}
+          {busy ? t("step_up.verifying") : t("step_up.confirm")}
         </button>
         <button
           type="button"
@@ -73,7 +75,7 @@ export function StepUpForm({ busy, error, onSubmit, onCancel }: StepUpFormProps)
           disabled={busy}
           className="inline-flex h-8 items-center gap-1.5 rounded border border-[#dfe5dc] bg-white px-3 text-xs font-medium hover:bg-[#edf1ea] disabled:opacity-50 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]"
         >
-          Cancel
+          {t("action.cancel")}
         </button>
       </div>
     </form>
