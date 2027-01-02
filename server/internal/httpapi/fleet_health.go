@@ -221,10 +221,17 @@ type diagnosticRedactionRule struct {
 
 var diagnosticRedactionRules = []diagnosticRedactionRule{
 	{regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._\-]{8,}`), "${1}<redacted>"},
-	{regexp.MustCompile(`(?i)((?:api[_-]?key|token|secret|password|passwd|pwd|authorization)\s*[=:]\s*)["']?[^\s"',;]+`), "${1}<redacted>"},
+	{regexp.MustCompile(`(?i)((?:api[_-]?key|token|secret|client[_-]?secret|password|passwd|pwd|passphrase|credential|credentials|authorization|cookie|session[_-]?id|access[_-]?token|refresh[_-]?token)\s*[=:]\s*)["']?[^\s"',;]+`), "${1}<redacted>"},
 	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@`), "${1}<redacted>@"},
-	{regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`), "<redacted-private-key>"},
+	{regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`), "<redacted-private-key>"},
 	{regexp.MustCompile(`sk-[A-Za-z0-9_-]{16,}`), "<redacted>"},
+	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}\b`), "<redacted>"},
+	{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}\b`), "<redacted>"},
+	{regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), "<redacted>"},
+	{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), "<redacted>"},
+	{regexp.MustCompile(`\bjn_[A-Za-z0-9_-]{16,}\b`), "<redacted>"},
+	{regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`), "<redacted>"},
+	{regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`), "<redacted-email>"},
 }
 
 // redactDiagnosticText strips credentials and private keys from diagnostics

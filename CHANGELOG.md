@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- PII/log redaction corpus expansion (JT-055): expanded the agent
+  diagnostic-bundle redactor (`redactDiagnosticText`) to also redact
+  passphrase/credential/cookie/session/access/refresh-token key-value pairs,
+  GitHub classic/PAT tokens, Slack tokens, AWS temporary (`ASIA`) keys, Janus
+  `jn_` API tokens, JWT-shaped tokens and email addresses (retaining
+  `<redacted>`, `<redacted-private-key>`, `<redacted-email>` markers and
+  redaction counts). Expanded LLM DLP (`internal/llm/dlp.go`) with GitHub,
+  Slack, Janus-token, JWT and AWS temporary-key rules, passphrase/credential/
+  cookie/session key-value patterns and sensitive JSON keys (`passphrase`,
+  `credential(s)`, `cookie`, `session_id`, access/refresh tokens). Added
+  table-driven redaction corpus tests covering all new patterns plus benign
+  context preservation and nested JSON key redaction; updated PRIVACY, GUIDE,
+  DPA template and CHANGELOG.
 - Overview agent-status and crypto-graph localization (JT-058): translated
   `HomeAgentStatus` visible status cards (heading/subtitle totals, view-all
   action, empty state, network/agent identity line, state/last-connection/

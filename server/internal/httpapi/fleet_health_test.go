@@ -313,3 +313,40 @@ func TestRedactDiagnosticTextPatterns(t *testing.T) {
 		t.Fatalf("clean text changed=%q count=%d", same, n)
 	}
 }
+
+func TestRedactDiagnosticTextCorpus(t *testing.T) {
+	pem := "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEline\n-----END RSA " + "PRIVATE KEY-----"
+	cases := []struct {
+		name, input, secret, marker string
+	}{
+		{"bearer", "Authorization: Bearer " + "abcdef1234567890abcdef", "abcdef1234567890abcdef", "<redacted>"},
+		{"api-key", "api_key=" + "abc123secret", "abc123secret", "<redacted>"},
+		{"passphrase", "passphrase=" + "swordfish123", "swordfish123", "<redacted>"},
+		{"url-credentials", "postgres://u:" + "secretpw" + "@db/x", "secretpw@db", "<redacted>@"},
+		{"private-key", pem, "MIIEline", "<redacted-private-key>"},
+		{"openai-key", "sk-" + "proj-1234567890abcdefghij", "sk-proj-1234567890abcdefghij", "<redacted>"},
+		{"github-classic", "ghp_" + "abcdefghijklmnopqrstuvwxyz", "ghp_abcdefghijklmnopqrstuvwxyz", "<redacted>"},
+		{"github-pat", "github_pat_" + "11ABCDEFG0123456789_abcdefghij", "github_pat_11ABCDEFG0123456789_abcdefghij", "<redacted>"},
+		{"slack", "xoxb-" + "1234567890-abcdefghij", "xoxb-1234567890-abcdefghij", "<redacted>"},
+		{"aws-access", "AKIA" + "IOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE", "<redacted>"},
+		{"aws-temp", "ASIA" + "IOSFODNN7EXAMPLE", "ASIAIOSFODNN7EXAMPLE", "<redacted>"},
+		{"janus-api-token", "jn_" + "abcdefghijklmnopqrstuvwxyz", "jn_abcdefghijklmnopqrstuvwxyz", "<redacted>"},
+		{"jwt", "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJzdWIiOiJhbGljZSJ9." + "c2lnbmF0dXJlMTIzNDU2", "c2lnbmF0dXJlMTIzNDU2", "<redacted>"},
+		{"email", "contact alice@" + "example.com", "alice@example.com", "<redacted-email>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, count := redactDiagnosticText("prefix " + tc.input + " suffix")
+			if count < 1 || strings.Contains(out, tc.secret) || !strings.Contains(out, tc.marker) {
+				t.Fatalf("redaction out=%q count=%d", out, count)
+			}
+			if !strings.Contains(out, "prefix ") || !strings.Contains(out, " suffix") {
+				t.Fatalf("redaction lost benign context: %q", out)
+			}
+		})
+	}
+	safe := "host=prod-01 status=ok RSA-2048 owner alice"
+	if out, count := redactDiagnosticText(safe); out != safe || count != 0 {
+		t.Fatalf("clean text changed out=%q count=%d", out, count)
+	}
+}

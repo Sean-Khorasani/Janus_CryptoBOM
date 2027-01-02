@@ -54,6 +54,34 @@ finding metadata to the configured provider. Prompt templates and redaction run
 before transmission; do not enable LLM analysis for data that may not leave the
 operator's jurisdiction or provider boundary.
 
+## Redaction controls
+
+- **LLM evidence DLP** (`server/internal/llm/dlp.go`): outbound evidence JSON
+  and prompt dry-run text are sanitized before provider calls and previews.
+  Private-key PEM blocks, Bearer tokens, API-key formats (OpenAI/Stripe
+  `sk-`, AWS access and temporary key IDs, GitHub classic/PAT tokens, Slack
+  tokens, Janus `jn_` API tokens), JWT-shaped tokens, secret/PII key-value
+  pairs (passwords/passphrases, secrets, tokens, access/refresh tokens, API
+  keys, client secrets, credentials, cookies/session IDs), email addresses and
+  sensitive JSON object keys are replaced with `[REDACTED*]` markers while
+  preserving valid JSON structure and benign metadata.
+- **Agent diagnostic bundles** (`server/internal/httpapi/fleet_health.go`):
+  `GET /api/agents/{id}/diagnostics/bundle` redacts diagnostics logs for
+  Bearer tokens, credential/secret key-value pairs, basic-auth URL credentials,
+  private-key PEM blocks, `sk-` keys, GitHub/Slack/AWS/Janus tokens, JWTs and
+  email addresses with `<redacted>`, `<redacted-private-key>` and
+  `<redacted-email>` markers. Responses include only the redacted log text and
+  a `diagnostics_redactions` count; the count is audited without raw values.
+- **Corpus tests** (`TestSanitizeEvidenceRedactsSecretsAndPII`,
+  `TestSanitizeTextRedactionCorpus`,
+  `TestSanitizeEvidenceNestedSensitiveKeysCorpus`,
+  `TestRedactDiagnosticTextPatterns`, `TestRedactDiagnosticTextCorpus`) cover
+  representative credential/PII patterns and assert benign identifiers survive.
+- Redaction is best-effort defense-in-depth, not a guarantee: obfuscated or
+  encoded secrets, binary blobs, and data already persisted in findings,
+  telemetry or audit records remain the operator's responsibility. Minimize or
+  avoid placing secrets in free-text metadata and restrict access/exports.
+
 For security reports, follow [`SECURITY.md`](../SECURITY.md). For commercial or
 regulatory questions, consult qualified counsel; the project documentation is
 not legal advice.

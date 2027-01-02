@@ -20,15 +20,21 @@ var (
 	}{
 		// Authorization bearer tokens.
 		{regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}`), "Bearer [REDACTED]"},
-		// Common API key prefixes (OpenAI/Stripe-style and AWS access key ids).
+		// Common API key prefixes (OpenAI/Stripe-style, AWS access key ids,
+		// GitHub/Slack tokens and Janus API tokens).
 		{regexp.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b`), "[REDACTED_API_KEY]"},
-		{regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), "[REDACTED_AWS_KEY]"},
+		{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), "[REDACTED_AWS_KEY]"},
+		{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}\b`), "[REDACTED_GITHUB_TOKEN]"},
+		{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}\b`), "[REDACTED_GITHUB_TOKEN]"},
+		{regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), "[REDACTED_SLACK_TOKEN]"},
+		{regexp.MustCompile(`\bjn_[A-Za-z0-9_-]{16,}\b`), "[REDACTED_API_KEY]"},
+		{regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`), "[REDACTED_TOKEN]"},
 		// key=value / key: value secrets.
-		{regexp.MustCompile(`(?i)(["']?(?:password|passwd|pwd|secret|token|api[_-]?key|client[_-]?secret|access[_-]?key)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}"']+)`), `$1"[REDACTED]"`},
+		{regexp.MustCompile(`(?i)(["']?(?:password|passwd|pwd|passphrase|secret|client[_-]?secret|token|access[_-]?token|refresh[_-]?token|api[_-]?key|access[_-]?key|credential|credentials|cookie|session[_-]?id)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}"']+)`), `$1"[REDACTED]"`},
 		// Email addresses (PII).
 		{regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`), "[REDACTED_EMAIL]"},
 	}
-	sensitiveKeyRe = regexp.MustCompile(`(?i)^(password|passwd|pwd|secret|token|authorization|api[_-]?key|client[_-]?secret|access[_-]?key|private[_-]?key|.*_(secret|token|password|api_key|access_key|private_key))$`)
+	sensitiveKeyRe = regexp.MustCompile(`(?i)^(password|passwd|pwd|passphrase|secret|token|access[_-]?token|refresh[_-]?token|authorization|api[_-]?key|client[_-]?secret|access[_-]?key|credential|credentials|cookie|session[_-]?id|private[_-]?key|.*_(secret|token|password|passphrase|api_key|access_key|private_key))$`)
 )
 
 func sanitizeDLPString(s string) string {

@@ -26,7 +26,8 @@ Sensitive production secrets must not be placed in free-text finding fields.
 
 Access control and least-privilege roles, TLS/mTLS where configured, encrypted
 backups, audit logging and monitoring, vulnerability patching, secret rotation,
-and tenant isolation configured in the deployment. Describe actual operator
+tenant isolation and technical redaction controls for outbound LLM evidence
+and diagnostic bundles configured in the deployment. Describe actual operator
 controls here: [controls].
 
 ## Subprocessors
