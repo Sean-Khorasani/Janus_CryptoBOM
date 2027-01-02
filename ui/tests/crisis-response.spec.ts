@@ -375,7 +375,9 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await page.getByLabel("Step-up password").fill("admin-pass");
   await page.getByLabel("Step-up authenticator code").fill("123456");
   await page.getByRole("button", { name: "Confirm step-up" }).click();
-  await expect(page.getByTestId("crisis-execute-result")).toBeVisible();
+  await expect(page.getByTestId("crisis-execute-result")).toContainText(
+    "Execution results (active): 1 enqueued · 0 blocked · 0 skipped",
+  );
   expect(captured.stepUp).toEqual([{ password: "admin-pass", code: "123456" }]);
   const activeCalls = captured.execute.filter(call => call.body.dry_run === false);
   expect(activeCalls.length).toBeGreaterThanOrEqual(2);
