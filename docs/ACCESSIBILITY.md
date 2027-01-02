@@ -31,8 +31,9 @@ workflows.
   and shared step-up authentication form, Fleet Health/alerts/quarantine panel,
   Agent Update Rollout panel (channel/rollout/pause/window/target groups/staged
   rings/promotion gates/version inventory), Tenant LLM Configuration panel
-  (provider/key/models/budgets/air-gapped/residency/source badge),
-  tenant memberships management, guided setup checklist and tenant
+  (provider/key/models/budgets/air-gapped/residency/source badge), Migration
+  m-of-n approvals panel (policy/queue/filter/vote controls), tenant
+  memberships management, guided setup checklist and tenant
   data-encryption-key panel and crypto-exposure graph labels/legend/aria and
   severity badges have component-level translations
   (server-provided check/flag/guide/onboarding step content remains as
@@ -98,7 +99,9 @@ workflows.
   non-admin notice with Persian axe checks; `ui/tests/i18n-tenant-llm.spec.ts`
   covers localized Tenant LLM Configuration provider/key/models/budgets/
   air-gapped/residency controls, save/remove statuses and non-admin notice with
-  Persian axe checks.
+  Persian axe checks; `ui/tests/i18n-migration-approvals.spec.ts` covers
+  localized Migration approvals policy/filter/table/vote controls, statuses and
+  non-admin notice with Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live

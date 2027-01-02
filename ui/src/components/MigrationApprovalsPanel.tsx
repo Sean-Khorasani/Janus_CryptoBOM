@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorMessage } from "../apiError";
+import { useFormat, useI18n } from "../i18n";
 
 type ApprovalPolicyView = {
   required_approvals: number;
@@ -38,6 +39,8 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
 const inputClass = "mt-1 w-full rounded border border-[#dfe5dc] bg-white px-2 py-1 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]";
 
 export function MigrationApprovalsPanel() {
+  const { formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const role = localStorage.getItem("janus_role") || "";
   const isAdmin = role === "admin";
   const currentUser = localStorage.getItem("janus_user") || "";
@@ -73,7 +76,7 @@ export function MigrationApprovalsPanel() {
     try {
       await Promise.all([loadPolicy(), loadQueue(statusFilter)]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load migration approvals");
+      setError(err instanceof Error ? err.message : t("migration_approvals.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -95,10 +98,10 @@ export function MigrationApprovalsPanel() {
         body: JSON.stringify({ required_approvals: Number(policyInput) || 0 }),
       });
       if (!res.ok) throw new Error(await errorMessage(res));
-      setStatus("Migration approval policy saved.");
+      setStatus(t("migration_approvals.saved"));
       await loadPolicy();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Policy save failed");
+      setError(err instanceof Error ? err.message : t("migration_approvals.save_failed"));
     } finally {
       setBusy("");
     }
@@ -112,10 +115,10 @@ export function MigrationApprovalsPanel() {
       const res = await fetch("/api/migrations/approval-policy", { method: "DELETE", headers: authHeaders() });
       if (!res.ok) throw new Error(await errorMessage(res));
       setPolicy({ required_approvals: 0, configured: false });
-      setStatus("Migration approval policy removed; new active migrations are not held.");
+      setStatus(t("migration_approvals.removed"));
       await loadPolicy();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Policy remove failed");
+      setError(err instanceof Error ? err.message : t("migration_approvals.remove_failed"));
     } finally {
       setBusy("");
     }
@@ -134,12 +137,14 @@ export function MigrationApprovalsPanel() {
       if (!res.ok) throw new Error(await errorMessage(res));
       const updated = (await res.json()) as CommandApproval;
       setStatus(decision === "approve" && updated.approval_status === "pending"
-        ? `Approval recorded (${updated.approval_count} of ${updated.approval_required}).`
-        : `Command ${decision === "approve" ? "approved" : "rejected"} (${updated.delivery_status}).`);
+        ? tf("migration_approvals.recorded", { count: formatNumber(updated.approval_count), required: formatNumber(updated.approval_required) })
+        : decision === "approve"
+          ? tf("migration_approvals.approved", { delivery: updated.delivery_status })
+          : tf("migration_approvals.rejected", { delivery: updated.delivery_status }));
       setNotes(prev => ({ ...prev, [entry.command_id]: "" }));
       await loadQueue(statusFilter);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Vote failed");
+      setError(err instanceof Error ? err.message : t("migration_approvals.vote_failed"));
     } finally {
       setBusy("");
     }
@@ -149,13 +154,13 @@ export function MigrationApprovalsPanel() {
     <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]" aria-labelledby="migration-approvals-heading" data-testid="migration-approvals-panel">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 id="migration-approvals-heading" className="text-sm font-semibold dark:text-[#e8ede9]">Migration m-of-n approvals</h2>
+          <h2 id="migration-approvals-heading" className="text-sm font-semibold dark:text-[#e8ede9]">{t("migration_approvals.title")}</h2>
           <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#8fa991]">
-            When configured, non-dry-run migration commands wait for distinct admin approvals before agents can receive them (threshold 1-10, default disabled).
+            {t("migration_approvals.description")}
           </p>
         </div>
         <span className="text-xs text-[#697469] dark:text-[#8fa991]">
-          {policy.configured ? `Active: ${policy.required_approvals} approvals required` : "Approval policy off"}
+          {policy.configured ? tf("migration_approvals.active", { count: formatNumber(policy.required_approvals) }) : t("migration_approvals.policy_off")}
         </span>
       </div>
 
@@ -164,54 +169,54 @@ export function MigrationApprovalsPanel() {
 
       <div className="mt-3 rounded border border-[#edf1ea] p-2.5 text-xs dark:border-[#2a3a30]">
         {isAdmin ? (
-          <form onSubmit={event => void savePolicy(event)} className="flex flex-wrap items-end gap-2" aria-label="Migration approval policy form">
+          <form onSubmit={event => void savePolicy(event)} className="flex flex-wrap items-end gap-2" aria-label={t("migration_approvals.form_aria")}>
             <label className="w-48 font-medium">
-              Required admin approvals (1-10)
-              <input aria-label="Required migration approvals" type="number" min={1} max={10} className={inputClass} value={policyInput} onChange={event => setPolicyInput(event.target.value)} />
+              {t("migration_approvals.required_label")}
+              <input aria-label={t("migration_approvals.required_aria")} type="number" min={1} max={10} className={inputClass} value={policyInput} onChange={event => setPolicyInput(event.target.value)} />
             </label>
             <button type="submit" disabled={busy === "policy"} className="h-8 rounded bg-[#17211c] px-3 text-xs font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">
-              Save policy
+              {t("migration_approvals.save_policy")}
             </button>
             {policy.configured && (
               <button type="button" disabled={busy === "policy"} onClick={() => void removePolicy()} className="h-8 rounded border border-[#dfe5dc] px-3 text-xs font-medium disabled:opacity-50 dark:border-[#2a3a30]">
-                Remove policy
+                {t("migration_approvals.remove_policy")}
               </button>
             )}
           </form>
         ) : (
-          <p className="text-[#697469] dark:text-[#8fa991]">Admin role is required to configure or vote on migration approvals.</p>
+          <p className="text-[#697469] dark:text-[#8fa991]">{t("migration_approvals.admin_required")}</p>
         )}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <label className="font-medium">
-          Filter
-          <select aria-label="Filter migration approvals" className="ml-2 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
-            <option value="pending">pending</option>
-            <option value="approved">approved</option>
-            <option value="rejected">rejected</option>
-            <option value="all">all</option>
+          {t("migration_approvals.filter_label")}
+          <select aria-label={t("migration_approvals.filter_aria")} className="ml-2 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+            <option value="pending">{t("migration_approvals.option_pending")}</option>
+            <option value="approved">{t("migration_approvals.option_approved")}</option>
+            <option value="rejected">{t("migration_approvals.option_rejected")}</option>
+            <option value="all">{t("migration_approvals.option_all")}</option>
           </select>
         </label>
-        <button type="button" onClick={() => void load()} disabled={loading} className="rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30]">Refresh</button>
+        <button type="button" onClick={() => void load()} disabled={loading} className="rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30]">{t("migration_approvals.refresh")}</button>
       </div>
 
       <div className="mt-2 overflow-x-auto">
-        <table className="w-full text-left text-xs" aria-label="Migration command approvals">
+        <table className="w-full text-left text-xs" aria-label={t("migration_approvals.table_aria")}>
           <thead className="text-[#4d594f] dark:text-[#8fa991]">
             <tr>
-              <th className="p-2">Command / target</th>
-              <th className="p-2">Requester</th>
-              <th className="p-2">Approvals</th>
-              <th className="p-2">Delivery</th>
-              {isAdmin && <th className="p-2">Vote</th>}
+              <th className="p-2">{t("migration_approvals.col_command")}</th>
+              <th className="p-2">{t("migration_approvals.col_requester")}</th>
+              <th className="p-2">{t("migration_approvals.col_approvals")}</th>
+              <th className="p-2">{t("migration_approvals.col_delivery")}</th>
+              {isAdmin && <th className="p-2">{t("migration_approvals.col_vote")}</th>}
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={isAdmin ? 5 : 4} className="p-3 text-center text-[#697469]">Loading approvals...</td></tr>
+              <tr><td colSpan={isAdmin ? 5 : 4} className="p-3 text-center text-[#697469]">{t("migration_approvals.loading")}</td></tr>
             ) : items.length === 0 ? (
-              <tr><td colSpan={isAdmin ? 5 : 4} className="p-3 text-center text-[#697469]">No migration commands for this filter.</td></tr>
+              <tr><td colSpan={isAdmin ? 5 : 4} className="p-3 text-center text-[#697469]">{t("migration_approvals.empty")}</td></tr>
             ) : items.map(entry => {
               const alreadyVoted = (entry.approvals || []).some(v => v.approver === currentUser);
               const ownRequest = Boolean(entry.requester && entry.requester === currentUser);
@@ -219,9 +224,9 @@ export function MigrationApprovalsPanel() {
                 <tr key={entry.command_id} className="border-t border-[#edf1ea] align-top dark:border-[#22302a]" data-testid={`approval-command-${entry.command_id}`}>
                   <td className="p-2">
                     <div className="font-mono text-[11px] font-medium dark:text-[#e8ede9]">{entry.command_id.slice(0, 12)}</div>
-                    <div className="text-[11px] text-[#697469] dark:text-[#8fa991]">{entry.target_service} on {entry.host_uuid.slice(0, 16)}</div>
+                    <div className="text-[11px] text-[#697469] dark:text-[#8fa991]">{tf("migration_approvals.on_target", { service: entry.target_service, host: entry.host_uuid.slice(0, 16) })}</div>
                     <div className="text-[11px] text-[#697469] dark:text-[#8fa991]" data-testid={`approval-change-ticket-${entry.command_id}`}>
-                      Change ticket: {entry.change_ticket || "none"}
+                      {tf("migration_approvals.change_ticket", { ticket: entry.change_ticket || t("migration_approvals.none") })}
                     </div>
                     {(entry.approvals?.length ?? 0) > 0 && (
                       <div className="mt-0.5 text-[10px] text-[#697469] dark:text-[#8fa991]">
@@ -230,29 +235,29 @@ export function MigrationApprovalsPanel() {
                     )}
                   </td>
                   <td className="p-2">{entry.requester || "-"}</td>
-                  <td className="p-2">{entry.approval_count} / {entry.approval_required} ({entry.approval_status})</td>
+                  <td className="p-2">{tf("migration_approvals.count", { count: formatNumber(entry.approval_count), required: formatNumber(entry.approval_required), status: entry.approval_status })}</td>
                   <td className="p-2 font-mono text-[11px]">{entry.delivery_status}</td>
                   {isAdmin && (
                     <td className="p-2">
                       {entry.approval_status !== "pending" ? (
-                        <span className="text-[11px] text-[#697469]">Decided</span>
+                        <span className="text-[11px] text-[#697469]">{t("migration_approvals.decided")}</span>
                       ) : ownRequest ? (
-                        <span className="text-[11px] text-[#697469]">Own command (another admin must decide)</span>
+                        <span className="text-[11px] text-[#697469]">{t("migration_approvals.own_command")}</span>
                       ) : alreadyVoted ? (
-                        <span className="text-[11px] text-[#697469]">Your vote recorded</span>
+                        <span className="text-[11px] text-[#697469]">{t("migration_approvals.your_vote")}</span>
                       ) : (
                         <div className="space-y-1">
                           <input
-                            aria-label={`Approval note for ${entry.command_id}`}
+                            aria-label={tf("migration_approvals.note_aria", { command: entry.command_id })}
                             maxLength={500}
-                            placeholder="Optional note"
+                            placeholder={t("migration_approvals.note_placeholder")}
                             className="w-36 rounded border border-[#dfe5dc] px-1.5 py-0.5 text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210]"
                             value={notes[entry.command_id] || ""}
                             onChange={event => setNotes(prev => ({ ...prev, [entry.command_id]: event.target.value }))}
                           />
                           <div className="flex gap-1">
-                            <button type="button" disabled={busy === entry.command_id} onClick={() => void vote(entry, "approve")} aria-label={`Approve command ${entry.command_id}`} className="rounded bg-[#17211c] px-2 py-0.5 text-[11px] text-white disabled:opacity-50 dark:bg-[#2a3a32]">Approve</button>
-                            <button type="button" disabled={busy === entry.command_id} onClick={() => void vote(entry, "reject")} aria-label={`Reject command ${entry.command_id}`} className="rounded border border-[#efb7a5] px-2 py-0.5 text-[11px] text-[#8b2d16] disabled:opacity-50 dark:text-[#f87171]">Reject</button>
+                            <button type="button" disabled={busy === entry.command_id} onClick={() => void vote(entry, "approve")} aria-label={tf("migration_approvals.approve_aria", { command: entry.command_id })} className="rounded bg-[#17211c] px-2 py-0.5 text-[11px] text-white disabled:opacity-50 dark:bg-[#2a3a32]">{t("migration_approvals.approve")}</button>
+                            <button type="button" disabled={busy === entry.command_id} onClick={() => void vote(entry, "reject")} aria-label={tf("migration_approvals.reject_aria", { command: entry.command_id })} className="rounded border border-[#efb7a5] px-2 py-0.5 text-[11px] text-[#8b2d16] disabled:opacity-50 dark:text-[#f87171]">{t("migration_approvals.reject")}</button>
                           </div>
                         </div>
                       )}

@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Migration m-of-n approvals panel localization (JT-058): translated
+  `MigrationApprovalsPanel` heading/description, active policy/off status with
+  localized required count, policy form label/aria/save/remove actions,
+  admin-required notice, filter label/aria/options and refresh control,
+  approvals table aria/headers, loading/empty states, target line and change
+  ticket labels, localized approval-count/status summary, decided/own-command/
+  your-vote notices, note aria/placeholder, approve/reject aria and buttons,
+  saved/removed/recorded/approved/rejected/vote/admin status and error messages
+  with 47 new keys across `en`/`fa`/`zh`/`es` plus typed union. Tests:
+  `ui/tests/i18n-migration-approvals.spec.ts` covers en/fa/es/zh policy/filter/
+  table/vote flows, localized counts/statuses and non-admin notice with Persian
+  axe serious/critical zero; existing migration-approvals spec passes; build
+  entry 252,684 B gzip / all JS 317,173 B within budgets. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/CHANGELOG updated.
 - External PKI/KMS inventory keyset pagination (JT-054): `GET
   /api/pki/certificates` and `GET /api/kms/keys` now accept optional validated
   `limit` 1-500 (default 500, matching the sync caps so existing clients still

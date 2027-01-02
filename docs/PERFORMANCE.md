@@ -14,7 +14,7 @@ checked by [`scripts/check-web-budgets.py`](../scripts/check-web-budgets.py).
 | All dist files (gzip) | 375,000 bytes | `total_dist_gzip_bytes` |
 | All dist files (raw) | 1,700,000 bytes | `total_dist_raw_bytes` |
 
-The entry dashboard bundle is roughly 252 KB gzip with roughly 12 KB gzip for
+The entry dashboard bundle is roughly 253 KB gzip with roughly 12 KB gzip for
 CSS; non-English locale catalogs (`fa`, `zh`, `es`) are loaded on demand as
 separate chunks. The entry JS budget covers `assets/index-*.js` only, while the
 all-JS-assets budget covers the locale chunks as well. After successive
