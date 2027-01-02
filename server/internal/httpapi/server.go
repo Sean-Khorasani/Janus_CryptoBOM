@@ -1962,10 +1962,35 @@ func (a *API) auditLogs(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	logs, err := a.store.ListAuditLogsByTenant(r.Context(), TenantFromContext(r.Context()), 100)
+	limit := 100
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 500 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be an integer between 1 and 500"})
+			return
+		}
+		limit = n
+	}
+	var cursor *store.AuditLogCursor
+	if rawCursor := strings.TrimSpace(r.URL.Query().Get("cursor")); rawCursor != "" {
+		decoded, err := decodeAuditLogCursor(rawCursor)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		cursor = decoded
+	}
+	logs, total, err := a.store.ListAuditLogsByTenantPage(r.Context(), TenantFromContext(r.Context()), limit, cursor)
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if logs == nil {
+		logs = []store.AuditLog{}
+	}
+	w.Header().Set("X-Total-Count", intStr(total))
+	if len(logs) == limit && len(logs) > 0 && logs[len(logs)-1].Seq > 0 {
+		w.Header().Set("X-Next-Cursor", encodeAuditLogCursor(logs[len(logs)-1].Seq))
 	}
 	writeJSON(w, http.StatusOK, logs)
 }

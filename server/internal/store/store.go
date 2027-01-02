@@ -176,6 +176,7 @@ type Store interface {
 	AgentGroupIDsForHost(ctx context.Context, tenantID, hostUUID string) ([]string, error)
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error)
+	ListAuditLogsByTenantPage(ctx context.Context, tenantID string, limit int, cursor *AuditLogCursor) ([]AuditLog, int64, error)
 	InsertAuditLog(ctx context.Context, al *AuditLog) error
 	VerifyAuditChain(ctx context.Context) (*AuditChainResult, error)
 	GetAgentCredential(ctx context.Context, agentID string) (*AgentCredential, error)
@@ -5285,6 +5286,7 @@ type AgentBulkOperationItem struct {
 }
 
 type AuditLog struct {
+	Seq       int64     `json:"-"`
 	LogID     string    `json:"log_id"`
 	Username  string    `json:"username"`
 	Action    string    `json:"action"`
@@ -5293,6 +5295,12 @@ type AuditLog struct {
 	CreatedAt time.Time `json:"created_at"`
 	PrevHash  string    `json:"prev_hash,omitempty"`
 	EntryHash string    `json:"entry_hash,omitempty"`
+}
+
+// AuditLogCursor is the keyset position for tenant audit logs ordered by
+// sequence DESC (newest appended entry first).
+type AuditLogCursor struct {
+	Seq int64
 }
 
 // AuditChainResult is the outcome of verifying the tamper-evident audit-log hash chain.
@@ -5741,6 +5749,46 @@ FROM audit_logs WHERE tenant_id=$1 ORDER BY seq DESC LIMIT $2`, tenantID, limit)
 		logs = append(logs, al)
 	}
 	return logs, rows.Err()
+}
+
+// ListAuditLogsByTenantPage returns one keyset page of tenant audit entries
+// ordered by append sequence DESC along with the filtered total.
+func (p *Postgres) ListAuditLogsByTenantPage(ctx context.Context, tenantID string, limit int, cursor *AuditLogCursor) ([]AuditLog, int64, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var total int64
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id=$1`, tenantID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args := []any{tenantID}
+	where := " WHERE tenant_id=$1"
+	if cursor != nil && cursor.Seq > 0 {
+		args = append(args, cursor.Seq)
+		where += fmt.Sprintf(" AND seq < $%d", len(args))
+	}
+	args = append(args, limit)
+	rows, err := p.pool.Query(ctx, `SELECT seq, log_id, username, action, details, tenant_id, created_at, prev_hash, entry_hash
+FROM audit_logs`+where+` ORDER BY seq DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []AuditLog{}
+	for rows.Next() {
+		var al AuditLog
+		if err := rows.Scan(&al.Seq, &al.LogID, &al.Username, &al.Action, &al.Details, &al.TenantID, &al.CreatedAt, &al.PrevHash, &al.EntryHash); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, al)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 // VerifyAuditChain walks the hash-chained audit entries in append order and confirms

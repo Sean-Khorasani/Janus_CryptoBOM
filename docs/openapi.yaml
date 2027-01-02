@@ -2322,8 +2322,17 @@ paths:
   /api/audit-logs:
     get:
       tags: [Admin & governance]
-      summary: Operator audit trail (hash-chained, tenant-scoped; admin)
-      responses: { '200': { description: Audit logs } }
+      summary: Operator audit trail (hash-chained, tenant-scoped; admin) with keyset cursor pagination
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque keyset cursor for append sequence DESC order }
+      responses:
+        '200':
+          description: Audit logs ordered by append sequence DESC; X-Total-Count is the filtered tenant total and full pages include X-Next-Cursor
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+            X-Next-Cursor: { schema: { type: string } }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/audit-logs/verify:
     get:
       tags: [Admin & governance]

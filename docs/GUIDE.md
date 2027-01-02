@@ -1737,7 +1737,9 @@ TLS/mTLS, optional OIDC, enrolled agents and audit-chain verification with
 section anchors), demo/sample data seeding (`POST /api/admin/demo-data`,
 labelled deterministic sample asset with findings/components for exploration),
 OIDC SSO provider configuration,
-audit-log filter/verify/export,
+audit-log filter/verify/export (the admin `GET /api/audit-logs` endpoint accepts
+`limit` 1-500 and opaque `cursor` keyset pagination ordered by append sequence
+DESC, returning filtered `X-Total-Count` and `X-Next-Cursor` headers),
 agent enrollment tokens, documentation/setup links, and tenant-scoped agent
 diagnostics download; admin-only sections are hidden with an access notice for
 other roles). Fleet Command includes the Tenant Settings,

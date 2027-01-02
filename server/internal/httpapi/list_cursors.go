@@ -139,3 +139,25 @@ func decodeDeliveryCursor(raw string) (*store.DeliveryCursor, error) {
 	}
 	return &store.DeliveryCursor{CreatedAt: payload.CreatedAt.UTC(), DeliveryID: payload.DeliveryID}, nil
 }
+
+type auditLogCursorPayload struct {
+	Version string `json:"v"`
+	Seq     int64  `json:"seq"`
+}
+
+func encodeAuditLogCursor(seq int64) string {
+	data, _ := json.Marshal(auditLogCursorPayload{Version: listCursorVersion, Seq: seq})
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+func decodeAuditLogCursor(raw string) (*store.AuditLogCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, errors.New("invalid cursor encoding")
+	}
+	var payload auditLogCursorPayload
+	if err := json.Unmarshal(decoded, &payload); err != nil || payload.Version != listCursorVersion || payload.Seq <= 0 {
+		return nil, errors.New("invalid cursor payload")
+	}
+	return &store.AuditLogCursor{Seq: payload.Seq}, nil
+}

@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Audit log keyset cursor pagination (JT-054): `GET /api/audit-logs` now
+  accepts `limit` (1-500, default 100) and an opaque versioned `cursor` for
+  append-sequence DESC ordering, returns filtered tenant `X-Total-Count` and
+  `X-Next-Cursor` on full pages, and rejects invalid limit/cursor with `400`;
+  new store `ListAuditLogsByTenantPage` computes count + `seq < cursor.seq`
+  keyset pages with a non-serialized `Seq` field; audit-pack/feature-log legacy
+  listing behavior preserved. Tests cover cursor helpers, multi-page walk,
+  tenant isolation, default page, invalid limit/cursor/method matrix and live
+  Postgres cursor/count assertions; OpenAPI/API_REFERENCE/GUIDE/CHANGELOG
+  updated.
 - Webhook and notification delivery cursor pagination (JT-054): `GET
   /api/webhooks/deliveries` and `GET /api/notifications/deliveries` now return
   deterministic `created_at DESC, delivery_id DESC` pages with opaque
