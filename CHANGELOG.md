@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- CBOM viewer localization (JT-058): translated the CBOM tab's asset
+  inventory and component findings matrix headings, asset mode/date/remediation
+  labels, search placeholder/aria label, sortable table headers, empty states,
+  pagination summary and previous/next controls with 27 new keys across
+  `en`/`fa`/`zh`/`es` plus typed union, using `tf()` interpolation and localized
+  number formatting for counts/component totals. Tests:
+  `ui/tests/i18n-cbom.spec.ts` verifies en/fa/es/zh CBOM rendering, search
+  placeholder/aria, paginated counts, empty states, RTL and Persian axe
+  serious/critical zero; existing component pagination/finding lifecycle specs
+  pass; entry JS 239.5 KB gzip (budget 245 KB) and all JS 250.5 KB (budget
+  265 KB). Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Compliance tab localization and lazy-loaded locale bundles (JT-058):
   added `tf(key, vars)` `{name}` interpolation helper to i18n and translated
   the Compliance matrix, compliance exceptions and finding-baselines panels

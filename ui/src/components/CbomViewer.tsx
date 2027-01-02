@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, RadioTower } from "lucide-react";
 import { Asset, ComponentRecord, Finding, Overview } from "../hooks/useApi";
 import { FindingTable, Empty } from "./FindingsGrid";
-import { useFormat } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 
 interface CbomViewerProps {
   assets: Asset[];
@@ -23,7 +23,8 @@ function componentHeaders(): Record<string, string> {
 }
 
 export function CbomViewer({ assets, components, findings, overview, statuses, updateStatus }: CbomViewerProps) {
-  const { formatDate } = useFormat();
+  const { formatDate, formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const [search, setSearch] = useState("");
   const [sortCol, setSortCol] = useState<ComponentSortCol | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc" | null>(null);
@@ -73,7 +74,7 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
         .catch((err) => {
           if (cancelled) return;
           if (err instanceof DOMException && err.name === "AbortError") return;
-          setServerError(err instanceof Error ? `Component pagination unavailable: ${err.message}` : "Component pagination unavailable");
+          setServerError(err instanceof Error ? tf("cbom.pagination_error_detail", { detail: err.message }) : t("cbom.pagination_error"));
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
@@ -140,18 +141,18 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-[0.9fr_1.3fr]">
       <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold dark:text-[#e8ede9]">Asset Inventory</h2>
+          <h2 className="text-base font-semibold dark:text-[#e8ede9]">{t("cbom.asset_inventory")}</h2>
           <RadioTower size={18} className="text-[#2f6fed]" aria-hidden="true" />
         </div>
         <div className="overflow-auto">
           <table className="w-full min-w-[720px] text-left text-sm" role="table">
             <thead className="border-b border-[#dfe5dc] text-xs uppercase text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">
               <tr>
-                <th className="py-2 pr-3">Host</th>
-                <th className="py-2 pr-3">Platform</th>
-                <th className="py-2 pr-3">Mode</th>
-                <th className="py-2 pr-3">Remediation Progress</th>
-                <th className="py-2 pr-3">Last Seen</th>
+                <th className="py-2 pr-3">{t("coverage.host")}</th>
+                <th className="py-2 pr-3">{t("cbom.platform")}</th>
+                <th className="py-2 pr-3">{t("cbom.mode")}</th>
+                <th className="py-2 pr-3">{t("cbom.remediation_progress")}</th>
+                <th className="py-2 pr-3">{t("cbom.last_seen")}</th>
               </tr>
             </thead>
             <tbody>
@@ -171,10 +172,10 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
                     <tr key={asset.host_uuid} className="border-b border-[#edf1ea] dark:border-[#2a3a30]">
                       <td className="py-2 pr-3 font-medium dark:text-[#e8ede9]">{asset.hostname}</td>
                       <td className="py-2 pr-3 dark:text-[#8fa991]">{asset.os_name} {asset.os_version} / {asset.arch}</td>
-                      <td className="py-2 pr-3">{asset.execution_mode === 2 ? "Active" : "Passive"}</td>
+                      <td className="py-2 pr-3">{asset.execution_mode === 2 ? t("cbom.mode_active") : t("cbom.mode_passive")}</td>
                       <td className="py-2 pr-3">
                         <span className="remediation-progress font-medium text-xs text-[#4d594f] dark:text-[#6b7e6f]" data-testid="remediation-progress">
-                          {remediated}/{total} findings remediated
+                          {tf("cbom.findings_remediated", { remediated: formatNumber(remediated), total: formatNumber(total) })}
                         </span>
                       </td>
                       <td className="py-2 pr-3 dark:text-[#8fa991]">{formatDate(asset.last_seen, "n/a")}</td>
@@ -184,22 +185,22 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
               })()}
             </tbody>
           </table>
-          {assets.length === 0 && <Empty label="No agents registered" />}
+          {assets.length === 0 && <Empty label={t("cbom.no_agents")} />}
         </div>
       </section>
 
       <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold dark:text-[#e8ede9]">CBOM Findings Matrix</h2>
-          <span className="rounded bg-[#edf1ea] px-2 py-1 text-xs dark:bg-[#22302a] dark:text-[#8fa991]">{overview.components} components</span>
+          <h2 className="text-base font-semibold dark:text-[#e8ede9]">{t("cbom.findings_matrix")}</h2>
+          <span className="rounded bg-[#edf1ea] px-2 py-1 text-xs dark:bg-[#22302a] dark:text-[#8fa991]">{tf("cbom.components_count", { count: formatNumber(overview.components) })}</span>
         </div>
         <div className="mb-3">
           <input
             type="text"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search components..."
-            aria-label="Search CBOM components"
+            placeholder={t("cbom.search_placeholder")}
+            aria-label={t("cbom.search_aria")}
             data-testid="component-search-input"
             className="h-9 w-72 rounded-md border border-[#dfe5dc] px-3 text-sm placeholder-[#697469] focus:border-[#2f6fed] focus:outline-none dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9] dark:placeholder-[#6b7e6f]"
           />
@@ -220,7 +221,7 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
                   data-sort-col="component-name"
                   aria-sort={sortCol === "name" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
                 >
-                  Component {sortCol === "name" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
+                  {t("cbom.column_component")} {sortCol === "name" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
                 </th>
                 <th
                   scope="col"
@@ -229,7 +230,7 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
                   data-sort-col="component-type"
                   aria-sort={sortCol === "component_type" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
                 >
-                  Type {sortCol === "component_type" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
+                  {t("cbom.column_type")} {sortCol === "component_type" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
                 </th>
                 <th
                   scope="col"
@@ -238,9 +239,9 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
                   data-sort-col="component-path"
                   aria-sort={sortCol === "file_path" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
                 >
-                  Path {sortCol === "file_path" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
+                  {t("cbom.column_path")} {sortCol === "file_path" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
                 </th>
-                <th className="py-2 pr-3" scope="col">Algorithms</th>
+                <th className="py-2 pr-3" scope="col">{t("cbom.column_algorithms")}</th>
               </tr>
             </thead>
             <tbody>
@@ -252,18 +253,18 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
                   </td>
                   <td className="py-2 pr-3 dark:text-[#e8ede9]">{component.component_type}</td>
                   <td className="max-w-[340px] truncate py-2 pr-3 dark:text-[#8fa991]">{component.file_path}</td>
-                  <td className="py-2 pr-3 dark:text-[#e8ede9]">{component.algorithms?.join(", ") || "none"}</td>
+                  <td className="py-2 pr-3 dark:text-[#e8ede9]">{component.algorithms?.join(", ") || t("coverage.none")}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {totalCount === 0 && <Empty label={search.trim() ? "No components match your search" : "No CBOM components received"} />}
+          {totalCount === 0 && <Empty label={search.trim() ? t("cbom.no_match") : t("cbom.no_components")} />}
         </div>
         {totalCount > 0 && (
           <div className="mb-5 flex items-center justify-between border-t border-[#dfe5dc] pt-3 dark:border-[#2a3a30]">
             <span className="text-xs text-[#697469] dark:text-[#8fa991]" data-testid="components-pagination-summary">
-              Showing {shownStart} to {shownEnd} of {totalCount} components
-              {serverMode && loading ? " (loading…)" : ""}
+              {tf("cbom.showing", { start: formatNumber(shownStart), end: formatNumber(shownEnd), total: formatNumber(totalCount) })}
+              {serverMode && loading ? t("cbom.loading_suffix") : ""}
             </span>
             <div className="flex gap-2">
               <button
@@ -271,20 +272,20 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
                 onClick={() => setPage(p => Math.max(1, p - 1))}
                 disabled={page === 1}
                 data-action="prev-component-page"
-                aria-label="Previous component page"
+                aria-label={t("cbom.previous_aria")}
                 className="h-8 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
               >
-                Previous
+                {t("cbom.previous")}
               </button>
               <button
                 type="button"
                 onClick={() => setPage(p => Math.min(totalPages, p + 1))}
                 disabled={page === totalPages}
                 data-action="next-component-page"
-                aria-label="Next component page"
+                aria-label={t("cbom.next_aria")}
                 className="h-8 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
               >
-                Next
+                {t("cbom.next")}
               </button>
             </div>
           </div>

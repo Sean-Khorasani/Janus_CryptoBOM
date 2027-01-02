@@ -13,7 +13,8 @@ workflows.
   layout for Persian (`fa`, `dir="rtl"`). Navigation, tab labels and shell
   strings are translated; header chrome, Overview metrics/certificate health,
   scan coverage/evidence freshness, Compliance tab (posture matrix, exceptions
-  and finding baselines) and severity badges have component-level translations.
+  and finding baselines), CBOM viewer tables/pagination and severity badges
+  have component-level translations.
   Dates, times, relative times, numbers, percentages, currency and short dates
   use locale-aware `Intl` formatters (`ui/src/i18n/format.ts`, `useFormat()`),
   including Persian digits and the Persian calendar. Messages with placeholders
@@ -29,7 +30,9 @@ workflows.
   string without breaking layout. `ui/tests/i18n-format.spec.ts` covers
   formatter behaviour in all four locales plus localized Overview/coverage
   rendering, Persian RTL and axe checks; `ui/tests/i18n-compliance.spec.ts`
-  covers localized Compliance tab surfaces, interpolation and axe checks.
+  covers localized Compliance tab surfaces, interpolation and axe checks;
+  `ui/tests/i18n-cbom.spec.ts` covers localized CBOM viewer headers, controls,
+  pagination and empty states with Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live
