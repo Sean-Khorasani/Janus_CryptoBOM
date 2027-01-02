@@ -98,6 +98,8 @@ test("findings table toolbar, table, saved views and drawer follow the selected 
     await expect(drawer.getByText(label, { exact: true })).toBeVisible();
   }
   await expect(drawer.getByText("AST-Aware (High Confidence)", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("Migrate signature scheme to post-quantum signature standards.", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("Re-evaluate signing key requirements in your certificates, trust stores, and application signatures.", { exact: true })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "Accept risk for this finding" })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "Mark finding as false positive" })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "Mark finding as remediated" })).toBeVisible();
@@ -133,6 +135,8 @@ test("findings table toolbar, table, saved views and drawer follow the selected 
     await expect(drawer.getByText(label, { exact: true })).toBeVisible();
   }
   await expect(drawer.getByText("آگاه از AST (اطمینان بالا)", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("طرح امضا را به استانداردهای امضای پساکوانتومی منتقل کنید.", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("الزامات کلید امضا را در گواهی‌ها، مخزن‌های اعتماد و امضاهای برنامه بازبینی کنید.", { exact: true })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "پذیرش ریسک برای این یافته" })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "علامت‌گذاری یافته به‌عنوان مثبت کاذب" })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "علامت‌گذاری یافته به‌عنوان اصلاح‌شده" })).toBeVisible();
@@ -162,4 +166,10 @@ test("findings table toolbar, table, saved views and drawer follow the selected 
   await expect(page.getByRole("columnheader", { name: "资产", exact: true })).toBeVisible();
   await expect(page.getByTestId("findings-pagination-summary")).toContainText("显示第");
   await expect(page.getByRole("button", { name: "上一页" })).toBeVisible();
+
+  await page.getByRole("button", { name: /^打开发现 TLS 1.2/ }).first().click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText("审查并现代化加密算法参数。", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("检查调用模块或协议配置。", { exact: true })).toBeVisible();
+  await drawer.getByRole("button", { name: "关闭发现抽屉" }).click();
 });

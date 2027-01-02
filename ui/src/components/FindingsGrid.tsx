@@ -88,15 +88,15 @@ export function VerdictBadge({ v }: { v: FindingVerdict }) {
   );
 }
 
-function getResolutionDetails(ruleId: string, algorithm: string, description: string) {
+function getResolutionDetails(ruleId: string, algorithm: string, description: string, t: (key: string, fallback?: string) => string) {
   switch (ruleId) {
     case "JANUS-PQC-001":
       return {
-        recommendation: "Migrate signature scheme to post-quantum signature standards.",
+        recommendation: t("remediation.pqc001_recommendation"),
         steps: [
-          "Re-evaluate signing key requirements in your certificates, trust stores, and application signatures.",
-          "Issue new host or application certificates signed using ML-DSA (FIPS 204) or SLH-DSA (FIPS 205).",
-          "Ensure client trust stores are pre-loaded with corresponding PQC root and intermediate CAs."
+          t("remediation.pqc001_step1"),
+          t("remediation.pqc001_step2"),
+          t("remediation.pqc001_step3")
         ],
         code: `# Go CSR Generation Profile (ML-DSA)
 {
@@ -107,12 +107,12 @@ function getResolutionDetails(ruleId: string, algorithm: string, description: st
       };
     case "JANUS-PQC-002":
       return {
-        recommendation: "Increase key length to the Transitional Safety Threshold (minimum 3072 bits) or migrate to PQC.",
+        recommendation: t("remediation.pqc002_recommendation"),
         steps: [
-          "Identify where the key pair is generated (e.g., configurations, environment scripts).",
-          "Replace the parameters in key generation commands to specify at least 3072 key bits.",
-          "For RSA keys, replace with: openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072",
-          "Ideally, initiate transition to ML-DSA signatures to avoid legacy thresholds altogether."
+          t("remediation.pqc002_step1"),
+          t("remediation.pqc002_step2"),
+          t("remediation.pqc002_step3"),
+          t("remediation.pqc002_step4")
         ],
         code: `# Correct OpenSSL keygen parameters for RSA-3072
 $ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private.pem
@@ -123,11 +123,11 @@ $ openssl genpkey -algorithm ML-DSA-65 -out pq_private.pem`
     case "JANUS-PQC-007":
     case "JANUS-PQC-005":
       return {
-        recommendation: "Transition key exchange mechanisms to post-quantum hybrid KEM standards (ML-KEM).",
+        recommendation: t("remediation.pqc005_recommendation"),
         steps: [
-          "Ensure your web server or proxy supports TLS 1.3.",
-          "Configure the service to prefer hybrid key-exchange groups (e.g., X25519MLKEM768 or SecP256r1MLKEM768).",
-          "Verify configuration using the Janus Agent active probe."
+          t("remediation.pqc005_step1"),
+          t("remediation.pqc005_step2"),
+          t("remediation.pqc005_step3")
         ],
         code: `# Nginx TLS v1.3 configuration with hybrid groups
 ssl_protocols TLSv1.3;
@@ -136,11 +136,11 @@ ssl_conf_command Groups X25519MLKEM768:X25519:P-256;`
       };
     case "JANUS-CLASSICAL-003":
       return {
-        recommendation: "Replace deprecated hash functions (MD5/SHA-1) with secure hashing standards.",
+        recommendation: t("remediation.classical003_recommendation"),
         steps: [
-          "Scan source files to locate references to cryptographic APIs invoking MD5 or SHA-1.",
-          "Upgrade APIs to invoke SHA-256, SHA-384, or SHA-3 according to package standards.",
-          "Where compatibility requires it, wrap legacy objects in HMAC-SHA-256 signatures."
+          t("remediation.classical003_step1"),
+          t("remediation.classical003_step2"),
+          t("remediation.classical003_step3")
         ],
         code: `// Vulnerable Code:
 // hasher := md5.New()
@@ -151,10 +151,10 @@ hasher := sha256.New()`
       };
     case "JANUS-PQC-004":
       return {
-        recommendation: "Upgrade symmetric key lengths to AES-256 for long-term confidentiality.",
+        recommendation: t("remediation.pqc004_recommendation"),
         steps: [
-          "Update application environment variables, configuration parameters, or database schemas to request 256-bit keys.",
-          "Ensure cipher block modes are authenticated (e.g., GCM, ChaCha20-Poly1305) to protect against bit-flipping attacks."
+          t("remediation.pqc004_step1"),
+          t("remediation.pqc004_step2")
         ],
         code: `// Secure symmetric configuration using AES-256-GCM
 block, err := aes.NewCipher(key256)
@@ -162,11 +162,11 @@ aesgcm, err := cipher.NewGCM(block)`
       };
     case "JANUS-NET-001":
       return {
-        recommendation: "Disable cleartext communication and enforce secure TLS configurations.",
+        recommendation: t("remediation.net001_recommendation"),
         steps: [
-          "Expose services only on secure ports (e.g. 443, 8443, 9443).",
-          "Add redirect headers (HTTP 301/308) in cleartext configurations pointing to HTTPS endpoints.",
-          "Inject HTTP Strict Transport Security (HSTS) headers."
+          t("remediation.net001_step1"),
+          t("remediation.net001_step2"),
+          t("remediation.net001_step3")
         ],
         code: `# Nginx Cleartext Redirect & TLS Configuration
 server {
@@ -177,10 +177,10 @@ server {
       };
     case "JANUS-NET-002":
       return {
-        recommendation: "Upgrade server configurations to enforce TLS 1.3 exclusively.",
+        recommendation: t("remediation.net002_recommendation"),
         steps: [
-          "Deprecate TLS 1.0, 1.1, and 1.2 versions in server configuration settings.",
-          "Ensure standard cryptography libraries on the server (e.g., OpenSSL, SChannel) support TLS 1.3."
+          t("remediation.net002_step1"),
+          t("remediation.net002_step2")
         ],
         code: `# Enforce TLS 1.3 on Apache HTTP Server
 SSLProtocol -all +TLSv1.3
@@ -188,11 +188,11 @@ SSLCipherSuite HIGH:!aNULL:!MD5`
       };
     default:
       return {
-        recommendation: "Review and modernize cryptographic algorithm parameters.",
+        recommendation: t("remediation.default_recommendation"),
         steps: [
-          "Inspect the calling module or protocol config.",
-          "Compare configuration with current PQC Baseline (NIST FIPS 203, 204, 205).",
-          "Configure standard cryptographically agile libraries."
+          t("remediation.default_step1"),
+          t("remediation.default_step2"),
+          t("remediation.default_step3")
         ],
         code: `# Generic Remediation Instruction
 1. Identify implementation location: "${description}"
@@ -840,7 +840,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     document.body.removeChild(link);
   };
 
-  const resolution = currentSelected ? getResolutionDetails(currentSelected.policy_rule_id, currentSelected.algorithm, currentSelected.description) : null;
+  const resolution = currentSelected ? getResolutionDetails(currentSelected.policy_rule_id, currentSelected.algorithm, currentSelected.description, t) : null;
 
   return (
     <div className="space-y-4">

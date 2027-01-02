@@ -19,10 +19,10 @@ workflows.
   Organization tab department hierarchy/form/rollup table, Overview agent
   status cards/empty state, agent configuration dialog labels/help/status
   messages, finding lifecycle timeline drawer (history, assignment, comments,
-  event/status labels and messages) and crypto-exposure graph
-  labels/legend/aria and severity badges have component-level translations;
-  remediation-blueprint guidance prose remains English as part of the
-  remaining coverage.
+  event/status labels and messages), finding remediation blueprint
+  recommendations/steps (code examples remain canonical) and crypto-exposure
+  graph labels/legend/aria and severity badges have component-level
+  translations.
   Dates, times, relative times, numbers, percentages, currency and short dates
   use locale-aware `Intl` formatters (`ui/src/i18n/format.ts`, `useFormat()`),
   including Persian digits and the Persian calendar. Messages with placeholders
@@ -52,7 +52,8 @@ workflows.
   buttons) and crypto graph across locales with Persian axe checks;
   `ui/tests/i18n-timeline.spec.ts` covers the localized finding lifecycle
   timeline drawer, assignment/comments controls, event/status labels and
-  Persian axe checks.
+  Persian axe checks; `ui/tests/i18n-findings.spec.ts` also asserts localized
+  remediation recommendations/steps for matched and default rule branches.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live

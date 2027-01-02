@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Findings remediation blueprint prose localization (JT-058): translated
+  `getResolutionDetails` recommendations and step lists for PQC signature,
+  RSA key-length, hybrid KEM, legacy hash, AES-256, cleartext/TLS, TLS 1.3
+  and default fallback guidance with 31 new keys across `en`/`fa`/`zh`/`es`
+  plus typed union (canonical code examples unchanged). Tests:
+  `ui/tests/i18n-findings.spec.ts` now asserts localized English/Persian
+  recommendation and steps for `JANUS-PQC-001` plus localized Chinese
+  default-branch guidance; full Playwright 188 passed, 1 skipped; build
+  entry 244.5 KB gzip / all JS 275.2 KB within updated budgets. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Finding lifecycle timeline drawer localization (JT-058): translated
   `FindingTimeline` dialog/title/close aria, loading/empty/error states,
   event-type labels, status badges and actor prefix, assignment heading,
