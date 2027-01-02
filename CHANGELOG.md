@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Overview agent-status and crypto-graph localization (JT-058): translated
+  `HomeAgentStatus` visible status cards (heading/subtitle totals, view-all
+  action, empty state, network/agent identity line, state/last-connection/
+  last-scan/current-work labels, localized open-findings/files counters,
+  rescan/details/configure buttons and rescan/report status messages) and
+  `CryptoGraph` headings/description, agent-count caption, highlight button,
+  graph/node aria labels, node-type labels and severity legend with 49 new
+  keys across `en`/`fa`/`zh`/`es` plus typed union; agent configuration
+  dialog prose remains English. Tests: `ui/tests/i18n-overview.spec.ts`
+  covers en/fa/es/zh agent status/graph rendering, localized rescan
+  completion and empty state, RTL and Persian axe serious/critical zero;
+  existing agent-fleet/crypto-graph specs pass; entry JS 242.7 KB gzip
+  (budget 245 KB) and all JS 262.7 KB (budget 265 KB). Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Organization tab localization (JT-058): translated `DepartmentsPanel`
   hierarchy heading/description, unassigned-assets summary, department form
   labels/aria/placeholders, create/update/cancel/save/validation messages,

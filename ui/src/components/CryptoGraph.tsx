@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Asset, ComponentRecord, Finding } from "../hooks/useApi";
+import { useFormat, useI18n } from "../i18n";
 
 interface CryptoGraphProps {
   assets: Asset[];
@@ -20,6 +21,8 @@ export type GraphSelection = {
 };
 
 export function CryptoGraph({ assets, components, findings, statuses, onSelectionChange }: CryptoGraphProps) {
+  const { formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [draggedNode, setDraggedNode] = useState<string | null>(null);
   const draggedNodeRef = useRef<string | null>(null);
@@ -223,23 +226,23 @@ export function CryptoGraph({ assets, components, findings, statuses, onSelectio
   };
 
   return (
-    <div className={`crypto-graph-container relative z-10 rounded-md border border-[#dfe5dc] p-4 transition-colors duration-200 dark:border-[#2a3a30] ${isDark ? "bg-[#17211c] text-white dark" : "bg-white text-[#17211c]"}`} id="crypto-graph" role="img" aria-label="Interactive cryptographic exposure graph showing connections between hosts, components, and algorithms. Nodes can be dragged to customize layout.">
+    <div className={`crypto-graph-container relative z-10 rounded-md border border-[#dfe5dc] p-4 transition-colors duration-200 dark:border-[#2a3a30] ${isDark ? "bg-[#17211c] text-white dark" : "bg-white text-[#17211c]"}`} id="crypto-graph" role="img" aria-label={t("graph.container_aria")}>
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <h2 className="text-base font-semibold">Interactive Crypto Exposure Graph</h2>
+          <h2 className="text-base font-semibold">{t("graph.interactive_title")}</h2>
           <p className="text-xs text-[#697469] mt-0.5 dark:text-[#8fa991]">
-            Click to highlight connections. Drag nodes to customize layout.
+            {t("graph.interactive_description")}
           </p>
-          {assets.length > hostNodes.length && <p className="text-xs text-[#b45309]">Showing {hostNodes.length} of {assets.length} agents. Use Agent Inventory to select the full fleet.</p>}
+          {assets.length > hostNodes.length && <p className="text-xs text-[#b45309]">{tf("graph.showing_agents", { shown: formatNumber(hostNodes.length), total: formatNumber(assets.length) })}</p>}
         </div>
         {selectedNode && (
           <button
             onClick={() => { setSelectedNode(null); onSelectionChange?.(null); }}
             className="text-xs text-[#2f6fed] hover:underline dark:text-[#60a5fa]"
             type="button"
-            aria-label="Clear graph highlight"
+            aria-label={t("graph.clear_highlight_aria")}
           >
-            Clear Highlight
+            {t("graph.clear_highlight")}
           </button>
         )}
       </div>
@@ -257,7 +260,7 @@ export function CryptoGraph({ assets, components, findings, statuses, onSelectio
           height="100%"
           onClick={() => { setSelectedNode(null); onSelectionChange?.(null); }}
           role="graphics-document"
-          aria-label="Graph visualization"
+          aria-label={t("graph.visualization_aria")}
         >
           {/* Defs for arrow markers if needed */}
           <defs>
@@ -335,7 +338,7 @@ export function CryptoGraph({ assets, components, findings, statuses, onSelectio
                 }}
                 onMouseDown={(e) => handleMouseDown(e, node.id)}
                 role="graphics-symbol"
-                aria-label={`${node.type}: ${node.label}`}
+                aria-label={tf("graph.node_aria", { type: t(`graph.node_${node.type}`), label: node.label })}
               >
                 {node.type === "host" && (
                   <rect
@@ -402,16 +405,16 @@ export function CryptoGraph({ assets, components, findings, statuses, onSelectio
         {/* Legend */}
         <div className="absolute bottom-2 left-2 flex gap-3 bg-white/90 px-2 py-1 rounded border text-[10px] font-medium shadow-sm dark:bg-[#1a2620]/90 dark:border-[#2a3a30]">
           <div className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded bg-[#d33f49]" aria-hidden="true" /> Critical
+            <span className="h-2.5 w-2.5 rounded bg-[#d33f49]" aria-hidden="true" /> {t("label.critical")}
           </div>
           <div className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded bg-[#e07a2f]" aria-hidden="true" /> High
+            <span className="h-2.5 w-2.5 rounded bg-[#e07a2f]" aria-hidden="true" /> {t("label.high")}
           </div>
           <div className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded bg-[#ffd166]" aria-hidden="true" /> Medium
+            <span className="h-2.5 w-2.5 rounded bg-[#ffd166]" aria-hidden="true" /> {t("label.medium")}
           </div>
           <div className="flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded bg-[#11845b]" aria-hidden="true" /> Compliant
+            <span className="h-2.5 w-2.5 rounded bg-[#11845b]" aria-hidden="true" /> {t("graph.compliant")}
           </div>
         </div>
       </div>

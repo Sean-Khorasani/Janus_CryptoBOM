@@ -2,7 +2,7 @@ import { Activity, ExternalLink, HelpCircle, RefreshCw, RotateCcw, Server, Setti
 import { useEffect, useState } from "react";
 import type { Asset } from "../hooks/useApi";
 import { FocusTrap } from "../a11y/FocusTrap";
-import { useFormat } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 
 interface HomeAgentStatusProps {
   assets: Asset[];
@@ -47,7 +47,8 @@ function FieldHelp({ text }: { text: string }) {
 
 export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
   const { formatDateTime, formatNumber, formatPercentValue } = useFormat();
-  const formatDate = (value?: string) => (value ? formatDateTime(value, "Unknown") : "Never");
+  const { t, tf } = useI18n();
+  const formatDate = (value?: string) => (value ? formatDateTime(value, t("agent_status.unknown")) : t("common.never"));
   const [commandState, setCommandState] = useState<Record<string, string>>({});
   const [reportState, setReportState] = useState<Record<string, string>>({});
   const [configAgent, setConfigAgent] = useState<Asset | null>(null);
@@ -59,7 +60,7 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
   const visibleAgents = assets.slice(0, 10);
 
   const requestScan = async (asset: Asset) => {
-    setCommandState(previous => ({ ...previous, [asset.host_uuid]: "Queueing..." }));
+    setCommandState(previous => ({ ...previous, [asset.host_uuid]: t("agent_status.queueing") }));
     try {
       const response = await fetch(`/api/agents/${encodeURIComponent(asset.host_uuid)}/commands`, {
         method: "POST",
@@ -68,7 +69,7 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
       });
       if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
       const accepted = await response.json();
-      setCommandState(previous => ({ ...previous, [asset.host_uuid]: accepted.message || "Scan queued" }));
+      setCommandState(previous => ({ ...previous, [asset.host_uuid]: accepted.message || t("agent_status.scan_queued") }));
       // Bounded polling (UX-005): a command queued for an offline agent stays
       // "queued" indefinitely — cap attempts so the timer loop terminates.
       const maxAttempts = 120; // ~2 min at 1s
@@ -79,25 +80,25 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
         const command = await statusResponse.json();
         if (!command.status) return;
         const labels: Record<string, string> = {
-          queued: asset.status === "offline" ? "Queued until agent reconnects" : "Waiting for agent delivery",
-          delivered: "Delivered to agent",
-          executing: command.output || "Scan is running",
-          completed: command.output || "Scan completed",
-          failed: command.output ? `Failed: ${command.output}` : "Scan failed"
+          queued: asset.status === "offline" ? t("agent_status.queued_offline") : t("agent_status.waiting_delivery"),
+          delivered: t("agent_status.delivered"),
+          executing: command.output || t("agent_status.scan_running"),
+          completed: command.output || t("agent_status.scan_completed"),
+          failed: command.output ? tf("agent_status.failed_detail", { detail: command.output }) : t("agent_status.scan_failed")
         };
         setCommandState(previous => ({ ...previous, [asset.host_uuid]: labels[command.status] || command.status }));
         attempts += 1;
         if (["completed", "failed"].includes(command.status)) return;
         if (attempts >= maxAttempts) {
-          setCommandState(previous => ({ ...previous, [asset.host_uuid]: `${labels[command.status] || command.status} (still pending; stopped watching)` }));
+          setCommandState(previous => ({ ...previous, [asset.host_uuid]: tf("agent_status.still_pending", { status: labels[command.status] || command.status }) }));
           return;
         }
         window.setTimeout(poll, 1000);
       };
       window.setTimeout(poll, 500);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "request failed";
-      setCommandState(previous => ({ ...previous, [asset.host_uuid]: `Failed: ${message}` }));
+      const message = error instanceof Error ? error.message : t("common.request_failed");
+      setCommandState(previous => ({ ...previous, [asset.host_uuid]: tf("agent_status.failed_detail", { detail: message }) }));
     }
   };
 
@@ -251,7 +252,7 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
 
   const downloadReport = async (asset: Asset) => {
     if (!asset.last_scan_id) return;
-    setReportState(previous => ({ ...previous, [asset.host_uuid]: "Loading report..." }));
+    setReportState(previous => ({ ...previous, [asset.host_uuid]: t("agent_status.loading_report") }));
     try {
       const response = await fetch(`/api/reports/${encodeURIComponent(asset.last_scan_id)}/findings`, { headers: authHeaders() });
       if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
@@ -263,8 +264,8 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
       URL.revokeObjectURL(url);
       setReportState(previous => ({ ...previous, [asset.host_uuid]: "" }));
     } catch (error) {
-      const message = error instanceof Error ? error.message : "request failed";
-      setReportState(previous => ({ ...previous, [asset.host_uuid]: `Report failed: ${message}` }));
+      const message = error instanceof Error ? error.message : t("common.request_failed");
+      setReportState(previous => ({ ...previous, [asset.host_uuid]: tf("agent_status.report_failed", { detail: message }) }));
     }
   };
 
@@ -273,27 +274,28 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="home-agent-status-title" className="flex items-center gap-2 text-base font-semibold dark:text-[#e8ede9]">
-            <Server size={18} aria-hidden="true" /> Agent Status
+            <Server size={18} aria-hidden="true" /> {t("agent_status.title")}
           </h2>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
             {assets.length > visibleAgents.length
-              ? `Showing ${visibleAgents.length} of ${assets.length} agents — use "View and search all agents" for the full fleet.`
-              : `Current connectivity and scan activity for ${visibleAgents.length} agent${visibleAgents.length === 1 ? "" : "s"}.`}
+              ? tf("agent_status.showing_subset", { shown: formatNumber(visibleAgents.length), total: formatNumber(assets.length) })
+              : tf("agent_status.current_summary", { count: formatNumber(visibleAgents.length), agents: t(visibleAgents.length === 1 ? "agent_status.agent_singular" : "agent_status.agent_plural") })}
           </p>
         </div>
         <button type="button" onClick={() => onOpenFleet()} className="rounded border border-[#dfe5dc] px-3 py-2 text-xs font-semibold text-[#2f6fed] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:hover:bg-[#22302a]">
-          View and search all agents
+          {t("agent_status.view_all")}
         </button>
       </div>
 
       {visibleAgents.length === 0 ? (
         <div className="rounded border border-dashed border-[#dfe5dc] p-6 text-center text-sm text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">
-          No agents have registered with this server.
+          {t("agent_status.empty")}
         </div>
       ) : (
         <div className="max-h-[28rem] space-y-2 overflow-y-auto pr-1 text-xs">
           {visibleAgents.map(asset => {
             const state = stateFor(asset);
+            const stateLabel = state.label === "Offline" ? t("agent_status.offline") : state.label === "Connected" ? t("agent_status.connected") : state.label;
             const progress = Math.max(0, Math.min(100, asset.scan_progress || 0));
             // A live progress bar is only meaningful while the agent is connected AND
             // scanning. Offline/idle agents have no "current work" — showing a frozen
@@ -305,28 +307,28 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
                     <div>
                       <button type="button" onClick={() => onOpenFleet(asset.host_uuid)} className="text-left font-semibold text-[#2f6fed] hover:underline">{asset.hostname}</button>
                       <div className="mt-1 text-[11px] text-[#697469] dark:text-[#8fa991]">{asset.os_name} {asset.os_version} / {asset.arch}</div>
-                      <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">{asset.observed_ip || asset.dns_name || "Network identity unknown"} / agent {asset.agent_version || "unknown"}</div>
+                      <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">{asset.observed_ip || asset.dns_name || t("agent_status.network_identity_unknown")} / {tf("agent_status.agent_version", { version: asset.agent_version || t("findings.unknown") })}</div>
                     </div>
                     <div>
-                      <div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">State</div>
+                      <div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">{t("agent_status.state")}</div>
                       <span className={`inline-flex items-center gap-1.5 font-semibold ${state.text}`}>
-                        <span className={`h-2 w-2 rounded-full ${state.color}`} aria-hidden="true" />{state.label}
+                        <span className={`h-2 w-2 rounded-full ${state.color}`} aria-hidden="true" />{stateLabel}
                       </span>
                     </div>
-                    <div><div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">Last Connection</div>{formatDate(asset.last_seen)}</div>
+                    <div><div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">{t("agent_status.last_connection")}</div>{formatDate(asset.last_seen)}</div>
                     <div>
-                      <div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">Last Scan Report</div>
+                      <div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">{t("agent_status.last_scan_report")}</div>
                       <div>{formatDate(asset.last_scan_finished)}</div>
-                      <div className="mt-1">{asset.open_findings || 0} open finding{asset.open_findings === 1 ? "" : "s"}</div>
+                      <div className="mt-1">{tf("agent_status.open_findings", { count: formatNumber(asset.open_findings || 0), findings: t((asset.open_findings || 0) === 1 ? "findings.finding_singular" : "findings.finding_plural") })}</div>
                       {asset.last_scan_id && (
                         <button type="button" onClick={() => downloadReport(asset)} className="mt-1 inline-flex items-center gap-1 text-[#2f6fed] hover:underline">
-                          Findings JSON <ExternalLink size={11} aria-hidden="true" />
+                          {t("agent_status.findings_json")} <ExternalLink size={11} aria-hidden="true" />
                         </button>
                       )}
                       {reportState[asset.host_uuid] && <div className="mt-1 text-[10px]" role="status">{reportState[asset.host_uuid]}</div>}
                     </div>
                     <div>
-                      <div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">Current Work</div>
+                      <div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">{t("agent_status.current_work")}</div>
                       {isScanning ? (
                         <>
                           <div className="flex items-center justify-between gap-2"><span>{asset.status}</span><span>{formatPercentValue(progress, { maximumFractionDigits: 0 })}</span></div>
@@ -334,26 +336,26 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
                             <div className="h-full rounded bg-[#f59e0b]" style={{ width: `${progress}%` }} />
                           </div>
                           <div className="mt-1 max-w-56 truncate font-mono text-[10px] text-[#697469] dark:text-[#8fa991]" title={asset.current_scan_path}>
-                            {asset.current_scan_path || `${formatNumber(asset.total_files_scanned || 0)} files processed`}
+                            {asset.current_scan_path || tf("agent_status.files_processed", { count: formatNumber(asset.total_files_scanned || 0) })}
                           </div>
                         </>
                       ) : (
                         <div className="text-[#697469] dark:text-[#8fa991]">
-                          {state.label === "Offline" ? "Not connected — no active scan" : "Idle — no scan running"}
-                          <div className="mt-1 text-[10px]">{formatNumber(asset.total_files_scanned || 0)} files in last scan</div>
+                          {state.label === "Offline" ? t("agent_status.not_connected") : t("agent_status.idle_no_scan")}
+                          <div className="mt-1 text-[10px]">{tf("agent_status.files_last_scan", { count: formatNumber(asset.total_files_scanned || 0) })}</div>
                         </div>
                       )}
                     </div>
                     <div>
                       <div className="flex flex-wrap gap-2 xl:flex-col">
-                        <button type="button" onClick={() => requestScan(asset)} disabled={commandState[asset.host_uuid] === "Queueing..."} className="inline-flex items-center gap-1 rounded bg-[#17211c] px-2 py-1.5 font-semibold text-white disabled:opacity-50 dark:bg-[#2a3a32]">
-                          <RefreshCw size={12} aria-hidden="true" /> Rescan
+                        <button type="button" onClick={() => requestScan(asset)} disabled={commandState[asset.host_uuid] === t("agent_status.queueing")} className="inline-flex items-center gap-1 rounded bg-[#17211c] px-2 py-1.5 font-semibold text-white disabled:opacity-50 dark:bg-[#2a3a32]">
+                          <RefreshCw size={12} aria-hidden="true" /> {t("agent_status.rescan")}
                         </button>
                         <button type="button" onClick={() => onOpenFleet(asset.host_uuid)} className="inline-flex items-center gap-1 rounded border border-[#dfe5dc] px-2 py-1.5 font-semibold dark:border-[#2a3a30]">
-                          <Activity size={12} aria-hidden="true" /> Details
+                          <Activity size={12} aria-hidden="true" /> {t("agent_status.details")}
                         </button>
                         <button type="button" onClick={() => openConfig(asset)} className="inline-flex items-center gap-1 rounded border border-[#dfe5dc] px-2 py-1.5 font-semibold dark:border-[#2a3a30]">
-                          <Settings size={12} aria-hidden="true" /> Configure
+                          <Settings size={12} aria-hidden="true" /> {t("agent_status.configure")}
                         </button>
                       </div>
                       {commandState[asset.host_uuid] && <div className="mt-2 max-w-48 text-[10px]" role="status">{commandState[asset.host_uuid]}</div>}

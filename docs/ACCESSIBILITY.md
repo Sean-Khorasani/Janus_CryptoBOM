@@ -16,9 +16,11 @@ workflows.
   and finding baselines), CBOM viewer tables/pagination, the shared findings
   table (toolbar, saved views, bulk actions, table headers/status labels,
   pagination, usage/verdict badges and finding-drawer labels/actions),
-  Organization tab department hierarchy/form/rollup table and severity badges
-  have component-level translations; remediation-blueprint guidance prose
-  remains English and is part of the remaining coverage.
+  Organization tab department hierarchy/form/rollup table, Overview agent
+  status cards/empty state and crypto-exposure graph labels/legend/aria and
+  severity badges have component-level translations; remediation-blueprint
+  guidance prose and the agent configuration dialog prose remain English as
+  part of the remaining coverage.
   Dates, times, relative times, numbers, percentages, currency and short dates
   use locale-aware `Intl` formatters (`ui/src/i18n/format.ts`, `useFormat()`),
   including Persian digits and the Persian calendar. Messages with placeholders
@@ -41,7 +43,10 @@ workflows.
   saved-view messages, table headers/pagination and finding drawer across
   `en`/`fa`/`es`/`zh`, RTL and Persian axe checks; `ui/tests/i18n-org.spec.ts`
   covers the localized Organization hierarchy, department form, rollups,
-  created-status interpolation, RTL and Persian axe checks.
+  created-status interpolation, RTL and Persian axe checks;
+  `ui/tests/i18n-overview.spec.ts` covers the localized Overview agent status
+  cards, rescan status, empty state and crypto graph across locales with
+  Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live
