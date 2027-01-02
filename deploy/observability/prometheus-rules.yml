@@ -96,6 +96,48 @@ groups:
         annotations:
           summary: "Audit-log appends failed; compliance evidence may be incomplete"
           runbook: "docs/RUNBOOKS.md#audit-chain-integrity"
+  - name: janus-crisis
+    rules:
+      - alert: JanusCrisisContainmentActive
+        expr: sum(janus_crisis_containment_active) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Crisis containment policy is active for one or more tenants"
+          runbook: "docs/RUNBOOKS.md#crisis-containment-active"
+      - alert: JanusCrisisAutoActionsPending
+        expr: sum(janus_crisis_auto_actions_pending_command) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Auto crisis remediation actions are pending a command"
+          runbook: "docs/RUNBOOKS.md#crisis-auto-actions-pending"
+      - alert: JanusCrisisBlockedActions
+        expr: sum(janus_crisis_actions{status="blocked"}) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Crisis remediation actions are blocked"
+          runbook: "docs/RUNBOOKS.md#crisis-actions-blocked"
+      - alert: JanusCrisisCriticalServices
+        expr: sum(janus_crisis_critical_business_services) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Active crisis plans affect critical business services"
+          runbook: "docs/RUNBOOKS.md#crisis-critical-services"
+      - alert: JanusCrisisStaleOpenPlan
+        expr: max(janus_crisis_oldest_open_plan_age_seconds) > 86400
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Oldest open crisis plan exceeds 24 hours"
+          runbook: "docs/RUNBOOKS.md#crisis-stale-open-plan"
   - name: arremon-edge
     rules:
       - alert: ArremonDown

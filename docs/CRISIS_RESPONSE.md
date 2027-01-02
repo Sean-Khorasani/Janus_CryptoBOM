@@ -416,10 +416,12 @@ Implemented in this slice:
   summary/containment/verification alerts delivered through tenant
   notification routes with dedup, severity gate, quiet-hours queueing,
   retries, per-route outcomes, dry-run preview and audit.
-- **Crisis Prometheus metrics**: per-tenant plan/action status counts, active
-  containment plans, auto actions without a queued command, critical business
-  services affected by non-resolved plans, non-terminal actions linked to SOC
-  cases, and oldest active/mitigating plan age exposed on `/metrics`.
+- **Crisis Prometheus metrics, alerts and dashboard**: per-tenant plan/action
+  status counts, active containment plans, auto actions without a queued
+  command, critical business services affected by non-resolved plans,
+  non-terminal actions linked to SOC cases, and oldest active/mitigating plan
+  age exposed on `/metrics`; bundled Prometheus alert rules with runbook
+  entries and Grafana crisis panels.
 - Gate-aware automatic execution of recipe actions and approved suggestions,
   plus SOC case materialization for manual/assisted actions.
 - Operator UI tab (Crisis Response) with assessment form, containment steps,
@@ -453,11 +455,9 @@ Next phases (not yet automated):
 6. **LLM-assisted planning with guardrails:** narrative executive summaries and
    step suggestions grounded in the deterministic plan, with DLP, provenance
    and human review; never allow LLM output to bypass execution gates.
-7. **Scale and metrics:** crisis-specific Prometheus metrics are implemented
-   (`janus_crisis_plans{tenant,status}`, `janus_crisis_actions{tenant,status}`,
-   `janus_crisis_containment_active{tenant}`,
-   `janus_crisis_auto_actions_pending_command{tenant}`,
-   `janus_crisis_critical_business_services{tenant}`,
-   `janus_crisis_pending_linked_cases{tenant}`,
-   `janus_crisis_oldest_open_plan_age_seconds{tenant}`); remaining work is
-   streaming/large-fleet aggregation, bundled alert rules and dashboard panels.
+7. **Scale and metrics:** crisis-specific Prometheus metrics, alert rules
+   (`JanusCrisisContainmentActive`, `JanusCrisisAutoActionsPending`,
+   `JanusCrisisBlockedActions`, `JanusCrisisCriticalServices`,
+   `JanusCrisisStaleOpenPlan` with runbook entries) and Grafana dashboard
+   panels are implemented; remaining work is streaming/large-fleet aggregation
+   and SLO/error-budget definitions for crisis workflows.

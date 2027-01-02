@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis-response alert rules and dashboard panels (JT-083): added
+  `janus-crisis` Prometheus alert group
+  (`JanusCrisisContainmentActive`, `JanusCrisisAutoActionsPending`,
+  `JanusCrisisBlockedActions`, `JanusCrisisCriticalServices`,
+  `JanusCrisisStaleOpenPlan`) with runbook entries in `docs/RUNBOOKS.md`, plus
+  Grafana timeseries panels for crisis plans/actions by status and
+  containment/pending auto actions/critical services/pending linked cases/oldest
+  plan age. Verified alert-to-runbook parity, YAML/JSON parse and dashboard
+  schema shape.
 - Crisis-response Prometheus metrics (JT-083): store `CrisisResponseMetrics`
   aggregates per-tenant crisis plans by status, actions by status, active
   containment plans, open/in-progress/blocked auto actions without a queued

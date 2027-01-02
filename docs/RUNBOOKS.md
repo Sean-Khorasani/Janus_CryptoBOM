@@ -262,3 +262,71 @@ lives in [`INCIDENT_RESPONSE.md`](INCIDENT_RESPONSE.md).
 3. Confirm TLS external-key/HSM operations and module async features are healthy;
    disable a misbehaving module or route changes and reload safely.
 4. Verify queue depth returns near zero and request latency recovers.
+
+## Crisis containment active
+
+Alert: `JanusCrisisContainmentActive`.
+
+1. Identify the tenant and plan with `janus_crisis_containment_active{tenant} > 0`;
+   inspect the Crisis Response tab or `GET /api/crisis/plans` for the plan's
+   `containment_policy_version`, `previous_policy_version`, actor and time.
+2. Confirm the emergency policy profile (`crisis-<plan_id>`) denies the intended
+   algorithms/parameters and that agents are enforcing it (local containment
+   findings, command target/diff refusals). Check notification deliveries for
+   the containment event.
+3. Remove or remediate the triggering exposure, verify actions, then revert
+   containment explicitly (`POST /api/crisis/plans/{id}/containment/revert`).
+   Revert refuses if the active policy changed externally; coordinate before
+   overriding a newer policy decision.
+4. Confirm `janus_crisis_containment_active` returns to 0 and audit records show
+   `CRISIS_CONTAINMENT_ACTIVATE`/`CRISIS_CONTAINMENT_REVERT`.
+
+## Crisis auto actions pending
+
+Alert: `JanusCrisisAutoActionsPending`.
+
+1. Find tenants/plans with `janus_crisis_auto_actions_pending_command{tenant} > 0`
+   and inspect actions marked `auto` with no `command_id`.
+2. Check whether actions are waiting on approval, maintenance/blackout window,
+   change-ticket policy, step-up or agent quarantine. Execute auto actions from
+   the Crisis Response tab or `POST /api/crisis/plans/{id}/execute` after gates
+   are satisfied, or resolve the blocking reason.
+3. Verify the command is enqueued and progress is reflected; confirm the metric
+   drops and the plan verification loop closes the action.
+
+## Crisis actions blocked
+
+Alert: `JanusCrisisBlockedActions`.
+
+1. Inspect blocked crisis actions (`status=blocked`) in the tenant plan; read
+   `last_error` and the linked migration command state/output.
+2. Resolve agent/validation/reload failures (agent logs, diagnostics bundle,
+   config checksum drift), then re-execute or update the action status.
+3. If the finding was closed through an alternate path, run Verify progress so
+   the action closes; otherwise create/assign SOC cases for manual steps and
+   track to completion.
+
+## Crisis critical services
+
+Alert: `JanusCrisisCriticalServices`.
+
+1. Review non-resolved crisis plans and their critical business services
+   (`janus_crisis_critical_business_services{tenant}`); confirm prioritization,
+   owners and top P0/P1 actions in the Crisis Response tab.
+2. Ensure auto actions are executing or assigned, manual actions have SOC
+   cases, and responders were notified; escalate per incident process.
+3. Track containment/remediation to plan resolution; verify the metric returns
+   to 0 when plans resolve.
+
+## Crisis stale open plan
+
+Alert: `JanusCrisisStaleOpenPlan`.
+
+1. Identify the oldest active/mitigating plan (`janus_crisis_oldest_open_plan_age_seconds`)
+   and review blocked/open actions, pending approvals, migration failures and
+   containment state.
+2. Run Verify progress to refresh action/command state and close remediated
+   findings; dismiss false-positive actions with rationale or escalate blocked
+   work to owners.
+3. Resolve the plan when all actions are done/dismissed (auto-close on verify)
+   or explicitly resolve it with audit trail; confirm the age metric clears.
