@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Asset } from "../hooks/useApi";
+import { useFormat, useI18n } from "../i18n";
 
 type UpdatePolicy = {
   tenant_id?: string;
@@ -43,6 +44,8 @@ async function responseError(response: Response): Promise<string> {
 }
 
 export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
+  const { formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const role = (typeof localStorage !== "undefined" && localStorage.getItem("janus_role")) || "";
   const canManage = role === "admin";
   const [channel, setChannel] = useState("stable");
@@ -63,11 +66,11 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
   const versionInventory = useMemo(() => {
     const counts = new Map<string, number>();
     for (const asset of assets) {
-      const version = asset.agent_version || "unknown";
+      const version = asset.agent_version || t("findings.unknown");
       counts.set(version, (counts.get(version) || 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  }, [assets]);
+  }, [assets, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -97,7 +100,7 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
         setUpdatedBy(policy.updated_by || "");
       })
       .catch(error => {
-        if (!cancelled) setStatus(`Update policy unavailable: ${error instanceof Error ? error.message : "request failed"}`);
+        if (!cancelled) setStatus(tf("update_policy.unavailable", { detail: error instanceof Error ? error.message : t("common.request_failed") }));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -185,9 +188,9 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
       setPromotionMinCoverage(typeof policy.promotion_min_coverage_percent === "number" ? policy.promotion_min_coverage_percent : promotionMinCoverage);
       setPromotionMaxFailure(typeof policy.promotion_max_command_failure_percent === "number" ? policy.promotion_max_command_failure_percent : promotionMaxFailure);
       setUpdatedBy(policy.updated_by || "");
-      setStatus("Update policy saved");
+      setStatus(t("update_policy.saved"));
     } catch (error) {
-      setStatus(`Save failed: ${error instanceof Error ? error.message : "request failed"}`);
+      setStatus(tf("update_policy.save_failed", { detail: error instanceof Error ? error.message : t("common.request_failed") }));
     } finally {
       setSaving(false);
     }
@@ -197,49 +200,49 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
     <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]" aria-labelledby="agent-update-policy-heading">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 id="agent-update-policy-heading" className="text-base font-semibold dark:text-[#e8ede9]">Agent Update Rollout</h2>
+          <h2 id="agent-update-policy-heading" className="text-base font-semibold dark:text-[#e8ede9]">{t("update_policy.title")}</h2>
           <p className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">
-            Tenant update channel, rollout percentage, pause switch and optional UTC maintenance window for agent self-updates.
+            {t("update_policy.description")}
           </p>
         </div>
-        {updatedBy && <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">Last updated by {updatedBy}</span>}
+        {updatedBy && <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">{tf("update_policy.updated_by", { user: updatedBy })}</span>}
       </div>
 
       {loading ? (
-        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading update policy...</p>
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("update_policy.loading")}</p>
       ) : (
         <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Channel</span>
-            <input aria-label="Update channel" value={channel} disabled={!canManage} onChange={event => setChannel(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("update_policy.channel")}</span>
+            <input aria-label={t("update_policy.channel_aria")} value={channel} disabled={!canManage} onChange={event => setChannel(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Rollout percent</span>
-            <input aria-label="Rollout percent" type="number" min={0} max={100} value={rolloutPercent} disabled={!canManage} onChange={event => setRolloutPercent(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("update_policy.rollout_percent")}</span>
+            <input aria-label={t("update_policy.rollout_percent")} type="number" min={0} max={100} value={rolloutPercent} disabled={!canManage} onChange={event => setRolloutPercent(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Maintenance start (UTC)</span>
-            <input aria-label="Maintenance start (UTC)" type="time" value={maintenanceStart} disabled={!canManage} onChange={event => setMaintenanceStart(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("update_policy.maintenance_start")}</span>
+            <input aria-label={t("update_policy.maintenance_start")} type="time" value={maintenanceStart} disabled={!canManage} onChange={event => setMaintenanceStart(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Maintenance end (UTC)</span>
-            <input aria-label="Maintenance end (UTC)" type="time" value={maintenanceEnd} disabled={!canManage} onChange={event => setMaintenanceEnd(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("update_policy.maintenance_end")}</span>
+            <input aria-label={t("update_policy.maintenance_end")} type="time" value={maintenanceEnd} disabled={!canManage} onChange={event => setMaintenanceEnd(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-4">
-            <input aria-label="Pause agent updates" type="checkbox" checked={paused} disabled={!canManage} onChange={event => setPaused(event.target.checked)} />
-            <span>Pause agent updates (withholds all rollout artifacts)</span>
+            <input aria-label={t("update_policy.pause_aria")} type="checkbox" checked={paused} disabled={!canManage} onChange={event => setPaused(event.target.checked)} />
+            <span>{t("update_policy.pause_label")}</span>
           </label>
           <fieldset className="sm:col-span-2 lg:col-span-4">
-            <legend className="mb-1 text-xs font-medium">Target agent groups (none selected = all agents)</legend>
+            <legend className="mb-1 text-xs font-medium">{t("update_policy.target_groups_legend")}</legend>
             {targetGroups.length === 0 ? (
-              <p className="text-[11px] text-[#697469] dark:text-[#8fa991]">No agent groups configured; rollout applies to all agents.</p>
+              <p className="text-[11px] text-[#697469] dark:text-[#8fa991]">{t("update_policy.no_groups")}</p>
             ) : (
               <div className="flex flex-wrap gap-3">
                 {targetGroups.map(group => (
                   <label key={group.group_id} className="flex items-center gap-1.5">
                     <input
                       type="checkbox"
-                      aria-label={`Target group ${group.name}`}
+                      aria-label={tf("update_policy.target_group_aria", { name: group.name })}
                       checked={selectedGroupIds.includes(group.group_id)}
                       disabled={!canManage}
                       onChange={event => toggleTargetGroup(group.group_id, event.target.checked)}
@@ -251,10 +254,9 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
             )}
           </fieldset>
           <fieldset className="rounded border border-[#dfe5dc] p-2 sm:col-span-2 lg:col-span-4 dark:border-[#2a3a30]">
-            <legend className="px-1 text-xs font-medium">Staged rollout rings (optional)</legend>
+            <legend className="px-1 text-xs font-medium">{t("update_policy.rings_legend")}</legend>
             <p className="text-[11px] text-[#697469] dark:text-[#8fa991]">
-              First matching ring wins; empty group selection is a catch-all ring and must be last. When rings are
-              configured they take precedence over the flat target groups and rollout percent.
+              {t("update_policy.rings_help")}
             </p>
             {rolloutRings.map((ring, index) => (
               <div
@@ -264,9 +266,9 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
               >
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="flex flex-col gap-1">
-                    <span className="font-medium">Ring {index + 1} name</span>
+                    <span className="font-medium">{tf("update_policy.ring_name", { index: formatNumber(index + 1) })}</span>
                     <input
-                      aria-label={`Ring ${index + 1} name`}
+                      aria-label={tf("update_policy.ring_name", { index: formatNumber(index + 1) })}
                       value={ring.name}
                       disabled={!canManage}
                       onChange={event => updateRing(index, { name: event.target.value })}
@@ -274,9 +276,9 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="font-medium">Ring {index + 1} percent</span>
+                    <span className="font-medium">{tf("update_policy.ring_percent", { index: formatNumber(index + 1) })}</span>
                     <input
-                      aria-label={`Ring ${index + 1} percent`}
+                      aria-label={tf("update_policy.ring_percent", { index: formatNumber(index + 1) })}
                       type="number"
                       min={0}
                       max={100}
@@ -289,44 +291,44 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
                   <div className="flex gap-1">
                     <button
                       type="button"
-                      aria-label={`Move ring ${index + 1} up`}
+                      aria-label={tf("update_policy.move_up_aria", { index: formatNumber(index + 1) })}
                       disabled={!canManage || index === 0}
                       onClick={() => moveRing(index, -1)}
                       className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] disabled:opacity-50 dark:border-[#2a3a30]"
                     >
-                      Up
+                      {t("update_policy.up")}
                     </button>
                     <button
                       type="button"
-                      aria-label={`Move ring ${index + 1} down`}
+                      aria-label={tf("update_policy.move_down_aria", { index: formatNumber(index + 1) })}
                       disabled={!canManage || index === rolloutRings.length - 1}
                       onClick={() => moveRing(index, 1)}
                       className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] disabled:opacity-50 dark:border-[#2a3a30]"
                     >
-                      Down
+                      {t("update_policy.down")}
                     </button>
                     <button
                       type="button"
-                      aria-label={`Remove ring ${index + 1}`}
+                      aria-label={tf("update_policy.remove_ring_aria", { index: formatNumber(index + 1) })}
                       disabled={!canManage}
                       onClick={() => removeRing(index)}
                       className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] text-red-700 disabled:opacity-50 dark:border-[#2a3a30] dark:text-red-400"
                     >
-                      Remove
+                      {t("update_policy.remove")}
                     </button>
                   </div>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2">
                   {targetGroups.length === 0 ? (
                     <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">
-                      No groups available; this ring is catch-all.
+                      {t("update_policy.no_groups_ring")}
                     </span>
                   ) : (
                     targetGroups.map(group => (
                       <label key={group.group_id} className="flex items-center gap-1.5">
                         <input
                           type="checkbox"
-                          aria-label={`Ring ${index + 1} group ${group.name}`}
+                          aria-label={tf("update_policy.ring_group_aria", { index: formatNumber(index + 1), name: group.name })}
                           checked={ring.target_group_ids.includes(group.group_id)}
                           disabled={!canManage}
                           onChange={event => toggleRingGroup(index, group.group_id, event.target.checked)}
@@ -337,8 +339,8 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
                   )}
                   <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">
                     {ring.target_group_ids.length === 0
-                      ? "Catch-all (must be last ring)"
-                      : `${ring.target_group_ids.length} group(s) selected`}
+                      ? t("update_policy.catch_all")
+                      : tf("update_policy.groups_selected", { count: formatNumber(ring.target_group_ids.length) })}
                   </span>
                 </div>
               </div>
@@ -349,13 +351,13 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
               onClick={addRing}
               className="mt-2 rounded border border-[#dfe5dc] px-2 py-1 text-[11px] font-medium disabled:opacity-50 dark:border-[#2a3a30]"
             >
-              Add rollout ring
+              {t("update_policy.add_ring")}
             </button>
           </fieldset>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Ring promotion min coverage %</span>
+            <span className="font-medium">{t("update_policy.promotion_min")}</span>
             <input
-              aria-label="Ring promotion min coverage percent"
+              aria-label={t("update_policy.promotion_min_aria")}
               type="number"
               min={0}
               max={100}
@@ -365,14 +367,13 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
               className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]"
             />
             <span className="text-[10px] text-[#697469] dark:text-[#8fa991]">
-              Earlier rings must reach this agent coverage before later rings update; 0 disables automatic promotion gating. Optional max command failure %
-              caps failed agent commands in earlier rings (100 = no limit).
+              {t("update_policy.promotion_help")}
             </span>
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Ring promotion max command failure %</span>
+            <span className="font-medium">{t("update_policy.promotion_max")}</span>
             <input
-              aria-label="Ring promotion max command failure percent"
+              aria-label={t("update_policy.promotion_max_aria")}
               type="number"
               min={0}
               max={100}
@@ -383,22 +384,22 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
             />
           </label>
           <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4">
-            <button type="button" disabled={!canManage || saving} onClick={() => void save()} className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">Save update policy</button>
-            {!canManage && <span className="text-[#697469] dark:text-[#8fa991]">Admin role required to change the policy.</span>}
+            <button type="button" disabled={!canManage || saving} onClick={() => void save()} className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">{t("update_policy.save")}</button>
+            {!canManage && <span className="text-[#697469] dark:text-[#8fa991]">{t("update_policy.admin_required")}</span>}
           </div>
         </div>
       )}
       {status && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{status}</div>}
 
       <div className="mt-4">
-        <h3 className="text-xs font-semibold">Agent version inventory</h3>
+        <h3 className="text-xs font-semibold">{t("update_policy.inventory_heading")}</h3>
         {versionInventory.length === 0 ? (
-          <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">No registered agents yet.</p>
+          <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">{t("update_policy.inventory_empty")}</p>
         ) : (
-          <ul aria-label="Agent version inventory" className="mt-1 flex flex-wrap gap-2 text-xs">
+          <ul aria-label={t("update_policy.inventory_aria")} className="mt-1 flex flex-wrap gap-2 text-xs">
             {versionInventory.map(([version, count]) => (
               <li key={version} className="rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30]">
-                <span className="font-mono">{version}</span>: {count}
+                <span className="font-mono">{version}</span>: {formatNumber(count)}
               </li>
             ))}
           </ul>

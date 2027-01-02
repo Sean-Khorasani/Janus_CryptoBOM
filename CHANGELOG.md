@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agent Update Rollout panel localization (JT-058): translated
+  `AgentUpdatePolicyPanel` heading/description, updated-by and loading state,
+  channel/rollout-percent/maintenance start-end labels and aria, pause
+  checkbox label/aria, target-group legend/empty/aria labels, staged-ring
+  legend/help/name/percent/group/catch-all/selected-count/up/down/remove/add
+  controls, ring promotion coverage/failure labels/aria/help, save action,
+  admin-required notice, version-inventory heading/empty/list aria and
+  localized count, plus unavailable/saved/save-failed status messages with 42
+  new keys across `en`/`fa`/`zh`/`es` plus typed union (group names, version
+  strings and server policy data remain API-defined). Tests:
+  `ui/tests/i18n-update-policy.spec.ts` covers en/fa/es/zh controls, staged
+  rings, localized counts/status and non-admin notice with Persian axe
+  serious/critical zero; existing agent-update-policy spec passes; build
+  entry 251,710 B gzip / all JS 311,732 B within budgets. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/CHANGELOG updated.
 - Fleet Health panel localization (JT-058): translated `FleetHealthPanel`
   heading/refresh control, agent/healthy/stalled/alert/quarantined summary
   labels with localized numbers, quarantine reason label/placeholder,
