@@ -351,6 +351,7 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 	policy := a.agentUpdatePolicyForRequest(r)
 	hostUUID := strings.TrimSpace(r.URL.Query().Get("host_uuid"))
 	requestedChannel := strings.TrimSpace(r.URL.Query().Get("channel"))
+	nowUTC := time.Now().UTC()
 	eligible := true
 	groupLookupOK := true
 	var hostGroupIDs []string
@@ -365,15 +366,33 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if hostUUID != "" {
 		if needsGroups {
-			eligible = groupLookupOK && agentUpdateRolloutEligibleWithGroups(policy, hostUUID, requestedChannel, recommendedVersion, time.Now().UTC(), hostGroupIDs)
+			eligible = groupLookupOK && agentUpdateRolloutEligibleWithGroups(policy, hostUUID, requestedChannel, recommendedVersion, nowUTC, hostGroupIDs)
 		} else {
 			eligible = agentUpdateRolloutEligible(policy, hostUUID, requestedChannel, recommendedVersion)
 		}
 	}
 	selectedRing := ""
+	selectedRingIndex := -1
 	if hostUUID != "" && groupLookupOK && len(policy.RolloutRings) > 0 {
-		if ring := agentUpdateMatchingRing(policy, hostGroupIDs); ring != nil {
-			selectedRing = ring.Name
+		if idx := agentUpdateMatchingRingIndex(policy, hostGroupIDs); idx >= 0 {
+			selectedRing = policy.RolloutRings[idx].Name
+			selectedRingIndex = idx
+		}
+	}
+	var promotionGate *updatePromotionGateStatus
+	promotionBlocked := false
+	if hostUUID != "" && policyPromotionGateEnabled(policy) {
+		gate, gerr := a.evaluateUpdateRingPromotion(r.Context(), policy, recommendedVersion, nowUTC)
+		if gerr != nil {
+			eligible = false
+			promotionBlocked = true
+		} else {
+			promotionGate = gate
+			promotionGate.BlockedRing = promotionBlockingRing(gate, selectedRingIndex)
+			if !ringPromotionAllows(gate, selectedRingIndex) {
+				eligible = false
+				promotionBlocked = true
+			}
 		}
 	}
 	var artifacts []agentUpdateArtifact
@@ -386,7 +405,31 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 	if autoUpgrade {
 		note = "Signed agent update artifacts are available for the listed platforms; agents must verify the manifest signature and artifact SHA-256 before swapping binaries."
 	} else if !eligible {
-		note = "Agent update withheld by the tenant rollout policy (channel mismatch, paused rollout, target group/rollout ring mismatch, outside the rollout percentage, or outside the maintenance window)."
+		if promotionBlocked {
+			if promotionGate != nil && promotionGate.BlockedRing != "" {
+				note = fmt.Sprintf("Agent update withheld by the tenant rollout policy: automatic ring promotion gate is blocked by ring %q (coverage or command-failure criteria not met).", promotionGate.BlockedRing)
+			} else {
+				note = "Agent update withheld by the tenant rollout policy: automatic ring promotion gate evaluation failed."
+			}
+		} else {
+			note = "Agent update withheld by the tenant rollout policy (channel mismatch, paused rollout, target group/rollout ring mismatch, outside the rollout percentage, or outside the maintenance window)."
+		}
+	}
+	rolloutPolicy := map[string]interface{}{
+		"channel":           policy.Channel,
+		"rollout_percent":   policy.RolloutPercent,
+		"paused":            policy.Paused,
+		"maintenance_start": policy.MaintenanceStart,
+		"maintenance_end":   policy.MaintenanceEnd,
+		"maintenance_open":  agentMaintenanceWindowOpen(policy, nowUTC),
+		"target_group_ids":  policy.TargetGroupIDs,
+		"rollout_rings":     policy.RolloutRings,
+		"selected_ring":     selectedRing,
+		"ring_index":        selectedRingIndex,
+		"eligible":          eligible,
+	}
+	if promotionGate != nil {
+		rolloutPolicy["promotion_gate"] = promotionGate
 	}
 	resp := map[string]interface{}{
 		"server_version":         version.Version,
@@ -397,18 +440,7 @@ func (a *API) agentUpgradeInfo(w http.ResponseWriter, r *http.Request) {
 		"note":                   note,
 		"signed_manifest":        manifest,
 		"manifest_signature":     manifestSig,
-		"rollout_policy": map[string]interface{}{
-			"channel":           policy.Channel,
-			"rollout_percent":   policy.RolloutPercent,
-			"paused":            policy.Paused,
-			"maintenance_start": policy.MaintenanceStart,
-			"maintenance_end":   policy.MaintenanceEnd,
-			"maintenance_open":  agentMaintenanceWindowOpen(policy, time.Now().UTC()),
-			"target_group_ids":  policy.TargetGroupIDs,
-			"rollout_rings":     policy.RolloutRings,
-			"selected_ring":     selectedRing,
-			"eligible":          eligible,
-		},
+		"rollout_policy":         rolloutPolicy,
 	}
 	agentProto := strings.TrimSpace(r.URL.Query().Get("agent_protocol"))
 	agentVer := strings.TrimSpace(r.URL.Query().Get("agent_version"))

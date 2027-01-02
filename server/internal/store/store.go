@@ -3195,6 +3195,11 @@ ALTER TABLE agent_update_policies
 ALTER TABLE agent_update_policies
   ADD COLUMN IF NOT EXISTS rollout_rings JSONB NOT NULL DEFAULT '[]'::jsonb;
 `},
+	{129, "Agent update rollout promotion gates", `
+ALTER TABLE agent_update_policies
+  ADD COLUMN IF NOT EXISTS promotion_min_coverage_percent INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS promotion_max_command_failure_percent INTEGER NOT NULL DEFAULT 100;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -7871,16 +7876,18 @@ type AgentUpdateRing struct {
 }
 
 type AgentUpdatePolicy struct {
-	TenantID         string            `json:"tenant_id"`
-	Channel          string            `json:"channel"`
-	RolloutPercent   int               `json:"rollout_percent"`
-	Paused           bool              `json:"paused"`
-	MaintenanceStart string            `json:"maintenance_start,omitempty"`
-	MaintenanceEnd   string            `json:"maintenance_end,omitempty"`
-	TargetGroupIDs   []string          `json:"target_group_ids"`
-	RolloutRings     []AgentUpdateRing `json:"rollout_rings"`
-	UpdatedBy        string            `json:"updated_by,omitempty"`
-	UpdatedAt        time.Time         `json:"updated_at,omitempty"`
+	TenantID                          string            `json:"tenant_id"`
+	Channel                           string            `json:"channel"`
+	RolloutPercent                    int               `json:"rollout_percent"`
+	Paused                            bool              `json:"paused"`
+	MaintenanceStart                  string            `json:"maintenance_start,omitempty"`
+	MaintenanceEnd                    string            `json:"maintenance_end,omitempty"`
+	TargetGroupIDs                    []string          `json:"target_group_ids"`
+	RolloutRings                      []AgentUpdateRing `json:"rollout_rings"`
+	PromotionMinCoveragePercent       int               `json:"promotion_min_coverage_percent"`
+	PromotionMaxCommandFailurePercent int               `json:"promotion_max_command_failure_percent"`
+	UpdatedBy                         string            `json:"updated_by,omitempty"`
+	UpdatedAt                         time.Time         `json:"updated_at,omitempty"`
 }
 
 // DefaultAgentUpdatePolicy returns the default policy (stable channel, 100%).
@@ -7891,6 +7898,7 @@ func DefaultAgentUpdatePolicy(tenantID string) *AgentUpdatePolicy {
 	return &AgentUpdatePolicy{
 		TenantID: tenantID, Channel: "stable", RolloutPercent: 100,
 		TargetGroupIDs: []string{}, RolloutRings: []AgentUpdateRing{},
+		PromotionMinCoveragePercent: 0, PromotionMaxCommandFailurePercent: 100,
 	}
 }
 
@@ -7904,9 +7912,10 @@ func (p *Postgres) GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*
 	var updatedBy string
 	var updatedAt time.Time
 	var ringsRaw []byte
-	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, rollout_rings, updated_by, updated_at
+	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, rollout_rings, promotion_min_coverage_percent, promotion_max_command_failure_percent, updated_by, updated_at
 FROM agent_update_policies WHERE tenant_id=$1`, tenantID).Scan(&pol.Channel, &pol.RolloutPercent, &pol.Paused,
-		&pol.MaintenanceStart, &pol.MaintenanceEnd, &pol.TargetGroupIDs, &ringsRaw, &updatedBy, &updatedAt)
+		&pol.MaintenanceStart, &pol.MaintenanceEnd, &pol.TargetGroupIDs, &ringsRaw,
+		&pol.PromotionMinCoveragePercent, &pol.PromotionMaxCommandFailurePercent, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pol, nil
 	}
@@ -7948,8 +7957,8 @@ func (p *Postgres) UpsertAgentUpdatePolicy(ctx context.Context, tenantID string,
 		return err
 	}
 	err = p.pool.QueryRow(ctx, `INSERT INTO agent_update_policies
-(tenant_id, channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, rollout_rings, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,now())
+(tenant_id, channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, rollout_rings, promotion_min_coverage_percent, promotion_max_command_failure_percent, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   channel=EXCLUDED.channel,
   rollout_percent=EXCLUDED.rollout_percent,
@@ -7958,10 +7967,13 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   maintenance_end=EXCLUDED.maintenance_end,
   target_group_ids=EXCLUDED.target_group_ids,
   rollout_rings=EXCLUDED.rollout_rings,
+  promotion_min_coverage_percent=EXCLUDED.promotion_min_coverage_percent,
+  promotion_max_command_failure_percent=EXCLUDED.promotion_max_command_failure_percent,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING updated_at`, tenantID, pol.Channel, pol.RolloutPercent, pol.Paused,
-		pol.MaintenanceStart, pol.MaintenanceEnd, pol.TargetGroupIDs, string(ringsRaw), updatedBy).Scan(&pol.UpdatedAt)
+		pol.MaintenanceStart, pol.MaintenanceEnd, pol.TargetGroupIDs, string(ringsRaw),
+		pol.PromotionMinCoveragePercent, pol.PromotionMaxCommandFailurePercent, updatedBy).Scan(&pol.UpdatedAt)
 	if err != nil {
 		return err
 	}

@@ -23,7 +23,8 @@ test("agent update rollout panel loads, saves and shows version inventory", asyn
   let saved: Record<string, unknown> | null = null;
   let policy = {
     tenant_id: "default", channel: "stable", rollout_percent: 100, paused: false,
-    target_group_ids: [] as string[], rollout_rings: [] as Array<Record<string, unknown>>, updated_by: "admin",
+    target_group_ids: [] as string[], rollout_rings: [] as Array<Record<string, unknown>>,
+    promotion_min_coverage_percent: 0, promotion_max_command_failure_percent: 100, updated_by: "admin",
   };
   await page.route("**/api/**", route => {
     const request = route.request();
@@ -71,6 +72,8 @@ test("agent update rollout panel loads, saves and shows version inventory", asyn
   await page.getByLabel("Maintenance end (UTC)").fill("02:00");
   await expect(page.getByLabel("Target group Finance Windows")).toBeVisible();
   await page.getByLabel("Target group Finance Windows").check();
+  await page.getByLabel("Ring promotion min coverage percent").fill("90");
+  await page.getByLabel("Ring promotion max command failure percent").fill("10");
 
   // Configure ordered staged rings: canary group at 10%, final catch-all at 100%.
   await page.getByRole("button", { name: "Add rollout ring" }).click();
@@ -89,6 +92,7 @@ test("agent update rollout panel loads, saves and shows version inventory", asyn
     channel: "canary", rollout_percent: 25, paused: true,
     maintenance_start: "22:00", maintenance_end: "02:00",
     target_group_ids: ["grp-win"],
+    promotion_min_coverage_percent: 90, promotion_max_command_failure_percent: 10,
     rollout_rings: [
       { name: "canary", target_group_ids: ["grp-win"], rollout_percent: 10 },
       { name: "broad", target_group_ids: [], rollout_percent: 100 },
@@ -102,6 +106,8 @@ test("agent update rollout panel loads, saves and shows version inventory", asyn
   await expect(page.getByLabel("Ring 1 percent")).toHaveValue("10");
   await expect(page.getByLabel("Ring 1 group Finance Windows")).toBeChecked();
   await expect(page.getByLabel("Ring 2 name")).toHaveValue("broad");
+  await expect(page.getByLabel("Ring promotion min coverage percent")).toHaveValue("90");
+  await expect(page.getByLabel("Ring promotion max command failure percent")).toHaveValue("10");
 
   // Removing a ring and re-saving persists the reduced ordered ring list.
   await page.getByRole("button", { name: "Remove ring 2" }).click();

@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Automatic rollout-ring promotion gates (JT-050): added
+  `promotion_min_coverage_percent` (0-100, default 0 = disabled) and
+  `promotion_max_command_failure_percent` (0-100, default 100) to the tenant
+  agent update policy (migration 129), validated/persisted/audited
+  (`promotion_gate=min:...,max_failure:...|disabled`). When enabled,
+  `GET /api/agent/upgrade` evaluates earlier rollout rings against tenant agent
+  health snapshots (recommended-version coverage and 24h agent command failure
+  rate); hosts in later rings are withheld until every earlier ring is ready,
+  while ring 0 is never blocked by its own coverage. Host responses include
+  `ring_index` and `promotion_gate` (per-ring members/upgraded/coverage,
+  command totals/failures, ready/reason, blocked_ring) and the withholding note
+  names the blocking ring. Added Agent Update Rollout UI inputs for both gate
+  values, Go handler/state tests (`TestUpdateRingPromotionGate`), live Postgres
+  round-trip assertions, Playwright coverage + docs/OpenAPI updates.
 - Agent upgrade rollback command (JT-050): added `rollback-upgrade` to
   single-agent control commands (`POST /api/agents/{id}/commands`) and group
   bulk actions (`POST /api/fleet/groups/bulk`), with an Agent Groups **Rollback

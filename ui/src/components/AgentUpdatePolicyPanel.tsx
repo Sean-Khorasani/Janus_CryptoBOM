@@ -10,6 +10,8 @@ type UpdatePolicy = {
   maintenance_end?: string;
   target_group_ids?: string[];
   rollout_rings?: UpdateRolloutRing[];
+  promotion_min_coverage_percent?: number;
+  promotion_max_command_failure_percent?: number;
   updated_by?: string;
   updated_at?: string;
 };
@@ -51,6 +53,8 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
   const [targetGroups, setTargetGroups] = useState<UpdateTargetGroup[]>([]);
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [rolloutRings, setRolloutRings] = useState<UpdateRolloutRing[]>([]);
+  const [promotionMinCoverage, setPromotionMinCoverage] = useState(0);
+  const [promotionMaxFailure, setPromotionMaxFailure] = useState(100);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
@@ -88,6 +92,8 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
               }))
             : [],
         );
+        setPromotionMinCoverage(typeof policy.promotion_min_coverage_percent === "number" ? policy.promotion_min_coverage_percent : 0);
+        setPromotionMaxFailure(typeof policy.promotion_max_command_failure_percent === "number" ? policy.promotion_max_command_failure_percent : 100);
         setUpdatedBy(policy.updated_by || "");
       })
       .catch(error => {
@@ -163,6 +169,8 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
           maintenance_end: maintenanceEnd,
           target_group_ids: selectedGroupIds,
           rollout_rings: rolloutRings,
+          promotion_min_coverage_percent: Number(promotionMinCoverage),
+          promotion_max_command_failure_percent: Number(promotionMaxFailure),
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -174,6 +182,8 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
       setMaintenanceEnd(policy.maintenance_end || "");
       setSelectedGroupIds(Array.isArray(policy.target_group_ids) ? policy.target_group_ids : selectedGroupIds);
       if (Array.isArray(policy.rollout_rings)) setRolloutRings(policy.rollout_rings);
+      setPromotionMinCoverage(typeof policy.promotion_min_coverage_percent === "number" ? policy.promotion_min_coverage_percent : promotionMinCoverage);
+      setPromotionMaxFailure(typeof policy.promotion_max_command_failure_percent === "number" ? policy.promotion_max_command_failure_percent : promotionMaxFailure);
       setUpdatedBy(policy.updated_by || "");
       setStatus("Update policy saved");
     } catch (error) {
@@ -342,6 +352,36 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
               Add rollout ring
             </button>
           </fieldset>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Ring promotion min coverage %</span>
+            <input
+              aria-label="Ring promotion min coverage percent"
+              type="number"
+              min={0}
+              max={100}
+              value={promotionMinCoverage}
+              disabled={!canManage}
+              onChange={event => setPromotionMinCoverage(Number(event.target.value))}
+              className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+            />
+            <span className="text-[10px] text-[#697469] dark:text-[#8fa991]">
+              Earlier rings must reach this agent coverage before later rings update; 0 disables automatic promotion gating. Optional max command failure %
+              caps failed agent commands in earlier rings (100 = no limit).
+            </span>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">Ring promotion max command failure %</span>
+            <input
+              aria-label="Ring promotion max command failure percent"
+              type="number"
+              min={0}
+              max={100}
+              value={promotionMaxFailure}
+              disabled={!canManage}
+              onChange={event => setPromotionMaxFailure(Number(event.target.value))}
+              className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+            />
+          </label>
           <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4">
             <button type="button" disabled={!canManage || saving} onClick={() => void save()} className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">Save update policy</button>
             {!canManage && <span className="text-[#697469] dark:text-[#8fa991]">Admin role required to change the policy.</span>}

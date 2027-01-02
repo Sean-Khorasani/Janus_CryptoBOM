@@ -2978,7 +2978,7 @@ paths:
   /api/tenant/update-policy:
     get:
       tags: [Tenants]
-      summary: Get caller-tenant agent update rollout policy (channel, rollout_percent, paused, maintenance window, target agent groups)
+      summary: Get caller-tenant agent update rollout policy (channel, rollout_percent, paused, maintenance window, target agent groups, rollout rings, promotion gates)
       responses:
         '200':
           description: Agent update policy (defaults stable/100/false when unset)
@@ -4691,7 +4691,7 @@ paths:
         - { name: agent_protocol, in: query, schema: { type: string } }
         - { name: host_uuid, in: query, schema: { type: string }, description: Required for agent-auth/rollout gating; resolves the host tenant }
         - { name: channel, in: query, schema: { type: string, default: stable }, description: Agent update ring/channel matched against the tenant rollout policy }
-      responses: { '200': { description: Advisory, signed manifest/artifacts when eligible, and rollout_policy summary } }
+      responses: { '200': { description: Advisory, signed manifest/artifacts when eligible, and rollout_policy summary (including ring_index and promotion_gate ring states when automatic promotion gating is enabled for host requests) } }
   /api/agent/upgrade/artifact/{os}/{arch}:
     get:
       tags: [Agent ingest]
@@ -6703,6 +6703,18 @@ components:
           maxItems: 10
           items: { $ref: '#/components/schemas/AgentUpdateRing' }
           description: Optional ordered staged rollout rings; when non-empty, the first ring matching the host's groups (or the final catch-all ring with empty target_group_ids) selects the rollout percent and takes precedence over target_group_ids/rollout_percent. Omitted on partial update preserves existing rings.
+        promotion_min_coverage_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 0
+          description: Automatic ring promotion gate; when >0, every earlier ring must have at least this percentage of its managed agents reporting the recommended agent version before a later ring may update (0 disables gating; omitted on partial update preserves the value).
+        promotion_max_command_failure_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 100
+          description: When ring promotion gating is enabled, blocks promotion while an earlier ring's 24h agent command failure rate exceeds this percent (100 = no limit; omitted on partial update preserves the value).
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     TenantDataExport:

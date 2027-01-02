@@ -21,6 +21,8 @@ type updatePolicyMockStore struct {
 	policies     map[string]*store.AgentUpdatePolicy
 	groups       map[string][]store.AgentGroup
 	groupsByHost map[string][]string
+	groupMembers map[string][]store.AgentGroupMember
+	health       []store.AgentHealthSnapshot
 	audits       []store.AuditLog
 }
 
@@ -39,6 +41,14 @@ func (m *updatePolicyMockStore) ListAgentGroupsForTenant(_ context.Context, tena
 
 func (m *updatePolicyMockStore) AgentGroupIDsForHost(_ context.Context, tenantID, hostUUID string) ([]string, error) {
 	return append([]string(nil), m.groupsByHost[tenantID+"|"+hostUUID]...), nil
+}
+
+func (m *updatePolicyMockStore) ListAgentHealthForTenant(_ context.Context, _ string, _ time.Time) ([]store.AgentHealthSnapshot, error) {
+	return append([]store.AgentHealthSnapshot(nil), m.health...), nil
+}
+
+func (m *updatePolicyMockStore) ListAgentGroupMembersForTenant(_ context.Context, tenantID, groupID string) ([]store.AgentGroupMember, error) {
+	return append([]store.AgentGroupMember(nil), m.groupMembers[tenantID+"|"+groupID]...), nil
 }
 
 func (m *updatePolicyMockStore) GetAgentUpdatePolicy(_ context.Context, tenantID string) (*store.AgentUpdatePolicy, error) {
@@ -678,5 +688,205 @@ func TestTenantUpdatePolicyRolloutRingsAndEligibility(t *testing.T) {
 	rp2, _ = h2["rollout_policy"].(map[string]any)
 	if rp2["eligible"] != false || rp2["selected_ring"] != "" || h2["auto_upgrade_available"] != false {
 		t.Fatalf("host-2 outside rings = %+v", h2)
+	}
+}
+
+func TestUpdateRingPromotionGate(t *testing.T) {
+	st := newUpdatePolicyMockStore()
+	api := &API{store: st, revoked: newRevocationCache()}
+	api.cfg = config.Config{AgentUpdateVersion: "9.9.9", CommandSigningKey: []byte("update-signing-key-0123456789abcdef")}
+	st.groups["tenant-a"] = []store.AgentGroup{
+		{GroupID: "g1", TenantID: "tenant-a", Name: "Canary", Enabled: true},
+		{GroupID: "g2", TenantID: "tenant-a", Name: "Early", Enabled: true},
+	}
+	st.groupMembers = map[string][]store.AgentGroupMember{
+		"tenant-a|g1": {{HostUUID: "h-c1"}, {HostUUID: "h-c2"}},
+		"tenant-a|g2": {{HostUUID: "h-e1"}},
+	}
+	st.groupsByHost["tenant-a|h-c1"] = []string{"g1"}
+	st.groupsByHost["tenant-a|h-c2"] = []string{"g1"}
+	st.groupsByHost["tenant-a|h-e1"] = []string{"g2"}
+	st.groupsByHost["tenant-a|h-other"] = []string{"g-nomatch"}
+	st.policies["tenant-a"] = &store.AgentUpdatePolicy{
+		TenantID: "tenant-a", Channel: "stable", RolloutPercent: 100,
+		PromotionMinCoveragePercent: 90, PromotionMaxCommandFailurePercent: 10,
+		RolloutRings: []store.AgentUpdateRing{
+			{Name: "canary", TargetGroupIDs: []string{"g1"}, RolloutPercent: 100},
+			{Name: "early", TargetGroupIDs: []string{"g2"}, RolloutPercent: 100},
+			{Name: "broad", TargetGroupIDs: []string{}, RolloutPercent: 100},
+		},
+	}
+	st.health = []store.AgentHealthSnapshot{
+		{HostUUID: "h-c1", AgentVersion: "9.9.9", CommandTotal: 10, CommandFailed: 0},
+		{HostUUID: "h-c2", AgentVersion: "0.14.0"},
+		{HostUUID: "h-e1", AgentVersion: "0.14.0"},
+		{HostUUID: "h-other", AgentVersion: "0.14.0"},
+	}
+	fetch := func(query string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.agentUpgradeInfo(rec, iamCtxRequest(http.MethodGet, "/api/agent/upgrade?"+query, "", "viewer-a", "viewer", "tenant-a"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("upgrade info %s = %d %s", query, rec.Code, rec.Body.String())
+		}
+		return decodeJSONMap(t, rec)
+	}
+	rollout := func(body map[string]any) map[string]any {
+		t.Helper()
+		rp, ok := body["rollout_policy"].(map[string]any)
+		if !ok {
+			t.Fatalf("missing rollout_policy: %v", body)
+		}
+		return rp
+	}
+	blockedBy := func(rp map[string]any) string {
+		t.Helper()
+		gate, ok := rp["promotion_gate"].(map[string]any)
+		if !ok {
+			t.Fatalf("missing promotion_gate: %v", rp)
+		}
+		blocked, _ := gate["blocked_ring"].(string)
+		return blocked
+	}
+	gateRings := func(rp map[string]any) []any {
+		t.Helper()
+		gate, ok := rp["promotion_gate"].(map[string]any)
+		if !ok {
+			t.Fatalf("missing promotion_gate: %v", rp)
+		}
+		rings, ok := gate["rings"].([]any)
+		if !ok || len(rings) != 3 {
+			t.Fatalf("promotion_gate rings = %v", gate["rings"])
+		}
+		return rings
+	}
+
+	// Ring 0 (canary) hosts are never blocked by their own incomplete coverage.
+	canary := fetch("host_uuid=h-c1&channel=stable")
+	rp := rollout(canary)
+	if rp["eligible"] != true || rp["selected_ring"] != "canary" || rp["ring_index"] != float64(0) {
+		t.Fatalf("canary host rollout = %v", rp)
+	}
+	rings := gateRings(rp)
+	r0 := rings[0].(map[string]any)
+	if r0["members"] != float64(2) || r0["upgraded"] != float64(1) || r0["coverage_percent"] != float64(50) ||
+		r0["ready"] != false || !strings.Contains(fmt.Sprint(r0["reason"]), "coverage 50.00% below required 90%") {
+		t.Fatalf("canary ring state = %v", r0)
+	}
+
+	// Ring 1 and catch-all ring 2 are blocked while canary coverage is below 90%.
+	early := fetch("host_uuid=h-e1&channel=stable")
+	rp = rollout(early)
+	if rp["eligible"] != false || rp["selected_ring"] != "early" || rp["ring_index"] != float64(1) ||
+		rp["promotion_gate"].(map[string]any)["blocked_ring"] != "canary" ||
+		early["auto_upgrade_available"] != false || !strings.Contains(fmt.Sprint(early["note"]), "ring promotion gate") {
+		t.Fatalf("blocked early host = %v", early)
+	}
+	broad := fetch("host_uuid=h-other&channel=stable")
+	rp = rollout(broad)
+	if rp["eligible"] != false || rp["selected_ring"] != "broad" || rp["ring_index"] != float64(2) ||
+		rp["promotion_gate"].(map[string]any)["blocked_ring"] != "canary" {
+		t.Fatalf("blocked broad host = %v", rp)
+	}
+
+	// Once canary coverage reaches 90%, early opens, while broad is still blocked by early.
+	st.health[1].AgentVersion = "9.9.9"
+	st.health[1].CommandTotal = 5
+	early = fetch("host_uuid=h-e1&channel=stable")
+	rp = rollout(early)
+	if rp["eligible"] != true || blockedBy(rp) != "" {
+		t.Fatalf("promoted early host = %v", rp)
+	}
+	rings = gateRings(rp)
+	r0 = rings[0].(map[string]any)
+	r1 := rings[1].(map[string]any)
+	if r0["ready"] != true || r0["coverage_percent"] != float64(100) ||
+		r1["members"] != float64(1) || r1["upgraded"] != float64(0) || r1["ready"] != false ||
+		!strings.Contains(fmt.Sprint(r1["reason"]), "0/1 agents upgraded") {
+		t.Fatalf("ring states after canary promotion = %v", rings)
+	}
+	broad = fetch("host_uuid=h-other&channel=stable")
+	rp = rollout(broad)
+	if rp["eligible"] != false || rp["promotion_gate"].(map[string]any)["blocked_ring"] != "early" {
+		t.Fatalf("broad still blocked by early = %v", rp)
+	}
+
+	// Command failure rate above the gate blocks promotion even with full coverage.
+	st.health[0].CommandFailed = 2 // 2/15 = 13.33% > 10%
+	early = fetch("host_uuid=h-e1&channel=stable")
+	rp = rollout(early)
+	r0 = gateRings(rp)[0].(map[string]any)
+	if rp["eligible"] != false || r0["ready"] != false || r0["command_failed"] != float64(2) ||
+		r0["command_total"] != float64(15) || r0["command_failure_percent"] != float64(13.33) ||
+		!strings.Contains(fmt.Sprint(r0["reason"]), "command failure rate 13.33% above allowed 10%") {
+		t.Fatalf("failure gate = %v / %v", r0, rp)
+	}
+
+	// Restoring the failure gate and upgrading early opens the catch-all ring.
+	st.health[0].CommandFailed = 0
+	st.health[2].AgentVersion = "9.9.9"
+	broad = fetch("host_uuid=h-other&channel=stable")
+	rp = rollout(broad)
+	if rp["eligible"] != true || rp["selected_ring"] != "broad" || blockedBy(rp) != "" {
+		t.Fatalf("promoted broad host = %v", rp)
+	}
+	rings = gateRings(rp)
+	r2 := rings[2].(map[string]any)
+	if r2["members"] != float64(1) || r2["upgraded"] != float64(0) || r2["ready"] != false {
+		t.Fatalf("broad ring state = %v", r2)
+	}
+
+	// Hostless dashboard requests are not gated and do not expose the gate.
+	rec := httptest.NewRecorder()
+	api.agentUpgradeInfo(rec, iamCtxRequest(http.MethodGet, "/api/agent/upgrade?channel=stable", "", "viewer-a", "viewer", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hostless = %d %s", rec.Code, rec.Body.String())
+	}
+	hostless := decodeJSONMap(t, rec)
+	rp = rollout(hostless)
+	if rp["eligible"] != true || rp["ring_index"] != float64(-1) {
+		t.Fatalf("hostless rollout = %v", rp)
+	}
+	if _, present := rp["promotion_gate"]; present {
+		t.Fatalf("hostless response must not evaluate promotion gate: %v", rp)
+	}
+
+	// PUT validates bounds, persists partial updates and audits the gate.
+	put := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.tenantUpdatePolicy(rec, iamCtxRequest(http.MethodPut, "/api/tenant/update-policy", body, "admin-a", "admin", "tenant-a"))
+		return rec
+	}
+	for _, tc := range []struct{ body, msg string }{
+		{`{"promotion_min_coverage_percent":-1}`, "promotion_min_coverage_percent must be between 0 and 100"},
+		{`{"promotion_min_coverage_percent":101}`, "promotion_min_coverage_percent must be between 0 and 100"},
+		{`{"promotion_max_command_failure_percent":-1}`, "promotion_max_command_failure_percent must be between 0 and 100"},
+		{`{"promotion_max_command_failure_percent":101}`, "promotion_max_command_failure_percent must be between 0 and 100"},
+	} {
+		if rec := put(tc.body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.msg) {
+			t.Fatalf("validation %s = %d %s", tc.body, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := put(`{"promotion_min_coverage_percent":90,"promotion_max_command_failure_percent":5}`); rec.Code != http.StatusOK {
+		t.Fatalf("save gate = %d %s", rec.Code, rec.Body.String())
+	}
+	if last := st.audits[len(st.audits)-1]; !strings.Contains(last.Details, "promotion_gate=min:90,max_failure:5") {
+		t.Fatalf("gate audit = %+v", last)
+	}
+	if rec := put(`{"promotion_min_coverage_percent":75}`); rec.Code != http.StatusOK {
+		t.Fatalf("partial gate = %d %s", rec.Code, rec.Body.String())
+	}
+	saved := st.policies["tenant-a"]
+	if saved.PromotionMinCoveragePercent != 75 || saved.PromotionMaxCommandFailurePercent != 5 {
+		t.Fatalf("partial gate preserved = %+v", saved)
+	}
+	if last := st.audits[len(st.audits)-1]; !strings.Contains(last.Details, "promotion_gate=min:75,max_failure:5") {
+		t.Fatalf("partial gate audit = %+v", last)
+	}
+	if rec := put(`{"promotion_min_coverage_percent":0}`); rec.Code != http.StatusOK {
+		t.Fatalf("disable gate = %d %s", rec.Code, rec.Body.String())
+	}
+	if last := st.audits[len(st.audits)-1]; !strings.Contains(last.Details, "promotion_gate=disabled") {
+		t.Fatalf("disabled gate audit = %+v", last)
 	}
 }

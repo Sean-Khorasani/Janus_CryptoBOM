@@ -93,7 +93,8 @@ VALUES ($1,$1,$2,'1','x86_64',2,$3,true)`, asset.host, asset.os, asset.tenant); 
 
 	// Update policy target groups round-trip, update and clear.
 	pol, err := pg.GetAgentUpdatePolicy(ctx, tenantA)
-	if err != nil || pol.TargetGroupIDs == nil || len(pol.TargetGroupIDs) != 0 {
+	if err != nil || pol.TargetGroupIDs == nil || len(pol.TargetGroupIDs) != 0 ||
+		pol.PromotionMinCoveragePercent != 0 || pol.PromotionMaxCommandFailurePercent != 100 {
 		t.Fatalf("default policy = %+v err=%v", pol, err)
 	}
 	pol.Channel = "canary"
@@ -124,7 +125,9 @@ VALUES ($1,$1,$2,'1','x86_64',2,$3,true)`, asset.host, asset.os, asset.tenant); 
 		t.Fatalf("default rings = %+v err=%v", cleared.RolloutRings, err)
 	}
 
-	// Staged rollout rings round-trip, update and clear.
+	// Staged rollout rings and promotion gate round-trip, update and clear.
+	cleared.PromotionMinCoveragePercent = 90
+	cleared.PromotionMaxCommandFailurePercent = 5
 	cleared.RolloutRings = []AgentUpdateRing{
 		{Name: "canary", TargetGroupIDs: []string{gWin.GroupID}, RolloutPercent: 10},
 		{Name: "broad", TargetGroupIDs: []string{}, RolloutPercent: 100},
@@ -137,6 +140,7 @@ VALUES ($1,$1,$2,'1','x86_64',2,$3,true)`, asset.host, asset.os, asset.tenant); 
 		withRings.RolloutRings[0].Name != "canary" || withRings.RolloutRings[0].RolloutPercent != 10 ||
 		len(withRings.RolloutRings[0].TargetGroupIDs) != 1 || withRings.RolloutRings[0].TargetGroupIDs[0] != gWin.GroupID ||
 		withRings.RolloutRings[1].Name != "broad" || len(withRings.RolloutRings[1].TargetGroupIDs) != 0 ||
+		withRings.PromotionMinCoveragePercent != 90 || withRings.PromotionMaxCommandFailurePercent != 5 ||
 		withRings.UpdatedBy != "admin-c" {
 		t.Fatalf("stored rings = %+v err=%v", withRings.RolloutRings, err)
 	}
@@ -150,15 +154,19 @@ VALUES ($1,$1,$2,'1','x86_64',2,$3,true)`, asset.host, asset.os, asset.tenant); 
 	}
 	updatedRings, err := pg.GetAgentUpdatePolicy(ctx, tenantA)
 	if err != nil || len(updatedRings.RolloutRings) != 1 || updatedRings.RolloutRings[0].Name != "early" ||
-		updatedRings.RolloutRings[0].RolloutPercent != 50 || updatedRings.RolloutRings[0].TargetGroupIDs[0] != gProd.GroupID {
+		updatedRings.RolloutRings[0].RolloutPercent != 50 || updatedRings.RolloutRings[0].TargetGroupIDs[0] != gProd.GroupID ||
+		updatedRings.PromotionMinCoveragePercent != 90 || updatedRings.PromotionMaxCommandFailurePercent != 5 {
 		t.Fatalf("updated rings = %+v err=%v", updatedRings.RolloutRings, err)
 	}
 	updatedRings.RolloutRings = []AgentUpdateRing{}
+	updatedRings.PromotionMinCoveragePercent = 0
+	updatedRings.PromotionMaxCommandFailurePercent = 100
 	if err := pg.UpsertAgentUpdatePolicy(ctx, tenantA, updatedRings, "admin-e"); err != nil {
 		t.Fatalf("clear rings: %v", err)
 	}
 	finalRings, err := pg.GetAgentUpdatePolicy(ctx, tenantA)
-	if err != nil || finalRings.RolloutRings == nil || len(finalRings.RolloutRings) != 0 {
+	if err != nil || finalRings.RolloutRings == nil || len(finalRings.RolloutRings) != 0 ||
+		finalRings.PromotionMinCoveragePercent != 0 || finalRings.PromotionMaxCommandFailurePercent != 100 {
 		t.Fatalf("cleared rings = %+v err=%v", finalRings.RolloutRings, err)
 	}
 }

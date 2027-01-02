@@ -97,13 +97,15 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 			current.RolloutRings = []store.AgentUpdateRing{}
 		}
 		var body struct {
-			Channel          *string                  `json:"channel"`
-			RolloutPercent   *int                     `json:"rollout_percent"`
-			Paused           *bool                    `json:"paused"`
-			MaintenanceStart *string                  `json:"maintenance_start"`
-			MaintenanceEnd   *string                  `json:"maintenance_end"`
-			TargetGroupIDs   *[]string                `json:"target_group_ids"`
-			RolloutRings     *[]store.AgentUpdateRing `json:"rollout_rings"`
+			Channel                           *string                  `json:"channel"`
+			RolloutPercent                    *int                     `json:"rollout_percent"`
+			Paused                            *bool                    `json:"paused"`
+			MaintenanceStart                  *string                  `json:"maintenance_start"`
+			MaintenanceEnd                    *string                  `json:"maintenance_end"`
+			TargetGroupIDs                    *[]string                `json:"target_group_ids"`
+			RolloutRings                      *[]store.AgentUpdateRing `json:"rollout_rings"`
+			PromotionMinCoveragePercent       *int                     `json:"promotion_min_coverage_percent"`
+			PromotionMaxCommandFailurePercent *int                     `json:"promotion_max_command_failure_percent"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -126,6 +128,20 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Paused != nil {
 			current.Paused = *body.Paused
+		}
+		if body.PromotionMinCoveragePercent != nil {
+			if *body.PromotionMinCoveragePercent < 0 || *body.PromotionMinCoveragePercent > 100 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "promotion_min_coverage_percent must be between 0 and 100"})
+				return
+			}
+			current.PromotionMinCoveragePercent = *body.PromotionMinCoveragePercent
+		}
+		if body.PromotionMaxCommandFailurePercent != nil {
+			if *body.PromotionMaxCommandFailurePercent < 0 || *body.PromotionMaxCommandFailurePercent > 100 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "promotion_max_command_failure_percent must be between 0 and 100"})
+				return
+			}
+			current.PromotionMaxCommandFailurePercent = *body.PromotionMaxCommandFailurePercent
 		}
 		if body.MaintenanceStart != nil {
 			current.MaintenanceStart = strings.TrimSpace(*body.MaintenanceStart)
@@ -243,6 +259,10 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 			}
 			ringSummary = strings.Join(parts, ",")
 		}
+		gateSummary := "disabled"
+		if len(current.RolloutRings) > 0 && current.PromotionMinCoveragePercent > 0 {
+			gateSummary = "min:" + intStr(int64(current.PromotionMinCoveragePercent)) + ",max_failure:" + intStr(int64(current.PromotionMaxCommandFailurePercent))
+		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "AGENT_UPDATE_POLICY_UPDATE",
@@ -251,7 +271,8 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 				" paused=" + boolStr(current.Paused) +
 				" maintenance=" + current.MaintenanceStart + "-" + current.MaintenanceEnd +
 				" target_groups=" + targetGroups +
-				" rollout_rings=" + ringSummary,
+				" rollout_rings=" + ringSummary +
+				" promotion_gate=" + gateSummary,
 		})
 		writeJSON(w, http.StatusOK, current)
 	default:
