@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { HeartPulse, RefreshCw } from "lucide-react";
+import { useFormat, useI18n } from "../i18n";
 
 interface FleetHealthAlert {
   rule: string;
@@ -37,6 +38,8 @@ interface FleetHealthResponse {
 }
 
 export function FleetHealthPanel() {
+  const { formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const [health, setHealth] = useState<FleetHealthResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [reason, setReason] = useState("");
@@ -50,7 +53,7 @@ export function FleetHealthPanel() {
 
   const loadHealth = useCallback(async () => {
     const res = await fetch("/api/fleet/health", { headers: authHeaders() });
-    if (!res.ok) throw new Error(`Could not load fleet health (${res.status})`);
+    if (!res.ok) throw new Error(tf("fleet_health.load_failed_status", { status: formatNumber(res.status) }));
     const data = (await res.json()) as Partial<FleetHealthResponse> | null;
     if (!data || typeof data !== "object" || !Array.isArray(data.agents) || !data.summary) {
       setHealth(null);
@@ -71,7 +74,7 @@ export function FleetHealthPanel() {
     try {
       await loadHealth();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load fleet health");
+      setError(err instanceof Error ? err.message : t("fleet_health.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -92,17 +95,17 @@ export function FleetHealthPanel() {
       });
       if (!res.ok) {
         const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(payload?.error || `Quarantine action failed (${res.status})`);
+        throw new Error(payload?.error || tf("fleet_health.quarantine_failed_status", { status: formatNumber(res.status) }));
       }
       setNotice(
         agent.quarantined
-          ? `Quarantine released for ${agent.hostname || agent.host_uuid}.`
-          : `Agent ${agent.hostname || agent.host_uuid} quarantined; command delivery paused.`,
+          ? tf("fleet_health.released", { agent: agent.hostname || agent.host_uuid })
+          : tf("fleet_health.quarantined_notice", { agent: agent.hostname || agent.host_uuid }),
       );
       if (!agent.quarantined) setReason("");
       await loadHealth();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Quarantine action failed");
+      setError(err instanceof Error ? err.message : t("fleet_health.quarantine_failed"));
     } finally {
       setLoading(false);
     }
@@ -117,7 +120,7 @@ export function FleetHealthPanel() {
       });
       if (!res.ok) {
         const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(payload?.error || `Diagnostic bundle failed (${res.status})`);
+        throw new Error(payload?.error || tf("fleet_health.bundle_failed_status", { status: formatNumber(res.status) }));
       }
       const bundle = (await res.json()) as { host_uuid: string; diagnostics: string; diagnostics_redactions: number };
       if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
@@ -131,9 +134,9 @@ export function FleetHealthPanel() {
         anchor.remove();
         URL.revokeObjectURL(url);
       }
-      setNotice(`Diagnostic bundle for ${agent.hostname || agent.host_uuid}: ${bundle.diagnostics_redactions} redaction(s).`);
+      setNotice(tf("fleet_health.bundle_done", { agent: agent.hostname || agent.host_uuid, count: formatNumber(bundle.diagnostics_redactions) }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Diagnostic bundle failed");
+      setError(err instanceof Error ? err.message : t("fleet_health.bundle_failed"));
     }
   };
 
@@ -151,7 +154,7 @@ export function FleetHealthPanel() {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 id="fleet-health-heading" className="flex items-center gap-2 text-base font-semibold dark:text-[#e8ede9]">
           <HeartPulse size={18} aria-hidden="true" />
-          Fleet Health, Alerts &amp; Quarantine
+          {t("fleet_health.title")}
         </h2>
         <button
           type="button"
@@ -159,37 +162,37 @@ export function FleetHealthPanel() {
           disabled={loading}
           className="flex items-center gap-1 rounded border border-[#dfe5dc] px-2 py-1 text-xs font-medium disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#e8ede9]"
         >
-          <RefreshCw size={12} aria-hidden="true" /> Refresh health
+          <RefreshCw size={12} aria-hidden="true" /> {t("fleet_health.refresh")}
         </button>
       </div>
 
       {health && (
         <div className="mb-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4" data-testid="fleet-health-summary">
           <div className="rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
-            Agents: <strong>{health.summary.total}</strong>
+            {t("fleet_health.agents")} <strong>{formatNumber(health.summary.total)}</strong>
           </div>
           <div className="rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
-            Healthy: <strong>{health.summary.healthy}</strong>
+            {t("fleet_health.healthy")} <strong>{formatNumber(health.summary.healthy)}</strong>
           </div>
           <div className="rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
-            Stalled: <strong>{health.summary.stalled}</strong>
+            {t("fleet_health.stalled")} <strong>{formatNumber(health.summary.stalled)}</strong>
           </div>
           <div className="rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
-            Alerts: <strong>{health.summary.alerts}</strong> · Quarantined: <strong>{health.summary.quarantined}</strong>
+            {t("fleet_health.alerts")} <strong>{formatNumber(health.summary.alerts)}</strong> · {t("fleet_health.quarantined")} <strong>{formatNumber(health.summary.quarantined)}</strong>
           </div>
         </div>
       )}
 
       <div className="mb-3">
         <label htmlFor="fleet-quarantine-reason" className="mb-1 block text-xs font-semibold text-[#4d594f] dark:text-[#8fa991]">
-          Quarantine reason
+          {t("fleet_health.reason_label")}
         </label>
         <input
           id="fleet-quarantine-reason"
           type="text"
           value={reason}
           onChange={e => setReason(e.target.value)}
-          placeholder="Optional reason recorded on quarantine (e.g. suspicious scan output)"
+          placeholder={t("fleet_health.reason_placeholder")}
           className="w-full rounded border border-[#dfe5dc] px-2 py-1 text-xs focus:outline-none focus:ring-1 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
         />
       </div>
@@ -205,9 +208,9 @@ export function FleetHealthPanel() {
         </p>
       )}
 
-      <ul aria-label="Fleet health alerts" className="divide-y divide-[#dfe5dc] dark:divide-[#2a3a30]">
+      <ul aria-label={t("fleet_health.list_aria")} className="divide-y divide-[#dfe5dc] dark:divide-[#2a3a30]">
         {!health || health.agents.length === 0 ? (
-          <li className="py-2 text-center text-[11px] text-[#4d594f] dark:text-[#8fa991]">No managed agents reported.</li>
+          <li className="py-2 text-center text-[11px] text-[#4d594f] dark:text-[#8fa991]">{t("fleet_health.empty")}</li>
         ) : (
           health.agents.map(agent => (
             <li key={agent.host_uuid} className="flex flex-wrap items-start justify-between gap-2 py-2 text-xs">
@@ -215,8 +218,8 @@ export function FleetHealthPanel() {
                 <span className="block font-semibold dark:text-[#e8ede9]">
                   {agent.hostname || agent.host_uuid}{" "}
                   <span className="text-[10px] font-normal text-[#4d594f] dark:text-[#8fa991]">
-                    {agent.os_name || "unknown OS"} · v{agent.agent_version || "?"} ·{" "}
-                    {agent.quarantined ? "quarantined" : agent.healthy ? "healthy" : "attention"}
+                    {agent.os_name || t("fleet_health.unknown_os")} · v{agent.agent_version || "?"} ·{" "}
+                    {agent.quarantined ? t("fleet_health.status_quarantined") : agent.healthy ? t("fleet_health.status_healthy") : t("fleet_health.status_attention")}
                   </span>
                 </span>
                 {agent.alerts.length > 0 && (
@@ -230,7 +233,7 @@ export function FleetHealthPanel() {
                 )}
                 {agent.quarantine_reason && (
                   <span className="mt-1 block text-[10px] text-[#4d594f] dark:text-[#8fa991]">
-                    Quarantine reason: {agent.quarantine_reason}
+                    {tf("fleet_health.reason_line", { reason: agent.quarantine_reason })}
                   </span>
                 )}
               </div>
@@ -240,21 +243,21 @@ export function FleetHealthPanel() {
                   disabled={loading}
                   aria-label={
                     agent.quarantined
-                      ? `Release quarantine for ${agent.hostname || agent.host_uuid}`
-                      : `Quarantine ${agent.hostname || agent.host_uuid}`
+                      ? tf("fleet_health.release_aria", { agent: agent.hostname || agent.host_uuid })
+                      : tf("fleet_health.quarantine_aria", { agent: agent.hostname || agent.host_uuid })
                   }
                   onClick={() => void toggleQuarantine(agent)}
                   className="text-[10px] font-semibold text-red-700 underline disabled:opacity-50 dark:text-red-400"
                 >
-                  {agent.quarantined ? "Release quarantine" : "Quarantine"}
+                  {agent.quarantined ? t("fleet_health.release") : t("fleet_health.quarantine")}
                 </button>
                 <button
                   type="button"
-                  aria-label={`Download diagnostic bundle for ${agent.hostname || agent.host_uuid}`}
+                  aria-label={tf("fleet_health.download_bundle_aria", { agent: agent.hostname || agent.host_uuid })}
                   onClick={() => void downloadBundle(agent)}
                   className="text-[10px] font-semibold text-[#17211c] underline dark:text-[#93c5fd]"
                 >
-                  Download bundle
+                  {t("fleet_health.download_bundle")}
                 </button>
               </div>
             </li>

@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Fleet Health panel localization (JT-058): translated `FleetHealthPanel`
+  heading/refresh control, agent/healthy/stalled/alert/quarantined summary
+  labels with localized numbers, quarantine reason label/placeholder,
+  alerts list aria label and empty state, unknown-OS placeholder, localized
+  quarantined/healthy/attention status labels, quarantine reason line,
+  quarantine/release aria and button labels, diagnostic-bundle aria/button and
+  localized load/quarantine/release/bundle success and error messages with 31
+  new keys across `en`/`fa`/`zh`/`es` plus typed union (server-provided alert
+  rules/severities/messages and agent metadata remain API-defined). Tests:
+  `ui/tests/i18n-fleet-health.spec.ts` covers en/fa/es/zh summary/alerts/
+  quarantine-release/bundle flow and Persian axe serious/critical zero;
+  existing fleet-health spec passes; build entry 251,353 B gzip / all JS
+  308,913 B within budgets. Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG
+  updated.
 - Data lifecycle admin panel and step-up form localization (JT-058):
   translated `AdminDataLifecyclePanel` heading/description with tenant slot,
   refresh/loading states, legal-hold active/inactive badges and explanatory

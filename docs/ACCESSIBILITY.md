@@ -28,10 +28,10 @@ workflows.
   sync and CMDB inventory sync panels, LDAP/Active Directory and SAML 2.0 SSO
   configuration panels, external KMS key inventory and external PKI
   configuration/issuance panels, data lifecycle/retention/purge/archive panel
-  and shared step-up authentication form, tenant memberships management, guided
-  setup checklist and tenant data-encryption-key panel and crypto-exposure
-  graph labels/legend/aria and severity badges have component-level
-  translations
+  and shared step-up authentication form, Fleet Health/alerts/quarantine panel,
+  tenant memberships management, guided setup checklist and tenant
+  data-encryption-key panel and crypto-exposure graph labels/legend/aria and
+  severity badges have component-level translations
   (server-provided check/flag/guide/onboarding step content remains as
   returned by the API).
   Dates, times, relative times, numbers, percentages, currency and short dates
@@ -87,7 +87,9 @@ workflows.
   save/sync/issue/delete flows with Persian axe checks;
   `ui/tests/i18n-admin-lifecycle.spec.ts` covers localized data lifecycle
   retention/purge/legal-hold/archive controls and the shared step-up form with
-  Persian axe checks.
+  Persian axe checks; `ui/tests/i18n-fleet-health.spec.ts` covers localized
+  Fleet Health summary/alerts list/quarantine reason, quarantine/release and
+  diagnostic bundle statuses with Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live
