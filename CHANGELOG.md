@@ -7,6 +7,27 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Fleet health alerts, agent quarantine and redacted diagnostic bundles
+  (JT-050): migration 125 adds `agent_quarantines` (active/released state,
+  reason/actor/time); included in DSAR export and tenant purge.
+  `GET /api/fleet/health` returns tenant-scoped agent snapshots with derived
+  alerts (`agent_stalled` high, `agent_version_drift` medium against the server
+  recommended version, `agent_command_failures` high for ≥3 failed or strict
+  majority of ≥2 janus-agent commands in 24h, `agent_quarantined` medium for
+  active quarantine or quarantined lifecycle) plus summary counts.
+  `POST /api/agents/{id}/quarantine` and `/quarantine/release` toggle state with
+  audit `AGENT_QUARANTINE`/`AGENT_QUARANTINE_RELEASE`; while quarantined,
+  durable janus-agent commands and signed migration commands are not
+  drained/claimed for delivery (kept queued until release).
+  `GET /api/agents/{id}/diagnostics/bundle` (operator/admin) returns asset,
+  quarantine state, effective scan config, 24h command counters and diagnostics
+  logs redacted for bearer tokens, api_key/token/secret/password/authorization
+  assignments, URL credentials, PEM private keys and sk- keys with a
+  `diagnostics_redactions` count and `AGENT_DIAGNOSTICS_BUNDLE` audit. Fleet
+  Command adds a Fleet Health & Quarantine panel with summary, alerts,
+  quarantine/release and bundle download. Added handler/redaction tests, live
+  Postgres command-blocking/quarantine/health tests, Playwright coverage, and
+  OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE updates.
 - Agent-group bulk operations with progress and rollback (JT-050): migration
   124 adds `agent_bulk_operations` and `agent_bulk_operation_items`. `POST
   /api/fleet/groups/bulk` applies `scan-now`/`scan-pause`/`scan-resume`/

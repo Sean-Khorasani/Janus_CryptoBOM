@@ -428,6 +428,76 @@ paths:
         '202': { description: Command queued }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/agents/{id}/quarantine:
+    post:
+      tags: [Fleet & inventory]
+      summary: Quarantine a tenant agent so agent/migration command delivery pauses (operator/admin; audit AGENT_QUARANTINE)
+      parameters: [ { $ref: '#/components/parameters/HostId' } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500, description: Optional single-line quarantine reason }
+      responses:
+        '200':
+          description: Agent quarantined with reason/actor/time
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  host_uuid: { type: string }
+                  quarantined: { type: boolean }
+                  reason: { type: string }
+                  quarantined_by: { type: string }
+                  quarantined_at: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Agent not found in caller tenant }
+  /api/agents/{id}/quarantine/release:
+    post:
+      tags: [Fleet & inventory]
+      summary: Release an active tenant agent quarantine and resume command delivery (operator/admin; audit AGENT_QUARANTINE_RELEASE)
+      parameters: [ { $ref: '#/components/parameters/HostId' } ]
+      responses:
+        '200': { description: Quarantine released }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Agent not found in caller tenant or not quarantined }
+  /api/agents/{id}/diagnostics/bundle:
+    get:
+      tags: [Fleet & inventory]
+      summary: Collect a redacted diagnostic bundle (asset, quarantine state, scan config, redacted logs) for a tenant agent (operator/admin; audit AGENT_DIAGNOSTICS_BUNDLE)
+      parameters: [ { $ref: '#/components/parameters/HostId' } ]
+      responses:
+        '200':
+          description: Diagnostic bundle with diagnostics_redactions count; secrets/tokens/passwords/private keys/URL credentials redacted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at: { type: string, format: date-time }
+                  tenant_id: { type: string }
+                  host_uuid: { type: string }
+                  hostname: { type: string }
+                  os_name: { type: string }
+                  os_version: { type: string }
+                  agent_version: { type: string }
+                  last_seen: { type: string, format: date-time }
+                  lifecycle_status: { type: string }
+                  quarantined: { type: boolean }
+                  quarantine_reason: { type: string }
+                  quarantined_by: { type: string }
+                  command_total_24h: { type: integer }
+                  command_failed_24h: { type: integer }
+                  scan_config: { type: object }
+                  diagnostics: { type: string }
+                  diagnostics_redactions: { type: integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Agent not found in caller tenant }
   /api/components:
     get:
       tags: [Fleet & inventory]
@@ -4820,6 +4890,60 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Operation not found in caller tenant }
         '409': { description: Operation is not a profile assignment or was already rolled back }
+  /api/fleet/health:
+    get:
+      tags: [Fleet & inventory]
+      summary: Tenant fleet health snapshots with alert rules (stalled, version drift, command failures, quarantine)
+      responses:
+        '200':
+          description: Health summary, recommended version and per-agent alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at: { type: string, format: date-time }
+                  tenant_id: { type: string }
+                  recommended_version: { type: string }
+                  summary:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      healthy: { type: integer }
+                      stalled: { type: integer }
+                      quarantined: { type: integer }
+                      version_drift: { type: integer }
+                      command_failures: { type: integer }
+                      alerts: { type: integer }
+                  agents:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        host_uuid: { type: string }
+                        hostname: { type: string }
+                        os_name: { type: string }
+                        agent_version: { type: string }
+                        status: { type: string }
+                        lifecycle_status: { type: string }
+                        last_seen: { type: string, format: date-time }
+                        stalled: { type: boolean }
+                        quarantined: { type: boolean }
+                        quarantine_reason: { type: string }
+                        quarantined_by: { type: string }
+                        quarantined_at: { type: string, format: date-time }
+                        command_total_24h: { type: integer }
+                        command_failed_24h: { type: integer }
+                        healthy: { type: boolean }
+                        alerts:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              rule: { type: string, enum: [agent_stalled, agent_version_drift, agent_command_failures, agent_quarantined] }
+                              severity: { type: string, enum: [critical, high, medium, low] }
+                              message: { type: string }
+                              details: { type: object }
   /api/report/compliance:
     get:
       tags: [Policies & compliance]

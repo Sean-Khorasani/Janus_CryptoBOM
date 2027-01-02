@@ -240,6 +240,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/fleet/groups/bulk", api.fleetGroupBulk)
 	mux.HandleFunc("/api/fleet/bulk-operations", api.fleetBulkOperations)
 	mux.HandleFunc("/api/fleet/bulk-operations/", api.fleetBulkOperationByID)
+	mux.HandleFunc("/api/fleet/health", api.fleetHealth)
 	mux.Handle("/api/audit-logs", RequireRole([]string{"admin"})(http.HandlerFunc(api.auditLogs)))
 	mux.Handle("/api/audit-pack", RequireRole([]string{"admin"})(http.HandlerFunc(api.auditPack)))
 	// Tamper-evident audit-log verification is admin-only (FEAT-AUDIT-TAMPER).

@@ -127,6 +127,9 @@ type Store interface {
 	GetAgentBulkOperation(ctx context.Context, tenantID, operationID string) (*AgentBulkOperation, error)
 	ListAgentBulkOperations(ctx context.Context, tenantID string, limit int) ([]AgentBulkOperation, error)
 	RollbackAgentBulkOperation(ctx context.Context, tenantID, operationID, actor string, now time.Time) (*AgentBulkOperation, error)
+	QuarantineAgent(ctx context.Context, tenantID, hostUUID, reason, actor string, now time.Time) error
+	ReleaseAgentQuarantine(ctx context.Context, tenantID, hostUUID, actor string, now time.Time) (bool, error)
+	ListAgentHealthForTenant(ctx context.Context, tenantID string, since time.Time) ([]AgentHealthSnapshot, error)
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error)
 	InsertAuditLog(ctx context.Context, al *AuditLog) error
@@ -3119,6 +3122,19 @@ CREATE INDEX IF NOT EXISTS idx_agent_bulk_items_op
 CREATE INDEX IF NOT EXISTS idx_agent_bulk_items_command
   ON agent_bulk_operation_items(command_id) WHERE command_id <> '';
 `},
+	{125, "Agent quarantine state for fleet containment", `
+CREATE TABLE IF NOT EXISTS agent_quarantines (
+  host_uuid TEXT PRIMARY KEY REFERENCES assets(host_uuid) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  reason TEXT NOT NULL DEFAULT '',
+  quarantined_by TEXT NOT NULL DEFAULT '',
+  quarantined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  released_by TEXT NOT NULL DEFAULT '',
+  released_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_agent_quarantines_tenant
+  ON agent_quarantines(tenant_id, released_at);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -3445,6 +3461,7 @@ WITH picked AS (
   SELECT command_id FROM migration_transactions
   WHERE host_uuid=$1 AND delivery_status='queued'
     AND approval_status NOT IN ('pending','rejected') AND command_payload IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM agent_quarantines q WHERE q.host_uuid=$1 AND q.released_at IS NULL)
   ORDER BY issued_at
   FOR UPDATE SKIP LOCKED
   LIMIT 50
@@ -4059,7 +4076,9 @@ VALUES ($1,$2,$3::jsonb,'queued') ON CONFLICT (command_id) DO NOTHING`, command.
 
 func (p *Postgres) DrainAgentCommands(ctx context.Context, hostUUID string) ([]*pb.MigrationCommand, error) {
 	rows, err := p.pool.Query(ctx, `SELECT command_id,command_payload FROM agent_commands
-WHERE host_uuid=$1 AND status='queued' ORDER BY queued_at`, hostUUID)
+WHERE host_uuid=$1 AND status='queued'
+  AND NOT EXISTS (SELECT 1 FROM agent_quarantines q WHERE q.host_uuid=$1 AND q.released_at IS NULL)
+ORDER BY queued_at`, hostUUID)
 	if err != nil {
 		return nil, err
 	}
@@ -4091,6 +4110,7 @@ WITH claimed AS (
   SELECT command_id FROM agent_commands
   WHERE host_uuid=$1 AND status='queued'
     AND command_payload->>'target_service'='janus-agent'
+    AND NOT EXISTS (SELECT 1 FROM agent_quarantines q WHERE q.host_uuid=$1 AND q.released_at IS NULL)
   ORDER BY queued_at
   LIMIT 20
   FOR UPDATE SKIP LOCKED
@@ -4908,6 +4928,25 @@ type AgentBulkOperation struct {
 	CompletedAt     *time.Time               `json:"completed_at,omitempty"`
 	RolledBackAt    *time.Time               `json:"rolled_back_at,omitempty"`
 	RollbackBy      string                   `json:"rollback_by,omitempty"`
+}
+
+// AgentHealthSnapshot is one managed agent's health/activity summary used by
+// fleet health alerting and diagnostic bundles.
+type AgentHealthSnapshot struct {
+	HostUUID         string     `json:"host_uuid"`
+	Hostname         string     `json:"hostname,omitempty"`
+	OSName           string     `json:"os_name,omitempty"`
+	AgentVersion     string     `json:"agent_version,omitempty"`
+	Status           string     `json:"status,omitempty"`
+	LifecycleStatus  string     `json:"lifecycle_status,omitempty"`
+	LastSeen         time.Time  `json:"last_seen"`
+	Stalled          bool       `json:"stalled"`
+	Quarantined      bool       `json:"quarantined"`
+	QuarantineReason string     `json:"quarantine_reason,omitempty"`
+	QuarantinedBy    string     `json:"quarantined_by,omitempty"`
+	QuarantinedAt    *time.Time `json:"quarantined_at,omitempty"`
+	CommandTotal     int        `json:"command_total_24h"`
+	CommandFailed    int        `json:"command_failed_24h"`
 }
 
 // AgentBulkOperationItem tracks one agent's participation in a bulk operation.
@@ -7884,6 +7923,7 @@ type TenantDataExport struct {
 	AgentGroups               json.RawMessage `json:"agent_groups"`
 	AgentBulkOperations       json.RawMessage `json:"agent_bulk_operations"`
 	AgentBulkOperationItems   json.RawMessage `json:"agent_bulk_operation_items"`
+	AgentQuarantines          json.RawMessage `json:"agent_quarantines"`
 	RetentionPolicies         json.RawMessage `json:"fleet_retention_policies"`
 	ComplianceExceptions      json.RawMessage `json:"compliance_exceptions"`
 	WavePlans                 json.RawMessage `json:"wave_plans"`
@@ -8010,6 +8050,7 @@ ORDER BY username, tenant_id`, nil},
 		{&out.AgentGroups, `SELECT * FROM agent_groups WHERE tenant_id=$1 ORDER BY priority, name`, nil},
 		{&out.AgentBulkOperations, `SELECT * FROM agent_bulk_operations WHERE tenant_id=$1 ORDER BY created_at DESC, operation_id`, nil},
 		{&out.AgentBulkOperationItems, `SELECT * FROM agent_bulk_operation_items WHERE tenant_id=$1 ORDER BY operation_id, item_id`, nil},
+		{&out.AgentQuarantines, `SELECT * FROM agent_quarantines WHERE tenant_id=$1 ORDER BY quarantined_at DESC, host_uuid`, nil},
 		{&out.RetentionPolicies, `SELECT * FROM fleet_retention_policies WHERE tenant_id=$1`, nil},
 		{&out.ComplianceExceptions, `SELECT * FROM compliance_exceptions WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.WavePlans, `SELECT * FROM wave_plans WHERE tenant_id=$1 ORDER BY created_at`, nil},
@@ -8107,6 +8148,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"fleet_webhooks", `DELETE FROM fleet_webhooks WHERE tenant_id=$1`},
 		{"compliance_exceptions", `DELETE FROM compliance_exceptions WHERE tenant_id=$1`},
 		{"wave_plans", `DELETE FROM wave_plans WHERE tenant_id=$1`},
+		{"agent_quarantines", `DELETE FROM agent_quarantines WHERE tenant_id=$1`},
 		{"agent_bulk_operation_items", `DELETE FROM agent_bulk_operation_items WHERE tenant_id=$1`},
 		{"agent_bulk_operations", `DELETE FROM agent_bulk_operations WHERE tenant_id=$1`},
 		{"agent_groups", `DELETE FROM agent_groups WHERE tenant_id=$1`},
@@ -9960,6 +10002,105 @@ WHERE operation_id::text=$1 AND tenant_id=$2`, operationID, tenantID, now, actor
 		return nil, err
 	}
 	return p.GetAgentBulkOperation(ctx, tenantID, operationID)
+}
+
+// QuarantineAgent marks a tenant agent as quarantined; while active, durable
+// agent commands and signed migration commands are not delivered to the host.
+func (p *Postgres) QuarantineAgent(ctx context.Context, tenantID, hostUUID, reason, actor string, now time.Time) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	tag, err := p.pool.Exec(ctx, `INSERT INTO agent_quarantines
+(host_uuid, tenant_id, reason, quarantined_by, quarantined_at, released_by, released_at)
+SELECT $1,$2,$3,$4,$5,'',NULL
+WHERE EXISTS (SELECT 1 FROM assets WHERE host_uuid=$1 AND tenant_id=$2)
+ON CONFLICT (host_uuid) DO UPDATE SET
+  tenant_id=EXCLUDED.tenant_id,
+  reason=EXCLUDED.reason,
+  quarantined_by=EXCLUDED.quarantined_by,
+  quarantined_at=EXCLUDED.quarantined_at,
+  released_by='',
+  released_at=NULL`, hostUUID, tenantID, reason, actor, now)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// ReleaseAgentQuarantine lifts an active quarantine for a tenant agent.
+func (p *Postgres) ReleaseAgentQuarantine(ctx context.Context, tenantID, hostUUID, actor string, now time.Time) (bool, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE agent_quarantines
+SET released_by=$3, released_at=$4
+WHERE tenant_id=$2 AND host_uuid=$1 AND released_at IS NULL`, hostUUID, tenantID, actor, now)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ListAgentHealthForTenant returns managed-agent health snapshots including
+// staleness, active quarantine state and janus-agent command counts since the
+// supplied cutoff.
+func (p *Postgres) ListAgentHealthForTenant(ctx context.Context, tenantID string, since time.Time) ([]AgentHealthSnapshot, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if since.IsZero() {
+		since = time.Now().UTC().Add(-24 * time.Hour)
+	}
+	rows, err := p.pool.Query(ctx, fmt.Sprintf(`
+SELECT a.host_uuid, COALESCE(a.hostname,''), COALESCE(a.os_name,''), COALESCE(a.agent_version,''),
+  COALESCE(a.status,''), COALESCE(m.lifecycle_status,'active'), a.last_seen,
+  (a.last_seen < now() - interval '%d seconds'),
+  (q.host_uuid IS NOT NULL), COALESCE(q.reason,''), COALESCE(q.quarantined_by,''), q.quarantined_at,
+  COALESCE(c.total,0), COALESCE(c.failed,0)
+FROM assets a
+LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
+LEFT JOIN agent_quarantines q ON q.host_uuid = a.host_uuid AND q.released_at IS NULL
+LEFT JOIN LATERAL (
+  SELECT count(*) AS total, count(*) FILTER (WHERE ac.status='failed') AS failed
+  FROM agent_commands ac
+  WHERE ac.host_uuid = a.host_uuid
+    AND ac.command_payload->>'target_service' = 'janus-agent'
+    AND ac.queued_at >= $2
+) c ON true
+WHERE a.tenant_id=$1 AND a.managed_agent
+ORDER BY a.hostname, a.host_uuid`, p.stallSeconds), tenantID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AgentHealthSnapshot{}
+	for rows.Next() {
+		var s AgentHealthSnapshot
+		var total, failed int64
+		if err := rows.Scan(&s.HostUUID, &s.Hostname, &s.OSName, &s.AgentVersion,
+			&s.Status, &s.LifecycleStatus, &s.LastSeen, &s.Stalled,
+			&s.Quarantined, &s.QuarantineReason, &s.QuarantinedBy, &s.QuarantinedAt,
+			&total, &failed); err != nil {
+			return nil, err
+		}
+		s.CommandTotal = int(total)
+		s.CommandFailed = int(failed)
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 // ---------------------------------------------------------------------------

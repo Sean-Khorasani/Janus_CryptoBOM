@@ -66,6 +66,18 @@ func (a *API) agentRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.agentEnqueueCommand(w, r, hostUUID)
+	case "quarantine":
+		if len(parts) >= 3 && parts[2] == "release" {
+			a.agentQuarantineRelease(w, r, hostUUID)
+			return
+		}
+		a.agentQuarantine(w, r, hostUUID)
+	case "diagnostics":
+		if len(parts) >= 3 && parts[2] == "bundle" {
+			a.agentDiagnosticsBundle(w, r, hostUUID)
+			return
+		}
+		http.NotFound(w, r)
 	default:
 		http.NotFound(w, r)
 	}
