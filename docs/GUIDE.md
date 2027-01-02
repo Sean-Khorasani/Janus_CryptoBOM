@@ -424,6 +424,20 @@ Tenant admins can organize agents into **agent groups** (`/api/fleet/groups`) se
 
 Scan-control verbs (`scan-now`, `scan-target`, `scan-pause`, `scan-resume`, `scan-cancel`) are claimed over HTTP every `JANUS_CONTROL_POLL_SECONDS` (default `3`, clamped `1`–`60`) and acknowledged with their outcome, so they take effect within one heartbeat even while a scan is running (cooperative checkpoint). Agent heartbeats are adaptive: `JANUS_HEARTBEAT_IDLE_SECONDS` (default `30`) while idle and `JANUS_HEARTBEAT_ACTIVE_SECONDS` (default `1`) while scanning; the server rate-limits heartbeats per host (120/min, 429 + `Retry-After` on overload) and coalesces unchanged progress rows. Server-side scan config is versioned: the agent validates it, applies it, and reports `version`/errors via `/api/agent/config-ack`; clearing the server config (`DELETE /api/agents/{id}/config`) restores the local `janus-agent.toml`. The same `/api/agent/config` response carries the active tenant policy's `policy_version` and `denied_algorithms` containment list independent of `configured`; agents apply it locally (invalid updates are rejected while keeping the active policy) so `janus-agent check`/local reports emit `JANUS-CONTAIN-001`/`002` findings and the mutation engine refuses commands whose target KEM/signature or newly introduced unified-diff config lines match denied patterns (safe PQC tokens, comments and `!`/`-` cipher exclusions are exempt; deterministic signed recipes are target-checked only). Local `janus-agent.toml` may set `denied_algorithms` and `quarantined` for offline use. `/api/agent/config` also pushes active crisis traffic-blocking rules as `traffic_policy_version` plus `traffic_blocks[]` (`cidr`, `direction` inbound/outbound/both, `protocol` any/tcp/udp, `port` 0=all). Agents validate and normalize rules locally, reconcile the host firewall using Linux `nft` (dedicated `inet janus_crisis` table with input/output drop rules), Windows PowerShell firewall rules in the `JanusCryptoBOM Crisis Traffic Block` group or macOS pf rules in the `com.apple/janus_crisis` anchor (`pfctl -a com.apple/janus_crisis -f -`, cleanup with `-F rules`), record the applied version in a marker beside the cache, skip unchanged or previously failed versions, and clean up rules when the effective policy becomes empty; Linux requires `nft` and appropriate privileges (root/CAP_NET_ADMIN), Windows requires administrator, macOS requires root with PF enabled (`pfctl -e`) and an active anchor reference (default `/etc/pf.conf` `anchor "com.apple/*"` wildcard works), and unsupported platforms log a clear error and retry after a config change or agent restart.
 
+**macOS system crypto collection (experimental).** When the agent runs on macOS it
+performs read-only `/usr/bin/security find-certificate -a -p` calls against the
+system keychain, system root trust store and default user keychain, plus
+`/usr/bin/sw_vers`. Each X.509 certificate becomes a `macos-x509-certificate`
+component with public-key (RSA/ECDSA/EdDSA/DSA/ML-DSA OID classification, key
+bits) and signature algorithm entries, including weak-key/weak-hash and
+classical-quantum-vulnerability cues; `sw_vers` becomes a metadata-only
+`macos-os-version` component. Evidence is metadata-only (command target and
+output SHA-256), private key blocks/passwords/secrets are never read, parsed or
+emitted, and the OS version component does not claim TLS group or PQ capability.
+The collector is read-only and requires no elevated privilege; on other
+platforms it is a no-op. There is no packaged/signed macOS build or service
+manager yet.
+
 Place a `.janusignore` file in a scan root to exclude files/directories from static and side-channel scanning. Each line supports `#` comments, trailing `/` for directories, and `*`/`?` wildcards; patterns without `/` match any path component, while patterns with `/` match paths relative to the root (for example `*.min.js`, `fixtures/`, `**/generated/**`). Inline suppression is also supported in source comments for both static and side-channel scanners: `// janus:ignore` / `janus:ignore-line` skips matches on that line, and `// janus:ignore-next-line` on the preceding line skips matches on the next line (markers must be in comments; string literals are ignored). A `.janusbaseline`
 file in a scan root suppresses previously accepted side-channel findings by
 stable SHA-256 fingerprint: each non-comment line starts with a 64-hex digest
@@ -1864,6 +1878,7 @@ presented as supported.
 | Ubuntu 24.04 LTS, arm64 | Experimental (native + arch-neutral Helm render only) |
 | Debian 12 / RHEL 9 / musl / non-systemd / Podman | Unsupported |
 | Windows 10/11, x86_64 | Supported (primary dev platform; portable agent + server zips, Windows service) |
+| macOS | Experimental (agent system keychain certificate and version metadata collector only; no packaged/signed macOS build or service manager yet) |
 
 Packaging verification in CI: Linux deb/rpm builds are checked for reproducibility,
 metadata, payload modes and an isolated Ubuntu install→upgrade→remove→purge lifecycle

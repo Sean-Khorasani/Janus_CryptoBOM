@@ -104,6 +104,7 @@ Dual-binary crate: `janus-agent` (CLI daemon) and `janus_interceptor` (cdylib).
 | `discovery/network.rs` | TLS probing with STARTTLS, custom X.509 DER parsing |
 | `discovery/runtime.rs` | Process-memory scanning (Windows `ReadProcessMemory`, Linux `/proc/PID/mem`) |
 | `discovery/windows.rs` | certutil, netsh, reg, PowerShell output parsing |
+| `discovery/macos.rs` | Read-only `security find-certificate` keychain certificate parsing (public-key/signature algorithm classification via `x509-parser`) and `sw_vers` version metadata |
 | `discovery/plugin.rs` | External plugins with cgroups v2 / Job Object resource limits |
 | `discovery/sidechannel.rs` | Static timing/constant-time side-channel pattern detection |
 | `discovery/cbom.rs` | CycloneDX v1.6 renderer — standards `cryptoProperties` (one cryptographic-asset component per algorithm: primitive, parameter set, NIST PQ level) + RFC 3339 timestamps |

@@ -21,7 +21,8 @@ compliance, and supports signed, reversible migration workflows.
 ## What it does
 
 - **Discovery:** a Rust agent scans source, binaries, dependencies, structured
-  configuration files, network/TLS endpoints, Windows certificate stores, and
+  configuration files, network/TLS endpoints, Windows certificate stores,
+  macOS system/user keychain certificates and OS version metadata, and
   (explicitly opted-in) process memory, with `.janusignore` and inline
   suppression support.
 - **Inventory and CBOM:** tenant-scoped asset/component/finding inventory with

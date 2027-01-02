@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- macOS system crypto discovery collector (JT-051): added read-only
+  `discovery/macos.rs` collecting `security find-certificate -a -p`
+  certificates from the system keychain, system root trust store and default
+  user keychain plus `sw_vers` metadata on macOS. X.509 certificates are parsed
+  with `x509-parser` into `macos-x509-certificate` components with public-key
+  and signature algorithm entries, OID classification (RSA/ECDSA/EdDSA/DSA and
+  ML-DSA PQC OIDs), key-bit/weak-key and weak-signature-hash flags, quantum
+  vulnerability cues and metadata-only evidence (command target + output
+  SHA-256; private key blocks/secrets ignored and never emitted). `sw_vers`
+  emits a metadata-only `macos-os-version` component without TLS group/PQ
+  capability claims. Compiled on every target with a runtime macOS no-op
+  guard; wired into the macOS discovery phase. Tests: 5 new Rust unit tests
+  using the OCSP certificate fixture plus algorithm classification, garbage/
+  private-key-block rejection, sw_vers parsing and metadata-only evidence
+  assertions; full Rust suite 172 passed, clippy -D warnings and fmt clean.
+  Docs README/ARCHITECTURE/GUIDE (experimental platform note)/CHANGELOG
+  updated.
 - Admin guided setup checklist and tenant data encryption key panel
   localization (JT-058): translated `AdminSetupPanel` title/description,
   ready/in-progress badge, refresh/loading states, localized checklist

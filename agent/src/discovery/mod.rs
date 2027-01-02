@@ -3,6 +3,7 @@ pub mod cbom;
 pub(crate) mod config_parse;
 pub mod dependency;
 pub(crate) mod ignore;
+mod macos;
 pub(crate) mod network;
 mod plugin;
 mod runtime;
@@ -139,6 +140,18 @@ pub async fn collect(
             ));
             components.extend(windows_result.components);
             evidence.extend(windows_result.evidence);
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            status::set_phase("macOS Crypto Audit");
+            let macos_result = macos::scan(cfg).await?;
+            status::log_event(&format!(
+                "macOS system keychain certificate scan completed, cataloged {} components",
+                macos_result.components.len()
+            ));
+            components.extend(macos_result.components);
+            evidence.extend(macos_result.evidence);
         }
 
         if cfg.enable_plugin_discovery {
