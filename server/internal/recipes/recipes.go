@@ -19,6 +19,7 @@ const (
 	IDNginxTLSProtocols  = "nginx.tls_protocols"
 	IDNginxTLSCiphers    = "nginx.tls_ciphers"
 	IDApacheTLSProtocols = "apache.tls_protocols"
+	IDApacheTLSCiphers   = "apache.tls_ciphers"
 	IDSSHHardening       = "ssh.sshd_crypto_hardening"
 	IDWindowsSchannel    = "windows.schannel_disable_legacy"
 	recipeVersionV1      = 1
@@ -27,6 +28,7 @@ const (
 
 const (
 	nginxHardenedCiphers   = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1"
+	apacheHardenedCiphers  = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1"
 	apacheHardenedProtocol = "all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1"
 	sshKexAlgorithms       = "mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512"
 	sshCiphers             = "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr"
@@ -101,6 +103,12 @@ func Catalog() []RecipeInfo {
 			Description: "Replace SSLProtocol directives with all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1.",
 			Service:     "apache", PayloadSchema: SchemaV1,
 			AppliesWhen: "Apache config file with a TLS protocol/version finding",
+		},
+		{
+			ID: IDApacheTLSCiphers, Version: recipeVersionV1, Title: "Apache AEAD cipher suite",
+			Description: "Replace SSLCipherSuite directives with an AEAD-only cipher list without RC4/3DES/SHA1.",
+			Service:     "apache", PayloadSchema: SchemaV1,
+			AppliesWhen: "Apache config file with a legacy cipher finding",
 		},
 		{
 			ID: IDSSHHardening, Version: recipeVersionV1, Title: "OpenSSH crypto hardening",
@@ -271,6 +279,14 @@ func Match(f Finding) (Plan, bool) {
 				Title: "Apache TLS 1.2/1.3 protocols", Service: "apache", ConfigPath: configPath,
 				Summary: "replace SSLProtocol directives with all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1",
 				Payload: buildRecipeDocument(IDApacheTLSProtocols, map[string]any{"protocol": apacheHardenedProtocol}),
+			}, true
+		}
+		if hasAny(keywords, cipherKeywords...) {
+			return Plan{
+				RecipeID: IDApacheTLSCiphers, Version: recipeVersionV1,
+				Title: "Apache AEAD cipher suite", Service: "apache", ConfigPath: configPath,
+				Summary: "replace SSLCipherSuite directives with an AEAD-only cipher list",
+				Payload: buildRecipeDocument(IDApacheTLSCiphers, map[string]any{"ciphers": apacheHardenedCiphers}),
 			}, true
 		}
 	}

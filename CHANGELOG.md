@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Deterministic `apache.tls_ciphers` crisis remediation recipe (JT-048/JT-083):
+  matches Apache cipher findings and replaces active `SSLCipherSuite` directives
+  with an AEAD-only cipher list preserving indentation, line endings and
+  trailing comments; the agent applies `janus-recipe-v1` payloads through the
+  existing Apache validate/reload/rollback path with preconditions and idempotent
+  no-ops. Recipe catalog now exposes 6 recipes via `GET /api/crisis/scenarios`;
+  added server matcher tests, agent recipe tests, and CRISIS_RESPONSE/GUIDE/API
+  reference updates.
 - Crisis responder notifications and chat/SIEM/ITSM dispatch (JT-083):
   `POST /api/crisis/plans/{id}/notify` renders a structured `summary`,
   `containment` or `verification` alert (plan/scenario/algorithm details,

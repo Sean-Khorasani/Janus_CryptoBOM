@@ -49,6 +49,7 @@ pub fn apply_if_recipe(original: &str, payload: &str) -> Result<Option<RecipeOut
         ("nginx.tls_protocols", 1) => apply_nginx_tls_protocols(original, &doc.parameters)?,
         ("nginx.tls_ciphers", 1) => apply_nginx_tls_ciphers(original, &doc.parameters)?,
         ("apache.tls_protocols", 1) => apply_apache_tls_protocols(original, &doc.parameters)?,
+        ("apache.tls_ciphers", 1) => apply_apache_tls_ciphers(original, &doc.parameters)?,
         ("ssh.sshd_crypto_hardening", 1) => apply_ssh_hardening(original, &doc.parameters)?,
         (id, version) => bail!("unsupported recipe {id} v{version}"),
     };
@@ -257,6 +258,22 @@ fn apply_apache_tls_protocols(original: &str, params: &Value) -> Result<RecipeOu
         content,
         changed: changed > 0,
         summary: format!("SSLProtocol -> {normalized}"),
+    })
+}
+
+fn apply_apache_tls_ciphers(original: &str, params: &Value) -> Result<RecipeOutcome> {
+    let ciphers = params
+        .get("ciphers")
+        .and_then(Value::as_str)
+        .context("apache.tls_ciphers requires a ciphers string")?;
+    validate_value(ciphers, ":!+-._", 256)?;
+    let (content, changed) = replace_apache_directive(original, "SSLCipherSuite", ciphers)?;
+    Ok(RecipeOutcome {
+        recipe_id: String::new(),
+        version: 0,
+        content,
+        changed: changed > 0,
+        summary: format!("SSLCipherSuite -> {ciphers}"),
     })
 }
 
@@ -483,6 +500,31 @@ mod tests {
             "<VirtualHost *:443>\n  SSLProtocol all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1\n</VirtualHost>\n"
         );
         assert!(apply_if_recipe(original, r#"{"schema":"janus-recipe-v1","recipe_id":"apache.tls_protocols","version":1,"parameters":{}}"#).is_err());
+    }
+
+    #[test]
+    fn apache_ciphers_recipe_replaces_directive_and_validates() {
+        let original =
+            "<VirtualHost *:443>\n  SSLCipherSuite HIGH:RC4:3DES # legacy\r\n  SSLCipherSuite AES256-SHA\n</VirtualHost>\n";
+        let payload = r#"{"schema":"janus-recipe-v1","recipe_id":"apache.tls_ciphers","version":1,"parameters":{"ciphers":"ECDHE+AESGCM:!RC4:!3DES"}}"#;
+        let outcome = run(original, payload);
+        assert!(outcome.changed);
+        assert_eq!(outcome.recipe_id, "apache.tls_ciphers");
+        assert_eq!(outcome.version, 1);
+        assert_eq!(
+            outcome.content,
+            "<VirtualHost *:443>\n  SSLCipherSuite ECDHE+AESGCM:!RC4:!3DES # legacy\r\n  SSLCipherSuite ECDHE+AESGCM:!RC4:!3DES\n</VirtualHost>\n"
+        );
+        assert!(!run(&outcome.content, payload).changed);
+
+        let bad = r#"{"schema":"janus-recipe-v1","recipe_id":"apache.tls_ciphers","version":1,"parameters":{"ciphers":"RC4\nfoo"}}"#;
+        assert!(apply_if_recipe(original, bad).is_err());
+        let missing = r#"{"schema":"janus-recipe-v1","recipe_id":"apache.tls_ciphers","version":1,"parameters":{}}"#;
+        assert!(apply_if_recipe(
+            "<VirtualHost *:443>\n  SSLProtocol all -SSLv3\n</VirtualHost>\n",
+            missing
+        )
+        .is_err());
     }
 
     #[test]

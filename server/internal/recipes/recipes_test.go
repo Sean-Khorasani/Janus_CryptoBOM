@@ -8,8 +8,8 @@ import (
 
 func TestCatalogIsCompleteAndUnique(t *testing.T) {
 	cat := Catalog()
-	if len(cat) != 5 {
-		t.Fatalf("catalog size = %d, want 5", len(cat))
+	if len(cat) != 6 {
+		t.Fatalf("catalog size = %d, want 6", len(cat))
 	}
 	seen := map[string]bool{}
 	for _, info := range cat {
@@ -71,9 +71,16 @@ func TestMatchNginxAndApacheProtocolAndCipherRecipes(t *testing.T) {
 		t.Fatalf("apache protocol document = %+v err=%v", doc, err)
 	}
 
-	// Cipher-only apache finding has no recipe yet (assisted).
-	if _, ok := Match(Finding{ConfigPath: "/etc/apache2/apache2.conf", Service: "apache", Algorithm: "3DES"}); ok {
-		t.Fatal("apache cipher finding should not match a protocol recipe")
+	plan, ok = Match(Finding{
+		ConfigPath: "/etc/apache2/apache2.conf", Service: "apache",
+		Algorithm: "3DES", Title: "Weak TLS cipher suite",
+	})
+	if !ok || plan.RecipeID != IDApacheTLSCiphers || plan.Service != "apache" ||
+		plan.ConfigPath != "/etc/apache2/apache2.conf" || !strings.Contains(plan.Summary, "SSLCipherSuite") {
+		t.Fatalf("apache cipher plan = %+v ok=%v", plan, ok)
+	}
+	if err := json.Unmarshal([]byte(plan.Payload), &doc); err != nil || doc.RecipeID != IDApacheTLSCiphers || doc.Parameters["ciphers"] != apacheHardenedCiphers {
+		t.Fatalf("apache cipher document = %+v err=%v", doc, err)
 	}
 }
 

@@ -154,6 +154,7 @@ config classes. Recipe metadata is returned with `GET /api/crisis/scenarios`
 | `nginx.tls_protocols` | nginx | Replace active `ssl_protocols` directives with `TLSv1.3` (or supplied `protocols` from TLSv1.2/TLSv1.3), preserving indentation, CRLF/LF and trailing comments |
 | `nginx.tls_ciphers` | nginx | Replace active `ssl_ciphers` directives with an AEAD-only cipher list (`ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1`) |
 | `apache.tls_protocols` | apache | Replace active `SSLProtocol` directives with `all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1` |
+| `apache.tls_ciphers` | apache | Replace active `SSLCipherSuite` directives with an AEAD-only cipher list (`ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1`), preserving indentation, CRLF/LF and trailing comments |
 | `ssh.sshd_crypto_hardening` | ssh | Update existing global `KexAlgorithms`, `Ciphers`, `MACs`, `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms` directives or add missing ones before the first `Match` block (hybrid `mlkem768x25519-sha256`/`sntrup761x25519-sha512@openssh.com` KEX; no SHA-1/CBC/3DES/DSA/ssh-rsa); refuses partial hardening when a targeted directive appears inside a `Match` block |
 | `windows.schannel_disable_legacy` | windows-schannel-policy | Emit Schannel registry DWORD changes disabling SSL 2.0/3.0, TLS 1.0/1.1 and RC4/3DES/DES, enabling TLS 1.2 (uses the existing agent Schannel JSON applier) |
 
@@ -363,7 +364,7 @@ Implemented in this slice:
 - Persisted plans/actions with status/progress tracking, audit events, DSAR
   export/purge and cross-tenant isolation.
 - Deterministic remediation recipes (v1: nginx TLS protocols/ciphers, Apache
-  TLS protocols, OpenSSH crypto hardening, Windows Schannel legacy
+  TLS protocols/ciphers, OpenSSH crypto hardening, Windows Schannel legacy
   disable) with payload validation, preconditions, idempotent no-ops and
   agent-side backup/validate/reload/rollback; recipe actions classify as `auto`
   without an LLM suggestion.
@@ -394,10 +395,10 @@ Next phases (not yet automated):
    refusal/blocking for denied algorithms or ciphers, broader containment
    commands beyond config patch/recipe application, and automatic containment
    triggers tied to monitoring signals.
-2. **Additional deterministic recipe classes:** Apache cipher directives,
-   Java security properties, OpenSSL config, Windows trust store and
-   certificate rotation, broader SSH PQC signature support, and separately
-   signed/distributed recipe catalog manifests.
+2. **Additional deterministic recipe classes:** Java security properties,
+   OpenSSL config, Windows trust store and certificate rotation, broader SSH
+   PQC signature support, and separately signed/distributed recipe catalog
+   manifests.
 3. **Verification expansion:** scheduled/background verification workers,
    direct correlation with wave canary promotion/auto-rollback results and
    post-change TLS/PQC handshake evidence (explicit finding/command-based

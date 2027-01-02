@@ -1161,7 +1161,7 @@ confidence (up to 5), with explicit `priority_factors`, `target_algorithm` and
 `recommended_steps`. Deterministic recipes (`recipes[]` in the scenarios
 response) classify matching config findings as `auto` before LLM suggestions:
 `nginx.tls_protocols`, `nginx.tls_ciphers`, `apache.tls_protocols`,
-`ssh.sshd_crypto_hardening` (global `KexAlgorithms`/`Ciphers`/`MACs`/
+`apache.tls_ciphers`, `ssh.sshd_crypto_hardening` (global `KexAlgorithms`/`Ciphers`/`MACs`/
 `HostKeyAlgorithms`/`PubkeyAcceptedAlgorithms` with hybrid PQ KEX, refusing
 Match-block partial edits) and `windows.schannel_disable_legacy` (legacy
 protocol/cipher disable, TLS 1.2 enable via existing Schannel JSON applier).
