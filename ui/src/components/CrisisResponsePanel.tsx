@@ -469,6 +469,35 @@ export function CrisisResponsePanel() {
     }
   };
 
+  const notifyPlan = async (planId: string) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/notify`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ event: "summary" }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as {
+        event: string;
+        delivered: number;
+        queued: number;
+        skipped: number;
+        failed: number;
+      };
+      setNotice(
+        `Notification (${data.event}): ${data.delivered} delivered, ${data.queued} queued, ` +
+          `${data.skipped} skipped, ${data.failed} failed.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Notifying crisis routes failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const updateContainment = async (planId: string, action: "activate" | "revert") => {
     setError("");
     setNotice("");
@@ -881,6 +910,14 @@ export function CrisisResponsePanel() {
                 className="rounded border border-[#dfe5dc] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
               >
                 Verify progress
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void notifyPlan(plan.plan_id)}
+                className="rounded border border-[#dfe5dc] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+              >
+                Notify responders
               </button>
             </div>
           )}

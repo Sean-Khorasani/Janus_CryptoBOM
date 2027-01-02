@@ -56,6 +56,7 @@ type API struct {
 	pkiClient       *http.Client
 	kmsClient       *http.Client
 	itsmClient      *http.Client
+	notifyClient    *http.Client
 	ldapClient      ldapdir.Client
 	smtpSend        notify.SMTPSendFunc
 	creds           []config.Credential

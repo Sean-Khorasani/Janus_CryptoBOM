@@ -204,6 +204,7 @@ Endpoints (all tenant-scoped):
 | POST | `/api/crisis/plans/{plan_id}/containment/activate` | operator/admin | Create and activate an emergency tenant policy profile `crisis-<plan_id>` denying the scenario's affected algorithms (merged with the current profile's deny list), record previous version/actor/time on the plan; audit `CRISIS_CONTAINMENT_ACTIVATE` |
 | POST | `/api/crisis/plans/{plan_id}/containment/revert` | operator/admin | Restore the recorded previous policy version and clear containment state; refuses if the active policy was changed externally; audit `CRISIS_CONTAINMENT_REVERT` |
 | POST | `/api/crisis/plans/{plan_id}/verify` | operator/admin | Re-check tenant findings and linked migration states; update action status/verification metadata, reopen regressions, auto-resolve the plan when every action is done/dismissed; audit `CRISIS_PLAN_VERIFY` |
+| POST | `/api/crisis/plans/{plan_id}/notify` | operator/admin | Dispatch a crisis event (`summary`/`containment`/`verification`) to the tenant's notification routes (chat, email, webhook, SIEM, Jira/ServiceNow); optional `route_ids`, `ignore_dedup`, `dry_run`; audit `CRISIS_PLAN_NOTIFY` |
 | POST | `/api/crisis/plans/{plan_id}/cases` | operator/admin | Create SOC cases for non-auto actions grouped by business service; optional `{business_services?}` filter; audit `CRISIS_PLAN_CASES_CREATE` |
 
 The response JSON carries `schema_version: "janus-crisis-plan-v1"`. Plans
@@ -313,6 +314,43 @@ current tenant findings and linked migration command state, persisting
 The Crisis Response UI adds **Verify progress** and shows per-action
 verification notes/verifier and updated progress.
 
+### Responder notifications, chat, SIEM and ITSM delivery
+
+`POST /api/crisis/plans/{plan_id}/notify` pushes a structured crisis alert
+through the same tenant notification routes used for finding alerts (Slack,
+Teams, generic webhooks, PagerDuty, Opsgenie, email, Splunk HEC, Elastic,
+Microsoft Sentinel, QRadar, Jira and ServiceNow). The request body is optional:
+
+- `event`: `summary` (default), `containment` or `verification`. The event
+  selects the alert title/policy rule (`JANUS-CRISIS-PLAN`,
+  `JANUS-CRISIS-CONTAINMENT`, `JANUS-CRISIS-VERIFY`) and the dedup identity
+  `crisis-<plan_id>-<event>`.
+- `route_ids`: optional list (≤50) limiting delivery to specific routes; any
+  unknown or cross-tenant route ID returns `404`.
+- `ignore_dedup`: bypass the route dedup window for this call.
+- `dry_run`: render and return the alert without sending or recording
+  deliveries.
+
+The alert severity maps the plan severity (`critical`→5, `high`→4,
+`medium`→3, `low`→2) and the description contains plan ID/status/title,
+scenario/affected algorithms, affected business-service count, finding and
+action progress, containment policy state (version, previous version, actor,
+time) and up to five top-priority actions with automation/status. Delivery
+uses the existing route gates: disabled routes, routes whose minimum severity
+exceeds the alert and deduplicated routes report `skipped` with a reason;
+quiet-hours routes queue `pending`; successful sends report `success` with a
+delivery ID; transport failures are persisted as `retrying`/`failed` and picked
+up by the existing notification retry worker. The response returns
+`delivered`/`queued`/`skipped`/`failed` counts and per-route outcomes
+(`route_id`, `route_name`, `channel`, `status`, `reason`, `delivery_id`,
+`error`); the audit log records `CRISIS_PLAN_NOTIFY` with event, route
+selection, counts and dry-run flag.
+
+The Crisis Response UI adds **Notify responders** (summary event) and reports
+delivery counts. One-shot dispatch to chat/SIEM/ITSM routes is implemented;
+bidirectional status sync from externally updated Jira/ServiceNow tickets back
+into crisis action/case state and per-priority SLA timers remain roadmap work.
+
 ## 6. What is implemented now vs roadmap
 
 Implemented in this slice:
@@ -338,13 +376,17 @@ Implemented in this slice:
   failed/rolling-back commands, tracks in-progress commands, reopens
   regressions and auto-resolves completed plans with persisted verification
   notes/actor/time.
+- **Responder notifications/ITSM/SIEM/chat dispatch**: structured crisis
+  summary/containment/verification alerts delivered through tenant
+  notification routes with dedup, severity gate, quiet-hours queueing,
+  retries, per-route outcomes, dry-run preview and audit.
 - Gate-aware automatic execution of recipe actions and approved suggestions,
   plus SOC case materialization for manual/assisted actions.
 - Operator UI tab (Crisis Response) with assessment form, containment steps,
   summary cards, service/action tables (including recipe metadata and
   verification notes), plan lifecycle, containment activate/revert,
-  dry-run/active execution with step-up, Verify progress, case creation, JSON
-  API and tests.
+  dry-run/active execution with step-up, Verify progress, Notify responders,
+  case creation, JSON API and tests.
 
 Next phases (not yet automated):
 
@@ -360,9 +402,10 @@ Next phases (not yet automated):
    direct correlation with wave canary promotion/auto-rollback results and
    post-change TLS/PQC handshake evidence (explicit finding/command-based
    verification and plan auto-close are implemented).
-4. **ITSM/SIEM/chat synchronization:** push crisis plans and manual actions to
-   ServiceNow/Jira, chat and SIEM with status sync back; SLA timers per
-   priority.
+4. **ITSM/SIEM/chat synchronization expansion:** crisis event dispatch to
+   Jira/ServiceNow/chat/SIEM routes is implemented; remaining work is
+   bidirectional status sync from externally updated tickets back into crisis
+   actions/cases, automatic event triggers and SLA timers per priority.
 5. **Pre-crisis readiness and drills:** scheduled what-if assessments, saved
    baseline plans, tabletop drill evidence and TTSA estimates per business
    service.

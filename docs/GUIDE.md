@@ -1216,12 +1216,18 @@ error detail; pending/applying/validating or succeeded-but-still-open commands
 mark it `in_progress`; manual blocked/in-progress statuses are preserved and
 dismissed actions are terminal. When every action is `done` or `dismissed`, the
 plan auto-resolves (`auto_resolved=true`), with audit `CRISIS_PLAN_VERIFY`;
-resolved plans return `409`. Plans/actions are tenant-scoped, included in DSAR
-export and removed by tenant purge. The **Crisis Response** tab provides
-scenario assessment, containment checklist, service/action tables, saved plan
-selection, status changes, containment activate/revert, dry-run/active
-execution with step-up, Verify progress (notes/verifier/progress) and case
-creation. See
+resolved plans return `409`. `POST /api/crisis/plans/{plan_id}/notify` dispatches
+a structured `summary`, `containment` or `verification` alert through the
+tenant's notification routes (Slack/Teams/webhook/PagerDuty/Opsgenie/email/
+Splunk/Elastic/Sentinel/QRadar/Jira/ServiceNow) with existing severity,
+dedup (`crisis-<plan_id>-<event>`), quiet-hours and retry semantics; optional
+`route_ids`, `ignore_dedup` and `dry_run` (preview without sending); returns
+per-route outcomes/counts and audits `CRISIS_PLAN_NOTIFY`. Plans/actions are
+tenant-scoped, included in DSAR export and removed by tenant purge. The
+**Crisis Response** tab provides scenario assessment, containment checklist,
+service/action tables, saved plan selection, status changes, containment
+activate/revert, dry-run/active execution with step-up, Verify progress
+(notes/verifier/progress), Notify responders and case creation. See
 [CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for scenario analysis, requirements
 and the staged roadmap.
 

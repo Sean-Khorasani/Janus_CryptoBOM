@@ -112,6 +112,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     stepUp: [] as Array<Record<string, unknown>>,
     containment: [] as string[],
     verify: [] as Array<Record<string, unknown>>,
+    notify: [] as Array<Record<string, unknown>>,
   };
 
   const currentPlan = () => {
@@ -247,6 +248,28 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
             { action_id: "act-3", finding_id: "f3", previous_status: "in_progress", status: "in_progress", outcome: "in_progress", finding_status: "open", note: "finding f3 is still open" },
           ],
           plan: currentPlan(),
+        },
+      });
+    }
+    if (path === "/api/crisis/plans/plan-1/notify" && method === "POST") {
+      const body = (request.postDataJSON() || {}) as Record<string, unknown>;
+      captured.notify.push(body);
+      return route.fulfill({
+        status: 200,
+        json: {
+          plan_id: "plan-1", event: body.event ?? "summary", dry_run: false, severity: 5,
+          finding_id: "crisis-plan-1-summary",
+          alert: {
+            title: "Crypto crisis plan: Q-Day response", severity: 5, hostname: "crisis-response",
+            host_uuid: "plan-1", algorithm: "RSA,ECDSA", finding_id: "crisis-plan-1-summary",
+            description: "Plan summary", policy_rule: "JANUS-CRISIS-PLAN", tenant_id: "tenant-a",
+          },
+          delivered: 2, queued: 0, skipped: 1, failed: 0,
+          results: [
+            { route_id: "r-slack", channel: "slack", status: "success", delivery_id: "d1" },
+            { route_id: "r-jira", channel: "jira", status: "success", delivery_id: "d2" },
+            { route_id: "r-off", channel: "webhook", status: "skipped", reason: "disabled" },
+          ],
         },
       });
     }
@@ -396,6 +419,13 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(containment).toContainText("Containment policy inactive.");
   await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText("Containment policy reverted");
   expect(captured.containment).toEqual(["activate", "revert"]);
+
+  // Notify tenant notification routes (chat/SIEM/ITSM) with the crisis summary.
+  await page.getByRole("button", { name: "Notify responders" }).click();
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
+    "Notification (summary): 2 delivered, 0 queued, 1 skipped, 0 failed.",
+  );
+  expect(captured.notify).toEqual([{ event: "summary" }]);
 
   // Resolve and reopen plan status.
   await page.getByRole("button", { name: "Resolve plan" }).click();

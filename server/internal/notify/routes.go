@@ -100,45 +100,122 @@ func parseClock(v string) (int, bool) {
 	return h*60 + m, true
 }
 
+// DispatchOptions controls route selection and dedup behavior for DispatchDetailed.
+type DispatchOptions struct {
+	// RouteIDs limits delivery to the listed routes (empty means all tenant routes).
+	RouteIDs []string
+	// IgnoreDedup bypasses the per-route dedup window for this call.
+	IgnoreDedup bool
+}
+
+// DispatchOutcome reports what happened for one route during DispatchDetailed.
+type DispatchOutcome struct {
+	RouteID    string `json:"route_id"`
+	RouteName  string `json:"route_name,omitempty"`
+	Channel    string `json:"channel,omitempty"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason,omitempty"`
+	DeliveryID string `json:"delivery_id,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
 // Dispatch evaluates every enabled notification route for tenantID and
 // delivers the alert, creating persisted delivery rows with dedup, quiet hours
 // and retry scheduling. Dedup: a route that already has a non-dedup delivery
 // for the same finding within DedupMinutes is skipped.
 func Dispatch(ctx context.Context, st RouteStore, tenantID string, alert Alert, client *http.Client, smtpSend SMTPSendFunc) {
+	DispatchDetailed(ctx, st, tenantID, alert, DispatchOptions{}, client, smtpSend)
+}
+
+// DispatchDetailed is Dispatch with per-route outcomes, optional route filter
+// and dedup override. It preserves the same dedup, quiet-hours, severity gate
+// and retry semantics as Dispatch.
+func DispatchDetailed(ctx context.Context, st RouteStore, tenantID string, alert Alert, opts DispatchOptions, client *http.Client, smtpSend SMTPSendFunc) []DispatchOutcome {
 	if tenantID == "" {
 		tenantID = "default"
 	}
 	alert.TenantID = tenantID
+	outcomes := []DispatchOutcome{}
 	routes, err := st.ListNotificationRoutes(ctx, tenantID)
 	if err != nil {
 		slog.Warn("load notification routes failed", "tenant", tenantID, "error", err)
-		return
+		return []DispatchOutcome{{Status: "error", Reason: "route_lookup_failed", Error: err.Error()}}
 	}
+	filter := map[string]bool{}
+	for _, id := range opts.RouteIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			filter[id] = true
+		}
+	}
+	seen := map[string]bool{}
 	now := time.Now()
 	for _, route := range routes {
-		if !route.Enabled || alert.Severity < route.MinSeverity {
+		if len(filter) > 0 && !filter[route.RouteID] {
 			continue
 		}
-		if route.DedupMinutes > 0 {
-			recent, err := st.RecentNotificationDelivery(ctx, route.RouteID, alert.FindingID, now.Add(-time.Duration(route.DedupMinutes)*time.Minute))
-			if err != nil {
-				slog.Warn("notification dedup lookup failed", "route_id", route.RouteID, "error", err)
+		seen[route.RouteID] = true
+		outcome := DispatchOutcome{RouteID: route.RouteID, RouteName: route.Name, Channel: route.Channel}
+		if !route.Enabled {
+			outcome.Status, outcome.Reason = "skipped", "disabled"
+			outcomes = append(outcomes, outcome)
+			continue
+		}
+		if alert.Severity < route.MinSeverity {
+			outcome.Status, outcome.Reason = "skipped", "severity_below_minimum"
+			outcomes = append(outcomes, outcome)
+			continue
+		}
+		if route.DedupMinutes > 0 && !opts.IgnoreDedup {
+			recent, derr := st.RecentNotificationDelivery(ctx, route.RouteID, alert.FindingID, now.Add(-time.Duration(route.DedupMinutes)*time.Minute))
+			if derr != nil {
+				slog.Warn("notification dedup lookup failed", "route_id", route.RouteID, "error", derr)
 			} else if recent {
+				outcome.Status, outcome.Reason = "skipped", "deduplicated"
+				outcomes = append(outcomes, outcome)
 				continue
 			}
 		}
 		if next, quiet := QuietUntil(route, now); quiet {
 			d := newDelivery(route, alert, "pending")
 			d.NextAttemptAt = &next
-			if err := st.InsertNotificationDelivery(ctx, d); err != nil {
-				slog.Warn("queue quiet-hours notification failed", "route_id", route.RouteID, "error", err)
+			if ierr := st.InsertNotificationDelivery(ctx, d); ierr != nil {
+				slog.Warn("queue quiet-hours notification failed", "route_id", route.RouteID, "error", ierr)
+				outcome.Status, outcome.Reason, outcome.Error = "failed", "queue_failed", ierr.Error()
+			} else {
+				outcome.Status, outcome.Reason, outcome.DeliveryID = "pending", "quiet_hours", d.DeliveryID
 			}
+			outcomes = append(outcomes, outcome)
 			continue
 		}
-		if _, err := DispatchToRoute(ctx, st, route, alert, client, smtpSend); err != nil {
-			slog.Warn("notification delivery failed", "route_id", route.RouteID, "finding_id", alert.FindingID, "error", err)
+		d, serr := DispatchToRoute(ctx, st, route, alert, client, smtpSend)
+		if serr != nil {
+			slog.Warn("notification delivery failed", "route_id", route.RouteID, "finding_id", alert.FindingID, "error", serr)
+			outcome.Status, outcome.Error = "failed", serr.Error()
+			if d != nil {
+				outcome.DeliveryID = d.DeliveryID
+				if d.Status != "" {
+					outcome.Status = d.Status
+				}
+			}
+			outcomes = append(outcomes, outcome)
+			continue
+		}
+		outcome.Status = "success"
+		if d != nil {
+			outcome.DeliveryID = d.DeliveryID
+		}
+		outcomes = append(outcomes, outcome)
+	}
+	if len(filter) > 0 {
+		for _, id := range opts.RouteIDs {
+			id = strings.TrimSpace(id)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				outcomes = append(outcomes, DispatchOutcome{RouteID: id, Status: "skipped", Reason: "route_not_found"})
+			}
 		}
 	}
+	return outcomes
 }
 
 func newDelivery(route store.NotificationRoute, alert Alert, status string) *store.NotificationDelivery {

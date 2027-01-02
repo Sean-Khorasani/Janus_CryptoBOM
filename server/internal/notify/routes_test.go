@@ -364,6 +364,120 @@ func TestOpsgenieAndTeamsPayloads(t *testing.T) {
 	}
 }
 
+func TestDispatchDetailedOutcomesQuietHoursDedupAndFilters(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	st := newMemRouteStore()
+	now := time.Now().UTC()
+	quietStart := now.Add(-5 * time.Minute).Format("15:04")
+	quietEnd := now.Add(5 * time.Minute).Format("15:04")
+	if quietStart == quietEnd {
+		quietEnd = now.Add(6 * time.Minute).Format("15:04")
+	}
+	st.routes["r-slack"] = store.NotificationRoute{
+		RouteID: "r-slack", TenantID: "acme", Name: "SOC Slack", Channel: "slack",
+		Target: srv.URL, MinSeverity: 5, DedupMinutes: 60, Enabled: true,
+	}
+	st.routes["r-off"] = store.NotificationRoute{
+		RouteID: "r-off", TenantID: "acme", Channel: "webhook", Target: "https://example.invalid", MinSeverity: 1, Enabled: false,
+	}
+	st.routes["r-min"] = store.NotificationRoute{
+		RouteID: "r-min", TenantID: "acme", Channel: "webhook", Target: "https://example.invalid", MinSeverity: 6, Enabled: true,
+	}
+	st.routes["r-quiet"] = store.NotificationRoute{
+		RouteID: "r-quiet", TenantID: "acme", Channel: "webhook", Target: "https://example.invalid", MinSeverity: 1,
+		QuietStart: quietStart, QuietEnd: quietEnd, Enabled: true,
+	}
+	alert := sampleAlert()
+	alert.TenantID = "acme"
+
+	byRoute := func(outcomes []DispatchOutcome) map[string]DispatchOutcome {
+		t.Helper()
+		m := map[string]DispatchOutcome{}
+		for _, o := range outcomes {
+			m[o.RouteID] = o
+		}
+		return m
+	}
+	outcomes := DispatchDetailed(context.Background(), st, "acme", alert, DispatchOptions{}, srv.Client(), nil)
+	if len(outcomes) != 4 {
+		t.Fatalf("outcomes = %+v, want 4", outcomes)
+	}
+	got := byRoute(outcomes)
+	if o := got["r-slack"]; o.Status != "success" || o.DeliveryID == "" || o.Channel != "slack" || o.RouteName != "SOC Slack" {
+		t.Fatalf("slack outcome = %+v", o)
+	}
+	if o := got["r-off"]; o.Status != "skipped" || o.Reason != "disabled" {
+		t.Fatalf("disabled outcome = %+v", o)
+	}
+	if o := got["r-min"]; o.Status != "skipped" || o.Reason != "severity_below_minimum" {
+		t.Fatalf("severity outcome = %+v", o)
+	}
+	if o := got["r-quiet"]; o.Status != "pending" || o.Reason != "quiet_hours" || o.DeliveryID == "" {
+		t.Fatalf("quiet outcome = %+v", o)
+	}
+	if len(st.deliveries) != 2 {
+		t.Fatalf("deliveries after first dispatch = %d, want 2", len(st.deliveries))
+	}
+	pendingSeen := false
+	for _, d := range st.deliveries {
+		if d.RouteID == "r-quiet" && d.Status == "pending" && d.NextAttemptAt != nil {
+			pendingSeen = true
+		}
+	}
+	if !pendingSeen {
+		t.Fatalf("quiet delivery not queued pending: %+v", st.deliveries)
+	}
+
+	// Second dispatch dedups the slack route but queues the dedup-free quiet
+	// route again.
+	outcomes = DispatchDetailed(context.Background(), st, "acme", alert, DispatchOptions{}, srv.Client(), nil)
+	got = byRoute(outcomes)
+	if o := got["r-slack"]; o.Status != "skipped" || o.Reason != "deduplicated" || o.DeliveryID != "" {
+		t.Fatalf("dedup outcome = %+v", o)
+	}
+	mu.Lock()
+	callCount := calls
+	mu.Unlock()
+	if callCount != 1 {
+		t.Fatalf("slack calls = %d, want 1", callCount)
+	}
+
+	// Route filter plus ignore_dedup sends only the selected route.
+	outcomes = DispatchDetailed(context.Background(), st, "acme", alert,
+		DispatchOptions{RouteIDs: []string{"r-slack"}, IgnoreDedup: true}, srv.Client(), nil)
+	if len(outcomes) != 1 || outcomes[0].RouteID != "r-slack" || outcomes[0].Status != "success" {
+		t.Fatalf("filtered outcomes = %+v", outcomes)
+	}
+	mu.Lock()
+	callCount = calls
+	mu.Unlock()
+	if callCount != 2 {
+		t.Fatalf("slack calls after ignore_dedup = %d, want 2", callCount)
+	}
+
+	// Unknown route filter surfaces route_not_found without sending.
+	outcomes = DispatchDetailed(context.Background(), st, "acme", alert,
+		DispatchOptions{RouteIDs: []string{"missing-route"}}, srv.Client(), nil)
+	if len(outcomes) != 1 || outcomes[0].RouteID != "missing-route" ||
+		outcomes[0].Status != "skipped" || outcomes[0].Reason != "route_not_found" {
+		t.Fatalf("missing route outcomes = %+v", outcomes)
+	}
+
+	// Other tenants see none of acme's routes.
+	if other := DispatchDetailed(context.Background(), st, "other", alert, DispatchOptions{}, srv.Client(), nil); len(other) != 0 {
+		t.Fatalf("cross-tenant outcomes = %+v", other)
+	}
+}
+
 func TestNextRetryDelayBounds(t *testing.T) {
 	for attempt := 1; attempt <= 12; attempt++ {
 		d := NextRetryDelay(attempt)

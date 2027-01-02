@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis responder notifications and chat/SIEM/ITSM dispatch (JT-083):
+  `POST /api/crisis/plans/{id}/notify` renders a structured `summary`,
+  `containment` or `verification` alert (plan/scenario/algorithm details,
+  service and action progress counts, containment state, top actions) and
+  sends it through the tenant's notification routes with existing severity,
+  dedup (`crisis-<plan_id>-<event>`), quiet-hours queueing and retry
+  semantics. Supports route filtering (≤50, unknown/cross-tenant `404`),
+  dedup override and dry-run preview without deliveries. Added
+  `notify.DispatchDetailed` with per-route outcomes (`success`, `pending`,
+  `retrying`, `failed`, `skipped` with disabled/severity/dedup/quiet reasons),
+  response delivery counts, `CRISIS_PLAN_NOTIFY` audit, Crisis Response UI
+  **Notify responders** button, handler and notify unit tests, Playwright
+  coverage, and OpenAPI/API reference/GUIDE/CRISIS_RESPONSE updates.
 - Crisis verification and auto-close loop (JT-083): migration 122 adds
   `verified_at`, `verified_by` and `verification_note` to `crisis_actions`.
   `POST /api/crisis/plans/{id}/verify` re-checks current tenant findings and

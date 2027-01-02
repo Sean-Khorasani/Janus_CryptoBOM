@@ -1162,6 +1162,36 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Plan not found in caller tenant }
         '409': { description: Plan is resolved; reopen it before verifying }
+  /api/crisis/plans/{plan_id}/notify:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Crisis response]
+      summary: Dispatch a crisis event through tenant notification routes with dry-run preview (operator/admin; audit CRISIS_PLAN_NOTIFY)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event: { type: string, enum: [summary, containment, verification], default: summary }
+                route_ids:
+                  type: array
+                  maxItems: 50
+                  items: { type: string }
+                  description: Optional route filter; unknown or cross-tenant route IDs return 404
+                ignore_dedup: { type: boolean, description: Bypass the per-route dedup window for this call }
+                dry_run: { type: boolean, description: Render and return the alert without sending or recording deliveries }
+      responses:
+        '200':
+          description: Rendered alert, delivery counts and per-route outcomes (empty results for dry-run)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisNotifyResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant or route ID not found }
   /api/crisis/plans/{plan_id}/cases:
     parameters:
       - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -5520,6 +5550,43 @@ components:
           type: array
           items: { $ref: '#/components/schemas/CrisisVerifyResult' }
         plan: { $ref: '#/components/schemas/CrisisPlan' }
+    CrisisNotifyOutcome:
+      type: object
+      properties:
+        route_id: { type: string }
+        route_name: { type: string }
+        channel: { type: string }
+        status: { type: string, enum: [success, pending, retrying, failed, skipped, error] }
+        reason: { type: string, enum: [disabled, severity_below_minimum, deduplicated, quiet_hours, route_not_found, queue_failed, route_lookup_failed] }
+        delivery_id: { type: string }
+        error: { type: string }
+    CrisisNotifyResponse:
+      type: object
+      properties:
+        plan_id: { type: string }
+        event: { type: string, enum: [summary, containment, verification] }
+        dry_run: { type: boolean }
+        severity: { type: integer, minimum: 1, maximum: 5 }
+        finding_id: { type: string, description: Dedup identity crisis-<plan_id>-<event> }
+        alert:
+          type: object
+          properties:
+            title: { type: string }
+            severity: { type: integer }
+            hostname: { type: string }
+            host_uuid: { type: string }
+            algorithm: { type: string }
+            finding_id: { type: string }
+            description: { type: string }
+            policy_rule: { type: string }
+            tenant_id: { type: string }
+        delivered: { type: integer }
+        queued: { type: integer }
+        skipped: { type: integer }
+        failed: { type: integer }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisNotifyOutcome' }
     CrisisExecuteResponse:
       type: object
       properties:

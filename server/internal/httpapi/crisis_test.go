@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,6 +44,9 @@ type crisisMockStore struct {
 	policyRevisions  int
 	planSeq          int
 	caseSeq          int
+	routes           []store.NotificationRoute
+	deliveries       []store.NotificationDelivery
+	deliverySeq      int
 }
 
 func newCrisisMockStore() *crisisMockStore {
@@ -363,6 +367,70 @@ func (m *crisisMockStore) CreateSOCCase(_ context.Context, c *store.SOCCase) (*s
 	cp.FindingIDs = append([]string(nil), c.FindingIDs...)
 	m.cases = append(m.cases, cp)
 	return &cp, nil
+}
+
+func (m *crisisMockStore) ListNotificationRoutes(_ context.Context, tenantID string) ([]store.NotificationRoute, error) {
+	out := []store.NotificationRoute{}
+	for _, r := range m.routes {
+		if r.TenantID == tenantID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (m *crisisMockStore) GetNotificationRoute(_ context.Context, tenantID, routeID string) (*store.NotificationRoute, error) {
+	for i := range m.routes {
+		if m.routes[i].RouteID == routeID && m.routes[i].TenantID == tenantID {
+			cp := m.routes[i]
+			return &cp, nil
+		}
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *crisisMockStore) InsertNotificationDelivery(_ context.Context, d *store.NotificationDelivery) error {
+	m.deliverySeq++
+	if d.DeliveryID == "" {
+		d.DeliveryID = fmt.Sprintf("deliv-%d", m.deliverySeq)
+	}
+	if d.CreatedAt.IsZero() {
+		d.CreatedAt = time.Now().UTC()
+	}
+	cp := *d
+	cp.Payload = append([]byte(nil), d.Payload...)
+	m.deliveries = append(m.deliveries, cp)
+	return nil
+}
+
+func (m *crisisMockStore) RecordNotificationDeliveryAttempt(_ context.Context, deliveryID, status, lastError string, nextAttemptAt *time.Time, delivered bool) error {
+	for i := range m.deliveries {
+		if m.deliveries[i].DeliveryID == deliveryID {
+			m.deliveries[i].Status = status
+			m.deliveries[i].Attempts++
+			m.deliveries[i].LastError = lastError
+			m.deliveries[i].NextAttemptAt = nextAttemptAt
+			if delivered {
+				now := time.Now().UTC()
+				m.deliveries[i].DeliveredAt = &now
+			}
+			return nil
+		}
+	}
+	return pgx.ErrNoRows
+}
+
+func (m *crisisMockStore) RecentNotificationDelivery(_ context.Context, routeID, findingID string, since time.Time) (bool, error) {
+	for _, d := range m.deliveries {
+		if d.RouteID == routeID && d.FindingID == findingID && !d.CreatedAt.Before(since) && d.Status != "skipped_dedup" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (m *crisisMockStore) ListDueNotificationDeliveries(_ context.Context, _ int) ([]store.NotificationDelivery, error) {
+	return nil, nil
 }
 
 func newCrisisTestAPI(st *crisisMockStore) *API {
@@ -1068,6 +1136,219 @@ func TestCrisisContainmentActivationAndRevert(t *testing.T) {
 	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/plan-1/containment/activate", "", "op-b", "operator", "tenant-b"))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant containment = %d", rec.Code)
+	}
+}
+
+func TestCrisisPlanNotifyPreviewDispatchDedupAndGuards(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	rec := httptest.NewRecorder()
+	api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var plan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	notifyURL := "/api/crisis/plans/" + plan.PlanID + "/notify"
+	doNotify := func(method, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.crisisPlanByID(rec, iamCtxRequest(method, notifyURL, body, "op-a", "operator", "tenant-a"))
+		return rec
+	}
+	if rec := doNotify(http.MethodGet, ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET notify = %d, want 405", rec.Code)
+	}
+	if rec := doNotify(http.MethodPost, "{bad"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad JSON notify = %d, want 400", rec.Code)
+	}
+	if rec := doNotify(http.MethodPost, `{"event":"bogus"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad event notify = %d, want 400", rec.Code)
+	}
+	if rec := doNotify(http.MethodPost, `{"route_ids":[""]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("blank route id notify = %d, want 400", rec.Code)
+	}
+	many := make([]string, 51)
+	for i := range many {
+		many[i] = fmt.Sprintf("r-%d", i)
+	}
+	rawMany, _ := json.Marshal(map[string]any{"route_ids": many})
+	if rec := doNotify(http.MethodPost, string(rawMany)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("too many route ids notify = %d, want 400", rec.Code)
+	}
+	if rec := doNotify(http.MethodPost, `{"route_ids":["missing-route"]}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing route id notify = %d, want 404", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/missing/notify", `{}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing plan notify = %d, want 404", rec.Code)
+	}
+
+	// Dry-run renders the alert without sending or recording deliveries.
+	rec = doNotify(http.MethodPost, `{"dry_run":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dry-run notify = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp crisisNotifyResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.DryRun || resp.Event != "summary" || resp.Severity != 5 ||
+		resp.FindingID != "crisis-"+plan.PlanID+"-summary" ||
+		resp.Delivered != 0 || resp.Queued != 0 || resp.Skipped != 0 || resp.Failed != 0 || len(resp.Results) != 0 {
+		t.Fatalf("dry-run notify response = %+v", resp)
+	}
+	if !strings.HasPrefix(resp.Alert.Title, "Crypto crisis plan: ") || resp.Alert.PolicyRule != "JANUS-CRISIS-PLAN" ||
+		resp.Alert.Hostname != "crisis-response" || resp.Alert.HostUUID != plan.PlanID ||
+		resp.Alert.TenantID != "tenant-a" || !strings.Contains(resp.Alert.Algorithm, "RSA") ||
+		!strings.Contains(resp.Alert.Description, "Plan "+plan.PlanID+" (active)") ||
+		!strings.Contains(resp.Alert.Description, "Containment: inactive") ||
+		!strings.Contains(resp.Alert.Description, "Top actions:") {
+		t.Fatalf("dry-run alert = %+v", resp.Alert)
+	}
+	if len(st.deliveries) != 0 {
+		t.Fatalf("dry-run created deliveries: %+v", st.deliveries)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_NOTIFY" ||
+		!strings.Contains(last.Details, "plan_id="+plan.PlanID+" event=summary tenant=tenant-a dry_run=true route_ids=all delivered=0 queued=0 skipped=0 failed=0 finding_id=crisis-"+plan.PlanID+"-summary") {
+		t.Fatalf("dry-run audit = %+v", last)
+	}
+
+	// Active containment state is rendered in containment events.
+	activated := time.Now().UTC().Truncate(time.Second)
+	stored := st.plans[plan.PlanID]
+	stored.ContainmentPolicyVersion = "crisis-" + plan.PlanID
+	stored.PreviousPolicyVersion = "t"
+	stored.ContainmentActivatedBy = "op-a"
+	stored.ContainmentActivatedAt = &activated
+
+	var slackCalls int
+	var slackBody string
+	slackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slackCalls++
+		var buf strings.Builder
+		if _, err := io.Copy(&buf, r.Body); err == nil {
+			slackBody = buf.String()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slackSrv.Close()
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer failSrv.Close()
+	st.routes = []store.NotificationRoute{
+		{RouteID: "r-slack", TenantID: "tenant-a", Name: "SOC Slack", Channel: "slack", Target: slackSrv.URL, MinSeverity: 4, DedupMinutes: 60, Enabled: true},
+		{RouteID: "r-disabled", TenantID: "tenant-a", Name: "Disabled", Channel: "webhook", Target: "https://example.invalid", MinSeverity: 1, Enabled: false},
+		{RouteID: "r-high", TenantID: "tenant-a", Name: "Too high min", Channel: "webhook", Target: "https://example.invalid", MinSeverity: 6, Enabled: true},
+		{RouteID: "r-err", TenantID: "tenant-a", Name: "Failing", Channel: "slack", Target: failSrv.URL, MinSeverity: 1, DedupMinutes: 0, Enabled: true},
+		{RouteID: "r-other-tenant", TenantID: "tenant-b", Name: "Other", Channel: "slack", Target: slackSrv.URL, MinSeverity: 1, Enabled: true},
+	}
+	api.notifyClient = slackSrv.Client()
+
+	// Cross-tenant route id is not found.
+	if rec := doNotify(http.MethodPost, `{"route_ids":["r-other-tenant"]}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant route id notify = %d, want 404", rec.Code)
+	}
+
+	rec = doNotify(http.MethodPost, `{"event":"containment"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("containment notify = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Event != "containment" || resp.FindingID != "crisis-"+plan.PlanID+"-containment" ||
+		resp.Delivered != 1 || resp.Queued != 0 || resp.Skipped != 2 || resp.Failed != 1 || len(resp.Results) != 4 {
+		t.Fatalf("containment notify response = %+v", resp)
+	}
+	if !strings.HasPrefix(resp.Alert.Title, "Crypto crisis containment: ") || resp.Alert.PolicyRule != "JANUS-CRISIS-CONTAINMENT" ||
+		!strings.Contains(resp.Alert.Description, "Containment: active crisis-"+plan.PlanID+" (previous t) by op-a at "+activated.Format("2006-01-02T15:04:05Z")) {
+		t.Fatalf("containment alert = %+v", resp.Alert)
+	}
+	outcomes := map[string]int{}
+	for i, outcome := range resp.Results {
+		outcomes[outcome.RouteID] = i
+		if outcome.RouteID == "r-other-tenant" {
+			t.Fatalf("other tenant route delivered: %+v", resp.Results)
+		}
+	}
+	if o := resp.Results[outcomes["r-slack"]]; o.Status != "success" || o.Channel != "slack" || o.DeliveryID == "" || o.Error != "" {
+		t.Fatalf("slack outcome = %+v", o)
+	}
+	if o := resp.Results[outcomes["r-disabled"]]; o.Status != "skipped" || o.Reason != "disabled" {
+		t.Fatalf("disabled outcome = %+v", o)
+	}
+	if o := resp.Results[outcomes["r-high"]]; o.Status != "skipped" || o.Reason != "severity_below_minimum" {
+		t.Fatalf("severity outcome = %+v", o)
+	}
+	if o := resp.Results[outcomes["r-err"]]; o.Status != "retrying" || o.DeliveryID == "" || !strings.Contains(o.Error, "status 500") {
+		t.Fatalf("error outcome = %+v", o)
+	}
+	if slackCalls != 1 || !strings.Contains(slackBody, "Crypto crisis containment:") ||
+		!strings.Contains(slackBody, resp.FindingID) || !strings.Contains(slackBody, "JANUS-CRISIS-CONTAINMENT") {
+		t.Fatalf("slack calls=%d body=%s", slackCalls, slackBody)
+	}
+	if len(st.deliveries) != 2 {
+		t.Fatalf("deliveries = %+v, want 2", st.deliveries)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_NOTIFY" ||
+		!strings.Contains(last.Details, "event=containment tenant=tenant-a dry_run=false route_ids=all delivered=1 queued=0 skipped=2 failed=1") {
+		t.Fatalf("containment audit = %+v", last)
+	}
+
+	// A repeated event is deduplicated for the slack route.
+	rec = doNotify(http.MethodPost, `{"event":"containment"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dedup notify = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Delivered != 0 || resp.Skipped != 3 || resp.Failed != 1 {
+		t.Fatalf("dedup notify response = %+v", resp)
+	}
+	for _, outcome := range resp.Results {
+		if outcome.RouteID == "r-slack" && (outcome.Status != "skipped" || outcome.Reason != "deduplicated") {
+			t.Fatalf("dedup slack outcome = %+v", outcome)
+		}
+	}
+	if slackCalls != 1 {
+		t.Fatalf("slack calls after dedup = %d, want 1", slackCalls)
+	}
+
+	// Route filter + ignore_dedup sends only the selected route immediately.
+	rec = doNotify(http.MethodPost, `{"event":"containment","route_ids":["r-slack"],"ignore_dedup":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("filtered notify = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Delivered != 1 || resp.Skipped != 0 || resp.Failed != 0 || len(resp.Results) != 1 || resp.Results[0].RouteID != "r-slack" {
+		t.Fatalf("filtered notify response = %+v", resp)
+	}
+	if slackCalls != 2 {
+		t.Fatalf("slack calls after ignore_dedup = %d, want 2", slackCalls)
+	}
+	if last := st.audits[len(st.audits)-1]; !strings.Contains(last.Details, "route_ids=r-slack delivered=1") {
+		t.Fatalf("filtered audit = %+v", last)
+	}
+
+	// Verification event renders with its own rule/dedup key.
+	rec = doNotify(http.MethodPost, `{"event":"verification","dry_run":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("verification preview = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.FindingID != "crisis-"+plan.PlanID+"-verification" ||
+		!strings.HasPrefix(resp.Alert.Title, "Crypto crisis verification: ") ||
+		resp.Alert.PolicyRule != "JANUS-CRISIS-VERIFY" {
+		t.Fatalf("verification alert = %+v", resp)
 	}
 }
 
