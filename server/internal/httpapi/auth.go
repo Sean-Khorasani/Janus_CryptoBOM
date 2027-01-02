@@ -210,12 +210,13 @@ func AuthMiddleware(secret []byte, agentSecret []byte, disableAuth bool, revoked
 
 // SharedTokenVerifier resolves an API token (jn_...) to an identity and, when
 // the token is bound to a permission group, its scoped permissions.
-type SharedTokenVerifier func(ctx context.Context, token string) (username, role, tenant, departmentID string, permissions []string, scoped bool, ok bool)
+type SharedTokenVerifier func(ctx context.Context, token string) (username, role, tenant, departmentID string, permissions []string, scoped bool, tokenID string, rateLimitPerMinute int, ok bool)
 
 // AuthMiddlewareWithTokens is AuthMiddleware plus API service-account token
 // verification. JWTs remain the primary browser session mechanism; tokens with
 // the "jn_" prefix are looked up by hash and carry their own role/tenant scope.
 func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth bool, revokedBefore func(context.Context, string) int64, agentVerify func(*http.Request) bool, tokenVerify SharedTokenVerifier) func(http.Handler) http.Handler {
+	tokenQuotas := newTokenQuotaLimiter()
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if disableAuth {
@@ -285,7 +286,22 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 			}
 
 			if tokenVerify != nil && strings.HasPrefix(parts[1], "jn_") {
-				if tokenUser, tokenRole, tokenTenant, tokenDepartment, tokenPermissions, tokenScoped, ok := tokenVerify(r.Context(), parts[1]); ok {
+				if tokenUser, tokenRole, tokenTenant, tokenDepartment, tokenPermissions, tokenScoped, tokenID, rateLimit, ok := tokenVerify(r.Context(), parts[1]); ok {
+					if rateLimit > 0 {
+						allowed, remaining, retryAfter, resetUnix := tokenQuotas.Allow(tokenID, rateLimit, time.Now())
+						w.Header().Set("X-RateLimit-Limit", strconv.Itoa(rateLimit))
+						w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+						w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(resetUnix, 10))
+						if !allowed {
+							w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+							w.Header().Set("Content-Type", "application/json")
+							w.WriteHeader(http.StatusTooManyRequests)
+							_ = json.NewEncoder(w).Encode(map[string]string{
+								"error": "API token rate limit exceeded", "retry_after": strconv.Itoa(retryAfter),
+							})
+							return
+						}
+					}
 					ctx := context.WithValue(r.Context(), UserContextKey, tokenUser)
 					ctx = context.WithValue(ctx, RoleContextKey, tokenRole)
 					ctx = context.WithValue(ctx, TenantContextKey, tokenTenant)

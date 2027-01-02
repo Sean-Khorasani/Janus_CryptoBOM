@@ -13,8 +13,8 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
     { name: "cases:write", description: "Manage SOC cases and evidence" },
     { name: "findings:read", description: "View findings and analytics" },
   ];
-  const tokens: Array<{ token_id: string; name: string; prefix: string; role: string; permission_group_id?: string | null; created_at: string }> = [
-    { token_id: "tok-existing", name: "existing-ci", prefix: "jn_abc123456", role: "viewer", created_at: "2027-01-01T00:00:00Z" },
+  const tokens: Array<{ token_id: string; name: string; prefix: string; role: string; permission_group_id?: string | null; rate_limit_per_minute?: number; created_at: string }> = [
+    { token_id: "tok-existing", name: "existing-ci", prefix: "jn_abc123456", role: "viewer", rate_limit_per_minute: 0, created_at: "2027-01-01T00:00:00Z" },
   ];
   const tenants = [
     { tenant_id: "default", name: "Default", status: "active", created_at: "2026-12-01T00:00:00Z" },
@@ -129,17 +129,19 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
       if (method === "GET") return route.fulfill({ status: 200, json: tokens });
       if (method === "POST") {
         captured.token = request.postDataJSON();
-        const body = captured.token as { name: string; role: string; permission_group_id?: string };
+        const body = captured.token as { name: string; role: string; permission_group_id?: string; rate_limit_per_minute?: number };
         const tokenId = `tok-new-${tokens.length + 1}`;
         tokens.push({
           token_id: tokenId, name: body.name, prefix: "jn_new123456", role: body.role,
-          permission_group_id: body.permission_group_id || null, created_at: "2027-01-01T01:00:00Z",
+          permission_group_id: body.permission_group_id || null, rate_limit_per_minute: body.rate_limit_per_minute || 0,
+          created_at: "2027-01-01T01:00:00Z",
         });
         return route.fulfill({
           status: 201,
           json: {
             token: "jn_new-secret-token-value", token_id: tokenId, name: body.name, prefix: "jn_new123456",
             role: body.role, tenant_id: "default", permission_group_id: body.permission_group_id || null,
+            rate_limit_per_minute: body.rate_limit_per_minute || 0,
           },
         });
       }
@@ -270,10 +272,12 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await page.getByLabel("API token name").fill("automation");
   await page.getByLabel("API token role").selectOption("operator");
   await page.getByLabel("API token expiry hours").fill("24");
+  await page.getByLabel("API token rate limit per minute").fill("120");
   await page.getByRole("button", { name: "Create API token" }).click();
   await expect(page.getByText("jn_new-secret-token-value")).toBeVisible();
-  expect(captured.token).toMatchObject({ name: "automation", role: "operator", expires_in_hours: 24 });
+  expect(captured.token).toMatchObject({ name: "automation", role: "operator", expires_in_hours: 24, rate_limit_per_minute: 120 });
   await expect(page.getByText("automation", { exact: true })).toBeVisible();
+  await expect(page.getByRole("row", { name: /automation/ })).toContainText("120/min");
   await page.getByRole("button", { name: "Revoke API token automation" }).click();
   await expect(page.getByText("Revoked API token automation")).toBeVisible();
   expect(captured.revokeTokenId).toBe("tok-new-3");

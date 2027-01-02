@@ -29,7 +29,7 @@ func TestAPITokenRotateLive(t *testing.T) {
 	exp := time.Now().Add(24 * time.Hour)
 	tok := &APIToken{
 		TokenID: "tok-" + tenant, Name: "ci", Prefix: "jn_oldprefix", TokenHash: "old-hash",
-		Role: "operator", TenantID: tenant, CreatedBy: "admin", ExpiresAt: &exp,
+		Role: "operator", TenantID: tenant, CreatedBy: "admin", ExpiresAt: &exp, RateLimitPerMinute: 45,
 	}
 	if err := pg.CreateAPIToken(ctx, tok); err != nil {
 		t.Fatalf("create token: %v", err)
@@ -39,15 +39,27 @@ func TestAPITokenRotateLive(t *testing.T) {
 		t.Fatalf("rotate: %v", err)
 	}
 	if rotated.TokenID != tok.TokenID || rotated.Name != "ci" || rotated.Role != "operator" ||
-		rotated.TenantID != tenant || rotated.Prefix != "jn_newprefix" || rotated.TokenHash != "new-hash" || rotated.LastUsedAt != nil {
+		rotated.TenantID != tenant || rotated.Prefix != "jn_newprefix" || rotated.TokenHash != "new-hash" || rotated.LastUsedAt != nil ||
+		rotated.RateLimitPerMinute != 45 {
 		t.Fatalf("rotated token = %+v", rotated)
 	}
 	if _, err := pg.GetAPITokenByHash(ctx, "old-hash"); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("old hash lookup err = %v, want ErrNoRows", err)
 	}
 	byNew, err := pg.GetAPITokenByHash(ctx, "new-hash")
-	if err != nil || byNew.TokenID != tok.TokenID || byNew.Role != "operator" {
+	if err != nil || byNew.TokenID != tok.TokenID || byNew.Role != "operator" || byNew.RateLimitPerMinute != 45 {
 		t.Fatalf("new hash lookup = %+v err=%v", byNew, err)
+	}
+	updated, err := pg.UpdateAPITokenRateLimit(ctx, tenant, tok.TokenID, 15)
+	if err != nil || updated.RateLimitPerMinute != 15 || updated.TokenID != tok.TokenID {
+		t.Fatalf("update rate limit = %+v err=%v", updated, err)
+	}
+	byNew, err = pg.GetAPITokenByHash(ctx, "new-hash")
+	if err != nil || byNew.RateLimitPerMinute != 15 {
+		t.Fatalf("rate limit not persisted: %+v err=%v", byNew, err)
+	}
+	if _, err := pg.UpdateAPITokenRateLimit(ctx, other, tok.TokenID, 5); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant rate limit err = %v, want ErrNoRows", err)
 	}
 	if _, err := pg.RotateAPIToken(ctx, tok.TokenID, other, "cross-hash", "jn_cross"); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("cross-tenant rotate err = %v, want ErrNoRows", err)
@@ -59,6 +71,9 @@ func TestAPITokenRotateLive(t *testing.T) {
 	}
 	if _, err := pg.RotateAPIToken(ctx, tok.TokenID, tenant, "revoked-hash", "jn_revoked"); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("revoked rotate err = %v, want ErrNoRows", err)
+	}
+	if _, err := pg.UpdateAPITokenRateLimit(ctx, tenant, tok.TokenID, 5); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("revoked rate limit err = %v, want ErrNoRows", err)
 	}
 	// Expired token cannot rotate.
 	past := time.Now().Add(-time.Hour)

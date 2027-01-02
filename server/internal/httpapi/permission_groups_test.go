@@ -378,7 +378,7 @@ func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
 			if lastAudit.Action != "IAM_API_TOKEN_CREATE" || !strings.Contains(lastAudit.Details, "permission_group="+group.GroupID) {
 				t.Fatalf("scoped token create audit = %+v", lastAudit)
 			}
-			actor, role, tenant, _, perms, scoped, ok := api.verifyAPIToken(context.Background(), resp.Token)
+			actor, role, tenant, _, perms, scoped, _, _, ok := api.verifyAPIToken(context.Background(), resp.Token)
 			if !ok || !scoped || actor != "api-token:cases-ci" || role != "viewer" || tenant != "tenant-a" ||
 				strings.Join(perms, ",") != "cases:read,cases:write" {
 				t.Fatalf("verify scoped token = %q %q %q %v scoped=%v ok=%v", actor, role, tenant, perms, scoped, ok)
@@ -414,7 +414,7 @@ func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
 			if err != nil || len(updated.Permissions) != 1 {
 				t.Fatalf("update group = %+v err=%v", updated, err)
 			}
-			_, _, _, _, perms, scoped, ok = api.verifyAPIToken(context.Background(), resp.Token)
+			_, _, _, _, perms, scoped, _, _, ok = api.verifyAPIToken(context.Background(), resp.Token)
 			if !ok || !scoped || strings.Join(perms, ",") != "findings:read" {
 				t.Fatalf("verify after group update = %v scoped=%v ok=%v", perms, scoped, ok)
 			}
@@ -444,7 +444,7 @@ func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
 			if w.Code != http.StatusOK {
 				t.Fatalf("revoke scoped token = %d %s", w.Code, w.Body.String())
 			}
-			if _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), resp.Token); ok {
+			if _, _, _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), resp.Token); ok {
 				t.Fatal("revoked scoped token must not verify")
 			}
 		}
@@ -460,7 +460,7 @@ func TestAPITokenPermissionScopingLiveResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(st.groups, group.GroupID)
-	if _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), raw); ok {
+	if _, _, _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), raw); ok {
 		t.Fatal("token with missing permission group must not verify")
 	}
 }

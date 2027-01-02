@@ -249,6 +249,7 @@ env > file > default chain — so a single config file can fully configure the s
 | `JANUS_<ROLE>_TENANT` | `default` | Tenant a role login is scoped to (WP-020); rides in the JWT and filters all reads, the migration write path, and WS events. Manage tenants via `GET/POST /api/tenants`; map agents with `janus-server agent enroll --tenant <id>` |
 | `JANUS_CORS_ORIGIN` | `http://localhost:5173` | Dashboard origin for CORS |
 | `JANUS_API_RATE_LIMIT_PER_MIN` | `600` | Global per-client-IP REST rate limit (OPS-002); `0` disables. Auth endpoints keep a stricter 20/min. Set `JANUS_TRUSTED_PROXIES` behind a reverse proxy so each real client keeps its own budget |
+| `rate_limit_per_minute` (API token) | `0` (global only) | Per-token fixed one-minute request quota set on token creation or via `PATCH /api/admin/api-tokens/{token_id}` (0–100000); limited tokens return `X-RateLimit-Limit`/`X-RateLimit-Remaining`/`X-RateLimit-Reset` and `429` with `Retry-After` when exhausted, independent of the global per-IP limit |
 | `JANUS_TENANT_MAX_INFLIGHT` | `256` | Per-replica, per-tenant simultaneous in-flight HTTP request cap; excess requests fail fast with `429` `code:tenant_concurrency_limit` and `Retry-After: 1` instead of queueing behind slow/wedged requests. `0` (or negative, clamped to `0`) disables. `/api/ws` long-lived WebSockets are exempt. With N replicas cluster-wide capacity scales with N and traffic distribution |
 | `JANUS_USER_MAX_INFLIGHT` | `64` | Per-user (scoped by tenant + username) simultaneous in-flight HTTP request cap; excess requests fail fast with `429` `code:user_concurrency_limit` and `Retry-After: 1`. `0` disables. `/api/ws` is exempt |
 | `JANUS_TRUSTED_PROXIES` | - | Comma-separated proxy IP/CIDR entries trusted to supply `X-Forwarded-For`. Resolves the effective client IP (right-most untrusted hop, fail-closed on malformed chains) for rate limits, login audit records and request logs; untrusted peers and empty config ignore forwarding headers. Example behind Arremon on loopback: `127.0.0.0/8,::1/128` |
@@ -515,7 +516,7 @@ tokens cannot be assigned groups; unknown/cross-tenant ids return `400`): token
 verification resolves the group live on every request, so group permission
 changes apply immediately, rotation preserves the binding, active (non-revoked)
 token assignments block group deletion with `409`, and tokens whose group is
-missing fail closed.
+missing fail closed. API tokens also support per-token fixed one-minute request quotas (`rate_limit_per_minute`, 0 = global only) set on `POST /api/admin/api-tokens` or updated with `PATCH /api/admin/api-tokens/{token_id}` (audit `IAM_API_TOKEN_QUOTA_UPDATE`); limited tokens return `X-RateLimit-Limit`/`X-RateLimit-Remaining`/`X-RateLimit-Reset` headers and `429` with `Retry-After` when their window is exhausted, independently of the global per-IP rate limit.
 
 Permission groups can optionally carry a `department_id` scope (validated
 against caller-tenant departments; department-scoped groups may hold

@@ -2647,9 +2647,10 @@ paths:
                 role: { type: string, enum: [viewer, operator, admin], default: viewer }
                 expires_in_hours: { type: integer, minimum: 0, maximum: 43800, description: 0 = no expiry }
                 permission_group_id: { type: string, nullable: true, description: Optional tenant permission group id; resolved live per request; rejected for admin-role tokens and unknown/cross-tenant groups }
+                rate_limit_per_minute: { type: integer, minimum: 0, maximum: 100000, default: 0, description: Per-token fixed one-minute request quota (0 = use global JANUS_API_RATE_LIMIT_PER_MIN only); exceeded requests return 429 with Retry-After and X-RateLimit-* headers }
       responses:
         '201':
-          description: Created; includes plaintext once, token_id, prefix, permission_group_id and scope
+          description: Created; includes plaintext once, token_id, prefix, permission_group_id, rate_limit_per_minute and scope
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Tenant API-token quota reached }
@@ -2660,6 +2661,30 @@ paths:
         - { name: id, in: query, required: true, schema: { type: string } }
       responses:
         '200': { description: Revoked }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Active token not found in caller tenant }
+  /api/admin/api-tokens/{token_id}:
+    patch:
+      tags: [Admin & governance]
+      summary: Update an active API token per-minute rate limit in the caller tenant (admin; audit IAM_API_TOKEN_QUOTA_UPDATE)
+      parameters:
+        - { name: token_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rate_limit_per_minute]
+              properties:
+                rate_limit_per_minute: { type: integer, minimum: 0, maximum: 100000, description: 0 disables the per-token limit (global limit still applies) }
+      responses:
+        '200':
+          description: Updated token metadata with rate_limit_per_minute
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/APIToken' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Active token not found in caller tenant }
@@ -5625,6 +5650,7 @@ components:
         expires_at: { type: string, format: date-time, nullable: true }
         revoked_at: { type: string, format: date-time, nullable: true }
         last_used_at: { type: string, format: date-time, nullable: true }
+        rate_limit_per_minute: { type: integer, minimum: 0, description: Per-token one-minute request quota (0 = global limit only) }
     Overview:
       type: object
       properties:

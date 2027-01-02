@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -205,6 +206,18 @@ func (m *iamMockStore) RevokeAPIToken(_ context.Context, tokenID, tenantID strin
 	now := time.Now()
 	tok.RevokedAt = &now
 	return true, nil
+}
+
+func (m *iamMockStore) UpdateAPITokenRateLimit(_ context.Context, tenantID, tokenID string, limit int) (*store.APIToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tok, ok := m.tokensByID[tokenID]
+	if !ok || tok.TenantID != tenantID || tok.RevokedAt != nil {
+		return nil, pgx.ErrNoRows
+	}
+	tok.RateLimitPerMinute = limit
+	cp := *tok
+	return &cp, nil
 }
 
 func (m *iamMockStore) TouchAPIToken(_ context.Context, tokenID string) error {
@@ -416,6 +429,55 @@ func TestAPITokenAuthMiddleware(t *testing.T) {
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("expired API token: got %d, want 401", w.Code)
 	}
+
+	// Per-token rate limit: two allowed requests per minute then 429 with Retry-After.
+	limitedRaw := "jn_" + strings.Repeat("cd", 32)
+	if err := st.CreateAPIToken(context.Background(), &store.APIToken{
+		TokenID: "tok-limited", Name: "limited-runner", Prefix: limitedRaw[:12], TokenHash: tokenHash(limitedRaw),
+		Role: "viewer", TenantID: "acme", RateLimitPerMinute: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		req = httptest.NewRequest(http.MethodGet, "/api/assets", nil)
+		req.Header.Set("Authorization", "Bearer "+limitedRaw)
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("limited request %d: got %d body=%s", i+1, w.Code, w.Body.String())
+		}
+		if w.Header().Get("X-RateLimit-Limit") != "2" || w.Header().Get("X-RateLimit-Remaining") != fmt.Sprintf("%d", 1-i) || w.Header().Get("X-RateLimit-Reset") == "" {
+			t.Fatalf("rate limit headers %d = %v", i+1, w.Header())
+		}
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/assets", nil)
+	req.Header.Set("Authorization", "Bearer "+limitedRaw)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("X-RateLimit-Remaining") != "0" || w.Header().Get("Retry-After") == "" ||
+		!strings.Contains(w.Body.String(), "API token rate limit exceeded") {
+		t.Fatalf("limited third request = %d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+	}
+	// A different unlimited token is unaffected by the limited token's quota.
+	unlimitedRaw := "jn_" + strings.Repeat("ef", 32)
+	if err := st.CreateAPIToken(context.Background(), &store.APIToken{
+		TokenID: "tok-unlimited", Name: "unlimited-runner", Prefix: unlimitedRaw[:12], TokenHash: tokenHash(unlimitedRaw),
+		Role: "viewer", TenantID: "acme",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		req = httptest.NewRequest(http.MethodGet, "/api/assets", nil)
+		req.Header.Set("Authorization", "Bearer "+unlimitedRaw)
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("unlimited request %d: got %d", i+1, w.Code)
+		}
+		if w.Header().Get("X-RateLimit-Limit") != "" {
+			t.Fatalf("unlimited token should not emit rate limit headers: %v", w.Header())
+		}
+	}
 }
 
 func TestAdminAPITokensLifecycle(t *testing.T) {
@@ -423,31 +485,32 @@ func TestAdminAPITokensLifecycle(t *testing.T) {
 	api := &API{store: st, revoked: newRevocationCache()}
 
 	req := iamCtxRequest(http.MethodPost, "/api/admin/api-tokens",
-		`{"name":"ci-runner","role":"operator","expires_in_hours":24}`, "admin", "admin", "tenant-a")
+		`{"name":"ci-runner","role":"operator","expires_in_hours":24,"rate_limit_per_minute":60}`, "admin", "admin", "tenant-a")
 	w := httptest.NewRecorder()
 	api.adminAPITokens(w, req)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create token: got %d, body %s", w.Code, w.Body.String())
 	}
 	var created struct {
-		Token   string `json:"token"`
-		TokenID string `json:"token_id"`
-		Prefix  string `json:"prefix"`
-		Role    string `json:"role"`
+		Token              string `json:"token"`
+		TokenID            string `json:"token_id"`
+		Prefix             string `json:"prefix"`
+		Role               string `json:"role"`
+		RateLimitPerMinute int    `json:"rate_limit_per_minute"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(created.Token, "jn_") || len(created.Token) < 60 || created.Prefix != created.Token[:12] {
+	if !strings.HasPrefix(created.Token, "jn_") || len(created.Token) < 60 || created.Prefix != created.Token[:12] || created.RateLimitPerMinute != 60 {
 		t.Fatalf("unexpected token creation response: %+v", created)
 	}
 	// Only the hash is stored, and a real stored record must resolve through the verifier.
 	stored, err := st.GetAPITokenByHash(context.Background(), tokenHash(created.Token))
-	if err != nil || stored.TokenID != created.TokenID || stored.TenantID != "tenant-a" {
+	if err != nil || stored.TokenID != created.TokenID || stored.TenantID != "tenant-a" || stored.RateLimitPerMinute != 60 {
 		t.Fatalf("stored token = %+v err=%v", stored, err)
 	}
-	actor, role, tenant, _, _, scoped, ok := api.verifyAPIToken(context.Background(), created.Token)
-	if !ok || scoped || actor != "api-token:ci-runner" || role != "operator" || tenant != "tenant-a" {
+	actor, role, tenant, _, _, scoped, tokenID, rateLimit, ok := api.verifyAPIToken(context.Background(), created.Token)
+	if !ok || scoped || actor != "api-token:ci-runner" || role != "operator" || tenant != "tenant-a" || tokenID != created.TokenID || rateLimit != 60 {
 		t.Fatalf("verify created token = %q %q %q scoped=%v ok=%v", actor, role, tenant, scoped, ok)
 	}
 
@@ -469,7 +532,7 @@ func TestAdminAPITokensLifecycle(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant revoke: got %d, want 404", w.Code)
 	}
-	if _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), created.Token); !ok {
+	if _, _, _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), created.Token); !ok {
 		t.Fatal("token should still be active after cross-tenant revoke attempt")
 	}
 
@@ -480,7 +543,7 @@ func TestAdminAPITokensLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("revoke: got %d, body %s", w.Code, w.Body.String())
 	}
-	if _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), created.Token); ok {
+	if _, _, _, _, _, _, _, _, ok := api.verifyAPIToken(context.Background(), created.Token); ok {
 		t.Fatal("revoked token must not verify")
 	}
 	req = iamCtxRequest(http.MethodDelete, "/api/admin/api-tokens?id="+created.TokenID, "", "admin", "admin", "tenant-a")
@@ -496,6 +559,61 @@ func TestAdminAPITokensLifecycle(t *testing.T) {
 	api.adminAPITokens(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid role: got %d, want 400", w.Code)
+	}
+
+	// Rate-limit validation on create and PATCH quota update.
+	for _, body := range []string{
+		`{"name":"bad-limit","role":"viewer","rate_limit_per_minute":-1}`,
+		`{"name":"bad-limit","role":"viewer","rate_limit_per_minute":100001}`,
+	} {
+		req = iamCtxRequest(http.MethodPost, "/api/admin/api-tokens", body, "admin", "admin", "tenant-a")
+		w = httptest.NewRecorder()
+		api.adminAPITokens(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "rate_limit_per_minute") {
+			t.Fatalf("invalid rate limit %s: got %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	req = iamCtxRequest(http.MethodPost, "/api/admin/api-tokens", `{"name":"patchable","role":"viewer","rate_limit_per_minute":75}`, "admin", "admin", "tenant-a")
+	w = httptest.NewRecorder()
+	api.adminAPITokens(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create patchable token: got %d %s", w.Code, w.Body.String())
+	}
+	var patchable struct {
+		Token   string `json:"token"`
+		TokenID string `json:"token_id"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &patchable)
+	for _, tc := range []struct{ body, msg string }{
+		{`{}`, "rate_limit_per_minute is required"},
+		{`{"rate_limit_per_minute":-1}`, "rate_limit_per_minute is required"},
+		{`{"rate_limit_per_minute":100001}`, "rate_limit_per_minute is required"},
+	} {
+		req = iamCtxRequest(http.MethodPatch, "/api/admin/api-tokens/"+patchable.TokenID, tc.body, "admin", "admin", "tenant-a")
+		w = httptest.NewRecorder()
+		api.adminAPITokenByID(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.msg) {
+			t.Fatalf("patch validation %s: got %d %s", tc.body, w.Code, w.Body.String())
+		}
+	}
+	req = iamCtxRequest(http.MethodPatch, "/api/admin/api-tokens/"+patchable.TokenID, `{"rate_limit_per_minute":25}`, "admin", "admin", "tenant-a")
+	w = httptest.NewRecorder()
+	api.adminAPITokenByID(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"rate_limit_per_minute":25`) {
+		t.Fatalf("patch quota: got %d %s", w.Code, w.Body.String())
+	}
+	if last := st.audit[len(st.audit)-1]; last.Action != "IAM_API_TOKEN_QUOTA_UPDATE" || !strings.Contains(last.Details, "rate_limit_per_minute=25") {
+		t.Fatalf("quota audit = %+v", last)
+	}
+	_, _, _, _, _, _, patchedID, patchedLimit, ok := api.verifyAPIToken(context.Background(), patchable.Token)
+	if !ok || patchedID != patchable.TokenID || patchedLimit != 25 {
+		t.Fatalf("patched token verify id=%q limit=%d ok=%v", patchedID, patchedLimit, ok)
+	}
+	req = iamCtxRequest(http.MethodPatch, "/api/admin/api-tokens/"+patchable.TokenID, `{"rate_limit_per_minute":10}`, "admin", "admin", "tenant-b")
+	w = httptest.NewRecorder()
+	api.adminAPITokenByID(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant patch quota: got %d", w.Code)
 	}
 }
 

@@ -62,6 +62,7 @@ type APIToken = {
   prefix?: string;
   role: string;
   permission_group_id?: string | null;
+  rate_limit_per_minute?: number;
   created_at?: string;
   expires_at?: string;
   revoked_at?: string;
@@ -181,7 +182,7 @@ export function AdminConsole() {
   const [tokensError, setTokensError] = useState("");
   const [tokenStatus, setTokenStatus] = useState("");
   const [issuedToken, setIssuedToken] = useState("");
-  const [tokenForm, setTokenForm] = useState({ name: "", role: "viewer", expires_in_hours: "0", permission_group_id: "" });
+  const [tokenForm, setTokenForm] = useState({ name: "", role: "viewer", expires_in_hours: "0", permission_group_id: "", rate_limit_per_minute: "0" });
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantsError, setTenantsError] = useState("");
@@ -547,12 +548,13 @@ export function AdminConsole() {
           name: tokenForm.name.trim(),
           role: tokenForm.role,
           expires_in_hours: Number(tokenForm.expires_in_hours) || 0,
-          permission_group_id: tokenForm.permission_group_id
+          permission_group_id: tokenForm.permission_group_id,
+          rate_limit_per_minute: Number(tokenForm.rate_limit_per_minute) || 0
         })
       });
       setIssuedToken(created.token);
       setTokenStatus(`Created API token ${created.name}; it is shown once below.`);
-      setTokenForm({ name: "", role: "viewer", expires_in_hours: "0", permission_group_id: "" });
+      setTokenForm({ name: "", role: "viewer", expires_in_hours: "0", permission_group_id: "", rate_limit_per_minute: "0" });
       await loadTokens();
     } catch (error) {
       setTokenStatus(`API token creation failed: ${error instanceof Error ? error.message : "request failed"}`);
@@ -1032,7 +1034,7 @@ export function AdminConsole() {
               <table className="w-full text-left text-xs">
                 <caption className="sr-only">Scoped API tokens in the caller tenant</caption>
                 <thead className="text-[#697469] dark:text-[#8fa991]">
-                  <tr><th className="py-1">Name</th><th>Prefix</th><th>Role</th><th>Permission group</th><th>Created</th><th>Expires</th><th>Last used</th><th>Actions</th></tr>
+                  <tr><th className="py-1">Name</th><th>Prefix</th><th>Role</th><th>Permission group</th><th>Rate limit</th><th>Created</th><th>Expires</th><th>Last used</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {tokens.map(token => (
@@ -1041,6 +1043,7 @@ export function AdminConsole() {
                       <td className="font-mono">{token.prefix || "-"}</td>
                       <td>{token.role}</td>
                       <td>{permissionGroupName(token.permission_group_id)}</td>
+                      <td>{token.rate_limit_per_minute ? `${token.rate_limit_per_minute}/min` : "global"}</td>
                       <td>{formatTime(token.created_at)}</td>
                       <td>{token.expires_at ? formatTime(token.expires_at) : "never"}</td>
                       <td>{formatTime(token.last_used_at)}</td>
@@ -1061,12 +1064,12 @@ export function AdminConsole() {
                     </tr>
                   ))}
                   {tokens.length === 0 && (
-                    <tr><td colSpan={8} className="py-2 text-[#697469] dark:text-[#8fa991]">No API tokens issued.</td></tr>
+                    <tr><td colSpan={9} className="py-2 text-[#697469] dark:text-[#8fa991]">No API tokens issued.</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
-            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-5" onSubmit={event => void submitToken(event)} aria-label="Create API token">
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-6" onSubmit={event => void submitToken(event)} aria-label="Create API token">
               <label className="flex flex-col gap-1">
                 <span>Token name</span>
                 <input aria-label="API token name" className={inputClass} value={tokenForm.name} onChange={event => setTokenForm(prev => ({ ...prev, name: event.target.value }))} required />
@@ -1089,6 +1092,10 @@ export function AdminConsole() {
               <label className="flex flex-col gap-1">
                 <span>Expires in hours (0 = never)</span>
                 <input aria-label="API token expiry hours" type="number" min={0} max={43800} className={inputClass} value={tokenForm.expires_in_hours} onChange={event => setTokenForm(prev => ({ ...prev, expires_in_hours: event.target.value }))} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Rate limit / min (0 = global)</span>
+                <input aria-label="API token rate limit per minute" type="number" min={0} max={100000} className={inputClass} value={tokenForm.rate_limit_per_minute} onChange={event => setTokenForm(prev => ({ ...prev, rate_limit_per_minute: event.target.value }))} />
               </label>
               <div className="flex items-end">
                 <button type="submit" className={primaryClass}>Create API token</button>

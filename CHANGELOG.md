@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Per-API-token rate quotas (JT-054): migration 131 adds
+  `rate_limit_per_minute` (0 = global limit only) to `api_tokens`;
+  `POST /api/admin/api-tokens` accepts `rate_limit_per_minute` (0–100000) and
+  `PATCH /api/admin/api-tokens/{token_id}` updates an active token's quota
+  (audit `IAM_API_TOKEN_QUOTA_UPDATE`, rotate preserves the quota). Token
+  verification returns the token ID and quota; the auth middleware enforces a
+  per-token fixed one-minute window, emitting `X-RateLimit-Limit`,
+  `X-RateLimit-Remaining` and `X-RateLimit-Reset`, and returns `429` with
+  `Retry-After` and a JSON error when exhausted while unlimited tokens and
+  other tokens' buckets are unaffected. Admin Console adds a rate-limit input
+  and table column. Added middleware quota tests, admin lifecycle/PATCH/rotate
+  tests, live Postgres round-trip/update/cross-tenant/revoked tests (passed),
+  Playwright admin-console coverage; OpenAPI/API_REFERENCE/GUIDE updated.
 - Agentless SSH scan UI (JT-050): Fleet Command adds `AgentlessScanPanel` to
   manage tenant SSH credentials (create/edit/delete, blank secret preserves
   stored secret, passphrase clear), pinned-fingerprint targets, target-scoped

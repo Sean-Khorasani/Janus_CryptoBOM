@@ -142,7 +142,7 @@ func TestPermissionGroupDepartmentValidationAndTokenScope(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	actor, role, tenant, dept, perms, scoped, ok := api.verifyAPIToken(t.Context(), raw)
+	actor, role, tenant, dept, perms, scoped, _, _, ok := api.verifyAPIToken(t.Context(), raw)
 	if !ok || !scoped || actor != "api-token:dept-ci" || role != "viewer" || tenant != "tenant-a" ||
 		dept != "dept-root" || strings.Join(perms, ",") != "inventory:read" {
 		t.Fatalf("verify dept-scoped API token = %q %q %q %q %v scoped=%v ok=%v", actor, role, tenant, dept, perms, scoped, ok)
@@ -173,7 +173,7 @@ func TestPermissionGroupDepartmentValidationAndTokenScope(t *testing.T) {
 	if err != nil || updated.DepartmentID != "" {
 		t.Fatalf("clear group department = %+v err=%v", updated, err)
 	}
-	_, _, _, dept, _, _, ok = api.verifyAPIToken(t.Context(), raw)
+	_, _, _, dept, _, _, _, _, ok = api.verifyAPIToken(t.Context(), raw)
 	if !ok || dept != "" {
 		t.Fatalf("cleared group API token dept=%q ok=%v", dept, ok)
 	}

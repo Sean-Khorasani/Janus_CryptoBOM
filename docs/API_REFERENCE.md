@@ -218,10 +218,18 @@ on any route that accepts a JWT; the token's role and tenant scope the request
 (`viewer`/`operator`/`admin`), or `permission_group_id` scopes it to that
 tenant permission group's live permissions. Revoke with `DELETE /api/admin/api-tokens?id=…`.
 Rotate an active token with `POST /api/admin/api-tokens/{token_id}/rotate`: hash
-and prefix are replaced in place (name/role/tenant/expiry/permission group
-preserved), the new plaintext is returned once, the previous token stops
+and prefix are replaced in place (name/role/tenant/expiry/permission group and
+`rate_limit_per_minute` preserved), the new plaintext is returned once, the
+previous token stops
 authenticating immediately, `IAM_API_TOKEN_ROTATE` is audited, and
-revoked/expired/cross-tenant tokens return `404`. Expired or revoked tokens
+revoked/expired/cross-tenant tokens return `404`. Set or change a token's
+per-minute request quota with `PATCH /api/admin/api-tokens/{token_id}`
+(`{"rate_limit_per_minute": N}`, 0–100000, `0` = global limit only; audit
+`IAM_API_TOKEN_QUOTA_UPDATE`). Limited tokens emit `X-RateLimit-Limit`,
+`X-RateLimit-Remaining` and `X-RateLimit-Reset` on every authenticated request
+and return `429` with `Retry-After` and `{"error":"API token rate limit
+exceeded","retry_after":"…"}` when the fixed one-minute window is exhausted;
+each token has its own bucket and unlimited tokens are unaffected. Expired or revoked tokens
 return `401`. API-token actors cannot manage their own password or MFA
 (`/api/auth/change-password`, `/api/auth/mfa/*`).
 
@@ -463,7 +471,8 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET/PUT/DELETE | `/api/admin/permission-groups/{group_id}` | admin | get / update name/description/permissions/department scope (department-scoped groups limited to inventory/findings/cases permissions; update revokes sessions of assigned users and audits `IAM_PERMISSION_GROUP_UPDATE`) / delete unassigned group (assigned to users or active API tokens -> `409`, audit `IAM_PERMISSION_GROUP_DELETE`); cross-tenant ids return `404` |
 | GET/POST | `/api/admin/break-glass` | admin | list caller-tenant break-glass emergency accounts with computed `status` (`active`/`expired`/`revoked`), `active`, expiry and creator / mint a short-lived admin account (`reason` 1-256 chars, `ttl_minutes` default 60 range 5-240, quota-checked; requires `X-Janus-Step-Up`, `403` `code:step_up_required` otherwise) returning generated `username`, one-time `password` (bcrypt-hashed, never logged) and `expires_at`; audit `IAM_BREAK_GLASS_CREATE` |
 | DELETE | `/api/admin/break-glass/{username}` | admin | revoke a caller-tenant break-glass account (requires `X-Janus-Step-Up`): disables the local user, advances the shared session-revocation cutoff, audits `IAM_BREAK_GLASS_REVOKE`; `404` unknown/cross-tenant, `409` already revoked |
-| GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once; optional `permission_group_id` binds a tenant permission group resolved live on each request, rejected for admin-role tokens or unknown/cross-tenant groups; rotate preserves the binding) / revoke by `?id=` (tenant-scoped) |
+| GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once; optional `permission_group_id` binds a tenant permission group resolved live on each request, rejected for admin-role tokens or unknown/cross-tenant groups; optional `rate_limit_per_minute` 0–100000 default 0 = global limit only; rotate preserves the binding and quota) / revoke by `?id=` (tenant-scoped) |
+| PATCH | `/api/admin/api-tokens/{token_id}` | admin | update an active token's per-minute rate quota `{rate_limit_per_minute: 0–100000}` (0 disables per-token limiting); returns updated metadata, audits `IAM_API_TOKEN_QUOTA_UPDATE`, `400` invalid, `403` non-admin, `404` missing/revoked/cross-tenant |
 | POST | `/api/admin/api-tokens/{token_id}/rotate` | admin | rotate an active, non-expired `jn_` API token in the caller tenant: replaces hash/prefix in place (preserving name/role/tenant/expiry), returns new plaintext once, immediately invalidates the previous token, audits `IAM_API_TOKEN_ROTATE`; `404` for missing/revoked/expired/cross-tenant tokens |
 | GET/PUT/DELETE | `/api/admin/oidc-config` | admin | per-tenant OIDC provider config (`issuer_url`, `client_id`, masked `client_secret`, `redirect_url`, scopes, allowed domains, group claim/mappings, default role); masked secret echoed back is preserved; audit-logged |
 | GET/PUT/DELETE | `/api/admin/ldap-config` | admin | per-tenant LDAP/AD config (`enabled`, `url` ldaps or localhost/StartTLS ldap, `start_tls`, `bind_dn`, encrypted/masked/preserved `bind_password`, `base_dn`, `user_filter` containing `{username}`, username/email/display/group attributes, `default_role`, `group_role_mappings`); GET returns `{configured:false}` view when absent; audit `LDAP_CONFIG_UPDATE`/`LDAP_CONFIG_DELETE`; includes last sync status/error/counts |
