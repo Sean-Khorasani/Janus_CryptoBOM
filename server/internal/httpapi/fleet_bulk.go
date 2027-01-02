@@ -20,6 +20,7 @@ var fleetBulkActions = map[string]bool{
 	"scan-pause":     true,
 	"scan-resume":    true,
 	"scan-cancel":    true,
+	"upgrade":        true,
 	"assign-profile": true,
 }
 
@@ -53,7 +54,7 @@ func (a *API) fleetGroupBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !fleetBulkActions[req.Action] {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action must be scan-now, scan-pause, scan-resume, scan-cancel or assign-profile"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action must be scan-now, scan-pause, scan-resume, scan-cancel, upgrade or assign-profile"})
 		return
 	}
 	if req.Action == "assign-profile" {

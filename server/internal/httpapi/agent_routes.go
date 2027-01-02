@@ -261,10 +261,10 @@ func (a *API) agentEnqueueCommand(w http.ResponseWriter, r *http.Request, hostUU
 	// HMAC-signed mutation path.
 	allowed := map[string]bool{
 		"scan-now": true, "scan-pause": true, "scan-resume": true,
-		"scan-cancel": true, "scan-target": true,
+		"scan-cancel": true, "scan-target": true, "upgrade": true,
 	}
 	if !allowed[req.Command] {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported command; expected scan-now|scan-pause|scan-resume|scan-cancel|scan-target"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported command; expected scan-now|scan-pause|scan-resume|scan-cancel|scan-target|upgrade"})
 		return
 	}
 	if req.Command == "scan-target" && strings.TrimSpace(req.Path) == "" {

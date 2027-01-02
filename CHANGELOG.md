@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Bulk upgrade trigger (JT-050): added agent control verb `upgrade`
+  (`apply_control_command` sets an atomic update-request flag; daemon idle loop
+  runs an immediate signed update check/apply when `auto_update` is enabled,
+  otherwise logs a warning) and exposed it through group bulk operations
+  (`POST /api/fleet/groups/bulk` action `upgrade`), single-agent command enqueue
+  (`POST /api/agents/{id}/commands {"command":"upgrade"}`), and the Agent Groups
+  panel **Bulk upgrade** action. Upgrade commands use the durable
+  `janus-agent` control queue with per-agent progress and the existing
+  signed-manifest/rollout-policy gates. Added Rust control-verb test, handler
+  bulk operation test, Playwright coverage, and API/OpenAPI/GUIDE/CHANGELOG
+  updates.
 - Group-targeted agent update rollouts (JT-050): migration 127 adds
   `target_group_ids` to `agent_update_policies`. `GET/PUT
   /api/tenant/update-policy` accepts optional `target_group_ids` (≤50

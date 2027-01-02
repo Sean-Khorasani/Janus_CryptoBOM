@@ -527,6 +527,14 @@ export function AgentGroupsPanel() {
                 </button>
                 <button
                   type="button"
+                  disabled={loading}
+                  onClick={() => void runBulk(group, "upgrade")}
+                  className="text-[10px] font-semibold text-[#0e6b4a] underline disabled:opacity-50 dark:text-[#8fe3b8]"
+                >
+                  Bulk upgrade
+                </button>
+                <button
+                  type="button"
                   disabled={loading || !group.profile_id}
                   onClick={() => void runBulk(group, "assign-profile")}
                   className="text-[10px] font-semibold text-[#0e6b4a] underline disabled:opacity-50 dark:text-[#8fe3b8]"

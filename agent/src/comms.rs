@@ -66,6 +66,7 @@ pub struct ControlCommand {
 pub enum ControlAction {
     None,
     ScanNow,
+    UpdateNow,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -134,6 +135,14 @@ pub fn apply_control_command(command: &ControlCommand) -> Option<ControlOutcome>
                 success: true,
                 output: "Scan cancellation requested".to_string(),
                 action: ControlAction::None,
+            }
+        }
+        "upgrade" => {
+            crate::discovery::status::request_update();
+            ControlOutcome {
+                success: true,
+                output: "Update check requested; the agent will verify the signed update manifest and rollout policy".to_string(),
+                action: ControlAction::UpdateNow,
             }
         }
         other => ControlOutcome {
@@ -1233,6 +1242,13 @@ mod remote_config_tests {
         assert!(crate::discovery::status::is_cancelled());
         crate::discovery::status::clear_cancel();
         crate::discovery::status::set_paused(false);
+
+        let upgrade = apply_control_command(&command("upgrade", "")).unwrap();
+        assert!(upgrade.success);
+        assert_eq!(upgrade.action, ControlAction::UpdateNow);
+        assert!(upgrade.output.contains("Update check requested"));
+        assert!(crate::discovery::status::take_update_request());
+        assert!(!crate::discovery::status::take_update_request());
     }
 }
 

@@ -536,14 +536,20 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
                 ca_cert: cfg.tls_ca_cert.clone(),
             };
             refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
+            let update_requested = discovery::status::take_update_request();
             if cfg.auto_update {
                 let now = unix_now_secs();
-                if last_update_check_unix == 0
+                if update_requested
+                    || last_update_check_unix == 0
                     || now - last_update_check_unix >= cfg.update_check_interval_seconds as i64
                 {
                     last_update_check_unix = now;
                     maybe_apply_signed_update(&cfg, &reg.host_uuid, &db, args.once).await;
                 }
+            } else if update_requested {
+                logging::warn(
+                    "upgrade command requested but auto_update is disabled; ignoring update trigger",
+                );
             }
             if waited >= cfg.scan_interval_seconds && !discovery::status::is_paused() {
                 break;

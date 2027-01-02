@@ -11,6 +11,9 @@ static SCAN_PAUSE: AtomicBool = AtomicBool::new(false);
 // loop or the gRPC stream); consumed by the daemon wait loop to start a scan
 // promptly rather than waiting for the next scheduled interval.
 static SCAN_REQUESTED: AtomicBool = AtomicBool::new(false);
+// Set by the `upgrade` control verb; consumed by the daemon idle loop to run
+// an immediate signed update check/apply instead of waiting for the interval.
+static UPDATE_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// Request an immediate scan (scan-now / scan-target).
 pub fn request_scan() {
@@ -19,6 +22,14 @@ pub fn request_scan() {
 /// Consume a pending immediate-scan request.
 pub fn take_scan_request() -> bool {
     SCAN_REQUESTED.swap(false, Ordering::SeqCst)
+}
+/// Request an immediate signed update check (upgrade control verb).
+pub fn request_update() {
+    UPDATE_REQUESTED.store(true, Ordering::SeqCst);
+}
+/// Consume a pending immediate-update request.
+pub fn take_update_request() -> bool {
+    UPDATE_REQUESTED.swap(false, Ordering::SeqCst)
 }
 /// Request the in-progress scan to stop early (it uploads partial results).
 pub fn request_cancel() {

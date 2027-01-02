@@ -4826,7 +4826,7 @@ paths:
   /api/fleet/groups/bulk:
     post:
       tags: [Fleet & inventory]
-      summary: Apply a bulk action to every current member of a tenant agent group (operator/admin; audit FLEET_BULK_OPERATION_CREATE)
+      summary: Apply a bulk action to every current member of a tenant agent group, including durable control commands (scan verbs, upgrade) and profile assignment (operator/admin; audit FLEET_BULK_OPERATION_CREATE)
       requestBody:
         required: true
         content:
@@ -4836,7 +4836,7 @@ paths:
               required: [group_id, action]
               properties:
                 group_id: { type: string }
-                action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, assign-profile] }
+                action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, upgrade, assign-profile] }
                 profile_id: { type: string, description: Required for assign-profile; must belong to caller tenant }
       responses:
         '202':
@@ -5938,7 +5938,7 @@ components:
         operation_id: { type: string, format: uuid }
         group_id: { type: string }
         group_name: { type: string }
-        action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, assign-profile] }
+        action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, upgrade, assign-profile] }
         profile_id: { type: string }
         status: { type: string, enum: [queued, in_progress, completed, partially_completed, failed, rolled_back, rollback_partial] }
         actor: { type: string }

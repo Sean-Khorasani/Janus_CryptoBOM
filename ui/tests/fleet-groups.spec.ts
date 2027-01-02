@@ -48,18 +48,19 @@ test("agent groups create, preview, edit and delete with config inheritance", as
     if (path === "/api/fleet/groups/bulk" && request.method() === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
       bulkPosts.push(body);
-      const scan = body.action === "scan-now";
+      const scanLike = body.action === "scan-now" || body.action === "upgrade";
+      const opId = body.action === "scan-now" ? "op-1" : body.action === "upgrade" ? "op-3" : "op-2";
       const op = {
-        operation_id: scan ? "op-1" : "op-2",
+        operation_id: opId,
         group_id: body.group_id,
         group_name: "Finance Windows Servers",
         action: body.action,
         profile_id: body.profile_id,
-        status: scan ? "queued" : "completed",
+        status: scanLike ? "queued" : "completed",
         total_items: 1,
-        completed_items: scan ? 0 : 1,
+        completed_items: scanLike ? 0 : 1,
         failed_items: 0,
-        pending_items: scan ? 1 : 0,
+        pending_items: scanLike ? 1 : 0,
         rolled_back_items: 0,
       };
       bulkOps = [op, ...bulkOps];
@@ -208,6 +209,13 @@ test("agent groups create, preview, edit and delete with config inheritance", as
   expect(rollbacks).toEqual(["op-2"]);
   await expect(bulkPanel).toContainText("rolled_back · 0/1 completed, 1 rolled back");
   await expect(bulkPanel.getByRole("button", { name: "Rollback" })).toHaveCount(0);
+
+  await panel.getByRole("button", { name: "Bulk upgrade" }).click();
+  await expect(panel.getByRole("status")).toContainText(
+    "Bulk upgrade (op-3) for Finance Windows Servers: queued — 1 agent(s), 0 completed, 0 failed, 1 pending.",
+  );
+  expect(bulkPosts[2]).toEqual({ group_id: "grp-1", action: "upgrade" });
+  await expect(bulkPanel).toContainText("upgrade · Finance Windows Servers · queued · 0/1 completed, 1 pending");
 
   await panel.getByRole("button", { name: "Delete group Finance Windows Servers" }).click();
   await expect(panel.getByRole("status")).toContainText("Deleted agent group Finance Windows Servers.");
