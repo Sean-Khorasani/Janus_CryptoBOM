@@ -118,6 +118,8 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     drillExports: [] as string[],
     narratives: [] as Array<{ plan_id: string; body: Record<string, unknown> }>,
     narrativeReviews: [] as Array<{ id: string; body: Record<string, unknown> }>,
+    narrativeEdits: [] as Array<{ id: string; body: Record<string, unknown> }>,
+    revisionLoads: [] as string[],
   };
   const drillHistory: Array<Record<string, unknown>> = [];
   const drillReports = new Map<string, Record<string, unknown>>();
@@ -197,6 +199,9 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     advisory_only: true,
     human_review_required: true,
     model: "gpt-4o-mini",
+    audience: "executive",
+    edited: false,
+    edit_count: 0,
     executive_summary: "Prioritize Payments and verify remediation before resolving the Q-Day plan.",
     key_risks: ["RSA exposure remains in Payments.", "Containment policy is inactive."],
     recommended_next_steps: ["Activate containment if approved.", "Run fresh scans and review verification evidence."],
@@ -207,9 +212,10 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
       bounded_evidence: true, max_evidence_bytes: 65536, dlp_sanitized: true,
       injection_detected: false, injection_marker_count: 0, llm_attempted: true,
       llm_validated: true, schema_valid: true, citations_valid: true, citation_count: 3,
-      prompt_name: "crisis-narrative", prompt_version: "1.0",
+      prompt_name: "crisis-narrative", prompt_version: "1.1",
     },
   });
+  let narrativeState: Record<string, unknown> = { ...narrativeBase() };
 
   await page.route("**/api/**", route => {
     const request = route.request();
@@ -365,21 +371,51 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     if (path === "/api/crisis/plans/plan-1/narrative" && method === "POST") {
       const body = (request.postDataJSON() || {}) as Record<string, unknown>;
       captured.narratives.push({ plan_id: "plan-1", body });
-      return route.fulfill({ status: 200, json: narrativeBase() });
+      narrativeState = { ...narrativeBase(), audience: String(body.audience || "executive") };
+      return route.fulfill({ status: 200, json: narrativeState });
+    }
+    if (path === "/api/crisis/narratives/narr-1/revisions" && method === "GET") {
+      captured.revisionLoads.push(url.search);
+      return route.fulfill({
+        status: 200,
+        json: [
+          {
+            revision_id: "rev-1", narrative_id: "narr-1", revision_number: 1,
+            edited_by: "admin-crisis", edit_note: "Clarify response",
+            created_at: "2027-07-01T09:28:00Z", report: narrativeState,
+          },
+        ],
+      });
+    }
+    if (path === "/api/crisis/narratives/narr-1" && method === "PUT") {
+      const body = (request.postDataJSON() || {}) as Record<string, unknown>;
+      captured.narrativeEdits.push({ id: "narr-1", body });
+      narrativeState = {
+        ...narrativeState,
+        executive_summary: String(body.executive_summary || ""),
+        key_risks: Array.isArray(body.key_risks) ? body.key_risks : [],
+        recommended_next_steps: Array.isArray(body.recommended_next_steps) ? body.recommended_next_steps : [],
+        review_status: "pending_review",
+        review_note: "",
+        reviewed_by: "",
+        edited: true,
+        edited_by: "admin-crisis",
+        edited_at: "2027-07-01T09:28:00Z",
+        edit_count: Number(narrativeState.edit_count || 0) + 1,
+      };
+      return route.fulfill({ status: 200, json: narrativeState });
     }
     if (path === "/api/crisis/narratives/narr-1/review" && method === "POST") {
       const body = (request.postDataJSON() || {}) as Record<string, unknown>;
       captured.narrativeReviews.push({ id: "narr-1", body });
-      return route.fulfill({
-        status: 200,
-        json: {
-          ...narrativeBase(),
-          review_status: String(body.decision || "pending_review"),
-          review_note: String(body.note || ""),
-          reviewed_by: "admin-crisis",
-          reviewed_at: "2027-07-01T09:27:00Z",
-        },
-      });
+      narrativeState = {
+        ...narrativeState,
+        review_status: String(body.decision || "pending_review"),
+        review_note: String(body.note || ""),
+        reviewed_by: "admin-crisis",
+        reviewed_at: "2027-07-01T09:27:00Z",
+      };
+      return route.fulfill({ status: 200, json: narrativeState });
     }
     if (path === "/api/crisis/plans/plan-1/notify" && method === "POST") {
       const body = (request.postDataJSON() || {}) as Record<string, unknown>;
@@ -613,11 +649,12 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(page.getByTestId("crisis-narrative-guardrails")).toContainText("Advisory only");
   await expect(page.getByTestId("crisis-narrative-guardrails")).toContainText("human review required");
   await expect(page.getByTestId("crisis-narrative-guardrails")).toContainText("bounded evidence (65536 B)");
+  await expect(page.getByTestId("crisis-narrative-audience")).toContainText("Audience: executive");
   await expect(page.getByTestId("crisis-narrative-guardrails")).toContainText("injection markers 0");
   await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
     "Generated advisory narrative (llm).",
   );
-  expect(captured.narratives).toEqual([{ plan_id: "plan-1", body: {} }]);
+  expect(captured.narratives).toEqual([{ plan_id: "plan-1", body: { audience: "executive" } }]);
   await expect(page.getByTestId("crisis-narrative-review-status")).toHaveText("pending review");
   await page.getByLabel("Narrative review note").fill("Reviewed by incident commander");
   await page.getByRole("button", { name: "Approve narrative" }).click();
@@ -625,8 +662,58 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(page.getByTestId("crisis-narrative-review-meta")).toContainText("Reviewed by admin-crisis");
   await expect(page.getByTestId("crisis-narrative-review-meta")).toContainText("Reviewed by incident commander");
   await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText("Narrative narr-1 approved.");
+
+  // Generate a technical-audience variant, then manually edit it with revision snapshot and review reset.
+  await page.getByLabel("Narrative audience").selectOption("technical");
+  await page.getByRole("button", { name: "Generate narrative" }).click();
+  await expect(page.getByTestId("crisis-narrative-audience")).toContainText("Audience: technical");
+  await expect(page.getByTestId("crisis-narrative-review-status")).toHaveText("pending review");
+  expect(captured.narratives).toEqual([
+    { plan_id: "plan-1", body: { audience: "executive" } },
+    { plan_id: "plan-1", body: { audience: "technical" } },
+  ]);
+  await page.getByRole("button", { name: "Edit narrative" }).click();
+  await expect(page.getByTestId("crisis-narrative-edit-form")).toBeVisible();
+  await page.getByLabel("Narrative edit summary").fill("Manually clarified summary.");
+  await page.getByLabel("Narrative edit risks").fill("Edited risk one\nEdited risk two");
+  await page.getByLabel("Narrative edit steps").fill("Edited step one\nEdited step two");
+  await page.getByLabel("Narrative edit note").fill("Clarify response");
+  await page.getByRole("button", { name: "Save narrative" }).click();
+  await expect(page.getByTestId("crisis-narrative-edit-form")).toBeHidden();
+  await expect(page.getByTestId("crisis-narrative-summary")).toHaveText("Manually clarified summary.");
+  await expect(page.getByTestId("crisis-narrative-risks")).toContainText("Edited risk one");
+  await expect(page.getByTestId("crisis-narrative-risks")).toContainText("Edited risk two");
+  await expect(page.getByTestId("crisis-narrative-steps")).toContainText("Edited step one");
+  await expect(page.getByTestId("crisis-narrative-steps")).toContainText("Edited step two");
+  await expect(page.getByTestId("crisis-narrative-audience")).toContainText("Audience: technical");
+  await expect(page.getByTestId("crisis-narrative-audience")).toContainText("edited by admin-crisis");
+  await expect(page.getByTestId("crisis-narrative-audience")).toContainText("(1 edit)");
+  await expect(page.getByTestId("crisis-narrative-review-status")).toHaveText("pending review");
+  await expect(page.getByTestId("crisis-narrative-revisions")).toContainText("Revision 1");
+  await expect(page.getByTestId("crisis-narrative-revisions")).toContainText("Clarify response");
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
+    "Narrative narr-1 edited; review reset to pending.",
+  );
+  expect(captured.narrativeEdits).toEqual([
+    {
+      id: "narr-1",
+      body: {
+        executive_summary: "Manually clarified summary.",
+        key_risks: ["Edited risk one", "Edited risk two"],
+        recommended_next_steps: ["Edited step one", "Edited step two"],
+        note: "Clarify response",
+      },
+    },
+  ]);
+  expect(captured.revisionLoads).toEqual(["?limit=20"]);
+  await page.getByLabel("Narrative review note").fill("Final approval");
+  await page.getByRole("button", { name: "Approve narrative" }).click();
+  await expect(page.getByTestId("crisis-narrative-review-status")).toHaveText("approved");
+  await expect(page.getByTestId("crisis-narrative-summary")).toHaveText("Manually clarified summary.");
+  await expect(page.getByTestId("crisis-narrative-review-meta")).toContainText("Reviewed by admin-crisis");
   expect(captured.narrativeReviews).toEqual([
     { id: "narr-1", body: { decision: "approved", note: "Reviewed by incident commander" } },
+    { id: "narr-1", body: { decision: "approved", note: "Final approval" } },
   ]);
 
   // Resolve and reopen plan status.

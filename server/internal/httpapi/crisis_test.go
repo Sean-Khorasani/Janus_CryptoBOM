@@ -26,51 +26,53 @@ import (
 
 type crisisMockStore struct {
 	store.Store
-	assets           []store.Asset
-	metadata         []store.AssetMetadata
-	findings         []store.Finding
-	suggestions      []store.LLMSuggestion
-	migrations       []store.Migration
-	plans            map[string]*crisis.Plan
-	planOrder        []string
-	drills           map[string]*store.CrisisDrill
-	drillOrder       []string
-	rules            map[string]*store.CrisisTriggerRule
-	ruleOrder        []string
-	ruleSeq          int
-	wavePlans        []store.WavePlan
-	slaPolicies      []store.CaseSLAPolicy
-	narratives       map[string]*store.CrisisNarrativeRecord
-	narrativeOrder   []string
-	narrativeSeq     int
-	audits           []store.AuditLog
-	cases            []store.SOCCase
-	commands         []*pb.MigrationCommand
-	lastChangeTicket string
-	settings         *store.TenantSettings
-	settingsErr      error
-	windows          []store.MitigationWindow
-	approvalPolicy   *store.MigrationApprovalPolicy
-	policyErr        error
-	policyState      map[string]string
-	policyProfiles   map[string]map[string]string
-	policyRevisions  int
-	planSeq          int
-	caseSeq          int
-	routes           []store.NotificationRoute
-	deliveries       []store.NotificationDelivery
-	deliverySeq      int
+	assets             []store.Asset
+	metadata           []store.AssetMetadata
+	findings           []store.Finding
+	suggestions        []store.LLMSuggestion
+	migrations         []store.Migration
+	plans              map[string]*crisis.Plan
+	planOrder          []string
+	drills             map[string]*store.CrisisDrill
+	drillOrder         []string
+	rules              map[string]*store.CrisisTriggerRule
+	ruleOrder          []string
+	ruleSeq            int
+	wavePlans          []store.WavePlan
+	slaPolicies        []store.CaseSLAPolicy
+	narratives         map[string]*store.CrisisNarrativeRecord
+	narrativeOrder     []string
+	narrativeSeq       int
+	narrativeRevisions map[string][]store.CrisisNarrativeRevision
+	audits             []store.AuditLog
+	cases              []store.SOCCase
+	commands           []*pb.MigrationCommand
+	lastChangeTicket   string
+	settings           *store.TenantSettings
+	settingsErr        error
+	windows            []store.MitigationWindow
+	approvalPolicy     *store.MigrationApprovalPolicy
+	policyErr          error
+	policyState        map[string]string
+	policyProfiles     map[string]map[string]string
+	policyRevisions    int
+	planSeq            int
+	caseSeq            int
+	routes             []store.NotificationRoute
+	deliveries         []store.NotificationDelivery
+	deliverySeq        int
 }
 
 func newCrisisMockStore() *crisisMockStore {
 	now := time.Now().UTC()
 	return &crisisMockStore{
-		plans:          map[string]*crisis.Plan{},
-		drills:         map[string]*store.CrisisDrill{},
-		rules:          map[string]*store.CrisisTriggerRule{},
-		narratives:     map[string]*store.CrisisNarrativeRecord{},
-		policyState:    map[string]string{},
-		policyProfiles: map[string]map[string]string{},
+		plans:              map[string]*crisis.Plan{},
+		drills:             map[string]*store.CrisisDrill{},
+		rules:              map[string]*store.CrisisTriggerRule{},
+		narratives:         map[string]*store.CrisisNarrativeRecord{},
+		narrativeRevisions: map[string][]store.CrisisNarrativeRevision{},
+		policyState:        map[string]string{},
+		policyProfiles:     map[string]map[string]string{},
 		assets: []store.Asset{
 			{HostUUID: "h1", Hostname: "web-1"},
 			{HostUUID: "h3", Hostname: "app-1"},
@@ -303,6 +305,10 @@ func cloneCrisisNarrativeRecord(n *store.CrisisNarrativeRecord, withReport bool)
 		t := *n.ReviewedAt
 		c.ReviewedAt = &t
 	}
+	if n.EditedAt != nil {
+		t := *n.EditedAt
+		c.EditedAt = &t
+	}
 	return c
 }
 
@@ -319,6 +325,9 @@ func (m *crisisMockStore) CreateCrisisNarrative(_ context.Context, n *store.Cris
 	}
 	if n.ReviewStatus == "" {
 		n.ReviewStatus = "pending_review"
+	}
+	if n.Audience == "" {
+		n.Audience = "executive"
 	}
 	if n.CreatedAt.IsZero() {
 		n.CreatedAt = time.Now().UTC()
@@ -384,6 +393,58 @@ func (m *crisisMockStore) ReviewCrisisNarrative(_ context.Context, tenantID, nar
 	n.ReviewedAt = &t
 	c := cloneCrisisNarrativeRecord(n, false)
 	return &c, nil
+}
+
+func (m *crisisMockStore) EditCrisisNarrative(_ context.Context, tenantID, narrativeID string, report json.RawMessage, editedBy, note string, now time.Time) (*store.CrisisNarrativeRecord, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	n, ok := m.narratives[narrativeID]
+	if !ok || n.TenantID != tenantID {
+		return nil, pgx.ErrNoRows
+	}
+	if len(report) == 0 {
+		return nil, fmt.Errorf("empty crisis narrative report")
+	}
+	ts := now.UTC()
+	n.EditCount++
+	n.EditedBy = editedBy
+	n.EditedAt = &ts
+	n.ReviewStatus = "pending_review"
+	n.ReviewNote = ""
+	n.ReviewedBy = ""
+	n.ReviewedAt = nil
+	n.Report = append(json.RawMessage(nil), report...)
+	rev := store.CrisisNarrativeRevision{
+		RevisionID: fmt.Sprintf("rev-%s-%d", n.NarrativeID, n.EditCount), TenantID: n.TenantID,
+		NarrativeID: n.NarrativeID, RevisionNumber: n.EditCount, EditedBy: editedBy, EditNote: note,
+		Report: append(json.RawMessage(nil), report...), CreatedAt: ts,
+	}
+	m.narrativeRevisions[narrativeID] = append(m.narrativeRevisions[narrativeID], rev)
+	c := cloneCrisisNarrativeRecord(n, true)
+	return &c, nil
+}
+
+func (m *crisisMockStore) ListCrisisNarrativeRevisions(_ context.Context, tenantID, narrativeID string, limit int) ([]store.CrisisNarrativeRevision, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	n, ok := m.narratives[narrativeID]
+	if !ok || n.TenantID != tenantID {
+		return []store.CrisisNarrativeRevision{}, nil
+	}
+	revs := m.narrativeRevisions[narrativeID]
+	out := []store.CrisisNarrativeRevision{}
+	for i := len(revs) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, revs[i])
+	}
+	return out, nil
 }
 
 func (m *crisisMockStore) ListCaseSLAPolicies(_ context.Context, tenantID string) ([]store.CaseSLAPolicy, error) {
@@ -2932,7 +2993,8 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fallback.SchemaVersion != crisisNarrativeSchemaVersion || fallback.NarrativeID == "" ||
-		fallback.PlanID != plan.PlanID || fallback.ReviewStatus != "pending_review" ||
+		fallback.PlanID != plan.PlanID || fallback.Audience != "executive" || fallback.Edited || fallback.EditCount != 0 ||
+		fallback.ReviewStatus != "pending_review" ||
 		fallback.Source != "deterministic_fallback" || fallback.LLMUsed || !fallback.AdvisoryOnly ||
 		!fallback.HumanReviewRequired || fallback.FallbackReason != "llm_disabled" || fallback.Model != "" ||
 		!strings.Contains(fallback.ExecutiveSummary, "Q-Day narrative plan") ||
@@ -2948,7 +3010,7 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 		fallback.Guardrails.InjectionMarkerCount != 0 || fallback.Guardrails.LLMAttempted ||
 		fallback.Guardrails.LLMValidated || !fallback.Guardrails.SchemaValid || !fallback.Guardrails.CitationsValid ||
 		fallback.Guardrails.CitationCount != len(fallback.Citations) ||
-		fallback.Guardrails.PromptName != "crisis-narrative" || fallback.Guardrails.PromptVersion != "1.0" {
+		fallback.Guardrails.PromptName != "crisis-narrative" || fallback.Guardrails.PromptVersion != "1.1" {
 		t.Fatalf("fallback guardrails = %+v", fallback.Guardrails)
 	}
 	last := st.audits[len(st.audits)-1]
@@ -2959,7 +3021,7 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 		t.Fatalf("fallback narrative audit = %+v", last)
 	}
 	if storedNarrative := st.narratives[fallback.NarrativeID]; storedNarrative == nil || storedNarrative.PlanID != plan.PlanID ||
-		storedNarrative.CreatedBy != "op-a" || storedNarrative.ReviewStatus != "pending_review" ||
+		storedNarrative.CreatedBy != "op-a" || storedNarrative.Audience != "executive" || storedNarrative.ReviewStatus != "pending_review" ||
 		storedNarrative.Source != "deterministic_fallback" || len(storedNarrative.Report) == 0 ||
 		!strings.Contains(string(storedNarrative.Report), `"narrative_id":"`+fallback.NarrativeID+`"`) {
 		t.Fatalf("stored fallback narrative = %+v", storedNarrative)
@@ -3011,7 +3073,7 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &llmResp); err != nil {
 		t.Fatal(err)
 	}
-	if llmResp.Source != "llm" || !llmResp.LLMUsed || llmResp.Model != "gpt-4o-mini" ||
+	if llmResp.Source != "llm" || !llmResp.LLMUsed || llmResp.Model != "gpt-4o-mini" || llmResp.Audience != "executive" ||
 		llmResp.NarrativeID == "" || llmResp.NarrativeID == fallback.NarrativeID || llmResp.ReviewStatus != "pending_review" ||
 		llmResp.FallbackReason != "" || !strings.Contains(llmResp.ExecutiveSummary, "Advisory narrative for plan "+plan.PlanID) ||
 		len(llmResp.KeyRisks) != 1 || len(llmResp.RecommendedNextSteps) != 2 ||
@@ -3025,7 +3087,8 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 		t.Fatalf("LLM narrative guardrails = %+v", llmResp.Guardrails)
 	}
 	if providerCalls != 1 || !strings.Contains(providerUser, "<untrusted_evidence>") ||
-		!strings.Contains(providerUser, "allowed_citation_ids") || !strings.Contains(providerUser, "Q-Day narrative plan") {
+		!strings.Contains(providerUser, "allowed_citation_ids") || !strings.Contains(providerUser, "Q-Day narrative plan") ||
+		!strings.Contains(providerUser, `"audience":"executive"`) {
 		t.Fatalf("provider prompt calls=%d user=%q", providerCalls, providerUser)
 	}
 	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_NARRATIVE" ||
@@ -3209,6 +3272,203 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 	if stored := st.plans[plan.PlanID]; stored == nil || stored.Status != crisis.PlanStatusActive ||
 		len(stored.Actions) != len(plan.Actions) {
 		t.Fatalf("plan mutated by narrative: %+v", stored)
+	}
+
+	// Audience variants: technical and regulatory audiences yield distinct
+	// deterministic narratives and persist their audience.
+	api.cfg.LLM = config.LLMConfig{}
+	api.llmSvc = nil
+	for _, tc := range []struct {
+		audience string
+		path     string
+		body     string
+		marker   string
+	}{
+		{"technical", basePath, `{"audience":"technical"}`, "Technical crisis narrative"},
+		{"regulatory", basePath + "?audience=regulatory", "", "Regulatory disclosure narrative"},
+	} {
+		w := httptest.NewRecorder()
+		api.crisisPlanByID(w, iamCtxRequest(http.MethodPost, tc.path, tc.body, "op-a", "operator", "tenant-a"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s narrative = %d %s", tc.audience, w.Code, w.Body.String())
+		}
+		var variant crisisNarrativeResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &variant); err != nil {
+			t.Fatal(err)
+		}
+		if variant.Audience != tc.audience || variant.Source != "deterministic_fallback" || variant.LLMUsed ||
+			!strings.Contains(variant.ExecutiveSummary, tc.marker) || variant.ExecutiveSummary == fallback.ExecutiveSummary ||
+			len(variant.KeyRisks) == 0 || len(variant.RecommendedNextSteps) == 0 ||
+			len(variant.Citations) < 3 || variant.Citations[0] != "plan:"+plan.PlanID ||
+			variant.ReviewStatus != "pending_review" || variant.EditCount != 0 || variant.Edited {
+			t.Fatalf("%s narrative = %+v", tc.audience, variant)
+		}
+		if stored := st.narratives[variant.NarrativeID]; stored == nil || stored.Audience != tc.audience {
+			t.Fatalf("stored %s narrative = %+v", tc.audience, stored)
+		}
+		if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_NARRATIVE" || !strings.Contains(last.Details, "audience="+tc.audience) {
+			t.Fatalf("%s narrative audit = %+v", tc.audience, last)
+		}
+	}
+	for _, tc := range []struct {
+		path string
+		body string
+		code int
+		msg  string
+	}{
+		{basePath, `{"audience":"board"}`, http.StatusBadRequest, "audience must be"},
+		{basePath + "?audience=board", "", http.StatusBadRequest, "audience must be"},
+		{basePath, `{bad`, http.StatusBadRequest, "invalid JSON body"},
+		{basePath, `{"audience":"technical","extra":1}`, http.StatusBadRequest, "invalid JSON body"},
+		{basePath, `{"audience":"technical"}{}`, http.StatusBadRequest, "single object"},
+		{basePath, `{"audience":"` + strings.Repeat("x", crisisNarrativeMaxRequestBytes) + `"}`, http.StatusRequestEntityTooLarge, "request body"},
+	} {
+		w := httptest.NewRecorder()
+		api.crisisPlanByID(w, iamCtxRequest(http.MethodPost, tc.path, tc.body, "op-a", "operator", "tenant-a"))
+		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.msg) {
+			t.Fatalf("audience validation %s %q = %d %s, want %d %q", tc.path, tc.body[:min(len(tc.body), 40)], w.Code, w.Body.String(), tc.code, tc.msg)
+		}
+	}
+
+	// Manual narrative editing requires a full validated replacement, records
+	// a revision snapshot, preserves provenance/citations and resets review.
+	for _, tc := range []struct {
+		body string
+		msg  string
+	}{
+		{`{bad`, "invalid JSON body"},
+		{`{}`, "executive_summary"},
+		{`{"executive_summary":"x","key_risks":[],"recommended_next_steps":["s"]}`, "key_risks"},
+		{`{"executive_summary":"x","key_risks":["r"],"recommended_next_steps":[]}`, "recommended_next_steps"},
+		{`{"executive_summary":"` + strings.Repeat("s", 1201) + `","key_risks":["r"],"recommended_next_steps":["s"]}`, "executive_summary"},
+		{`{"executive_summary":"x","key_risks":["` + strings.Repeat("r", 241) + `"],"recommended_next_steps":["s"]}`, "key_risks[0]"},
+		{`{"executive_summary":"x","key_risks":["1","2","3","4","5","6","7","8","9"],"recommended_next_steps":["s"]}`, "key_risks"},
+		{`{"executive_summary":"x","key_risks":["r"],"recommended_next_steps":["` + strings.Repeat("s", 301) + `"]}`, "recommended_next_steps[0]"},
+		{`{"executive_summary":"x","key_risks":["r"],"recommended_next_steps":["s"],"note":"` + strings.Repeat("n", 501) + `"}`, "note"},
+		{`{"executive_summary":"bad\u0007text","key_risks":["r"],"recommended_next_steps":["s"]}`, "control characters"},
+		{`{"executive_summary":"x","key_risks":["r"],"recommended_next_steps":["s"],"citations":["finding:bad"]}`, "invalid JSON body"},
+		{`null`, "executive_summary"},
+	} {
+		w := doNarrativeReq(http.MethodPut, detailPath, tc.body, "operator", "tenant-a")
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.msg) {
+			t.Fatalf("edit validation %q = %d %s, want 400 %q", tc.body, w.Code, w.Body.String(), tc.msg)
+		}
+	}
+	if w := doNarrativeReq(http.MethodPut, detailPath, `{"executive_summary":"x","key_risks":["r"],"recommended_next_steps":["s"]}`, "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer edit = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodPut, detailPath, `{"executive_summary":"x","key_risks":["r"],"recommended_next_steps":["s"]}`, "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant edit = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodPut, "/api/crisis/narratives/missing", `{"executive_summary":"x","key_risks":["r"],"recommended_next_steps":["s"]}`, "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("missing narrative edit = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodPut, detailPath, `{"executive_summary":"`+strings.Repeat("s", crisisNarrativeMaxEditBodyBytes+100)+`","key_risks":["r"],"recommended_next_steps":["s"]}`, "operator", "tenant-a"); w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized edit = %d %s", w.Code, w.Body.String())
+	}
+	w = doNarrativeReq(http.MethodPut, detailPath, `{"executive_summary":"  Manual summary line one\nline two  ","key_risks":["Risk A","Risk A"," Risk B "],"recommended_next_steps":["Step one","Step two"],"note":"cleared wording"}`, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("edit narrative = %d %s", w.Code, w.Body.String())
+	}
+	var edited crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &edited); err != nil {
+		t.Fatal(err)
+	}
+	if edited.NarrativeID != llmResp.NarrativeID || edited.PlanID != plan.PlanID || edited.Audience != "executive" ||
+		edited.ExecutiveSummary != "Manual summary line one line two" ||
+		len(edited.KeyRisks) != 2 || edited.KeyRisks[0] != "Risk A" || edited.KeyRisks[1] != "Risk B" ||
+		len(edited.RecommendedNextSteps) != 2 || edited.RecommendedNextSteps[0] != "Step one" ||
+		!edited.Edited || edited.EditedBy != "op-a" || edited.EditedAt == nil || edited.EditCount != 1 ||
+		edited.ReviewStatus != "pending_review" || edited.ReviewNote != "" || edited.ReviewedBy != "" || edited.ReviewedAt != nil ||
+		edited.Source != "llm" || !edited.LLMUsed || edited.Model != "gpt-4o-mini" ||
+		len(edited.Citations) != len(llmResp.Citations) || edited.Guardrails.PromptName != "crisis-narrative" ||
+		edited.Guardrails.CitationCount != len(llmResp.Citations) {
+		t.Fatalf("edited narrative = %+v", edited)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_NARRATIVE_EDIT" ||
+		!strings.Contains(last.Details, "narrative_id="+llmResp.NarrativeID) ||
+		!strings.Contains(last.Details, "plan_id="+plan.PlanID) || !strings.Contains(last.Details, "editor=op-a") ||
+		!strings.Contains(last.Details, "edit_count=1") || !strings.Contains(last.Details, "review_reset=true") ||
+		!strings.Contains(last.Details, "note_chars=15") || !strings.Contains(last.Details, "audience=executive") ||
+		!strings.Contains(last.Details, "tenant=tenant-a") {
+		t.Fatalf("narrative edit audit = %+v", last)
+	}
+	w = doNarrativeReq(http.MethodGet, detailPath, "", "operator", "tenant-a")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"edited":true`) ||
+		!strings.Contains(w.Body.String(), `"executive_summary":"Manual summary line one line two"`) ||
+		!strings.Contains(w.Body.String(), `"review_status":"pending_review"`) {
+		t.Fatalf("edited narrative detail = %d %s", w.Code, w.Body.String())
+	}
+	w = doNarrativeReq(http.MethodGet, detailPath+"/revisions", "", "operator", "tenant-a")
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "1" {
+		t.Fatalf("narrative revisions = %d count=%q body=%s", w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
+	}
+	var revisions []store.CrisisNarrativeRevision
+	if err := json.Unmarshal(w.Body.Bytes(), &revisions); err != nil {
+		t.Fatal(err)
+	}
+	var revisionReport crisisNarrativeResponse
+	if len(revisions) != 1 || revisions[0].RevisionNumber != 1 || revisions[0].NarrativeID != llmResp.NarrativeID ||
+		revisions[0].EditedBy != "op-a" || revisions[0].EditNote != "cleared wording" || revisions[0].CreatedAt.IsZero() ||
+		json.Unmarshal(revisions[0].Report, &revisionReport) != nil ||
+		revisionReport.ExecutiveSummary != "Manual summary line one line two" || revisionReport.Audience != "executive" ||
+		revisionReport.EditCount != 1 {
+		t.Fatalf("narrative revisions = %+v report=%+v", revisions, revisionReport)
+	}
+	if w := doNarrativeReq(http.MethodPost, detailPath+"/revisions", "", "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST narrative revisions = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodGet, detailPath+"/revisions", "", "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer narrative revisions = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodGet, detailPath+"/revisions", "", "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant narrative revisions = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodGet, "/api/crisis/narratives/missing/revisions", "", "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("missing narrative revisions = %d", w.Code)
+	}
+	if w := doNarrativeReq(http.MethodGet, detailPath+"/revisions?limit=0", "", "operator", "tenant-a"); w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid revisions limit = %d", w.Code)
+	}
+	w = doNarrativeReq(http.MethodPut, detailPath, `{"executive_summary":"Second edit","key_risks":["Risk C"],"recommended_next_steps":["Step three"]}`, "admin", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("second narrative edit = %d %s", w.Code, w.Body.String())
+	}
+	var edited2 crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &edited2); err != nil {
+		t.Fatal(err)
+	}
+	if edited2.ExecutiveSummary != "Second edit" || edited2.EditCount != 2 || edited2.ReviewedBy != "" ||
+		edited2.ReviewStatus != "pending_review" || len(edited2.KeyRisks) != 1 || edited2.KeyRisks[0] != "Risk C" {
+		t.Fatalf("second edited narrative = %+v", edited2)
+	}
+	if last := st.audits[len(st.audits)-1]; !strings.Contains(last.Details, "edit_count=2") ||
+		!strings.Contains(last.Details, "note_chars=0") {
+		t.Fatalf("second edit audit = %+v", last)
+	}
+	w = doNarrativeReq(http.MethodGet, detailPath+"/revisions?limit=10", "", "operator", "tenant-a")
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "2" {
+		t.Fatalf("second revisions list = %d count=%q", w.Code, w.Header().Get("X-Total-Count"))
+	}
+	revisions = nil
+	if err := json.Unmarshal(w.Body.Bytes(), &revisions); err != nil {
+		t.Fatal(err)
+	}
+	if len(revisions) != 2 || revisions[0].RevisionNumber != 2 || revisions[0].EditNote != "" ||
+		revisions[1].RevisionNumber != 1 {
+		t.Fatalf("ordered revisions = %+v", revisions)
+	}
+	w = doNarrativeReq(http.MethodPost, detailPath+"/review", `{"decision":"approved","note":"Final sign-off"}`, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("review edited narrative = %d %s", w.Code, w.Body.String())
+	}
+	var finalNarrative crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &finalNarrative); err != nil {
+		t.Fatal(err)
+	}
+	if finalNarrative.ReviewStatus != "approved" || !finalNarrative.Edited || finalNarrative.EditCount != 2 ||
+		finalNarrative.ExecutiveSummary != "Second edit" || finalNarrative.EditedBy != "op-a" || finalNarrative.ReviewedBy != "op-a" {
+		t.Fatalf("reviewed edited narrative = %+v", finalNarrative)
 	}
 }
 

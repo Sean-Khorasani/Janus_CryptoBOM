@@ -1170,10 +1170,17 @@ creating plans/commands, sending alerts or changing policy. `GET
 generates an advisory narrative for a saved plan using the configured tenant
 LLM when available (or a deterministic fallback) with bounded DLP-sanitized
 evidence, injection quarantine/detection, strict schema/citation validation,
-guardrail metadata and audit; the output is advisory only, persisted as a
+guardrail metadata and audit; optional audience selection (`executive`
+default, `technical`, `regulatory`) via JSON `{audience}` or `?audience=`
+produces audience-specific LLM framing (`crisis-narrative` prompt v1.1) or
+deterministic fallback narratives. The output is advisory only, persisted as a
 narrative snapshot (`GET /api/crisis/plans/{plan_id}/narratives` and
-`GET /api/crisis/narratives/{narrative_id}`), and requires human review
-(`POST /api/crisis/narratives/{narrative_id}/review` with
+`GET /api/crisis/narratives/{narrative_id}`), can be manually edited with
+validated replacement content and revision snapshots (`PUT
+/api/crisis/narratives/{narrative_id}`, `GET
+/api/crisis/narratives/{narrative_id}/revisions`, audit
+`CRISIS_NARRATIVE_EDIT`, resetting review to `pending_review`), and requires
+human review (`POST /api/crisis/narratives/{narrative_id}/review` with
 `approved`/`rejected` + optional/required note, audit
 `CRISIS_NARRATIVE_REVIEW`). Automatic containment triggers (`/api/crisis/triggers`,
 `/{rule_id}`, `/{rule_id}/evaluate`) let operators define tenant rules by

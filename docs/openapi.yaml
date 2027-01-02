@@ -1460,18 +1460,30 @@ paths:
   /api/crisis/plans/{plan_id}/narrative:
     parameters:
       - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: audience, in: query, schema: { type: string, enum: [executive, technical, regulatory], default: executive }, description: Optional narrative audience; may also be supplied in the JSON body }
     post:
       tags: [Crisis response]
-      summary: Generate an advisory crisis narrative with DLP, injection, schema and citation guardrails (operator/admin; audit CRISIS_NARRATIVE; advisory only, human review required)
+      summary: Generate an audience-aware advisory crisis narrative with DLP, injection, schema and citation guardrails (operator/admin; audit CRISIS_NARRATIVE; advisory only, human review required)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                audience: { type: string, enum: [executive, technical, regulatory], default: executive }
       responses:
         '200':
-          description: Advisory narrative from the configured tenant LLM or deterministic fallback, with guardrail/provenance metadata; no plan/command/policy/notification state is changed
+          description: Advisory narrative from the configured tenant LLM (prompt v1.1) or audience-specific deterministic fallback, with guardrail/provenance metadata and audience; no plan/command/policy/notification state is changed
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CrisisNarrativeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest', description: Invalid JSON body or audience }
         '403': { $ref: '#/components/responses/Forbidden', description: Role forbidden, feature disabled, LLM consent missing or data-residency mismatch }
         '404': { description: Plan not found in caller tenant }
         '405': { description: Method not allowed; use POST }
+        '413': { description: Request body too large (64 KiB max) }
   /api/crisis/plans/{plan_id}/narratives:
     parameters:
       - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1496,7 +1508,11 @@ paths:
                     created_by: { type: string }
                     source: { type: string }
                     model: { type: string }
+                    audience: { type: string, enum: [executive, technical, regulatory] }
                     review_status: { type: string, enum: [pending_review, approved, rejected] }
+                    edited_by: { type: string }
+                    edited_at: { type: string, format: date-time }
+                    edit_count: { type: integer }
                     review_note: { type: string }
                     reviewed_by: { type: string }
                     reviewed_at: { type: string, format: date-time }
@@ -1517,6 +1533,53 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CrisisNarrativeResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Narrative not found in caller tenant }
+        '405': { description: Method not allowed; use GET or PUT }
+    put:
+      tags: [Crisis response]
+      summary: Manually edit a persisted narrative, store a revision snapshot and reset review (operator/admin; audit CRISIS_NARRATIVE_EDIT)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [executive_summary, key_risks, recommended_next_steps]
+              properties:
+                executive_summary: { type: string, maxLength: 1200 }
+                key_risks: { type: array, minItems: 1, maxItems: 8, items: { type: string, maxLength: 240 } }
+                recommended_next_steps: { type: array, minItems: 1, maxItems: 10, items: { type: string, maxLength: 300 } }
+                note: { type: string, maxLength: 500, description: Optional edit note stored with the revision (no control characters) }
+      responses:
+        '200':
+          description: Updated narrative response with edited/edited_by/edited_at/edit_count, revision snapshot stored and review_status reset to pending_review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisNarrativeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Narrative not found in caller tenant }
+        '405': { description: Method not allowed; use GET or PUT }
+        '413': { description: Request body too large (64 KiB max) }
+  /api/crisis/narratives/{narrative_id}/revisions:
+    parameters:
+      - { name: narrative_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Crisis response]
+      summary: List manual narrative edit revision snapshots newest first (operator/admin, tenant-scoped)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Revision snapshots with X-Total-Count newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CrisisNarrativeRevision' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Narrative not found in caller tenant }
         '405': { description: Method not allowed; use GET }
@@ -6378,7 +6441,7 @@ components:
         citations_valid: { type: boolean }
         citation_count: { type: integer }
         prompt_name: { type: string, example: crisis-narrative }
-        prompt_version: { type: string, example: "1.0" }
+        prompt_version: { type: string, example: "1.1" }
     CrisisNarrativeResponse:
       type: object
       properties:
@@ -6391,6 +6454,11 @@ components:
         advisory_only: { type: boolean, enum: [true] }
         human_review_required: { type: boolean, enum: [true] }
         model: { type: string }
+        audience: { type: string, enum: [executive, technical, regulatory] }
+        edited: { type: boolean }
+        edited_by: { type: string }
+        edited_at: { type: string, format: date-time }
+        edit_count: { type: integer }
         executive_summary: { type: string, maxLength: 1200 }
         key_risks: { type: array, minItems: 1, maxItems: 8, items: { type: string, maxLength: 240 } }
         recommended_next_steps: { type: array, minItems: 1, maxItems: 10, items: { type: string, maxLength: 300 } }
@@ -6407,6 +6475,17 @@ components:
         reviewed_by: { type: string }
         reviewed_at: { type: string, format: date-time }
         guardrails: { $ref: '#/components/schemas/CrisisNarrativeGuardrails' }
+    CrisisNarrativeRevision:
+      type: object
+      properties:
+        revision_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        narrative_id: { type: string, format: uuid }
+        revision_number: { type: integer }
+        edited_by: { type: string }
+        edit_note: { type: string }
+        created_at: { type: string, format: date-time }
+        report: { type: object, description: Narrative report JSON snapshot for this revision }
     CrisisRequest:
       type: object
       description: Built-in scenario_id or custom affected_algorithms (at least one required); optional title and ITSM change ticket

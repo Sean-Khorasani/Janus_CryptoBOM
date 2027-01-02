@@ -413,7 +413,8 @@ execute commands, activate policy or bypass gates (`advisory_only: true`,
   processing consent and data-residency checks before generating anything.
 - **LLM guardrails:** the configured tenant LLM provider receives only
   DLP-sanitized evidence in the user turn inside `<untrusted_evidence>`
-  delimiters under the versioned `crisis-narrative` prompt (v1.0). Injection
+  delimiters under the versioned `crisis-narrative` prompt (v1.1, which adapts
+  framing to `evidence.audience`). Injection
   markers are detected and flagged; output is rejected unless it is valid JSON
   with a non-empty summary (<=1200 chars), 1-8 risks (<=240 chars), 1-10 next
   steps (<=300 chars) and 1-20 citations all present in
@@ -425,27 +426,46 @@ execute commands, activate policy or bypass gates (`advisory_only: true`,
   from plan counts/status/services/containment and allowed citations
   (`source: deterministic_fallback`, `fallback_reason: llm_disabled|llm_error`)
   so operators still get grounded guidance.
+- **Audience variants:** `executive` (default), `technical` and `regulatory`
+  audiences are selectable via JSON `{audience}` or `?audience=`. The
+  audience is validated (invalid value/JSON returns `400`, bodies over 64 KiB
+  return `413`), included in the bounded evidence and response, and used by
+  both the LLM prompt and deterministic fallback to produce distinct framing
+  grounded in the same plan snapshot while keeping identical citation
+  validation and advisory-only guardrails.
 - **Metadata:** `evidence_sha256`, optional LLM `input_hash`/`output_hash`,
   model, tokens, latency and a `guardrails` object (`bounded_evidence`,
   `max_evidence_bytes`, `dlp_sanitized`, `injection_detected`/marker count,
   `llm_attempted`, `llm_validated`, `schema_valid`, `citations_valid`,
   `citation_count`, prompt name/version). `CRISIS_NARRATIVE` is audited with
   source/model/guardrail counts.
-- **Persistence and reviewer sign-off:** each generated narrative is stored
-  in `crisis_narratives` (migration 136) as an immutable response snapshot
-  (`narrative_id`, source/model, full report JSON, `review_status` default
-  `pending_review`, created_by/at; DSAR export + tenant purge). `GET
+- **Persistence, manual editing and reviewer sign-off:** each generated
+  narrative is stored in `crisis_narratives` (migrations 136-137) with
+  audience, source/model, full report JSON, `review_status` default
+  `pending_review`, created_by/at and edit metadata (`edited_by`/`edited_at`/
+  `edit_count`; DSAR export + tenant purge). `GET
   /api/crisis/plans/{plan_id}/narratives` lists summaries newest first
   (`limit` 1-100), `GET /api/crisis/narratives/{narrative_id}` returns the
   stored report and review state, and `POST
   /api/crisis/narratives/{narrative_id}/review` records `approved`/`rejected`
   with an optional note (required when rejecting, <=500 chars, no control
-  chars), reviewed_by/reviewed_at and `CRISIS_NARRATIVE_REVIEW` audit. Review
-  state does not alter the stored generated text or plan/action state.
-- **UI:** Crisis Response saved-plan actions include **Generate narrative**,
-  rendering source/model/fallback, narrative id, review status,
-  executive summary, key risks, next steps, citations, guardrail summary and
-  review note/Approve/Reject controls with reviewer metadata.
+  chars), reviewed_by/reviewed_at and `CRISIS_NARRATIVE_REVIEW` audit.
+  Operator/admin `PUT /api/crisis/narratives/{narrative_id}` manually replaces
+  `executive_summary` (<=1200 chars), `key_risks` (1-8, <=240 chars each) and
+  `recommended_next_steps` (1-10, <=300 chars each) with optional edit note
+  (<=500 chars, no controls), normalizing whitespace and dropping duplicate
+  items while preserving source/model/audience/citations/guardrails; edits
+  increment `edit_count`, store a snapshot in `crisis_narrative_revisions`,
+  reset reviewer sign-off to `pending_review` and audit
+  `CRISIS_NARRATIVE_EDIT`. `GET
+  /api/crisis/narratives/{narrative_id}/revisions` lists edit snapshots newest
+  first (`limit` 1-100), and revisions are included in DSAR export/purge.
+  Review state does not alter the stored text or plan/action state.
+- **UI:** Crisis Response saved-plan actions include an audience selector and
+  **Generate narrative**, rendering audience, source/model/fallback, narrative
+  id, review status, edited metadata, executive summary, key risks, next
+  steps, citations, guardrail summary, inline manual edit form, revision
+  history and review note/Approve/Reject controls with reviewer metadata.
 
 ### Per-priority SLA timers
 
@@ -629,8 +649,11 @@ Implemented in this slice:
   ingestion, audit and Crisis Response UI rule management/outcomes.
 - **Advisory crisis narrative**: bounded, DLP-sanitized plan evidence,
   injection quarantine/detection, strict LLM JSON/length/citation validation,
-  deterministic fallback, provenance/guardrail metadata, audit and UI
-  rendering; advisory only and never bypasses execution gates.
+  audience-aware prompt v1.1 and deterministic fallback for
+  executive/technical/regulatory variants, persisted snapshots, manual editing
+  with revision history and review reset, reviewer sign-off,
+  provenance/guardrail metadata, audit and UI rendering; advisory only and
+  never bypasses execution gates.
 - **Responder notifications/ITSM/SIEM/chat dispatch**: structured crisis
   summary/containment/verification alerts delivered through tenant
   notification routes with dedup, severity gate, quiet-hours queueing,
@@ -680,13 +703,14 @@ Next phases (not yet automated):
 6. **LLM-assisted planning with guardrails:** advisory narrative summaries,
    key risks and next steps are grounded in the deterministic plan with bounded
    evidence, DLP, injection quarantine, strict schema/citation validation,
-   deterministic fallback, provenance, persisted snapshots, reviewer
-   approve/reject sign-off and UI review controls; remaining work is manual
-   narrative editing and multi-audience variants. LLM output never bypasses
-   execution gates.
+   deterministic fallback, audience-aware executive/technical/regulatory
+   variants, provenance, persisted snapshots, manual editing with revision
+   history, reviewer approve/reject sign-off and UI review/edit controls;
+   remaining work is localized prompt packs and publication/distribution
+   workflows. LLM output never bypasses execution gates.
 7. **Scale and metrics:** crisis-specific Prometheus metrics, alert rules
    (`JanusCrisisContainmentActive`, `JanusCrisisAutoActionsPending`,
    `JanusCrisisBlockedActions`, `JanusCrisisCriticalServices`,
-   `JanusCrisisStaleOpenPlan` with runbook entries) and Grafana dashboard
-   panels are implemented; remaining work is streaming/large-fleet aggregation
-   and SLO/error-budget definitions for crisis workflows.
+   `JanusCrisisStaleOpenPlan` with runbook entries), Grafana dashboard panels
+   and crisis SLO/error-budget definitions are implemented; remaining work is
+   streaming/large-fleet aggregation.

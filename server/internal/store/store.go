@@ -70,6 +70,8 @@ type Store interface {
 	GetCrisisNarrative(ctx context.Context, tenantID, narrativeID string) (*CrisisNarrativeRecord, error)
 	ListCrisisNarratives(ctx context.Context, tenantID, planID string, limit int) ([]CrisisNarrativeRecord, error)
 	ReviewCrisisNarrative(ctx context.Context, tenantID, narrativeID, decision, note, actor string, now time.Time) (*CrisisNarrativeRecord, error)
+	EditCrisisNarrative(ctx context.Context, tenantID, narrativeID string, report json.RawMessage, editedBy, note string, now time.Time) (*CrisisNarrativeRecord, error)
+	ListCrisisNarrativeRevisions(ctx context.Context, tenantID, narrativeID string, limit int) ([]CrisisNarrativeRevision, error)
 	CrisisResponseMetrics(ctx context.Context) ([]CrisisTenantMetrics, error)
 	GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
@@ -3388,6 +3390,26 @@ CREATE TABLE IF NOT EXISTS crisis_narratives (
 );
 CREATE INDEX IF NOT EXISTS idx_crisis_narratives_plan
   ON crisis_narratives(tenant_id, plan_id, created_at DESC);
+`},
+	{137, "Crisis narrative audience, manual editing and revisions", `
+ALTER TABLE crisis_narratives
+  ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'executive',
+  ADD COLUMN IF NOT EXISTS edited_by TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS edit_count INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS crisis_narrative_revisions (
+  revision_id UUID PRIMARY KEY,
+  narrative_id UUID NOT NULL REFERENCES crisis_narratives(narrative_id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  revision_number INTEGER NOT NULL,
+  report JSONB NOT NULL,
+  edited_by TEXT NOT NULL DEFAULT '',
+  edit_note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (narrative_id, revision_number)
+);
+CREATE INDEX IF NOT EXISTS idx_crisis_narrative_revisions_narrative
+  ON crisis_narrative_revisions(tenant_id, narrative_id, revision_number DESC);
 `},
 }
 
@@ -8292,6 +8314,7 @@ type TenantDataExport struct {
 	CrisisDrills              json.RawMessage `json:"crisis_drills"`
 	CrisisTriggerRules        json.RawMessage `json:"crisis_trigger_rules"`
 	CrisisNarratives          json.RawMessage `json:"crisis_narratives"`
+	CrisisNarrativeRevisions  json.RawMessage `json:"crisis_narrative_revisions"`
 	Notes                     string          `json:"notes,omitempty"`
 }
 
@@ -8428,6 +8451,7 @@ ORDER BY username, tenant_id`, nil},
 		{&out.CrisisDrills, `SELECT * FROM crisis_drills WHERE tenant_id=$1 ORDER BY created_at DESC, drill_id`, nil},
 		{&out.CrisisTriggerRules, `SELECT * FROM crisis_trigger_rules WHERE tenant_id=$1 ORDER BY created_at, rule_id`, nil},
 		{&out.CrisisNarratives, `SELECT * FROM crisis_narratives WHERE tenant_id=$1 ORDER BY created_at, narrative_id`, nil},
+		{&out.CrisisNarrativeRevisions, `SELECT * FROM crisis_narrative_revisions WHERE tenant_id=$1 ORDER BY narrative_id, revision_number`, nil},
 	}
 	for _, sec := range sections {
 		raw, err := p.exportJSON(ctx, sec.sql, sec.strip, tenantID)
@@ -8549,6 +8573,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"migration_approval_policies", `DELETE FROM migration_approval_policies WHERE tenant_id=$1`},
 		{"case_ticket_links", `DELETE FROM case_ticket_links WHERE tenant_id=$1`},
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
+		{"crisis_narrative_revisions", `DELETE FROM crisis_narrative_revisions WHERE tenant_id=$1`},
 		{"crisis_narratives", `DELETE FROM crisis_narratives WHERE tenant_id=$1`},
 		{"crisis_actions", `DELETE FROM crisis_actions WHERE tenant_id=$1`},
 		{"crisis_plans", `DELETE FROM crisis_plans WHERE tenant_id=$1`},

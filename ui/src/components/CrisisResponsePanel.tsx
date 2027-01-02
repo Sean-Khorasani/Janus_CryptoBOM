@@ -245,6 +245,11 @@ type CrisisNarrativeResponse = {
   advisory_only: boolean;
   human_review_required: boolean;
   model?: string;
+  audience?: string;
+  edited?: boolean;
+  edited_by?: string;
+  edited_at?: string;
+  edit_count?: number;
   executive_summary: string;
   key_risks: string[];
   recommended_next_steps: string[];
@@ -269,6 +274,15 @@ type CrisisNarrativeResponse = {
     prompt_name: string;
     prompt_version: string;
   };
+};
+
+type CrisisNarrativeRevision = {
+  revision_id: string;
+  narrative_id: string;
+  revision_number: number;
+  edited_by?: string;
+  edit_note?: string;
+  created_at: string;
 };
 
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
@@ -369,10 +383,28 @@ export function CrisisResponsePanel() {
   const [editingTriggerId, setEditingTriggerId] = useState("");
   const [triggerOutcome, setTriggerOutcome] = useState<CrisisTriggerOutcome | null>(null);
   const [narrative, setNarrative] = useState<CrisisNarrativeResponse | null>(null);
+  const [narrativeAudience, setNarrativeAudience] = useState<"executive" | "technical" | "regulatory">("executive");
   const [narrativeReviewNote, setNarrativeReviewNote] = useState("");
+  const [narrativeEditOpen, setNarrativeEditOpen] = useState(false);
+  const [narrativeEditSummary, setNarrativeEditSummary] = useState("");
+  const [narrativeEditRisks, setNarrativeEditRisks] = useState("");
+  const [narrativeEditSteps, setNarrativeEditSteps] = useState("");
+  const [narrativeEditNote, setNarrativeEditNote] = useState("");
+  const [narrativeRevisions, setNarrativeRevisions] = useState<CrisisNarrativeRevision[]>([]);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [stepUpBusy, setStepUpBusy] = useState(false);
   const [stepUpError, setStepUpError] = useState("");
+
+  const clearNarrative = () => {
+    setNarrative(null);
+    setNarrativeReviewNote("");
+    setNarrativeEditOpen(false);
+    setNarrativeEditSummary("");
+    setNarrativeEditRisks("");
+    setNarrativeEditSteps("");
+    setNarrativeEditNote("");
+    setNarrativeRevisions([]);
+  };
 
   const loadScenarios = useCallback(async () => {
     const res = await fetch("/api/crisis/scenarios", { headers: authHeaders() });
@@ -456,7 +488,7 @@ export function CrisisResponsePanel() {
     setNotice("");
     setExecuteResult(null);
     setCasesResult(null);
-    setNarrative(null);
+    clearNarrative();
     setStepUpOpen(false);
     setLoading(true);
     try {
@@ -694,7 +726,7 @@ export function CrisisResponsePanel() {
     setNotice("");
     setExecuteResult(null);
     setCasesResult(null);
-    setNarrative(null);
+    clearNarrative();
     setStepUpOpen(false);
     setLoading(true);
     try {
@@ -730,7 +762,7 @@ export function CrisisResponsePanel() {
     setNotice("");
     setExecuteResult(null);
     setCasesResult(null);
-    setNarrative(null);
+    clearNarrative();
     setStepUpOpen(false);
     if (!planId) {
       setPlan(null);
@@ -851,6 +883,15 @@ export function CrisisResponsePanel() {
     }
   };
 
+  const loadNarrativeRevisions = async (narrativeId: string) => {
+    const res = await fetch(`/api/crisis/narratives/${encodeURIComponent(narrativeId)}/revisions?limit=20`, {
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res));
+    const data = (await res.json()) as CrisisNarrativeRevision[];
+    setNarrativeRevisions(Array.isArray(data) ? data : []);
+  };
+
   const generateNarrative = async (planId: string) => {
     setError("");
     setNotice("");
@@ -859,17 +900,77 @@ export function CrisisResponsePanel() {
       const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/narrative`, {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({}),
+        body: JSON.stringify({ audience: narrativeAudience }),
       });
       if (!res.ok) throw new Error(await errorMessage(res));
       const data = (await res.json()) as CrisisNarrativeResponse;
       setNarrative(data);
       setNarrativeReviewNote(data.review_note || "");
+      setNarrativeEditOpen(false);
+      setNarrativeRevisions([]);
       setNotice(
         `Generated advisory narrative (${data.source}${data.fallback_reason ? `: ${data.fallback_reason}` : ""}).`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Generating crisis narrative failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openNarrativeEdit = () => {
+    if (!narrative) return;
+    setNarrativeEditSummary(narrative.executive_summary || "");
+    setNarrativeEditRisks((narrative.key_risks || []).join("\n"));
+    setNarrativeEditSteps((narrative.recommended_next_steps || []).join("\n"));
+    setNarrativeEditNote("");
+    setNarrativeEditOpen(true);
+  };
+
+  const saveNarrativeEdit = async () => {
+    if (!narrative?.narrative_id) return;
+    const summary = narrativeEditSummary.trim();
+    const risks = narrativeEditRisks.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+    const steps = narrativeEditSteps.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+    if (!summary) {
+      setError("Narrative summary is required.");
+      return;
+    }
+    if (risks.length === 0 || risks.length > 8) {
+      setError("Provide between 1 and 8 key risks, one per line.");
+      return;
+    }
+    if (steps.length === 0 || steps.length > 10) {
+      setError("Provide between 1 and 10 next steps, one per line.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/narratives/${encodeURIComponent(narrative.narrative_id)}`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          executive_summary: summary,
+          key_risks: risks,
+          recommended_next_steps: steps,
+          note: narrativeEditNote.trim(),
+        }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as CrisisNarrativeResponse;
+      setNarrative(data);
+      setNarrativeReviewNote(data.review_note || "");
+      setNarrativeEditOpen(false);
+      setNotice(`Narrative ${data.narrative_id || narrative.narrative_id} edited; review reset to pending.`);
+      try {
+        await loadNarrativeRevisions(data.narrative_id || narrative.narrative_id);
+      } catch {
+        setNarrativeRevisions([]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Saving crisis narrative edit failed");
     } finally {
       setLoading(false);
     }
@@ -1773,6 +1874,21 @@ export function CrisisResponsePanel() {
               >
                 Notify responders
               </button>
+              <label className="flex items-center gap-1">
+                <span className="text-[#4d594f] dark:text-[#8fa991]">Audience</span>
+                <select
+                  aria-label="Narrative audience"
+                  value={narrativeAudience}
+                  onChange={event =>
+                    setNarrativeAudience(event.target.value as "executive" | "technical" | "regulatory")
+                  }
+                  className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                >
+                  <option value="executive">executive</option>
+                  <option value="technical">technical</option>
+                  <option value="regulatory">regulatory</option>
+                </select>
+              </label>
               <button
                 type="button"
                 disabled={loading}
@@ -1840,6 +1956,12 @@ export function CrisisResponsePanel() {
                     {narrative.fallback_reason ? ` · fallback ${narrative.fallback_reason}` : ""}
                     {` · generated ${formatTime(narrative.generated_at)}`}
                   </p>
+                  <p className="mt-0.5 text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-narrative-audience">
+                    Audience: {narrative.audience || "executive"}
+                    {narrative.edited || (narrative.edit_count || 0) > 0
+                      ? ` · edited by ${narrative.edited_by || "unknown"}${narrative.edited_at ? ` at ${formatTime(narrative.edited_at)}` : ""} (${narrative.edit_count || 1} edit${(narrative.edit_count || 1) === 1 ? "" : "s"})`
+                      : ""}
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="rounded bg-[#dbeafe] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#1e40af] dark:bg-[#152238] dark:text-[#60a5fa]">
@@ -1897,6 +2019,88 @@ export function CrisisResponsePanel() {
                 schema validated · citations valid · injection markers {narrative.guardrails.injection_marker_count}
                 {narrative.guardrails.injection_detected ? " (detected)" : ""}
               </p>
+              {narrative.narrative_id && narrativeEditOpen && (
+                <div
+                  data-testid="crisis-narrative-edit-form"
+                  className="mt-2 grid gap-2 rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]"
+                >
+                  <label className="flex flex-col gap-1">
+                    <span className="font-medium dark:text-[#e8ede9]">Executive summary</span>
+                    <textarea
+                      aria-label="Narrative edit summary"
+                      value={narrativeEditSummary}
+                      maxLength={1200}
+                      rows={3}
+                      onChange={event => setNarrativeEditSummary(event.target.value)}
+                      className="rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                    />
+                  </label>
+                  <div className="grid gap-2 md:grid-cols-2">
+                    <label className="flex flex-col gap-1">
+                      <span className="font-medium dark:text-[#e8ede9]">Key risks (one per line)</span>
+                      <textarea
+                        aria-label="Narrative edit risks"
+                        value={narrativeEditRisks}
+                        rows={4}
+                        onChange={event => setNarrativeEditRisks(event.target.value)}
+                        className="rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="font-medium dark:text-[#e8ede9]">Recommended next steps (one per line)</span>
+                      <textarea
+                        aria-label="Narrative edit steps"
+                        value={narrativeEditSteps}
+                        rows={4}
+                        onChange={event => setNarrativeEditSteps(event.target.value)}
+                        className="rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                      />
+                    </label>
+                  </div>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-medium dark:text-[#e8ede9]">Edit note</span>
+                    <input
+                      aria-label="Narrative edit note"
+                      value={narrativeEditNote}
+                      maxLength={500}
+                      onChange={event => setNarrativeEditNote(event.target.value)}
+                      className="h-8 rounded border border-[#dfe5dc] px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void saveNarrativeEdit()}
+                      className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]"
+                    >
+                      Save narrative
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => setNarrativeEditOpen(false)}
+                      className="rounded border border-[#dfe5dc] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Cancel narrative edit
+                    </button>
+                  </div>
+                </div>
+              )}
+              {narrativeRevisions.length > 0 && (
+                <div className="mt-2 rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]" data-testid="crisis-narrative-revisions">
+                  <h4 className="font-semibold dark:text-[#e8ede9]">Revision history</h4>
+                  <ul className="mt-1 space-y-0.5 text-[#4d594f] dark:text-[#8fa991]">
+                    {narrativeRevisions.map(revision => (
+                      <li key={revision.revision_id}>
+                        Revision {revision.revision_number} · {revision.edited_by || "unknown"} ·{" "}
+                        {formatTime(revision.created_at)}
+                        {revision.edit_note ? ` · ${revision.edit_note}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {narrative.narrative_id && (
                 <div className="mt-2 flex flex-wrap items-end gap-2 rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]">
                   <label className="flex min-w-64 flex-1 flex-col gap-1">
@@ -1910,6 +2114,16 @@ export function CrisisResponsePanel() {
                       className="h-8 rounded border border-[#dfe5dc] px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
                     />
                   </label>
+                  {!narrativeEditOpen && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={openNarrativeEdit}
+                      className="rounded border border-[#dfe5dc] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Edit narrative
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={loading}

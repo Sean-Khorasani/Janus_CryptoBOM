@@ -807,8 +807,9 @@ RETURNING p.plan_id::text`, tenantID, planIDs, now)
 }
 
 // CrisisNarrativeRecord persists a generated advisory crisis narrative
-// snapshot plus its reviewer sign-off state. Report is the full JSON response
-// stored at generation time and is omitted from list summaries.
+// snapshot plus its reviewer sign-off and manual edit state. Report is the
+// full JSON response stored at generation time and is omitted from list
+// summaries.
 type CrisisNarrativeRecord struct {
 	NarrativeID  string          `json:"narrative_id"`
 	TenantID     string          `json:"tenant_id"`
@@ -816,12 +817,28 @@ type CrisisNarrativeRecord struct {
 	CreatedBy    string          `json:"created_by,omitempty"`
 	Source       string          `json:"source"`
 	Model        string          `json:"model,omitempty"`
+	Audience     string          `json:"audience,omitempty"`
 	ReviewStatus string          `json:"review_status"`
 	ReviewNote   string          `json:"review_note,omitempty"`
 	ReviewedBy   string          `json:"reviewed_by,omitempty"`
 	ReviewedAt   *time.Time      `json:"reviewed_at,omitempty"`
+	EditedBy     string          `json:"edited_by,omitempty"`
+	EditedAt     *time.Time      `json:"edited_at,omitempty"`
+	EditCount    int             `json:"edit_count,omitempty"`
 	Report       json.RawMessage `json:"report,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
+}
+
+// CrisisNarrativeRevision is one manual edit snapshot of a narrative.
+type CrisisNarrativeRevision struct {
+	RevisionID     string          `json:"revision_id"`
+	TenantID       string          `json:"tenant_id,omitempty"`
+	NarrativeID    string          `json:"narrative_id"`
+	RevisionNumber int             `json:"revision_number"`
+	EditedBy       string          `json:"edited_by,omitempty"`
+	EditNote       string          `json:"edit_note,omitempty"`
+	Report         json.RawMessage `json:"report,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
 }
 
 // CreateCrisisNarrative stores a generated narrative snapshot.
@@ -841,6 +858,9 @@ func (p *Postgres) CreateCrisisNarrative(ctx context.Context, n *CrisisNarrative
 	if n.Source == "" {
 		n.Source = "deterministic_fallback"
 	}
+	if n.Audience == "" {
+		n.Audience = "executive"
+	}
 	if n.CreatedAt.IsZero() {
 		n.CreatedAt = time.Now().UTC()
 	}
@@ -848,10 +868,10 @@ func (p *Postgres) CreateCrisisNarrative(ctx context.Context, n *CrisisNarrative
 		n.Report = json.RawMessage(`{}`)
 	}
 	_, err := p.pool.Exec(ctx, `INSERT INTO crisis_narratives
-(narrative_id, tenant_id, plan_id, created_by, source, model, review_status, review_note, reviewed_by, reviewed_at, report, created_at)
-VALUES ($1::uuid,$2,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12)`,
-		n.NarrativeID, n.TenantID, n.PlanID, n.CreatedBy, n.Source, n.Model, n.ReviewStatus,
-		n.ReviewNote, n.ReviewedBy, n.ReviewedAt, string(n.Report), n.CreatedAt)
+(narrative_id, tenant_id, plan_id, created_by, source, model, audience, review_status, review_note, reviewed_by, reviewed_at, edited_by, edited_at, edit_count, report, created_at)
+VALUES ($1::uuid,$2,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16)`,
+		n.NarrativeID, n.TenantID, n.PlanID, n.CreatedBy, n.Source, n.Model, n.Audience, n.ReviewStatus,
+		n.ReviewNote, n.ReviewedBy, n.ReviewedAt, n.EditedBy, n.EditedAt, n.EditCount, string(n.Report), n.CreatedAt)
 	if err != nil {
 		return err
 	}
@@ -866,11 +886,12 @@ func (p *Postgres) GetCrisisNarrative(ctx context.Context, tenantID, narrativeID
 	}
 	var n CrisisNarrativeRecord
 	var report string
-	err := p.pool.QueryRow(ctx, `SELECT narrative_id::text, tenant_id, plan_id::text, created_by, source, model,
-  review_status, review_note, reviewed_by, reviewed_at, report::text, created_at
+	err := p.pool.QueryRow(ctx, `SELECT narrative_id::text, tenant_id, plan_id::text, created_by, source, model, audience,
+  review_status, review_note, reviewed_by, reviewed_at, edited_by, edited_at, edit_count, report::text, created_at
 FROM crisis_narratives WHERE tenant_id=$1 AND narrative_id::text=$2`, tenantID, narrativeID).Scan(
-		&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model,
-		&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &report, &n.CreatedAt)
+		&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model, &n.Audience,
+		&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &n.EditedBy, &n.EditedAt, &n.EditCount,
+		&report, &n.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -889,8 +910,8 @@ func (p *Postgres) ListCrisisNarratives(ctx context.Context, tenantID, planID st
 	if limit > 100 {
 		limit = 100
 	}
-	rows, err := p.pool.Query(ctx, `SELECT narrative_id::text, tenant_id, plan_id::text, created_by, source, model,
-  review_status, review_note, reviewed_by, reviewed_at, created_at
+	rows, err := p.pool.Query(ctx, `SELECT narrative_id::text, tenant_id, plan_id::text, created_by, source, model, audience,
+  review_status, review_note, reviewed_by, reviewed_at, edited_by, edited_at, edit_count, created_at
 FROM crisis_narratives WHERE tenant_id=$1 AND plan_id::text=$2
 ORDER BY created_at DESC, narrative_id ASC LIMIT $3`, tenantID, planID, limit)
 	if err != nil {
@@ -900,8 +921,9 @@ ORDER BY created_at DESC, narrative_id ASC LIMIT $3`, tenantID, planID, limit)
 	out := []CrisisNarrativeRecord{}
 	for rows.Next() {
 		var n CrisisNarrativeRecord
-		if err := rows.Scan(&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model,
-			&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &n.CreatedAt); err != nil {
+		if err := rows.Scan(&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model, &n.Audience,
+			&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &n.EditedBy, &n.EditedAt, &n.EditCount,
+			&n.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, n)
@@ -922,15 +944,100 @@ func (p *Postgres) ReviewCrisisNarrative(ctx context.Context, tenantID, narrativ
 	err := p.pool.QueryRow(ctx, `UPDATE crisis_narratives
 SET review_status=$3, review_note=$4, reviewed_by=$5, reviewed_at=$6
 WHERE tenant_id=$1 AND narrative_id::text=$2
-RETURNING narrative_id::text, tenant_id, plan_id::text, created_by, source, model,
-  review_status, review_note, reviewed_by, reviewed_at, created_at`,
+RETURNING narrative_id::text, tenant_id, plan_id::text, created_by, source, model, audience,
+  review_status, review_note, reviewed_by, reviewed_at, edited_by, edited_at, edit_count, created_at`,
 		tenantID, narrativeID, decision, note, actor, now.UTC()).Scan(
-		&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model,
-		&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &n.CreatedAt)
+		&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model, &n.Audience,
+		&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &n.EditedBy, &n.EditedAt, &n.EditCount,
+		&n.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
 	return &n, nil
+}
+
+// EditCrisisNarrative replaces the narrative content with a validated manual
+// edit, stores a revision snapshot, resets reviewer sign-off to pending_review
+// and updates edit metadata atomically.
+func (p *Postgres) EditCrisisNarrative(ctx context.Context, tenantID, narrativeID string, report json.RawMessage, editedBy, note string, now time.Time) (*CrisisNarrativeRecord, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if len(report) == 0 {
+		return nil, errors.New("empty crisis narrative report")
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var existingReport string
+	var editCount int
+	if err := tx.QueryRow(ctx, `SELECT report::text, edit_count FROM crisis_narratives
+WHERE tenant_id=$1 AND narrative_id::text=$2 FOR UPDATE`, tenantID, narrativeID).Scan(&existingReport, &editCount); err != nil {
+		return nil, err
+	}
+	nextCount := editCount + 1
+	ts := now.UTC()
+	if _, err := tx.Exec(ctx, `INSERT INTO crisis_narrative_revisions
+(revision_id, narrative_id, tenant_id, revision_number, report, edited_by, edit_note, created_at)
+VALUES ($1::uuid,$2::uuid,$3,$4,$5::jsonb,$6,$7,$8)`,
+		uuid.NewString(), narrativeID, tenantID, nextCount, string(report), editedBy, note, ts); err != nil {
+		return nil, err
+	}
+	var n CrisisNarrativeRecord
+	var updatedReport string
+	err = tx.QueryRow(ctx, `UPDATE crisis_narratives
+SET report=$3::jsonb, review_status='pending_review', review_note='', reviewed_by='', reviewed_at=NULL,
+    edited_by=$4, edited_at=$5, edit_count=$6
+WHERE tenant_id=$1 AND narrative_id::text=$2
+RETURNING narrative_id::text, tenant_id, plan_id::text, created_by, source, model, audience,
+  review_status, review_note, reviewed_by, reviewed_at, edited_by, edited_at, edit_count, report::text, created_at`,
+		tenantID, narrativeID, string(report), editedBy, ts, nextCount).Scan(
+		&n.NarrativeID, &n.TenantID, &n.PlanID, &n.CreatedBy, &n.Source, &n.Model, &n.Audience,
+		&n.ReviewStatus, &n.ReviewNote, &n.ReviewedBy, &n.ReviewedAt, &n.EditedBy, &n.EditedAt, &n.EditCount,
+		&updatedReport, &n.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	n.Report = json.RawMessage(updatedReport)
+	return &n, nil
+}
+
+// ListCrisisNarrativeRevisions returns manual edit snapshots newest first.
+func (p *Postgres) ListCrisisNarrativeRevisions(ctx context.Context, tenantID, narrativeID string, limit int) ([]CrisisNarrativeRevision, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	rows, err := p.pool.Query(ctx, `SELECT revision_id::text, tenant_id, narrative_id::text, revision_number,
+  edited_by, edit_note, report::text, created_at
+FROM crisis_narrative_revisions WHERE tenant_id=$1 AND narrative_id::text=$2
+ORDER BY revision_number DESC LIMIT $3`, tenantID, narrativeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CrisisNarrativeRevision{}
+	for rows.Next() {
+		var r CrisisNarrativeRevision
+		var report string
+		if err := rows.Scan(&r.RevisionID, &r.TenantID, &r.NarrativeID, &r.RevisionNumber,
+			&r.EditedBy, &r.EditNote, &report, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		r.Report = json.RawMessage(report)
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // CrisisPlanRef identifies one tenant crisis plan for background verification.

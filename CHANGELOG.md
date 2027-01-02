@@ -7,6 +7,27 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis narrative audience variants and manual editing (JT-083): added
+  `executive`/`technical`/`regulatory` audience selection to
+  `POST /api/crisis/plans/{plan_id}/narrative` via JSON `{audience}` or
+  `?audience=` (validated, 400/413 errors); evidence includes audience and the
+  `crisis-narrative` prompt is updated to v1.1 with audience-aware framing,
+  while deterministic fallback returns distinct audience-grounded narratives.
+  Migration 137 adds narrative `audience`, `edited_by`/`edited_at`/`edit_count`
+  and `crisis_narrative_revisions` snapshots. New `PUT
+  /api/crisis/narratives/{narrative_id}` validates manual replacement content
+  (required summary/risks/steps, length/item/control-char limits, unknown
+  fields rejected, whitespace normalization and list dedupe, preserved
+  citations/provenance/guardrails), stores a revision snapshot, resets review
+  to `pending_review`, and audits `CRISIS_NARRATIVE_EDIT`; new `GET
+  /api/crisis/narratives/{narrative_id}/revisions` lists edit snapshots newest
+  first; revisions are included in DSAR export/purge. Crisis Response UI adds
+  an audience selector, audience/edited metadata, inline edit form and
+  revision history. Tests cover audience variants and validation, manual edit
+  validation/permissions/revisions/review reset/audit, live Postgres
+  create/edit/revision/cross-tenant/DSAR/purge, and Playwright generate/select
+  audience/edit/revisions/re-approve flow; OpenAPI/API_REFERENCE/GUIDE/
+  CRISIS_RESPONSE updated.
 - Dockerfile container build-config crypto import (JT-051): added
   operator/admin `POST /api/imports/dockerfile` accepting raw Dockerfile text
   or JSON `{dockerfile}` (max 1 MiB / 1000 instructions) with tenant-safe

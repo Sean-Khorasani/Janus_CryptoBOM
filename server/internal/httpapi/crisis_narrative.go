@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -16,7 +17,13 @@ import (
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
-const crisisNarrativeSchemaVersion = "janus-crisis-narrative-v1"
+const (
+	crisisNarrativeSchemaVersion      = "janus-crisis-narrative-v1"
+	crisisNarrativeAudienceExecutive  = "executive"
+	crisisNarrativeAudienceTechnical  = "technical"
+	crisisNarrativeAudienceRegulatory = "regulatory"
+	crisisNarrativeMaxRequestBytes    = 64 << 10
+)
 
 type crisisNarrativeGuardrails struct {
 	BoundedEvidence      bool   `json:"bounded_evidence"`
@@ -43,6 +50,11 @@ type crisisNarrativeResponse struct {
 	AdvisoryOnly         bool                      `json:"advisory_only"`
 	HumanReviewRequired  bool                      `json:"human_review_required"`
 	Model                string                    `json:"model,omitempty"`
+	Audience             string                    `json:"audience"`
+	Edited               bool                      `json:"edited"`
+	EditedBy             string                    `json:"edited_by,omitempty"`
+	EditedAt             *time.Time                `json:"edited_at,omitempty"`
+	EditCount            int                       `json:"edit_count"`
 	ExecutiveSummary     string                    `json:"executive_summary"`
 	KeyRisks             []string                  `json:"key_risks"`
 	RecommendedNextSteps []string                  `json:"recommended_next_steps"`
@@ -98,6 +110,7 @@ type crisisNarrativeAction struct {
 type crisisNarrativeEvidence struct {
 	SchemaVersion      string                   `json:"schema_version"`
 	PlanID             string                   `json:"plan_id"`
+	Audience           string                   `json:"audience"`
 	Title              string                   `json:"title"`
 	ScenarioID         string                   `json:"scenario_id"`
 	ScenarioName       string                   `json:"scenario_name"`
@@ -134,7 +147,7 @@ func crisisNarrativeClip(value string, maxRunes int) string {
 	return out
 }
 
-func buildCrisisNarrativeEvidence(plan *crisis.Plan) (crisisNarrativeEvidence, map[string]bool) {
+func buildCrisisNarrativeEvidence(plan *crisis.Plan, audience string) (crisisNarrativeEvidence, map[string]bool) {
 	allowed := map[string]bool{}
 	citations := []string{}
 	addCitation := func(id string) {
@@ -153,6 +166,7 @@ func buildCrisisNarrativeEvidence(plan *crisis.Plan) (crisisNarrativeEvidence, m
 	evidence := crisisNarrativeEvidence{
 		SchemaVersion:   crisisNarrativeSchemaVersion,
 		PlanID:          plan.PlanID,
+		Audience:        audience,
 		Title:           crisisNarrativeClip(plan.Title, 160),
 		ScenarioID:      crisisNarrativeClip(plan.Scenario.ID, 64),
 		ScenarioName:    crisisNarrativeClip(plan.Scenario.Name, 160),
@@ -220,72 +234,201 @@ func buildCrisisNarrativeEvidence(plan *crisis.Plan) (crisisNarrativeEvidence, m
 	return evidence, allowed
 }
 
-func deterministicCrisisNarrative(plan *crisis.Plan, allowed map[string]bool) (string, []string, []string, []string) {
+func deterministicCrisisNarrative(plan *crisis.Plan, allowed map[string]bool, audience string) (string, []string, []string, []string) {
 	p := plan.Progress
 	containment := "inactive"
 	if plan.ContainmentPolicyVersion != "" {
 		containment = "active (" + plan.ContainmentPolicyVersion + ")"
 	}
-	summary := crisisNarrativeClip(fmt.Sprintf(
-		"%s (%s) is %s with %d open finding(s) across %d affected business service(s). Actions: %d done, %d in progress, %d blocked, %d open, %d dismissed. Containment policy is %s.",
-		plan.Title, plan.Scenario.Name, plan.Status, plan.Summary.OpenFindings, plan.Summary.BusinessServicesAffected,
-		p.Done, p.InProgress, p.Blocked, p.Open, p.Dismissed, containment), 1200)
-
+	affected := strings.Join(plan.Scenario.AffectedAlgorithms, ", ")
+	if affected == "" {
+		affected = "the scenario's affected algorithms"
+	}
+	summary := ""
 	risks := []string{}
-	for i, svc := range plan.BusinessServices {
-		if i >= 5 {
-			break
-		}
-		risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
-			"%s (%s %s priority): %d open finding(s) (%d critical, %d high) across %d affected asset(s).",
-			svc.BusinessService, svc.Criticality, svc.PriorityLevel, svc.OpenFindings,
-			svc.CriticalFindings, svc.HighFindings, svc.AssetsAffected), 240))
-	}
-	if p.Blocked > 0 {
-		risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
-			"%d action(s) are blocked and require operator review.", p.Blocked), 240))
-	}
-	if plan.ContainmentPolicyVersion == "" {
-		risks = append(risks, "Containment policy is inactive for this crisis plan.")
-	}
-	if len(risks) == 0 {
-		risks = append(risks, "No affected business services are recorded in this plan snapshot.")
-	}
-	if len(risks) > 8 {
-		risks = risks[:8]
-	}
-
 	steps := []string{}
-	if plan.Status != crisis.PlanStatusResolved && plan.ContainmentPolicyVersion == "" {
-		affected := strings.Join(plan.Scenario.AffectedAlgorithms, ", ")
-		if affected == "" {
-			affected = "the scenario's affected algorithms"
+	switch audience {
+	case crisisNarrativeAudienceTechnical:
+		summary = crisisNarrativeClip(fmt.Sprintf(
+			"Technical crisis narrative for %s (%s / %s): status %s, severity %s, urgency %s, top priority %s. Affected algorithms: %s. Scope: %d open finding(s) (%d critical, %d high, %d medium, %d low, %d info) across %d affected asset(s) and %d business service(s). Actions: %d auto, %d assisted, %d manual; progress %d done, %d in progress, %d blocked, %d open, %d dismissed; %d linked command(s), %d linked case(s), %d SLA breached. Containment policy: %s.",
+			plan.Title, plan.Scenario.Name, plan.Scenario.ID, plan.Status, plan.Scenario.Severity, plan.Scenario.Urgency,
+			plan.Summary.TopPriorityLevel, affected, plan.Summary.OpenFindings, plan.Summary.CriticalFindings,
+			plan.Summary.HighFindings, plan.Summary.MediumFindings, plan.Summary.LowFindings, plan.Summary.InfoFindings,
+			plan.Summary.AssetsAffected, plan.Summary.BusinessServicesAffected, plan.Summary.AutoActions,
+			plan.Summary.AssistedActions, plan.Summary.ManualActions, p.Done, p.InProgress, p.Blocked, p.Open, p.Dismissed,
+			p.AutoWithCommand, p.WithCase, p.SLABreached, containment), 1200)
+		for i, svc := range plan.BusinessServices {
+			if i >= 5 {
+				break
+			}
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"%s (%s, %s priority score %d): %d open finding(s) / %d critical / %d high on %d affected asset(s); actions %d auto / %d assisted / %d manual.",
+				svc.BusinessService, svc.Criticality, svc.PriorityLevel, svc.PriorityScore, svc.OpenFindings,
+				svc.CriticalFindings, svc.HighFindings, svc.AssetsAffected, svc.AutoActions, svc.AssistedActions,
+				svc.ManualActions), 240))
 		}
-		steps = append(steps, crisisNarrativeClip(
-			"Review the containment recommendation and activate a policy denying "+affected+" if operationally appropriate.", 300))
-	}
-	if p.Blocked > 0 {
-		steps = append(steps, "Resolve blocked actions by reviewing linked command errors, change windows and approvals.")
-	}
-	if p.Open+p.InProgress > 0 {
-		steps = append(steps, "Execute or verify remaining actions through the existing approval, change-window and step-up gates.")
-	}
-	manualCount := 0
-	for _, action := range plan.Actions {
-		if action.Automation != crisis.AutomationAuto {
-			manualCount++
+		for i, action := range plan.Actions {
+			if i >= 3 {
+				break
+			}
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"Action %s on %s (%s): %s -> %s; automation=%s, status=%s, command=%s, case=%s.",
+				action.FindingID, action.Hostname, action.BusinessService, action.Algorithm, action.TargetAlgorithm,
+				action.Automation, action.Status, action.CommandID, action.CaseID), 240))
 		}
-	}
-	if manualCount > 0 {
-		steps = append(steps, fmt.Sprintf(
-			"Assign %d assisted/manual action(s) to service owners and link SOC cases for tracking.", manualCount))
-	}
-	steps = append(steps, "Verify remediation with fresh scans and post-change TLS/PQC handshake evidence before resolving the plan.")
-	if plan.Status == crisis.PlanStatusResolved {
-		steps = append(steps, "Monitor for regressions and reopen the plan if new exposure is discovered.")
+		if p.Blocked > 0 {
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"%d action(s) are blocked and require operator review.", p.Blocked), 240))
+		}
+		if p.SLABreached > 0 {
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"%d action(s) have breached their priority SLA timer.", p.SLABreached), 240))
+		}
+		if plan.ContainmentPolicyVersion == "" {
+			risks = append(risks, "Containment policy is inactive for this crisis plan.")
+		}
+		if len(risks) == 0 {
+			risks = append(risks, "No affected findings or business services are recorded in this plan snapshot.")
+		}
+		if len(risks) > 8 {
+			risks = risks[:8]
+		}
+		if plan.Status != crisis.PlanStatusResolved && plan.ContainmentPolicyVersion == "" {
+			steps = append(steps, crisisNarrativeClip(fmt.Sprintf(
+				"Review the containment recommendation and activate a policy denying %s if operationally appropriate.", affected), 300))
+		}
+		if p.Blocked > 0 {
+			steps = append(steps, "Resolve blocked actions by inspecting linked command errors, change windows and approval votes.")
+		}
+		if p.Open+p.InProgress > 0 {
+			steps = append(steps, "Execute approved auto actions and verify linked command state before closing remaining actions.")
+		}
+		if plan.Summary.InFlightMigrations > 0 {
+			steps = append(steps, fmt.Sprintf(
+				"Correlate %d in-flight migration(s) with post-change TLS/PQC handshake and canary evidence.", plan.Summary.InFlightMigrations))
+		}
+		if p.AutoWithCommand < plan.Summary.AutoActions {
+			steps = append(steps, "Queue or re-run approved deterministic auto actions and confirm each linked command completion.")
+		}
+		steps = append(steps, "Verify remediation with fresh scans and post-change TLS/PQC handshake evidence before resolving the plan.")
+		if plan.Status == crisis.PlanStatusResolved {
+			steps = append(steps, "Monitor for regressions and reopen the plan if new exposure is discovered.")
+		}
+	case crisisNarrativeAudienceRegulatory:
+		verified := 0
+		for _, action := range plan.Actions {
+			if action.VerifiedAt != nil {
+				verified++
+			}
+		}
+		ticket := ""
+		if plan.ChangeTicket != "" {
+			ticket = " Change ticket: " + crisisNarrativeClip(plan.ChangeTicket, 64) + "."
+		}
+		summary = crisisNarrativeClip(fmt.Sprintf(
+			"Regulatory disclosure narrative for %s (%s; severity %s, urgency %s, status %s). Evidence snapshot updated %s. Scope: %d business service(s), %d affected asset(s) of %d total, %d open finding(s) (%d critical, %d high). Remediation progress: %d action(s) done, %d in progress, %d blocked, %d open, %d dismissed; %d action(s) carry verification evidence; %d linked case(s) recorded. Containment policy: %s.%s",
+			plan.Title, plan.Scenario.Name, plan.Scenario.Severity, plan.Scenario.Urgency, plan.Status,
+			plan.UpdatedAt.UTC().Format(time.RFC3339), plan.Summary.BusinessServicesAffected, plan.Summary.AssetsAffected,
+			plan.Summary.AssetsTotal, plan.Summary.OpenFindings, plan.Summary.CriticalFindings, plan.Summary.HighFindings,
+			p.Done, p.InProgress, p.Blocked, p.Open, p.Dismissed, verified, p.WithCase, containment, ticket), 1200)
+		for i, svc := range plan.BusinessServices {
+			if i >= 5 {
+				break
+			}
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"Disclosure scope: %s (%s criticality, %s priority) with %d open finding(s) and %d affected asset(s).",
+				svc.BusinessService, svc.Criticality, svc.PriorityLevel, svc.OpenFindings, svc.AssetsAffected), 240))
+		}
+		if p.Blocked > 0 {
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"%d action(s) remain blocked and are not yet remediated.", p.Blocked), 240))
+		}
+		if p.Open+p.InProgress+p.Blocked > 0 {
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"%d action(s) remain open, in progress or blocked without final closure.", p.Open+p.InProgress+p.Blocked), 240))
+		}
+		if plan.ContainmentPolicyVersion == "" {
+			risks = append(risks, "Containment policy is inactive for this crisis plan.")
+		}
+		if plan.Summary.InFlightMigrations > 0 {
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"%d in-flight migration(s) require change-control verification evidence.", plan.Summary.InFlightMigrations), 240))
+		}
+		if len(risks) == 0 {
+			risks = append(risks, "No open findings are recorded in this plan snapshot; retain evidence for the disclosure record.")
+		}
+		if len(risks) > 8 {
+			risks = risks[:8]
+		}
+		steps = append(steps, "Preserve the plan, narrative revision history, approvals, change-ticket and audit records for regulatory review.")
+		if p.Open+p.InProgress+p.Blocked > 0 {
+			steps = append(steps, "Complete and verify remaining remediation actions through approved change and review controls.")
+		}
+		if p.Blocked > 0 {
+			steps = append(steps, "Document the reason and remediation owner for each blocked action.")
+		}
+		steps = append(steps, "Obtain human reviewer sign-off on the final narrative before external use.")
+		steps = append(steps, "Re-assess exposure after remediation and retain fresh scan and verification evidence.")
+		if plan.Status == crisis.PlanStatusResolved {
+			steps = append(steps, "Monitor for regressions and retain the resolved plan record for audit.")
+		}
+	default:
+		summary = crisisNarrativeClip(fmt.Sprintf(
+			"%s (%s) is %s with %d open finding(s) across %d affected business service(s). Actions: %d done, %d in progress, %d blocked, %d open, %d dismissed. Containment policy is %s.",
+			plan.Title, plan.Scenario.Name, plan.Status, plan.Summary.OpenFindings, plan.Summary.BusinessServicesAffected,
+			p.Done, p.InProgress, p.Blocked, p.Open, p.Dismissed, containment), 1200)
+		for i, svc := range plan.BusinessServices {
+			if i >= 5 {
+				break
+			}
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"%s (%s %s priority): %d open finding(s) (%d critical, %d high) across %d affected asset(s).",
+				svc.BusinessService, svc.Criticality, svc.PriorityLevel, svc.OpenFindings,
+				svc.CriticalFindings, svc.HighFindings, svc.AssetsAffected), 240))
+		}
+		if p.Blocked > 0 {
+			risks = append(risks, crisisNarrativeClip(fmt.Sprintf(
+				"%d action(s) are blocked and require operator review.", p.Blocked), 240))
+		}
+		if plan.ContainmentPolicyVersion == "" {
+			risks = append(risks, "Containment policy is inactive for this crisis plan.")
+		}
+		if len(risks) == 0 {
+			risks = append(risks, "No affected business services are recorded in this plan snapshot.")
+		}
+		if len(risks) > 8 {
+			risks = risks[:8]
+		}
+		if plan.Status != crisis.PlanStatusResolved && plan.ContainmentPolicyVersion == "" {
+			steps = append(steps, crisisNarrativeClip(
+				"Review the containment recommendation and activate a policy denying "+affected+" if operationally appropriate.", 300))
+		}
+		if p.Blocked > 0 {
+			steps = append(steps, "Resolve blocked actions by reviewing linked command errors, change windows and approvals.")
+		}
+		if p.Open+p.InProgress > 0 {
+			steps = append(steps, "Execute or verify remaining actions through the existing approval, change-window and step-up gates.")
+		}
+		manualCount := 0
+		for _, action := range plan.Actions {
+			if action.Automation != crisis.AutomationAuto {
+				manualCount++
+			}
+		}
+		if manualCount > 0 {
+			steps = append(steps, fmt.Sprintf(
+				"Assign %d assisted/manual action(s) to service owners and link SOC cases for tracking.", manualCount))
+		}
+		steps = append(steps, "Verify remediation with fresh scans and post-change TLS/PQC handshake evidence before resolving the plan.")
+		if plan.Status == crisis.PlanStatusResolved {
+			steps = append(steps, "Monitor for regressions and reopen the plan if new exposure is discovered.")
+		}
 	}
 	for i := range steps {
 		steps[i] = crisisNarrativeClip(steps[i], 300)
+	}
+	if len(steps) == 0 {
+		steps = append(steps, "Verify remediation with fresh scans and post-change TLS/PQC handshake evidence before resolving the plan.")
 	}
 	if len(steps) > 10 {
 		steps = steps[:10]
@@ -298,14 +441,20 @@ func deterministicCrisisNarrative(plan *crisis.Plan, allowed map[string]bool) (s
 	if plan.ContainmentPolicyVersion != "" {
 		citationOrder = append(citationOrder, "containment:"+plan.ContainmentPolicyVersion)
 	}
+	serviceLimit := 3
+	actionLimit := 3
+	if audience != crisisNarrativeAudienceExecutive {
+		serviceLimit = 5
+		actionLimit = 5
+	}
 	for i, svc := range plan.BusinessServices {
-		if i >= 3 {
+		if i >= serviceLimit {
 			break
 		}
 		citationOrder = append(citationOrder, "service:"+svc.BusinessService)
 	}
 	for i, action := range plan.Actions {
-		if i >= 3 {
+		if i >= actionLimit {
 			break
 		}
 		if action.FindingID != "" {
@@ -332,6 +481,48 @@ func deterministicCrisisNarrative(plan *crisis.Plan, allowed map[string]bool) (s
 	return summary, risks, steps, citations
 }
 
+// parseCrisisNarrativeAudience reads the optional audience from the JSON
+// request body ({"audience":"executive|technical|regulatory"}) or query string.
+func parseCrisisNarrativeAudience(w http.ResponseWriter, r *http.Request) (string, bool) {
+	audience := strings.TrimSpace(r.URL.Query().Get("audience"))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, crisisNarrativeMaxRequestBytes))
+	if err != nil {
+		writeError(w, err)
+		return "", false
+	}
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed != "" {
+		var req struct {
+			Audience string `json:"audience"`
+		}
+		dec := json.NewDecoder(strings.NewReader(trimmed))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body: expected {audience} object"})
+			return "", false
+		}
+		var extra any
+		if err := dec.Decode(&extra); err != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body: expected a single object"})
+			return "", false
+		}
+		if strings.TrimSpace(req.Audience) != "" {
+			audience = req.Audience
+		}
+	}
+	if audience == "" {
+		audience = crisisNarrativeAudienceExecutive
+	}
+	audience = strings.ToLower(strings.TrimSpace(audience))
+	switch audience {
+	case crisisNarrativeAudienceExecutive, crisisNarrativeAudienceTechnical, crisisNarrativeAudienceRegulatory:
+		return audience, true
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "audience must be executive, technical or regulatory"})
+		return "", false
+	}
+}
+
 // crisisPlanNarrative handles POST /api/crisis/plans/{plan_id}/narrative. It
 // returns an advisory, human-reviewed narrative grounded in a bounded,
 // DLP-sanitized plan snapshot. Provider output is strictly validated; on any
@@ -355,7 +546,11 @@ func (a *API) crisisPlanNarrative(w http.ResponseWriter, r *http.Request, tenant
 	if !ok {
 		return
 	}
-	evidence, allowed := buildCrisisNarrativeEvidence(plan)
+	audience, ok := parseCrisisNarrativeAudience(w, r)
+	if !ok {
+		return
+	}
+	evidence, allowed := buildCrisisNarrativeEvidence(plan, audience)
 	evidenceJSON, err := json.Marshal(evidence)
 	if err != nil {
 		writeError(w, err)
@@ -375,6 +570,7 @@ func (a *API) crisisPlanNarrative(w http.ResponseWriter, r *http.Request, tenant
 		SchemaVersion:        crisisNarrativeSchemaVersion,
 		NarrativeID:          uuid.NewString(),
 		PlanID:               plan.PlanID,
+		Audience:             audience,
 		GeneratedAt:          now,
 		AdvisoryOnly:         true,
 		HumanReviewRequired:  true,
@@ -424,7 +620,7 @@ func (a *API) crisisPlanNarrative(w http.ResponseWriter, r *http.Request, tenant
 		resp.FallbackReason = "llm_disabled"
 	}
 	if !resp.LLMUsed {
-		summary, risks, steps, citations := deterministicCrisisNarrative(plan, allowed)
+		summary, risks, steps, citations := deterministicCrisisNarrative(plan, allowed, audience)
 		resp.Source = "deterministic_fallback"
 		if resp.FallbackReason == "" {
 			resp.FallbackReason = "llm_disabled"
@@ -444,7 +640,7 @@ func (a *API) crisisPlanNarrative(w http.ResponseWriter, r *http.Request, tenant
 	}
 	if err := a.store.CreateCrisisNarrative(r.Context(), &store.CrisisNarrativeRecord{
 		NarrativeID: resp.NarrativeID, TenantID: tenant, PlanID: plan.PlanID, CreatedBy: actor,
-		Source: resp.Source, Model: resp.Model, ReviewStatus: resp.ReviewStatus,
+		Source: resp.Source, Model: resp.Model, Audience: resp.Audience, ReviewStatus: resp.ReviewStatus,
 		Report: report, CreatedAt: now,
 	}); err != nil {
 		writeError(w, err)
@@ -453,8 +649,8 @@ func (a *API) crisisPlanNarrative(w http.ResponseWriter, r *http.Request, tenant
 	a.insertAudit(r, &store.AuditLog{
 		Username: actor,
 		Action:   "CRISIS_NARRATIVE",
-		Details: fmt.Sprintf("narrative_id=%s plan_id=%s source=%s model=%s llm_attempted=%t llm_validated=%t citations=%d injection_markers=%d fallback_reason=%s tenant=%s",
-			resp.NarrativeID, plan.PlanID, resp.Source, resp.Model, resp.Guardrails.LLMAttempted, resp.Guardrails.LLMValidated,
+		Details: fmt.Sprintf("narrative_id=%s plan_id=%s audience=%s source=%s model=%s llm_attempted=%t llm_validated=%t citations=%d injection_markers=%d fallback_reason=%s tenant=%s",
+			resp.NarrativeID, plan.PlanID, resp.Audience, resp.Source, resp.Model, resp.Guardrails.LLMAttempted, resp.Guardrails.LLMValidated,
 			len(resp.Citations), resp.Guardrails.InjectionMarkerCount, resp.FallbackReason, tenant),
 	})
 	writeJSON(w, http.StatusOK, resp)

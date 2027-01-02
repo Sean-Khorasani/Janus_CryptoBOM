@@ -25,7 +25,8 @@ const (
 	CrisisNarrativePromptName = "crisis-narrative"
 	// CrisisNarrativePromptVersion is bumped on every change to the narrative prompt.
 	//   1.0 — initial bounded/guarded advisory narrative prompt
-	CrisisNarrativePromptVersion = "1.0"
+	//   1.1 — audience-aware executive/technical/regulatory framing
+	CrisisNarrativePromptVersion = "1.1"
 )
 
 // PromptSet is a named, versioned prompt the registry can hand out.
