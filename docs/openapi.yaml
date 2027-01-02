@@ -6377,6 +6377,9 @@ components:
         verified_at: { type: string, format: date-time }
         verified_by: { type: string }
         verification_note: { type: string }
+        sla_hours: { type: integer, description: Effective SLA resolution hours from tenant case SLA policy override or P0-P3 default (4/24/72/168h) }
+        sla_due_at: { type: string, format: date-time, description: Computed from plan created_at plus sla_hours }
+        sla_breached: { type: boolean, description: True when the action is open/in_progress/blocked past sla_due_at (done/dismissed excluded) }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     CrisisBusinessService:
@@ -6447,6 +6450,7 @@ components:
         dismissed: { type: integer }
         auto_with_command: { type: integer }
         with_case: { type: integer }
+        sla_breached: { type: integer, description: Count of non-done/non-dismissed actions past SLA due time }
     CrisisPlan:
       type: object
       properties:

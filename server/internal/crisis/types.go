@@ -110,6 +110,9 @@ type Action struct {
 	VerifiedAt       *time.Time       `json:"verified_at,omitempty"`
 	VerifiedBy       string           `json:"verified_by,omitempty"`
 	VerificationNote string           `json:"verification_note,omitempty"`
+	SLAHours         int              `json:"sla_hours,omitempty"`
+	SLADueAt         *time.Time       `json:"sla_due_at,omitempty"`
+	SLABreached      bool             `json:"sla_breached"`
 	CreatedAt        time.Time        `json:"created_at,omitempty"`
 	UpdatedAt        time.Time        `json:"updated_at,omitempty"`
 }
@@ -174,6 +177,7 @@ type PlanProgress struct {
 	Dismissed       int `json:"dismissed"`
 	AutoWithCommand int `json:"auto_with_command"`
 	WithCase        int `json:"with_case"`
+	SLABreached     int `json:"sla_breached,omitempty"`
 }
 
 // Plan is a persisted crisis response action plan.

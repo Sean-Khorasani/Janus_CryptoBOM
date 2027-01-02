@@ -449,6 +449,7 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 		plan = refreshed
 	}
 	resp.PlanStatus = plan.Status
+	a.enrichCrisisPlanSLA(ctx, tenant, plan, now)
 	resp.Plan = plan
 	return &resp, nil
 }

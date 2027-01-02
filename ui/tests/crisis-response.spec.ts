@@ -123,20 +123,30 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
 
   const currentPlan = () => {
     const actions = baseActions.map(action => {
+      let next = { ...action };
       if (action.action_id === "act-1" && verified) {
-        return {
-          ...action, status: "done", command_id: "cmd-1",
+        next = {
+          ...next, status: "done", command_id: "cmd-1",
           verified_by: "admin-crisis", verified_at: "2027-07-01T09:25:00Z",
           verification_note: "finding f1 is remediated; migration cmd-1 succeeded",
         };
+      } else if (action.action_id === "act-1" && executed) {
+        next = { ...next, status: "in_progress", command_id: "cmd-1" };
+      } else if ((action.action_id === "act-2" || action.action_id === "act-3") && casesCreated) {
+        next = { ...next, status: "in_progress", case_id: "case-1" };
       }
-      if (action.action_id === "act-1" && executed) {
-        return { ...action, status: "in_progress", command_id: "cmd-1" };
-      }
-      if ((action.action_id === "act-2" || action.action_id === "act-3") && casesCreated) {
-        return { ...action, status: "in_progress", case_id: "case-1" };
-      }
-      return { ...action };
+      const slaHours = action.priority_level === "P0" ? 4 : action.priority_level === "P1" ? 24 : 72;
+      const slaDue = action.priority_level === "P0"
+        ? "2027-07-01T13:05:00Z"
+        : action.priority_level === "P1"
+          ? "2027-07-02T09:05:00Z"
+          : "2027-07-01T08:00:00Z";
+      return {
+        ...next,
+        sla_hours: slaHours,
+        sla_due_at: slaDue,
+        sla_breached: action.priority_level === "P2" && next.status !== "done" && next.status !== "dismissed",
+      };
     });
     return {
       plan_id: "plan-1",
@@ -163,6 +173,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
         dismissed: 0,
         auto_with_command: executed ? 1 : 0,
         with_case: casesCreated ? 2 : 0,
+        sla_breached: actions.filter(a => a.sla_breached && a.status !== "done" && a.status !== "dismissed").length,
       },
       ...(containmentActive
         ? {
@@ -494,6 +505,11 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   expect(captured.planPost).toEqual([{ scenario_id: "qday_public_key", change_ticket: "CHG-9" }]);
   await expect(page.getByTestId("crisis-result").getByRole("heading", { name: "Q-Day response" })).toBeVisible();
   await expect(page.getByTestId("crisis-plan-progress")).toContainText("3 open");
+  await expect(page.getByTestId("crisis-plan-progress")).toContainText("1 SLA breached");
+  await expect(page.getByTestId("crisis-action-sla-f1")).toContainText("SLA due");
+  await expect(page.getByTestId("crisis-action-sla-f1")).toContainText("(4h)");
+  await expect(page.getByTestId("crisis-action-sla-f2")).toContainText("(24h)");
+  await expect(page.getByTestId("crisis-action-sla-f3")).toContainText("SLA breached");
 
   // Execute auto actions (dry-run) updates the action and progress from refreshed plan.
   await page.getByRole("button", { name: "Execute auto actions (dry-run)" }).click();

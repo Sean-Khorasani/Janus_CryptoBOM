@@ -149,6 +149,7 @@ func (a *API) crisisPlanContainment(w http.ResponseWriter, r *http.Request, tena
 			writeError(w, err)
 			return
 		}
+		a.enrichCrisisPlanSLA(r.Context(), tenant, updated, now)
 		writeJSON(w, http.StatusOK, updated)
 	case "revert":
 		if plan.ContainmentPolicyVersion == "" {
@@ -194,6 +195,7 @@ func (a *API) crisisPlanContainment(w http.ResponseWriter, r *http.Request, tena
 				"plan_id": planID,
 			})
 		}
+		a.enrichCrisisPlanSLA(r.Context(), tenant, updated, now)
 		writeJSON(w, http.StatusOK, updated)
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "crisis containment action not found"})

@@ -39,6 +39,7 @@ type crisisMockStore struct {
 	ruleOrder        []string
 	ruleSeq          int
 	wavePlans        []store.WavePlan
+	slaPolicies      []store.CaseSLAPolicy
 	audits           []store.AuditLog
 	cases            []store.SOCCase
 	commands         []*pb.MigrationCommand
@@ -287,6 +288,23 @@ func (m *crisisMockStore) UpdateCrisisPlanStatus(_ context.Context, tenantID, pl
 	}
 	return m.GetCrisisPlan(context.Background(), tenantID, planID)
 }
+func (m *crisisMockStore) ListCaseSLAPolicies(_ context.Context, tenantID string) ([]store.CaseSLAPolicy, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	out := []store.CaseSLAPolicy{}
+	for _, p := range m.slaPolicies {
+		t := p.TenantID
+		if t == "" {
+			t = "default"
+		}
+		if t == tenantID {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (m *crisisMockStore) GetWavePlans(_ context.Context, tenant string) ([]store.WavePlan, error) {
 	if tenant == "" {
 		tenant = "default"
@@ -3090,5 +3108,114 @@ func TestCrisisVerifyCanaryCorrelationWithCommandSuccess(t *testing.T) {
 	}
 	if action := st.plans[plan.PlanID].Actions[1]; !strings.Contains(action.LastError, "canary wave plan wave-cmd-bad rolled back") {
 		t.Fatalf("action last_error = %+v", action)
+	}
+}
+
+func TestCrisisSLATimersAndPolicyOverrides(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	rec := httptest.NewRecorder()
+	api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var plan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.CreatedAt.IsZero() || len(plan.Actions) != 3 {
+		t.Fatalf("created plan = %+v", plan)
+	}
+	checkAction := func(a crisis.Action, hours int, due time.Time, breached bool) {
+		t.Helper()
+		if a.SLAHours != hours || a.SLADueAt == nil || !a.SLADueAt.Equal(due) || a.SLABreached != breached {
+			t.Fatalf("action %s SLA = hours=%d due=%v breached=%t, want hours=%d due=%s breached=%t",
+				a.FindingID, a.SLAHours, a.SLADueAt, a.SLABreached, hours, due.Format(time.RFC3339), breached)
+		}
+	}
+	// Creation response has default timers (P0 critical 4h, P1 high 24h, P2 medium 72h).
+	created := plan.CreatedAt.UTC()
+	checkAction(plan.Actions[0], 4, created.Add(4*time.Hour), false)
+	checkAction(plan.Actions[1], 24, created.Add(24*time.Hour), false)
+	checkAction(plan.Actions[2], 72, created.Add(72*time.Hour), false)
+	if plan.Progress.SLABreached != 0 {
+		t.Fatalf("fresh plan sla_breached = %d", plan.Progress.SLABreached)
+	}
+	getPlan := func() crisis.Plan {
+		t.Helper()
+		w := httptest.NewRecorder()
+		api.crisisPlanByID(w, iamCtxRequest(http.MethodGet, "/api/crisis/plans/"+plan.PlanID, "", "op-a", "operator", "tenant-a"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("get plan = %d %s", w.Code, w.Body.String())
+		}
+		var out crisis.Plan
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Age the plan 10h: only P0 (4h) is breached under defaults.
+	oldCreated := time.Now().UTC().Add(-10 * time.Hour)
+	st.plans[plan.PlanID].CreatedAt = oldCreated
+	aged := getPlan()
+	checkAction(aged.Actions[0], 4, oldCreated.Add(4*time.Hour), true)
+	checkAction(aged.Actions[1], 24, oldCreated.Add(24*time.Hour), false)
+	checkAction(aged.Actions[2], 72, oldCreated.Add(72*time.Hour), false)
+	if aged.Progress.SLABreached != 1 {
+		t.Fatalf("aged plan sla_breached = %d, want 1", aged.Progress.SLABreached)
+	}
+
+	// Tenant case SLA overrides apply to mapped priorities; other tenants are ignored.
+	st.slaPolicies = []store.CaseSLAPolicy{
+		{TenantID: "tenant-a", Priority: "critical", ResolutionHours: 12},
+		{TenantID: "tenant-a", Priority: "high", ResolutionHours: 2},
+		{TenantID: "tenant-b", Priority: "medium", ResolutionHours: 1},
+	}
+	overridden := getPlan()
+	checkAction(overridden.Actions[0], 12, oldCreated.Add(12*time.Hour), false)
+	checkAction(overridden.Actions[1], 2, oldCreated.Add(2*time.Hour), true)
+	checkAction(overridden.Actions[2], 72, oldCreated.Add(72*time.Hour), false)
+	if overridden.Progress.SLABreached != 1 {
+		t.Fatalf("override sla_breached = %d, want 1", overridden.Progress.SLABreached)
+	}
+
+	// Completed/dismissed actions keep due metadata but are not counted breached.
+	st.plans[plan.PlanID].Actions[1].Status = crisis.ActionStatusDone
+	donePlan := getPlan()
+	if donePlan.Actions[1].SLABreached || donePlan.Actions[1].SLADueAt == nil || donePlan.Actions[1].SLAHours != 2 ||
+		donePlan.Progress.SLABreached != 0 {
+		t.Fatalf("done action SLA = %+v progress=%d", donePlan.Actions[1], donePlan.Progress.SLABreached)
+	}
+
+	// Action status update response includes SLA fields computed with overrides.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPut, "/api/crisis/plans/"+plan.PlanID+"/actions/"+donePlan.Actions[1].ActionID,
+		`{"status":"in_progress"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update action = %d %s", rec.Code, rec.Body.String())
+	}
+	var updatedAction crisis.Action
+	if err := json.Unmarshal(rec.Body.Bytes(), &updatedAction); err != nil {
+		t.Fatal(err)
+	}
+	checkAction(updatedAction, 2, oldCreated.Add(2*time.Hour), true)
+
+	// Verification response refreshes SLA state on the returned plan.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+plan.PlanID+"/verify", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("verify = %d %s", rec.Code, rec.Body.String())
+	}
+	var verified crisisVerifyResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &verified); err != nil {
+		t.Fatal(err)
+	}
+	if verified.Plan == nil || verified.Plan.Progress.SLABreached != 1 {
+		t.Fatalf("verified plan SLA progress = %+v", verified.Plan)
+	}
+	if verified.Plan.Actions[1].SLAHours != 2 || verified.Plan.Actions[1].SLADueAt == nil ||
+		!verified.Plan.Actions[1].SLABreached {
+		t.Fatalf("verified action SLA = %+v", verified.Plan.Actions[1])
 	}
 }

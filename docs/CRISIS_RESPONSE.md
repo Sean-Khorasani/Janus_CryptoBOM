@@ -416,6 +416,24 @@ execute commands, activate policy or bypass gates (`advisory_only: true`,
   rendering source/model/fallback, executive summary, key risks, next steps,
   citations and the guardrail summary.
 
+### Per-priority SLA timers
+
+Every crisis action returned by plan detail/create/update/action-update,
+containment and verification responses carries computed SLA metadata (no schema
+migration; timers derive from the plan snapshot and tenant case SLA policies):
+
+- Priority mapping: `P0` → `critical` (default 4h), `P1` → `high` (default
+  24h), `P2` → `medium` (default 72h), `P3` → `low` (default 168h). A tenant
+  `case_sla_policies` override with `resolution_hours > 0` replaces the default
+  for that priority bucket.
+- `sla_hours` is the effective resolution window, `sla_due_at` is
+  `plan.created_at + sla_hours`, and `sla_breached` is true only for
+  non-`done`/non-`dismissed` actions past `sla_due_at`. The plan progress
+  counter `progress.sla_breached` counts currently breached actions.
+- The Crisis Response UI progress line shows the breached count and each
+  action row shows either `SLA due <time> (<hours>h)` or a highlighted
+  `SLA breached (due <time>)` badge.
+
 ### Verification and auto-close loop
 
 `POST /api/crisis/plans/{plan_id}/verify` re-evaluates every action against
@@ -515,9 +533,10 @@ up by the existing notification retry worker. The response returns
 selection, counts and dry-run flag.
 
 The Crisis Response UI adds **Notify responders** (summary event) and reports
-delivery counts. One-shot dispatch to chat/SIEM/ITSM routes is implemented;
-bidirectional status sync from externally updated Jira/ServiceNow tickets back
-into crisis action/case state and per-priority SLA timers remain roadmap work.
+delivery counts. One-shot dispatch to chat/SIEM/ITSM routes and per-priority
+crisis action SLA timers are implemented; bidirectional status sync from
+externally updated Jira/ServiceNow tickets back into crisis action/case state
+remains roadmap work.
 
 ## 6. What is implemented now vs roadmap
 
@@ -549,6 +568,9 @@ Implemented in this slice:
   remediated actions, blocks failed/rolling-back commands, tracks in-progress
   commands, reopens regressions and auto-resolves completed plans with
   persisted verification notes/actor/time.
+- **Per-priority SLA timers**: computed action `sla_hours`/`sla_due_at`/
+  `sla_breached` and `progress.sla_breached` from P0-P3 defaults or tenant case
+  SLA policy overrides, with UI due/breached indicators.
 - **Pre-crisis drills**: tabletop assessments with readiness checks for
   assets, exposure, ownership, action/automation paths, active containment
   policy and notification routing, persisted drill history, tenant-scoped
@@ -599,9 +621,10 @@ Next phases (not yet automated):
    work is broader multi-endpoint probe scheduling and external canary health
    sources.
 4. **ITSM/SIEM/chat synchronization expansion:** crisis event dispatch to
-   Jira/ServiceNow/chat/SIEM routes is implemented; remaining work is
-   bidirectional status sync from externally updated tickets back into crisis
-   actions/cases, automatic event triggers and SLA timers per priority.
+   Jira/ServiceNow/chat/SIEM routes and per-priority action SLA timers are
+   implemented; remaining work is bidirectional status sync from externally
+   updated tickets back into crisis actions/cases and automatic event
+   triggers.
 5. **Pre-crisis readiness and drills:** tabletop drills, persisted
    history/export and UI readiness/gap review are implemented; remaining work
    is scheduled what-if assessments, saved baseline plans and TTSA estimates

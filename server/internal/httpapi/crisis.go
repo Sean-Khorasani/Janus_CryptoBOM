@@ -241,6 +241,7 @@ func (a *API) crisisPlans(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
+		a.enrichCrisisPlanSLA(r.Context(), tenant, plan, time.Now().UTC())
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "CRISIS_PLAN_CREATE",
@@ -264,6 +265,7 @@ func (a *API) loadCrisisPlanForRequest(w http.ResponseWriter, r *http.Request, t
 		writeError(w, err)
 		return nil, false
 	}
+	a.enrichCrisisPlanSLA(r.Context(), tenant, plan, time.Now().UTC())
 	return plan, true
 }
 
@@ -338,6 +340,7 @@ func (a *API) crisisPlanItem(w http.ResponseWriter, r *http.Request, tenant, pla
 			writeError(w, err)
 			return
 		}
+		a.enrichCrisisPlanSLA(r.Context(), tenant, updated, time.Now().UTC())
 		a.insertAudit(r, &store.AuditLog{
 			Username: auditActor(r),
 			Action:   "CRISIS_PLAN_STATUS",
@@ -402,6 +405,7 @@ func (a *API) crisisActionItem(w http.ResponseWriter, r *http.Request, tenant, p
 		writeError(w, err)
 		return
 	}
+	applyCrisisActionSLA(updated, plan.CreatedAt, a.crisisSLAHours(r.Context(), tenant), time.Now().UTC())
 	a.insertAudit(r, &store.AuditLog{
 		Username: auditActor(r),
 		Action:   "CRISIS_ACTION_STATUS",

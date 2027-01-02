@@ -55,6 +55,9 @@ type CrisisAction = {
   verified_at?: string;
   verified_by?: string;
   verification_note?: string;
+  sla_hours?: number;
+  sla_due_at?: string;
+  sla_breached?: boolean;
 };
 
 type BusinessService = {
@@ -127,6 +130,7 @@ type CrisisPlan = {
     dismissed: number;
     auto_with_command: number;
     with_case: number;
+    sla_breached?: number;
   };
   containment_policy_version?: string;
   previous_policy_version?: string;
@@ -1641,7 +1645,7 @@ export function CrisisResponsePanel() {
               <span className="text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-plan-progress">
                 Progress: {plan.progress.open} open · {plan.progress.in_progress} in progress · {plan.progress.blocked} blocked ·{" "}
                 {plan.progress.done} done · {plan.progress.dismissed} dismissed · {plan.progress.auto_with_command} with command ·{" "}
-                {plan.progress.with_case} with case
+                {plan.progress.with_case} with case · {plan.progress.sla_breached ?? 0} SLA breached
               </span>
               {plan.change_ticket && (
                 <span className="rounded bg-[#edf1ea] px-2 py-0.5 text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]">
@@ -1954,6 +1958,20 @@ export function CrisisResponsePanel() {
                     <td className="p-2">{action.owner || "unassigned"}</td>
                     <td className="p-2">
                       <div>{action.status}</div>
+                      {action.sla_due_at && (
+                        <div
+                          data-testid={`crisis-action-sla-${action.finding_id}`}
+                          className={`text-[10px] ${
+                            action.sla_breached
+                              ? "font-semibold text-[#8b2d16] dark:text-[#f87171]"
+                              : "text-[#697469] dark:text-[#8fa991]"
+                          }`}
+                        >
+                          {action.sla_breached
+                            ? `SLA breached (due ${formatTime(action.sla_due_at)})`
+                            : `SLA due ${formatTime(action.sla_due_at)}${action.sla_hours ? ` (${action.sla_hours}h)` : ""}`}
+                        </div>
+                      )}
                       {action.command_id && <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">command {action.command_id}</div>}
                       {action.case_id && <div className="font-mono text-[10px] text-[#697469] dark:text-[#8fa991]">case {action.case_id}</div>}
                       {action.last_error && <div className="text-[10px] text-[#8b2d16] dark:text-[#f87171]">{action.last_error}</div>}

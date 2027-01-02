@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Per-priority crisis action SLA timers (JT-083): plan/action responses now
+  enrich each action with `sla_hours`, `sla_due_at` and `sla_breached` plus
+  `progress.sla_breached`, using P0→critical 4h, P1→high 24h, P2→medium 72h,
+  P3→low 168h defaults overridden by tenant `case_sla_policies` resolution
+  hours. Due time is computed from plan creation; only non-done/non-dismissed
+  actions count as breached. Enrichment covers plan create/load/status,
+  action updates, containment, verification/worker responses and narrative
+  evidence; Crisis Response UI shows the breached count and per-action
+  due/breached badges. Tests cover defaults, aging/breach, tenant overrides,
+  completed exclusion, action update and verify responses plus Playwright
+  SLA display; OpenAPI/API_REFERENCE/GUIDE/CRISIS_RESPONSE updated.
 - Canary wave verification correlation (JT-083): crisis plan verification
   now loads tenant wave plans and maps `canary_targets` onto action hosts,
   adding `canary_wave_plan_id`/`canary_decision`/`canary_risk` to verify
