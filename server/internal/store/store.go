@@ -73,6 +73,7 @@ type Store interface {
 	EditCrisisNarrative(ctx context.Context, tenantID, narrativeID string, report json.RawMessage, editedBy, note string, now time.Time) (*CrisisNarrativeRecord, error)
 	ListCrisisNarrativeRevisions(ctx context.Context, tenantID, narrativeID string, limit int) ([]CrisisNarrativeRevision, error)
 	CrisisResponseMetrics(ctx context.Context) ([]CrisisTenantMetrics, error)
+	CrisisPortfolio(ctx context.Context, tenantID string, now time.Time) (*CrisisPortfolio, error)
 	GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
 	DrainMigrationCommands(context.Context, string) ([]*pb.MigrationCommand, error)

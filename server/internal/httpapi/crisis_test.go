@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -515,6 +516,168 @@ func (m *crisisMockStore) ListCrisisPlansDueVerification(_ context.Context, cuto
 			out = append(out, store.CrisisPlanRef{TenantID: p.TenantID, PlanID: p.PlanID})
 		}
 	}
+	return out, nil
+}
+
+func crisisMockCriticalityRank(value string) int {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (m *crisisMockStore) CrisisPortfolio(_ context.Context, tenantID string, now time.Time) (*store.CrisisPortfolio, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	now = now.UTC()
+	out := &store.CrisisPortfolio{
+		TenantID: tenantID, GeneratedAt: now, Services: []store.CrisisPortfolioService{},
+		Summary: store.CrisisPortfolioSummary{
+			PlansByStatus:       map[string]int64{"active": 0, "mitigating": 0, "resolved": 0},
+			PlansBySeverity:     map[string]int64{"critical": 0, "high": 0},
+			ActionsByStatus:     map[string]int64{"open": 0, "in_progress": 0, "blocked": 0, "done": 0, "dismissed": 0},
+			ActionsByAutomation: map[string]int64{"auto": 0, "assisted": 0, "manual": 0},
+		},
+	}
+	services := map[string]*store.CrisisPortfolioService{}
+	ensureService := func(name string) *store.CrisisPortfolioService {
+		if svc, ok := services[name]; ok {
+			return svc
+		}
+		svc := &store.CrisisPortfolioService{BusinessService: name}
+		services[name] = svc
+		return svc
+	}
+	mergeCriticality := func(dst *string, value string) {
+		normalized := strings.ToLower(strings.TrimSpace(value))
+		if normalized != "" && crisisMockCriticalityRank(normalized) > crisisMockCriticalityRank(*dst) {
+			*dst = normalized
+		}
+	}
+	linkedCases := map[string]bool{}
+	openLinkedCases := map[string]bool{}
+	for _, planID := range m.planOrder {
+		p := m.plans[planID]
+		if p == nil || p.TenantID != tenantID {
+			continue
+		}
+		out.Summary.PlansTotal++
+		out.Summary.PlansByStatus[p.Status]++
+		out.Summary.PlansBySeverity[p.Severity]++
+		openPlan := p.Status != crisis.PlanStatusResolved
+		if openPlan {
+			out.Summary.OpenPlans++
+			if p.CreatedAt.Before(now) {
+				age := int64(now.Sub(p.CreatedAt).Seconds())
+				if age > out.Summary.OldestOpenPlanAgeSeconds {
+					out.Summary.OldestOpenPlanAgeSeconds = age
+				}
+			}
+			if p.ContainmentPolicyVersion != "" {
+				out.Summary.ContainmentActivePlans++
+			}
+			for _, svc := range p.BusinessServices {
+				if svc.BusinessService == "" {
+					continue
+				}
+				entry := ensureService(svc.BusinessService)
+				mergeCriticality(&entry.Criticality, svc.Criticality)
+				entry.Plans++
+				entry.OpenFindings += int64(svc.OpenFindings)
+				entry.CriticalFindings += int64(svc.CriticalFindings)
+				entry.HighFindings += int64(svc.HighFindings)
+				entry.AssetsAffected += int64(svc.AssetsAffected)
+			}
+		}
+		for _, action := range p.Actions {
+			out.Summary.ActionsTotal++
+			out.Summary.ActionsByStatus[action.Status]++
+			out.Summary.ActionsByAutomation[action.Automation]++
+			if action.VerifiedAt != nil {
+				out.Summary.VerifiedActions++
+			}
+			if action.CaseID != "" {
+				linkedCases[action.CaseID] = true
+			}
+			if action.Status != crisis.ActionStatusDone && action.Status != crisis.ActionStatusDismissed {
+				out.Summary.OpenActions++
+				if action.CaseID != "" {
+					openLinkedCases[action.CaseID] = true
+				}
+			}
+			if action.Status == crisis.ActionStatusBlocked {
+				out.Summary.BlockedActions++
+			}
+			breached := false
+			if action.Status != crisis.ActionStatusDone && action.Status != crisis.ActionStatusDismissed {
+				hours := 168
+				switch strings.ToUpper(action.PriorityLevel) {
+				case "P0":
+					hours = 4
+				case "P1":
+					hours = 24
+				case "P2":
+					hours = 72
+				}
+				breached = now.After(p.CreatedAt.Add(time.Duration(hours) * time.Hour))
+			}
+			if breached {
+				out.Summary.SLABreachedActions++
+			}
+			if openPlan && action.BusinessService != "" {
+				entry := ensureService(action.BusinessService)
+				mergeCriticality(&entry.Criticality, action.Criticality)
+				entry.ActionsTotal++
+				if action.Status != crisis.ActionStatusDone && action.Status != crisis.ActionStatusDismissed {
+					entry.ActionsOpen++
+				}
+				if action.Status == crisis.ActionStatusBlocked {
+					entry.ActionsBlocked++
+				}
+				if action.Status == crisis.ActionStatusDone {
+					entry.ActionsDone++
+				}
+				if action.Automation == crisis.AutomationAuto {
+					entry.AutoActions++
+				}
+				if breached {
+					entry.SLABreachedActions++
+				}
+			}
+		}
+	}
+	out.Summary.LinkedCases = int64(len(linkedCases))
+	out.Summary.OpenLinkedCases = int64(len(openLinkedCases))
+	list := make([]store.CrisisPortfolioService, 0, len(services))
+	for _, svc := range services {
+		list = append(list, *svc)
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].ActionsOpen != list[j].ActionsOpen {
+			return list[i].ActionsOpen > list[j].ActionsOpen
+		}
+		if list[i].OpenFindings != list[j].OpenFindings {
+			return list[i].OpenFindings > list[j].OpenFindings
+		}
+		if crisisMockCriticalityRank(list[i].Criticality) != crisisMockCriticalityRank(list[j].Criticality) {
+			return crisisMockCriticalityRank(list[i].Criticality) > crisisMockCriticalityRank(list[j].Criticality)
+		}
+		return list[i].BusinessService < list[j].BusinessService
+	})
+	if len(list) > 100 {
+		out.ServicesTruncated = true
+		list = list[:100]
+	}
+	out.Services = list
 	return out, nil
 }
 
@@ -3825,5 +3988,96 @@ func TestCrisisTriggerLiveTelemetryEvaluation(t *testing.T) {
 	api2.EvaluateCrisisTriggersOnTelemetry(ctx, "tenant-b")
 	if len(st2.plans) != 2 {
 		t.Fatalf("other tenant live evaluation changed plans: %d", len(st2.plans))
+	}
+}
+
+func TestCrisisPortfolioAggregation(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	now := time.Now().UTC()
+	scenario, _ := crisis.ScenarioByID("qday_public_key")
+	verifiedAt := now.Add(-30 * time.Minute)
+	st.plans["p1"] = &crisis.Plan{
+		PlanID: "p1", TenantID: "tenant-a", Title: "Payments Q-Day", ScenarioID: scenario.ID,
+		Severity: "critical", Status: crisis.PlanStatusActive, CreatedAt: now.Add(-5 * time.Hour),
+		ContainmentPolicyVersion: "crisis-p1", Scenario: scenario,
+		BusinessServices: []crisis.BusinessService{
+			{BusinessService: "Payments", Criticality: "critical", OpenFindings: 2, CriticalFindings: 1, HighFindings: 1, AssetsAffected: 2},
+			{BusinessService: "Search", Criticality: "medium", OpenFindings: 1, AssetsAffected: 3},
+		},
+		Actions: []crisis.Action{
+			{ActionID: "a1", BusinessService: "Payments", Criticality: "critical", Status: crisis.ActionStatusBlocked, Automation: crisis.AutomationAuto, PriorityLevel: "P0", CaseID: "case-1"},
+			{ActionID: "a2", BusinessService: "Payments", Criticality: "critical", Status: crisis.ActionStatusOpen, Automation: crisis.AutomationManual, PriorityLevel: "P1"},
+			{ActionID: "a3", BusinessService: "Search", Criticality: "medium", Status: crisis.ActionStatusDone, Automation: crisis.AutomationAssisted, PriorityLevel: "P2", VerifiedAt: &verifiedAt},
+		},
+	}
+	st.plans["p2"] = &crisis.Plan{
+		PlanID: "p2", TenantID: "tenant-b", Title: "Other tenant", ScenarioID: scenario.ID,
+		Severity: "high", Status: crisis.PlanStatusResolved, CreatedAt: now.Add(-48 * time.Hour),
+		Scenario:         scenario,
+		BusinessServices: []crisis.BusinessService{{BusinessService: "Other", Criticality: "high", OpenFindings: 9}},
+		Actions:          []crisis.Action{{ActionID: "b1", BusinessService: "Other", Status: crisis.ActionStatusBlocked, Automation: crisis.AutomationManual, PriorityLevel: "P0"}},
+	}
+	st.planOrder = []string{"p1", "p2"}
+
+	handler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisPortfolio))
+	call := func(method, role, tenant string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, iamCtxRequest(method, "/api/crisis/portfolio", "", "op-a", role, tenant))
+		return w
+	}
+	if w := call(http.MethodPost, "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST portfolio = %d", w.Code)
+	}
+	if w := call(http.MethodGet, "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer portfolio = %d", w.Code)
+	}
+	w := call(http.MethodGet, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("portfolio = %d %s", w.Code, w.Body.String())
+	}
+	var resp crisisPortfolioResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.SchemaVersion != crisisPortfolioSchemaVersion || resp.TenantID != "tenant-a" || resp.GeneratedAt.IsZero() ||
+		resp.Summary.PlansTotal != 1 || resp.Summary.PlansByStatus["active"] != 1 ||
+		resp.Summary.PlansByStatus["resolved"] != 0 || resp.Summary.PlansBySeverity["critical"] != 1 ||
+		resp.Summary.OpenPlans != 1 || resp.Summary.ContainmentActivePlans != 1 ||
+		resp.Summary.OldestOpenPlanAgeSeconds < 17900 || resp.Summary.OldestOpenPlanAgeSeconds > 18100 ||
+		resp.Summary.ActionsTotal != 3 || resp.Summary.ActionsByStatus["blocked"] != 1 ||
+		resp.Summary.ActionsByStatus["open"] != 1 || resp.Summary.ActionsByStatus["done"] != 1 ||
+		resp.Summary.ActionsByAutomation["auto"] != 1 || resp.Summary.ActionsByAutomation["assisted"] != 1 ||
+		resp.Summary.ActionsByAutomation["manual"] != 1 || resp.Summary.OpenActions != 2 ||
+		resp.Summary.BlockedActions != 1 || resp.Summary.VerifiedActions != 1 ||
+		resp.Summary.SLABreachedActions != 1 || resp.Summary.LinkedCases != 1 || resp.Summary.OpenLinkedCases != 1 ||
+		resp.ServicesTruncated || len(resp.Services) != 2 {
+		t.Fatalf("portfolio response = %+v", resp)
+	}
+	payments := resp.Services[0]
+	if payments.BusinessService != "Payments" || payments.Criticality != "critical" || payments.Plans != 1 ||
+		payments.OpenFindings != 2 || payments.CriticalFindings != 1 || payments.HighFindings != 1 ||
+		payments.AssetsAffected != 2 || payments.ActionsTotal != 2 || payments.ActionsOpen != 2 ||
+		payments.ActionsBlocked != 1 || payments.AutoActions != 1 || payments.SLABreachedActions != 1 {
+		t.Fatalf("payments portfolio service = %+v", payments)
+	}
+	search := resp.Services[1]
+	if search.BusinessService != "Search" || search.Criticality != "medium" || search.OpenFindings != 1 ||
+		search.ActionsTotal != 1 || search.ActionsDone != 1 || search.ActionsOpen != 0 || search.AutoActions != 0 {
+		t.Fatalf("search portfolio service = %+v", search)
+	}
+	emptyW := call(http.MethodGet, "operator", "tenant-b")
+	if emptyW.Code != http.StatusOK {
+		t.Fatalf("tenant-b portfolio = %d %s", emptyW.Code, emptyW.Body.String())
+	}
+	var empty crisisPortfolioResponse
+	if err := json.Unmarshal(emptyW.Body.Bytes(), &empty); err != nil {
+		t.Fatal(err)
+	}
+	if empty.TenantID != "tenant-b" || empty.Summary.PlansTotal != 1 || empty.Services == nil ||
+		len(empty.Services) != 0 || empty.Summary.PlansByStatus["resolved"] != 1 ||
+		empty.Summary.OpenPlans != 0 || empty.Summary.ActionsByStatus["blocked"] != 1 ||
+		empty.Summary.SLABreachedActions != 1 {
+		t.Fatalf("tenant-b portfolio = %+v", empty)
 	}
 }

@@ -232,6 +232,51 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     if (path === "/api/crisis/scenarios" && method === "GET") {
       return route.fulfill({ status: 200, json: { schema_version: "janus-crisis-plan-v1", scenarios: [qdayScenario] } });
     }
+    if (path === "/api/crisis/portfolio" && method === "GET") {
+      return route.fulfill({
+        status: 200,
+        json: {
+          schema_version: "janus-crisis-portfolio-v1",
+          tenant_id: "tenant-a",
+          generated_at: "2027-07-01T09:15:00Z",
+          summary: {
+            plans_total: 2,
+            plans_by_status: { active: 1, mitigating: 0, resolved: 1 },
+            plans_by_severity: { critical: 1, high: 1 },
+            open_plans: 1,
+            containment_active_plans: 1,
+            oldest_open_plan_age_seconds: 3600,
+            actions_total: 4,
+            actions_by_status: { open: 1, in_progress: 1, blocked: 1, done: 1, dismissed: 0 },
+            actions_by_automation: { auto: 1, assisted: 1, manual: 2 },
+            open_actions: 3,
+            blocked_actions: 1,
+            verified_actions: 1,
+            sla_breached_actions: 1,
+            linked_cases: 1,
+            open_linked_cases: 1,
+          },
+          services: [
+            {
+              business_service: "Payments",
+              criticality: "critical",
+              plans: 1,
+              open_findings: 3,
+              critical_findings: 1,
+              high_findings: 2,
+              assets_affected: 2,
+              actions_total: 3,
+              actions_open: 2,
+              actions_blocked: 1,
+              actions_done: 1,
+              auto_actions: 1,
+              sla_breached_actions: 1,
+            },
+          ],
+          services_truncated: false,
+        },
+      });
+    }
     if (path === "/api/crisis/drills" && method === "GET") {
       return route.fulfill({ status: 200, json: { schema_version: "janus-crisis-drill-v1", drills: drillHistory } });
     }
@@ -473,6 +518,15 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   const panel = page.getByTestId("crisis-response-panel");
   await expect(panel).toBeVisible();
   await expect(panel.getByRole("heading", { name: "Crypto Crisis Response" })).toBeVisible();
+  const portfolio = page.getByTestId("crisis-portfolio");
+  await expect(portfolio).toBeVisible();
+  await expect(portfolio).toContainText("Crisis portfolio");
+  await expect(portfolio).toContainText("2 total · 1 open");
+  await expect(portfolio).toContainText("1 contained · 1 resolved");
+  await expect(portfolio).toContainText("4 total · 3 open");
+  await expect(portfolio).toContainText("1 breached");
+  await expect(portfolio.getByRole("table", { name: "Crisis portfolio services" })).toContainText("Payments");
+  await expect(portfolio.getByRole("table", { name: "Crisis portfolio services" })).toContainText("critical");
   await expect(page.getByLabel("Crisis scenario")).toHaveValue("qday_public_key");
   await expect(page.getByTestId("crisis-drill-section")).toHaveCount(0);
 

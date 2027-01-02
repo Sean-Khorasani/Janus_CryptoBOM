@@ -83,6 +83,35 @@ test("Crisis containment triggers create, edit, evaluate, toggle and delete rule
       return route.fulfill({ status: 200, json: { schema_version: "janus-crisis-plan-v1", scenarios: [qdayScenario], recipes: [] } });
     }
     if (path === "/api/crisis/plans" && method === "GET") return route.fulfill({ status: 200, json: [] });
+    if (path === "/api/crisis/portfolio" && method === "GET") {
+      return route.fulfill({
+        status: 200,
+        json: {
+          schema_version: "janus-crisis-portfolio-v1",
+          tenant_id: "tenant-a",
+          generated_at: "2027-07-01T09:15:00Z",
+          summary: {
+            plans_total: 0,
+            plans_by_status: { active: 0, mitigating: 0, resolved: 0 },
+            plans_by_severity: { critical: 0, high: 0 },
+            open_plans: 0,
+            containment_active_plans: 0,
+            oldest_open_plan_age_seconds: 0,
+            actions_total: 0,
+            actions_by_status: { open: 0, in_progress: 0, blocked: 0, done: 0, dismissed: 0 },
+            actions_by_automation: { auto: 0, assisted: 0, manual: 0 },
+            open_actions: 0,
+            blocked_actions: 0,
+            verified_actions: 0,
+            sla_breached_actions: 0,
+            linked_cases: 0,
+            open_linked_cases: 0,
+          },
+          services: [],
+          services_truncated: false,
+        },
+      });
+    }
     if (path === "/api/crisis/drills" && method === "GET") {
       return route.fulfill({ status: 200, json: { schema_version: "janus-crisis-drill-v1", drills: [] } });
     }

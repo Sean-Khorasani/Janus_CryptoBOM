@@ -1087,6 +1087,18 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Unknown built-in scenario }
+  /api/crisis/portfolio:
+    get:
+      tags: [Crisis response]
+      summary: Tenant-scoped SQL-aggregated crisis portfolio (plans/actions/SLA/cases and top open business services) (operator/admin)
+      responses:
+        '200':
+          description: Portfolio summary and top 100 open-plan business services (truncated flag)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisPortfolioResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '405': { description: Method not allowed; use GET }
   /api/crisis/drills:
     get:
       tags: [Crisis response]
@@ -6658,6 +6670,51 @@ components:
         actions:
           type: array
           items: { $ref: '#/components/schemas/CrisisAction' }
+    CrisisPortfolioSummary:
+      type: object
+      properties:
+        plans_total: { type: integer }
+        plans_by_status: { type: object, additionalProperties: { type: integer } }
+        plans_by_severity: { type: object, additionalProperties: { type: integer } }
+        open_plans: { type: integer }
+        containment_active_plans: { type: integer }
+        oldest_open_plan_age_seconds: { type: integer }
+        actions_total: { type: integer }
+        actions_by_status: { type: object, additionalProperties: { type: integer } }
+        actions_by_automation: { type: object, additionalProperties: { type: integer } }
+        open_actions: { type: integer }
+        blocked_actions: { type: integer }
+        verified_actions: { type: integer }
+        sla_breached_actions: { type: integer }
+        linked_cases: { type: integer }
+        open_linked_cases: { type: integer }
+    CrisisPortfolioService:
+      type: object
+      properties:
+        business_service: { type: string }
+        criticality: { type: string }
+        plans: { type: integer }
+        open_findings: { type: integer }
+        critical_findings: { type: integer }
+        high_findings: { type: integer }
+        assets_affected: { type: integer }
+        actions_total: { type: integer }
+        actions_open: { type: integer }
+        actions_blocked: { type: integer }
+        actions_done: { type: integer }
+        auto_actions: { type: integer }
+        sla_breached_actions: { type: integer }
+    CrisisPortfolioResponse:
+      type: object
+      properties:
+        schema_version: { type: string, example: janus-crisis-portfolio-v1 }
+        tenant_id: { type: string }
+        generated_at: { type: string, format: date-time }
+        summary: { $ref: '#/components/schemas/CrisisPortfolioSummary' }
+        services:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisPortfolioService' }
+        services_truncated: { type: boolean }
     CrisisPlanProgress:
       type: object
       properties:

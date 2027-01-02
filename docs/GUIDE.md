@@ -1287,12 +1287,15 @@ dedup (`crisis-<plan_id>-<event>`), quiet-hours and retry semantics; optional
 `route_ids`, `ignore_dedup` and `dry_run` (preview without sending); returns
 per-route outcomes/counts and audits `CRISIS_PLAN_NOTIFY`. Plans/actions are
 tenant-scoped, included in DSAR export and removed by tenant purge. The
-**Crisis Response** tab provides scenario assessment, containment checklist,
-service/action tables, saved plan selection, status changes, containment
-activate/revert, dry-run/active execution with step-up, Verify progress
-(notes/verifier/progress), Notify responders and case creation. See
-[CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for scenario analysis, requirements
-and the staged roadmap.
+`GET /api/crisis/portfolio` returns a tenant-scoped SQL-aggregated portfolio
+(`janus-crisis-portfolio-v1`) of plan/action status, automation, SLA breaches,
+linked cases and the top open business services for large-fleet monitoring.
+The **Crisis Response** tab provides scenario assessment, containment
+checklist, service/action tables, saved plan selection, status changes,
+containment activate/revert, dry-run/active execution with step-up, Verify
+progress (notes/verifier/progress), Notify responders, case creation and a
+live portfolio summary/table. See [CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for
+scenario analysis, requirements and the staged roadmap.
 
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered
 by descending `score` (`likelihood * impact`, both 1-5) with filters `status`,

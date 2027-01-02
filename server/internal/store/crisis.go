@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -1075,4 +1076,285 @@ LIMIT 100`, cutoff)
 		out = append(out, ref)
 	}
 	return out, rows.Err()
+}
+
+const crisisPortfolioMaxServices = 100
+
+// CrisisPortfolioSummary aggregates tenant crisis plans/actions for portfolio
+// views without loading every plan/action row into application memory.
+type CrisisPortfolioSummary struct {
+	PlansTotal               int64            `json:"plans_total"`
+	PlansByStatus            map[string]int64 `json:"plans_by_status"`
+	PlansBySeverity          map[string]int64 `json:"plans_by_severity"`
+	OpenPlans                int64            `json:"open_plans"`
+	ContainmentActivePlans   int64            `json:"containment_active_plans"`
+	OldestOpenPlanAgeSeconds int64            `json:"oldest_open_plan_age_seconds"`
+	ActionsTotal             int64            `json:"actions_total"`
+	ActionsByStatus          map[string]int64 `json:"actions_by_status"`
+	ActionsByAutomation      map[string]int64 `json:"actions_by_automation"`
+	OpenActions              int64            `json:"open_actions"`
+	BlockedActions           int64            `json:"blocked_actions"`
+	VerifiedActions          int64            `json:"verified_actions"`
+	SLABreachedActions       int64            `json:"sla_breached_actions"`
+	LinkedCases              int64            `json:"linked_cases"`
+	OpenLinkedCases          int64            `json:"open_linked_cases"`
+}
+
+// CrisisPortfolioService aggregates open-plan exposure and action workload for
+// one business service across a tenant's crisis plans.
+type CrisisPortfolioService struct {
+	BusinessService    string `json:"business_service"`
+	Criticality        string `json:"criticality"`
+	Plans              int64  `json:"plans"`
+	OpenFindings       int64  `json:"open_findings"`
+	CriticalFindings   int64  `json:"critical_findings"`
+	HighFindings       int64  `json:"high_findings"`
+	AssetsAffected     int64  `json:"assets_affected"`
+	ActionsTotal       int64  `json:"actions_total"`
+	ActionsOpen        int64  `json:"actions_open"`
+	ActionsBlocked     int64  `json:"actions_blocked"`
+	ActionsDone        int64  `json:"actions_done"`
+	AutoActions        int64  `json:"auto_actions"`
+	SLABreachedActions int64  `json:"sla_breached_actions"`
+}
+
+// CrisisPortfolio is the tenant-scoped SQL-aggregated crisis portfolio view.
+type CrisisPortfolio struct {
+	TenantID          string                   `json:"tenant_id"`
+	GeneratedAt       time.Time                `json:"generated_at"`
+	Summary           CrisisPortfolioSummary   `json:"summary"`
+	Services          []CrisisPortfolioService `json:"services"`
+	ServicesTruncated bool                     `json:"services_truncated"`
+}
+
+func crisisCriticalityRank(value string) int {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func mergeCrisisCriticality(dst *string, value string) {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "" {
+		return
+	}
+	if crisisCriticalityRank(normalized) > crisisCriticalityRank(*dst) {
+		*dst = normalized
+	}
+}
+
+// CrisisPortfolio aggregates tenant crisis plans, actions, SLA breaches and
+// open business-service exposure in SQL for large-fleet portfolio views.
+func (p *Postgres) CrisisPortfolio(ctx context.Context, tenantID string, now time.Time) (*CrisisPortfolio, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	out := &CrisisPortfolio{
+		TenantID: tenantID, GeneratedAt: now, Services: []CrisisPortfolioService{},
+		Summary: CrisisPortfolioSummary{
+			PlansByStatus:       map[string]int64{"active": 0, "mitigating": 0, "resolved": 0},
+			PlansBySeverity:     map[string]int64{"critical": 0, "high": 0},
+			ActionsByStatus:     map[string]int64{"open": 0, "in_progress": 0, "blocked": 0, "done": 0, "dismissed": 0},
+			ActionsByAutomation: map[string]int64{"auto": 0, "assisted": 0, "manual": 0},
+		},
+	}
+
+	var plansTotal, activePlans, mitigatingPlans, resolvedPlans, criticalPlans, highPlans, containmentActive, oldestOpen int64
+	if err := p.pool.QueryRow(ctx, `SELECT
+  count(*),
+  count(*) FILTER (WHERE status='active'),
+  count(*) FILTER (WHERE status='mitigating'),
+  count(*) FILTER (WHERE status='resolved'),
+  count(*) FILTER (WHERE severity='critical'),
+  count(*) FILTER (WHERE severity='high'),
+  count(*) FILTER (WHERE COALESCE(containment_policy_version,'') <> ''),
+  COALESCE(MAX(GREATEST(0, EXTRACT(EPOCH FROM ($2::timestamptz - created_at)))) FILTER (WHERE status IN ('active','mitigating'))::bigint, 0)
+FROM crisis_plans WHERE tenant_id=$1`, tenantID, now).Scan(
+		&plansTotal, &activePlans, &mitigatingPlans, &resolvedPlans, &criticalPlans, &highPlans,
+		&containmentActive, &oldestOpen); err != nil {
+		return nil, err
+	}
+	out.Summary.PlansTotal = plansTotal
+	out.Summary.PlansByStatus["active"] = activePlans
+	out.Summary.PlansByStatus["mitigating"] = mitigatingPlans
+	out.Summary.PlansByStatus["resolved"] = resolvedPlans
+	out.Summary.PlansBySeverity["critical"] = criticalPlans
+	out.Summary.PlansBySeverity["high"] = highPlans
+	out.Summary.OpenPlans = activePlans + mitigatingPlans
+	out.Summary.ContainmentActivePlans = containmentActive
+	out.Summary.OldestOpenPlanAgeSeconds = oldestOpen
+
+	var actionsTotal, openActions, inProgressActions, blockedActions, doneActions, dismissedActions int64
+	var autoActions, assistedActions, manualActions, verifiedActions, nonTerminalActions int64
+	var linkedCases, openLinkedCases int64
+	if err := p.pool.QueryRow(ctx, `SELECT
+  count(*),
+  count(*) FILTER (WHERE status='open'),
+  count(*) FILTER (WHERE status='in_progress'),
+  count(*) FILTER (WHERE status='blocked'),
+  count(*) FILTER (WHERE status='done'),
+  count(*) FILTER (WHERE status='dismissed'),
+  count(*) FILTER (WHERE automation='auto'),
+  count(*) FILTER (WHERE automation='assisted'),
+  count(*) FILTER (WHERE automation='manual'),
+  count(*) FILTER (WHERE verified_at IS NOT NULL),
+  count(*) FILTER (WHERE status NOT IN ('done','dismissed')),
+  count(DISTINCT case_id) FILTER (WHERE COALESCE(case_id,'') <> ''),
+  count(DISTINCT case_id) FILTER (WHERE COALESCE(case_id,'') <> '' AND status NOT IN ('done','dismissed'))
+FROM crisis_actions WHERE tenant_id=$1`, tenantID).Scan(
+		&actionsTotal, &openActions, &inProgressActions, &blockedActions, &doneActions, &dismissedActions,
+		&autoActions, &assistedActions, &manualActions, &verifiedActions, &nonTerminalActions,
+		&linkedCases, &openLinkedCases); err != nil {
+		return nil, err
+	}
+	out.Summary.ActionsTotal = actionsTotal
+	out.Summary.ActionsByStatus["open"] = openActions
+	out.Summary.ActionsByStatus["in_progress"] = inProgressActions
+	out.Summary.ActionsByStatus["blocked"] = blockedActions
+	out.Summary.ActionsByStatus["done"] = doneActions
+	out.Summary.ActionsByStatus["dismissed"] = dismissedActions
+	out.Summary.ActionsByAutomation["auto"] = autoActions
+	out.Summary.ActionsByAutomation["assisted"] = assistedActions
+	out.Summary.ActionsByAutomation["manual"] = manualActions
+	out.Summary.OpenActions = nonTerminalActions
+	out.Summary.BlockedActions = blockedActions
+	out.Summary.VerifiedActions = verifiedActions
+	out.Summary.LinkedCases = linkedCases
+	out.Summary.OpenLinkedCases = openLinkedCases
+
+	slaCase := `CASE upper(COALESCE(a.priority_level,''))
+    WHEN 'P0' THEN 4 WHEN 'P1' THEN 24 WHEN 'P2' THEN 72 ELSE 168 END`
+	slaOverride := `COALESCE(NULLIF(c.resolution_hours,0), ` + slaCase + `)`
+	if err := p.pool.QueryRow(ctx, `SELECT count(*)
+FROM crisis_actions a
+JOIN crisis_plans p ON p.plan_id = a.plan_id AND p.tenant_id = a.tenant_id
+LEFT JOIN case_sla_policies c ON c.tenant_id = a.tenant_id
+  AND c.priority = CASE upper(COALESCE(a.priority_level,''))
+    WHEN 'P0' THEN 'critical' WHEN 'P1' THEN 'high' WHEN 'P2' THEN 'medium' ELSE 'low' END
+WHERE a.tenant_id=$1 AND a.status NOT IN ('done','dismissed')
+  AND $2::timestamptz > p.created_at + (`+slaOverride+` * INTERVAL '1 hour')`, tenantID, now).Scan(&out.Summary.SLABreachedActions); err != nil {
+		return nil, err
+	}
+
+	services := map[string]*CrisisPortfolioService{}
+	ensureService := func(name string) *CrisisPortfolioService {
+		if existing, ok := services[name]; ok {
+			return existing
+		}
+		svc := &CrisisPortfolioService{BusinessService: name}
+		services[name] = svc
+		return svc
+	}
+
+	serviceRows, err := p.pool.Query(ctx, `SELECT
+  COALESCE(svc->>'business_service',''),
+  COALESCE(svc->>'criticality',''),
+  count(DISTINCT p.plan_id)::bigint,
+  COALESCE(sum(COALESCE((svc->>'open_findings')::int,0)),0)::bigint,
+  COALESCE(sum(COALESCE((svc->>'critical_findings')::int,0)),0)::bigint,
+  COALESCE(sum(COALESCE((svc->>'high_findings')::int,0)),0)::bigint,
+  COALESCE(sum(COALESCE((svc->>'assets_affected')::int,0)),0)::bigint
+FROM crisis_plans p
+CROSS JOIN LATERAL jsonb_array_elements(COALESCE(p.business_services,'[]'::jsonb)) svc
+WHERE p.tenant_id=$1 AND p.status <> 'resolved' AND COALESCE(svc->>'business_service','') <> ''
+GROUP BY 1,2`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for serviceRows.Next() {
+		var name, criticality string
+		var planCount, openFindings, criticalFindings, highFindings, assetsAffected int64
+		if err := serviceRows.Scan(&name, &criticality, &planCount, &openFindings, &criticalFindings, &highFindings, &assetsAffected); err != nil {
+			serviceRows.Close()
+			return nil, err
+		}
+		svc := ensureService(name)
+		mergeCrisisCriticality(&svc.Criticality, criticality)
+		svc.Plans += planCount
+		svc.OpenFindings += openFindings
+		svc.CriticalFindings += criticalFindings
+		svc.HighFindings += highFindings
+		svc.AssetsAffected += assetsAffected
+	}
+	serviceRows.Close()
+	if err := serviceRows.Err(); err != nil {
+		return nil, err
+	}
+
+	actionServiceRows, err := p.pool.Query(ctx, `SELECT
+  COALESCE(a.business_service,''),
+  COALESCE(MAX(a.criticality),''),
+  count(*)::bigint,
+  count(*) FILTER (WHERE a.status NOT IN ('done','dismissed'))::bigint,
+  count(*) FILTER (WHERE a.status='blocked')::bigint,
+  count(*) FILTER (WHERE a.status='done')::bigint,
+  count(*) FILTER (WHERE a.automation='auto')::bigint,
+  count(*) FILTER (WHERE a.status NOT IN ('done','dismissed')
+    AND $2::timestamptz > p.created_at + (`+slaOverride+` * INTERVAL '1 hour'))::bigint
+FROM crisis_actions a
+JOIN crisis_plans p ON p.plan_id = a.plan_id AND p.tenant_id = a.tenant_id
+LEFT JOIN case_sla_policies c ON c.tenant_id = a.tenant_id
+  AND c.priority = CASE upper(COALESCE(a.priority_level,''))
+    WHEN 'P0' THEN 'critical' WHEN 'P1' THEN 'high' WHEN 'P2' THEN 'medium' ELSE 'low' END
+WHERE a.tenant_id=$1 AND p.status <> 'resolved' AND COALESCE(a.business_service,'') <> ''
+GROUP BY 1`, tenantID, now)
+	if err != nil {
+		return nil, err
+	}
+	for actionServiceRows.Next() {
+		var name, criticality string
+		var total, open, blocked, done, auto, slaBreached int64
+		if err := actionServiceRows.Scan(&name, &criticality, &total, &open, &blocked, &done, &auto, &slaBreached); err != nil {
+			actionServiceRows.Close()
+			return nil, err
+		}
+		svc := ensureService(name)
+		mergeCrisisCriticality(&svc.Criticality, criticality)
+		svc.ActionsTotal += total
+		svc.ActionsOpen += open
+		svc.ActionsBlocked += blocked
+		svc.ActionsDone += done
+		svc.AutoActions += auto
+		svc.SLABreachedActions += slaBreached
+	}
+	actionServiceRows.Close()
+	if err := actionServiceRows.Err(); err != nil {
+		return nil, err
+	}
+
+	serviceList := make([]CrisisPortfolioService, 0, len(services))
+	for _, svc := range services {
+		serviceList = append(serviceList, *svc)
+	}
+	sort.SliceStable(serviceList, func(i, j int) bool {
+		if serviceList[i].ActionsOpen != serviceList[j].ActionsOpen {
+			return serviceList[i].ActionsOpen > serviceList[j].ActionsOpen
+		}
+		if serviceList[i].OpenFindings != serviceList[j].OpenFindings {
+			return serviceList[i].OpenFindings > serviceList[j].OpenFindings
+		}
+		if crisisCriticalityRank(serviceList[i].Criticality) != crisisCriticalityRank(serviceList[j].Criticality) {
+			return crisisCriticalityRank(serviceList[i].Criticality) > crisisCriticalityRank(serviceList[j].Criticality)
+		}
+		return serviceList[i].BusinessService < serviceList[j].BusinessService
+	})
+	if len(serviceList) > crisisPortfolioMaxServices {
+		out.ServicesTruncated = true
+		serviceList = serviceList[:crisisPortfolioMaxServices]
+	}
+	out.Services = serviceList
+	return out, nil
 }

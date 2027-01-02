@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis portfolio aggregation (JT-083): added tenant-scoped
+  `GET /api/crisis/portfolio` returning `janus-crisis-portfolio-v1` computed
+  with SQL aggregates over crisis plans/actions: plan counts by status and
+  severity, open plans, active containment, oldest open plan age, action
+  counts by status/automation, open/blocked/verified actions, SLA-breached
+  non-terminal actions (honoring `case_sla_policies` overrides), linked/open
+  linked cases, and the top 100 open-plan business services with aggregated
+  findings/assets/action/SLA counts (sorted by open actions, open findings,
+  criticality and name, with `services_truncated`). Resolved plans are
+  excluded from service exposure. Crisis Response UI renders portfolio
+  summary cards and a top-services table refreshed with the plan list. Tests
+  cover handler aggregation/RBAC/tenant isolation, live Postgres SQL
+  aggregation including SLA breach and service rollup, and Playwright
+  portfolio display; OpenAPI/API_REFERENCE/GUIDE/CRISIS_RESPONSE updated.
 - CloudFormation template crypto discovery import (JT-051): added
   operator/admin `POST /api/imports/cloudformation` accepting single YAML/JSON
   CloudFormation templates (max 4 MiB / 1000 resources) with tenant-safe

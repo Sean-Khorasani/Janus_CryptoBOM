@@ -218,6 +218,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/crisis/scenarios", api.crisisScenarios)
 	mux.HandleFunc("/api/crisis/recipes/manifest", api.crisisRecipeManifest)
 	mux.Handle("/api/crisis/assess", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisAssess)))
+	mux.Handle("/api/crisis/portfolio", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisPortfolio)))
 	mux.Handle("/api/crisis/plans", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisPlans)))
 	mux.Handle("/api/crisis/drills", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisDrill)))
 	mux.Handle("/api/crisis/drills/", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisDrillByID)))

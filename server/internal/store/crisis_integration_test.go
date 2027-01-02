@@ -253,6 +253,38 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	if _, err := pg.SetCrisisPlanContainment(ctx, other, plan.PlanID, "x", "y", "op-b", activatedAt); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("cross-tenant set containment err = %v, want ErrNoRows", err)
 	}
+	// Crisis portfolio SQL aggregation: tenant-scoped plan/action/service rollup
+	// including SLA breaches computed from plan age and priority defaults.
+	portfolioAt := plan.CreatedAt.Add(5 * time.Hour)
+	portfolio, err := pg.CrisisPortfolio(ctx, tenant, portfolioAt)
+	if err != nil {
+		t.Fatalf("crisis portfolio: %v", err)
+	}
+	if portfolio.TenantID != tenant || !portfolio.GeneratedAt.Equal(portfolioAt) ||
+		portfolio.Summary.PlansTotal != 1 || portfolio.Summary.PlansByStatus["active"] != 1 ||
+		portfolio.Summary.PlansBySeverity["critical"] != 1 || portfolio.Summary.OpenPlans != 1 ||
+		portfolio.Summary.ContainmentActivePlans != 1 || portfolio.Summary.OldestOpenPlanAgeSeconds != 18000 ||
+		portfolio.Summary.ActionsTotal != 2 || portfolio.Summary.ActionsByStatus["blocked"] != 1 ||
+		portfolio.Summary.ActionsByStatus["open"] != 1 || portfolio.Summary.ActionsByAutomation["auto"] != 2 ||
+		portfolio.Summary.OpenActions != 2 || portfolio.Summary.BlockedActions != 1 ||
+		portfolio.Summary.VerifiedActions != 0 || portfolio.Summary.SLABreachedActions != 1 ||
+		portfolio.Summary.LinkedCases != 1 || portfolio.Summary.OpenLinkedCases != 1 ||
+		portfolio.ServicesTruncated || len(portfolio.Services) != 1 {
+		t.Fatalf("crisis portfolio = %+v", portfolio)
+	}
+	svc := portfolio.Services[0]
+	if svc.BusinessService != "Payments" || svc.Criticality != "critical" || svc.Plans != 1 ||
+		svc.OpenFindings != 2 || svc.CriticalFindings != 1 || svc.HighFindings != 1 ||
+		svc.AssetsAffected != 1 || svc.ActionsTotal != 2 || svc.ActionsOpen != 2 ||
+		svc.ActionsBlocked != 1 || svc.ActionsDone != 0 || svc.AutoActions != 2 ||
+		svc.SLABreachedActions != 1 {
+		t.Fatalf("crisis portfolio service = %+v", svc)
+	}
+	otherPortfolio, err := pg.CrisisPortfolio(ctx, other, portfolioAt)
+	if err != nil || otherPortfolio.Summary.PlansTotal != 0 || otherPortfolio.Summary.ActionsTotal != 0 ||
+		len(otherPortfolio.Services) != 0 || otherPortfolio.Summary.PlansByStatus["active"] != 0 {
+		t.Fatalf("other tenant portfolio = %+v err=%v", otherPortfolio, err)
+	}
 	cleared, err := pg.SetCrisisPlanContainment(ctx, tenant, plan.PlanID, "", "", "", activatedAt.Add(time.Minute))
 	if err != nil || cleared.ContainmentPolicyVersion != "" || cleared.PreviousPolicyVersion != "" ||
 		cleared.ContainmentActivatedAt != nil || cleared.ContainmentActivatedBy != "" {

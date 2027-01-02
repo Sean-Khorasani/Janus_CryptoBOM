@@ -276,6 +276,47 @@ type CrisisNarrativeResponse = {
   };
 };
 
+type CrisisPortfolioService = {
+  business_service: string;
+  criticality: string;
+  plans: number;
+  open_findings: number;
+  critical_findings: number;
+  high_findings: number;
+  assets_affected: number;
+  actions_total: number;
+  actions_open: number;
+  actions_blocked: number;
+  actions_done: number;
+  auto_actions: number;
+  sla_breached_actions: number;
+};
+
+type CrisisPortfolio = {
+  schema_version: string;
+  tenant_id: string;
+  generated_at: string;
+  summary: {
+    plans_total: number;
+    plans_by_status: Record<string, number>;
+    plans_by_severity: Record<string, number>;
+    open_plans: number;
+    containment_active_plans: number;
+    oldest_open_plan_age_seconds: number;
+    actions_total: number;
+    actions_by_status: Record<string, number>;
+    actions_by_automation: Record<string, number>;
+    open_actions: number;
+    blocked_actions: number;
+    verified_actions: number;
+    sla_breached_actions: number;
+    linked_cases: number;
+    open_linked_cases: number;
+  };
+  services: CrisisPortfolioService[];
+  services_truncated: boolean;
+};
+
 type CrisisNarrativeRevision = {
   revision_id: string;
   narrative_id: string;
@@ -382,6 +423,7 @@ export function CrisisResponsePanel() {
   const [triggerEnabled, setTriggerEnabled] = useState(true);
   const [editingTriggerId, setEditingTriggerId] = useState("");
   const [triggerOutcome, setTriggerOutcome] = useState<CrisisTriggerOutcome | null>(null);
+  const [portfolio, setPortfolio] = useState<CrisisPortfolio | null>(null);
   const [narrative, setNarrative] = useState<CrisisNarrativeResponse | null>(null);
   const [narrativeAudience, setNarrativeAudience] = useState<"executive" | "technical" | "regulatory">("executive");
   const [narrativeReviewNote, setNarrativeReviewNote] = useState("");
@@ -429,6 +471,12 @@ export function CrisisResponsePanel() {
     setTriggers(Array.isArray(data) ? data : Array.isArray(data.triggers) ? data.triggers : []);
   }, []);
 
+  const loadPortfolio = useCallback(async () => {
+    const res = await fetch("/api/crisis/portfolio", { headers: authHeaders() });
+    if (!res.ok) throw new Error(await errorMessage(res));
+    setPortfolio((await res.json()) as CrisisPortfolio);
+  }, []);
+
   const loadPlans = useCallback(async () => {
     setLoadingPlans(true);
     try {
@@ -436,10 +484,11 @@ export function CrisisResponsePanel() {
       if (!res.ok) throw new Error(await errorMessage(res));
       const data: unknown = await res.json();
       setPlans(Array.isArray(data) ? (data as CrisisPlan[]) : []);
+      await loadPortfolio();
     } finally {
       setLoadingPlans(false);
     }
-  }, []);
+  }, [loadPortfolio]);
 
   const loadPlan = useCallback(async (planId: string) => {
     const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}`, { headers: authHeaders() });
@@ -1097,6 +1146,94 @@ export function CrisisResponsePanel() {
             execute approved agent-remediable actions or materialize manual work into SOC cases.
           </p>
         </div>
+
+        {portfolio && (
+          <div
+            data-testid="crisis-portfolio"
+            className="mt-3 rounded border border-[#dfe5dc] bg-[#f7f8f5] p-3 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <h3 className="text-sm font-semibold dark:text-[#e8ede9]">Crisis portfolio</h3>
+              <span className="text-[#4d594f] dark:text-[#8fa991]">
+                {portfolio.services_truncated
+                  ? "Top business services (truncated)"
+                  : `${portfolio.services.length} business service(s)`}{" "}
+                · updated {formatTime(portfolio.generated_at)}
+              </span>
+            </div>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded bg-white p-2 dark:bg-[#141f19]">
+                <div className="text-[11px] uppercase tracking-wide text-[#4d594f] dark:text-[#8fa991]">Plans</div>
+                <div className="mt-0.5 text-sm font-semibold dark:text-[#e8ede9]">
+                  {portfolio.summary.plans_total} total · {portfolio.summary.open_plans} open
+                </div>
+                <div className="text-[#4d594f] dark:text-[#8fa991]">
+                  {portfolio.summary.containment_active_plans} contained · {portfolio.summary.plans_by_status.resolved || 0}{" "}
+                  resolved
+                </div>
+              </div>
+              <div className="rounded bg-white p-2 dark:bg-[#141f19]">
+                <div className="text-[11px] uppercase tracking-wide text-[#4d594f] dark:text-[#8fa991]">Actions</div>
+                <div className="mt-0.5 text-sm font-semibold dark:text-[#e8ede9]">
+                  {portfolio.summary.actions_total} total · {portfolio.summary.open_actions} open
+                </div>
+                <div className="text-[#4d594f] dark:text-[#8fa991]">
+                  {portfolio.summary.blocked_actions} blocked · {portfolio.summary.verified_actions} verified
+                </div>
+              </div>
+              <div className="rounded bg-white p-2 dark:bg-[#141f19]">
+                <div className="text-[11px] uppercase tracking-wide text-[#4d594f] dark:text-[#8fa991]">SLA</div>
+                <div className="mt-0.5 text-sm font-semibold dark:text-[#e8ede9]">
+                  {portfolio.summary.sla_breached_actions} breached
+                </div>
+                <div className="text-[#4d594f] dark:text-[#8fa991]">
+                  oldest open plan {portfolio.summary.oldest_open_plan_age_seconds}s
+                </div>
+              </div>
+              <div className="rounded bg-white p-2 dark:bg-[#141f19]">
+                <div className="text-[11px] uppercase tracking-wide text-[#4d594f] dark:text-[#8fa991]">Linked cases</div>
+                <div className="mt-0.5 text-sm font-semibold dark:text-[#e8ede9]">
+                  {portfolio.summary.linked_cases} linked · {portfolio.summary.open_linked_cases} open
+                </div>
+                <div className="text-[#4d594f] dark:text-[#8fa991]">
+                  {portfolio.summary.actions_by_automation.auto || 0} auto ·{" "}
+                  {portfolio.summary.actions_by_automation.assisted || 0} assisted ·{" "}
+                  {portfolio.summary.actions_by_automation.manual || 0} manual
+                </div>
+              </div>
+            </div>
+            {portfolio.services.length > 0 && (
+              <div className="mt-2 overflow-x-auto">
+                <table aria-label="Crisis portfolio services" className="w-full min-w-[680px] text-left text-xs">
+                  <thead className="text-[#4d594f] dark:text-[#8fa991]">
+                    <tr>
+                      <th className="pr-2 font-medium">Service</th>
+                      <th className="pr-2 font-medium">Criticality</th>
+                      <th className="pr-2 font-medium">Plans</th>
+                      <th className="pr-2 font-medium">Open findings</th>
+                      <th className="pr-2 font-medium">Open actions</th>
+                      <th className="pr-2 font-medium">Blocked</th>
+                      <th className="font-medium">SLA breached</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {portfolio.services.slice(0, 5).map(svc => (
+                      <tr key={svc.business_service} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                        <td className="py-1 pr-2 font-medium dark:text-[#e8ede9]">{svc.business_service}</td>
+                        <td className="pr-2">{svc.criticality || "—"}</td>
+                        <td className="pr-2">{svc.plans}</td>
+                        <td className="pr-2">{svc.open_findings}</td>
+                        <td className="pr-2">{svc.actions_open}</td>
+                        <td className="pr-2">{svc.actions_blocked}</td>
+                        <td>{svc.sla_breached_actions}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
         {!canManage && (
           <p className="mt-3 rounded border border-[#f0d8a8] bg-[#fff8e8] px-3 py-2 text-xs text-[#6b4e0a] dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]">

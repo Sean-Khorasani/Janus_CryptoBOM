@@ -492,6 +492,27 @@ migration; timers derive from the plan snapshot and tenant case SLA policies):
   SLA adherence, auto-remediation queue freshness, open-plan timeliness and
   containment hygiene using these metrics.
 
+### Crisis portfolio aggregation
+
+`GET /api/crisis/portfolio` (operator/admin) returns a tenant-scoped
+SQL-aggregated `janus-crisis-portfolio-v1` view designed for large fleets
+without loading every plan/action row into application memory:
+
+- **Summary:** plan totals by status (`active`/`mitigating`/`resolved`) and
+  severity (`critical`/`high`), open plans, containment-active plans, oldest
+  open plan age, action totals by status and automation (`auto`/`assisted`/
+  `manual`), open/blocked/verified actions, SLA-breached non-terminal actions
+  (using the same priority defaults and tenant `case_sla_policies` overrides as
+  plan enrichment), and distinct linked/open linked cases.
+- **Service rollup:** open (non-resolved) plans are aggregated by business
+  service from snapshot findings/assets plus live action workloads, returning
+  open/critical/high findings, affected assets, action totals/open/blocked/done,
+  auto actions and SLA breaches. Services are sorted by open actions, open
+  findings, criticality and name, capped at 100 with `services_truncated`.
+- **UI:** the Crisis Response tab renders portfolio summary cards (plans,
+  actions, SLA/verified, linked cases, automation mix) and the top services
+  table, refreshed with the plan list.
+
 ### Verification and auto-close loop
 
 `POST /api/crisis/plans/{plan_id}/verify` re-evaluates every action against
@@ -664,6 +685,9 @@ Implemented in this slice:
   non-terminal actions linked to SOC cases, oldest active/mitigating plan age
   and SLA-breached action count exposed on `/metrics`; bundled Prometheus
   alert rules with runbook entries and Grafana crisis panels.
+- **Crisis portfolio aggregation:** tenant-scoped SQL-aggregated
+  `/api/crisis/portfolio` summary, SLA/linked-case counts and top open
+  business-service rollup, with Crisis Response UI portfolio cards/table.
 - Gate-aware automatic execution of recipe actions and approved suggestions,
   plus SOC case materialization for manual/assisted actions.
 - Operator UI tab (Crisis Response) with assessment form, containment steps,
@@ -711,6 +735,8 @@ Next phases (not yet automated):
 7. **Scale and metrics:** crisis-specific Prometheus metrics, alert rules
    (`JanusCrisisContainmentActive`, `JanusCrisisAutoActionsPending`,
    `JanusCrisisBlockedActions`, `JanusCrisisCriticalServices`,
-   `JanusCrisisStaleOpenPlan` with runbook entries), Grafana dashboard panels
-   and crisis SLO/error-budget definitions are implemented; remaining work is
-   streaming/large-fleet aggregation.
+   `JanusCrisisStaleOpenPlan` with runbook entries), Grafana dashboard panels,
+   crisis SLO/error-budget definitions and tenant SQL portfolio aggregation
+   (`GET /api/crisis/portfolio` + UI) are implemented; remaining work is
+   streaming assessment beyond the per-tenant findings page cap and
+   multi-endpoint large-fleet breakdowns.
