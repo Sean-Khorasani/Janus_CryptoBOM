@@ -20,6 +20,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
+	"github.com/janus-cbom/janus/server/internal/waveplan"
 	"github.com/janus-cbom/janus/server/internal/ws"
 )
 
@@ -37,6 +38,7 @@ type crisisMockStore struct {
 	rules            map[string]*store.CrisisTriggerRule
 	ruleOrder        []string
 	ruleSeq          int
+	wavePlans        []store.WavePlan
 	audits           []store.AuditLog
 	cases            []store.SOCCase
 	commands         []*pb.MigrationCommand
@@ -285,6 +287,27 @@ func (m *crisisMockStore) UpdateCrisisPlanStatus(_ context.Context, tenantID, pl
 	}
 	return m.GetCrisisPlan(context.Background(), tenantID, planID)
 }
+func (m *crisisMockStore) GetWavePlans(_ context.Context, tenant string) ([]store.WavePlan, error) {
+	if tenant == "" {
+		tenant = "default"
+	}
+	out := []store.WavePlan{}
+	for _, p := range m.wavePlans {
+		planTenant := p.TenantID
+		if planTenant == "" {
+			planTenant = "default"
+		}
+		if planTenant != tenant {
+			continue
+		}
+		cp := p
+		cp.CanaryTargets = append([]string{}, p.CanaryTargets...)
+		cp.AssetIDs = append([]string{}, p.AssetIDs...)
+		out = append(out, cp)
+	}
+	return out, nil
+}
+
 func (m *crisisMockStore) GetMigrationByCommandID(_ context.Context, _ string, commandID string) (*store.Migration, error) {
 	for i := range m.migrations {
 		if m.migrations[i].CommandID == commandID {
@@ -2911,5 +2934,161 @@ func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
 	if stored := st.plans[plan.PlanID]; stored == nil || stored.Status != crisis.PlanStatusActive ||
 		len(stored.Actions) != len(plan.Actions) {
 		t.Fatalf("plan mutated by narrative: %+v", stored)
+	}
+}
+
+func TestCrisisVerifyCanaryCorrelation(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	rec := httptest.NewRecorder()
+	api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var plan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for i := range st.findings {
+		if st.findings[i].Status == "open" {
+			st.findings[i].Status = "remediated"
+		}
+	}
+	st.wavePlans = []store.WavePlan{
+		{PlanID: "wave-ok", TenantID: "tenant-a", Status: waveplan.StatusCompleted, CanaryDecision: waveplan.CanaryDecisionPromoted, CanaryTargets: []string{"h1"}, UpdatedAt: now.Add(-5 * time.Minute)},
+		{PlanID: "wave-bad", TenantID: "tenant-a", Status: waveplan.StatusRolledBack, CanaryDecision: waveplan.CanaryDecisionAutoRolledBack, CanaryTargets: []string{"h3"}, RollbackReason: "canary target(s) failed: h3", UpdatedAt: now.Add(-3 * time.Minute)},
+		{PlanID: "wave-other-tenant", TenantID: "tenant-b", Status: waveplan.StatusRolledBack, CanaryDecision: waveplan.CanaryDecisionAutoRolledBack, CanaryTargets: []string{"h4"}, RollbackReason: "canary target(s) failed: h4"},
+	}
+	verify := func() crisisVerifyResponse {
+		t.Helper()
+		w := httptest.NewRecorder()
+		api.crisisPlanByID(w, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+plan.PlanID+"/verify", "", "op-a", "operator", "tenant-a"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("verify = %d %s", w.Code, w.Body.String())
+		}
+		var resp crisisVerifyResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	byFinding := func(resp crisisVerifyResponse) map[string]crisisVerifyResult {
+		out := map[string]crisisVerifyResult{}
+		for _, r := range resp.Results {
+			out[r.FindingID] = r
+		}
+		return out
+	}
+
+	resp := verify()
+	results := byFinding(resp)
+	ok := results["f1"]
+	if ok.Status != crisis.ActionStatusDone || ok.Outcome != "verified" ||
+		ok.CanaryWavePlanID != "wave-ok" || ok.CanaryDecision != waveplan.CanaryDecisionPromoted ||
+		ok.CanaryRisk != "" || !strings.Contains(ok.Note, "canary wave plan wave-ok promoted") {
+		t.Fatalf("promoted canary result = %+v", ok)
+	}
+	blocked := results["f2"]
+	if blocked.Status != crisis.ActionStatusBlocked || blocked.Outcome != "blocked" ||
+		blocked.CanaryWavePlanID != "wave-bad" || blocked.CanaryDecision != waveplan.CanaryDecisionAutoRolledBack ||
+		!strings.Contains(blocked.CanaryRisk, "canary wave plan wave-bad rolled back (auto_rolled_back): canary target(s) failed: h3") ||
+		!strings.Contains(blocked.Note, "action blocked pending correction") ||
+		!strings.HasPrefix(blocked.Note, "finding f2 is remediated") {
+		t.Fatalf("rolled-back canary result = %+v", blocked)
+	}
+	isolated := results["f3"]
+	if isolated.Status != crisis.ActionStatusDone || isolated.Outcome != "verified" ||
+		isolated.CanaryWavePlanID != "" || isolated.CanaryDecision != "" || isolated.CanaryRisk != "" ||
+		strings.Contains(isolated.Note, "canary") {
+		t.Fatalf("cross-tenant canary leaked into result = %+v", isolated)
+	}
+	if resp.Verified != 2 || resp.Blocked != 1 || resp.AutoResolved || resp.PlanStatus != crisis.PlanStatusActive {
+		t.Fatalf("canary verify summary = %+v", resp)
+	}
+	storedBlocked := st.plans[plan.PlanID].Actions[1]
+	if storedBlocked.Status != crisis.ActionStatusBlocked ||
+		!strings.Contains(storedBlocked.LastError, "canary wave plan wave-bad rolled back") {
+		t.Fatalf("blocked action last_error = %+v", storedBlocked)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_PLAN_VERIFY" ||
+		!strings.Contains(last.Details, "verified=2 blocked=1") {
+		t.Fatalf("canary verify audit = %+v", last)
+	}
+
+	// A pending evaluated canary wave attaches decision without blocking; all
+	// findings are remediated so the plan now verifies and auto-resolves.
+	pendingAt := now.Add(-time.Minute)
+	st.wavePlans[1] = store.WavePlan{
+		PlanID: "wave-bad", TenantID: "tenant-a", Status: waveplan.StatusActive,
+		CanaryTargets: []string{"h3"}, CanaryEvaluatedAt: &pendingAt, UpdatedAt: pendingAt,
+	}
+	resp = verify()
+	results = byFinding(resp)
+	if results["f2"].Status != crisis.ActionStatusDone || results["f2"].Outcome != "verified" ||
+		results["f2"].CanaryWavePlanID != "wave-bad" || results["f2"].CanaryDecision != "pending" ||
+		results["f2"].CanaryRisk != "" || resp.Verified != 3 || resp.Blocked != 0 ||
+		!resp.AutoResolved || resp.PlanStatus != crisis.PlanStatusResolved {
+		t.Fatalf("pending canary verify = %+v results=%+v", resp, results)
+	}
+}
+
+func TestCrisisVerifyCanaryCorrelationWithCommandSuccess(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	rec := httptest.NewRecorder()
+	api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var plan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for i := range st.findings {
+		if st.findings[i].FindingID == "f2" {
+			continue
+		}
+		if st.findings[i].Status == "open" {
+			st.findings[i].Status = "remediated"
+		}
+	}
+	st.plans[plan.PlanID].Actions[1].CommandID = "cmd-canary-block"
+	st.migrations = append(st.migrations, store.Migration{
+		CommandID: "cmd-canary-block", HostUUID: "h3", State: int32(pb.MigrationStateSucceeded),
+		DryRun: false, UpdatedAt: now,
+	})
+	st.wavePlans = []store.WavePlan{{
+		PlanID: "wave-cmd-bad", TenantID: "tenant-a", Status: waveplan.StatusRolledBack,
+		CanaryDecision: waveplan.CanaryDecisionAutoRolledBack, CanaryTargets: []string{"h3"},
+		RollbackReason: "canary target(s) failed: h3", UpdatedAt: now,
+	}}
+	w := httptest.NewRecorder()
+	api.crisisPlanByID(w, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+plan.PlanID+"/verify", "", "op-a", "operator", "tenant-a"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("verify = %d %s", w.Code, w.Body.String())
+	}
+	var resp crisisVerifyResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	var cmdResult *crisisVerifyResult
+	for i := range resp.Results {
+		if resp.Results[i].FindingID == "f2" {
+			cmdResult = &resp.Results[i]
+		}
+	}
+	if cmdResult == nil || cmdResult.Status != crisis.ActionStatusBlocked || cmdResult.Outcome != "blocked" ||
+		cmdResult.CommandState != "succeeded" || cmdResult.CanaryWavePlanID != "wave-cmd-bad" ||
+		cmdResult.CanaryDecision != waveplan.CanaryDecisionAutoRolledBack || cmdResult.CanaryRisk == "" ||
+		!strings.Contains(cmdResult.Note, "migration cmd-canary-block succeeded but canary wave plan wave-cmd-bad rolled back") {
+		t.Fatalf("command success + canary block result = %+v", cmdResult)
+	}
+	if resp.Verified != 2 || resp.Blocked != 1 {
+		t.Fatalf("summary = %+v", resp)
+	}
+	if action := st.plans[plan.PlanID].Actions[1]; !strings.Contains(action.LastError, "canary wave plan wave-cmd-bad rolled back") {
+		t.Fatalf("action last_error = %+v", action)
 	}
 }

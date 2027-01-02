@@ -1177,7 +1177,10 @@ built-in scenario or custom affected algorithms with minimum severity/count
 thresholds, cooldown, and optional automatic containment activation. A
 background worker evaluates due enabled rules each interval, creates a crisis
 plan when thresholds are met, and skips while an active plan already exists for
-the scenario. The response is the machine-readable
+the scenario. Plan verification also correlates tenant wave-plan canary
+cohorts: promoted canary hosts add positive evidence, evaluated active waves
+attach `pending`, and hosts in rolled-back canary waves are blocked with
+`canary_risk`/`last_error` unless the action is dismissed. The response is the machine-readable
 `janus-crisis-plan-v1` assessment: business services ranked by priority with
 owners/criticality/finding/automation counts, and prioritized actions
 (`P0` immediate ≥75, `P1` high ≥55, `P2` medium ≥35, `P3` low) scored from

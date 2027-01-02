@@ -6501,6 +6501,15 @@ components:
         tls_risk:
           type: string
           description: Non-empty when the observed handshake still presents a scenario-affected algorithm or cleartext (action blocked)
+        canary_wave_plan_id:
+          type: string
+          description: Tenant wave plan correlating this action host as a canary target
+        canary_decision:
+          type: string
+          description: Canary signal decision (promoted, pending, auto_rolled_back, manual_rollback or rolled_back)
+        canary_risk:
+          type: string
+          description: Non-empty when the host belongs to a rolled-back canary wave plan; blocks the action
         note: { type: string }
     CrisisVerifyResponse:
       type: object

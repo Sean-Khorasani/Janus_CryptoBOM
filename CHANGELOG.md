@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Canary wave verification correlation (JT-083): crisis plan verification
+  now loads tenant wave plans and maps `canary_targets` onto action hosts,
+  adding `canary_wave_plan_id`/`canary_decision`/`canary_risk` to verify
+  results. Promoted completed canaries add positive evidence and notes;
+  evaluated active canaries report `pending`; rolled-back/auto-rolled-back
+  canary hosts block actions with risk detail and `last_error` even when the
+  finding is closed or linked command succeeded, while cross-tenant wave plans
+  are excluded. Tests cover promoted/rolled-back/pending/tenant isolation and
+  command-success blocking; OpenAPI/API_REFERENCE/GUIDE/CRISIS_RESPONSE
+  updated.
 - PKI certificate bundle import (JT-051): added operator/admin
   `POST /api/imports/pki` accepting PEM bundles or JSON `{pem?, certificates?[]}`
   (max 4 MiB / 200 certificates) with the same tenant-safe `host_uuid`/`source`

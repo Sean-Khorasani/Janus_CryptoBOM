@@ -15,6 +15,7 @@ import (
 	"github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
+	"github.com/janus-cbom/janus/server/internal/waveplan"
 )
 
 func verifyMigrationStateLabel(state int32) string {
@@ -55,17 +56,96 @@ func findingVerificationState(f store.Finding, found bool) (closed bool, status 
 }
 
 type crisisVerifyResult struct {
-	ActionID       string                 `json:"action_id"`
-	FindingID      string                 `json:"finding_id"`
-	PreviousStatus string                 `json:"previous_status"`
-	Status         string                 `json:"status"`
-	Outcome        string                 `json:"outcome"`
-	FindingStatus  string                 `json:"finding_status,omitempty"`
-	CommandID      string                 `json:"command_id,omitempty"`
-	CommandState   string                 `json:"command_state,omitempty"`
-	ObservedTLS    *pb.NetworkObservation `json:"observed_tls,omitempty"`
-	TLSRisk        string                 `json:"tls_risk,omitempty"`
-	Note           string                 `json:"note,omitempty"`
+	ActionID         string                 `json:"action_id"`
+	FindingID        string                 `json:"finding_id"`
+	PreviousStatus   string                 `json:"previous_status"`
+	Status           string                 `json:"status"`
+	Outcome          string                 `json:"outcome"`
+	FindingStatus    string                 `json:"finding_status,omitempty"`
+	CommandID        string                 `json:"command_id,omitempty"`
+	CommandState     string                 `json:"command_state,omitempty"`
+	ObservedTLS      *pb.NetworkObservation `json:"observed_tls,omitempty"`
+	TLSRisk          string                 `json:"tls_risk,omitempty"`
+	CanaryWavePlanID string                 `json:"canary_wave_plan_id,omitempty"`
+	CanaryDecision   string                 `json:"canary_decision,omitempty"`
+	CanaryRisk       string                 `json:"canary_risk,omitempty"`
+	Note             string                 `json:"note,omitempty"`
+}
+
+type crisisCanarySignal struct {
+	PlanID   string
+	Decision string
+	Risk     string
+}
+
+func crisisCanarySignalRank(sig *crisisCanarySignal) int {
+	if sig == nil {
+		return 0
+	}
+	if sig.Risk != "" {
+		return 3
+	}
+	if sig.Decision == waveplan.CanaryDecisionPromoted {
+		return 2
+	}
+	return 1
+}
+
+// crisisCanarySignals correlates tenant wave-plan canary cohorts with target
+// hosts. Rolled-back canary waves produce a blocking risk for their canary
+// targets; promoted waves and pending evaluated waves are attached as
+// positive/in-progress evidence.
+func crisisCanarySignals(plans []store.WavePlan) map[string]*crisisCanarySignal {
+	out := map[string]*crisisCanarySignal{}
+	for _, plan := range plans {
+		decision := strings.TrimSpace(plan.CanaryDecision)
+		var sig *crisisCanarySignal
+		switch {
+		case plan.Status == waveplan.StatusRolledBack || decision == waveplan.CanaryDecisionAutoRolledBack:
+			d := decision
+			if d == "" {
+				d = waveplan.StatusRolledBack
+			}
+			risk := fmt.Sprintf("canary wave plan %s rolled back (%s)", plan.PlanID, d)
+			if reason := strings.TrimSpace(plan.RollbackReason); reason != "" {
+				risk += ": " + reason
+			}
+			sig = &crisisCanarySignal{PlanID: plan.PlanID, Decision: d, Risk: risk}
+		case plan.Status == waveplan.StatusCompleted && decision == waveplan.CanaryDecisionPromoted:
+			sig = &crisisCanarySignal{PlanID: plan.PlanID, Decision: decision}
+		case plan.Status == waveplan.StatusActive && plan.CanaryEvaluatedAt != nil:
+			sig = &crisisCanarySignal{PlanID: plan.PlanID, Decision: "pending"}
+		default:
+			continue
+		}
+		seen := map[string]bool{}
+		for _, rawHost := range plan.CanaryTargets {
+			host := strings.TrimSpace(rawHost)
+			if host == "" || seen[host] {
+				continue
+			}
+			seen[host] = true
+			if existing := out[host]; existing == nil || crisisCanarySignalRank(sig) > crisisCanarySignalRank(existing) {
+				copy := *sig
+				out[host] = &copy
+			}
+		}
+	}
+	return out
+}
+
+func crisisCombinedRisk(parts ...string) string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, raw := range parts {
+		part := strings.TrimSpace(raw)
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		out = append(out, part)
+	}
+	return strings.Join(out, "; ")
 }
 
 // crisisObservedTLSRisk correlates the agent's post-migration TLS handshake
@@ -142,6 +222,11 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 	for _, f := range findings {
 		findingsByID[f.FindingID] = f
 	}
+	wavePlans, err := a.store.GetWavePlans(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	canaryByHost := crisisCanarySignals(wavePlans)
 	now := time.Now().UTC()
 	resp := crisisVerifyResponse{
 		PlanID: planID, VerifiedAt: now, VerifiedBy: actor,
@@ -157,6 +242,17 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 		closed, findingStatus := findingVerificationState(finding, found)
 		result.FindingStatus = findingStatus
 		resp.Checked++
+		canaryRisk := ""
+		canaryPromotedPlan := ""
+		if sig := canaryByHost[action.HostUUID]; sig != nil {
+			result.CanaryWavePlanID = sig.PlanID
+			result.CanaryDecision = sig.Decision
+			result.CanaryRisk = sig.Risk
+			canaryRisk = sig.Risk
+			if sig.Risk == "" && sig.Decision == waveplan.CanaryDecisionPromoted {
+				canaryPromotedPlan = sig.PlanID
+			}
+		}
 
 		if action.Status == crisis.ActionStatusDismissed {
 			result.Outcome = "dismissed"
@@ -213,13 +309,17 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 					note += fmt.Sprintf("; migration %s not found", action.CommandID)
 				}
 			}
-			if tlsRisk != "" {
+			combinedRisk := crisisCombinedRisk(tlsRisk, canaryRisk)
+			if combinedRisk != "" {
 				newStatus = crisis.ActionStatusBlocked
-				lastError = crisisTruncateRunes(tlsRisk, 500)
-				note += "; " + tlsRisk + "; action blocked pending correction"
+				lastError = crisisTruncateRunes(combinedRisk, 500)
+				note += "; " + combinedRisk + "; action blocked pending correction"
 				outcome = "blocked"
 				resp.Blocked++
 			} else {
+				if canaryPromotedPlan != "" {
+					note += fmt.Sprintf("; canary wave plan %s promoted", canaryPromotedPlan)
+				}
 				outcome = "verified"
 				resp.Verified++
 			}
@@ -247,13 +347,18 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 					}
 					lastError = crisisTruncateRunes(fmt.Sprintf("migration %s %s: %s", action.CommandID, label, errDetail), 500)
 					note = fmt.Sprintf("linked migration %s %s; finding %s is still %s", action.CommandID, label, action.FindingID, findingStatus)
+					if canaryRisk != "" {
+						lastError = crisisTruncateRunes(lastError+"; "+canaryRisk, 500)
+						note += "; " + canaryRisk
+					}
 					outcome = "blocked"
 					resp.Blocked++
 				case int32(pb.MigrationStateSucceeded):
-					if tlsRisk != "" {
+					combinedRisk := crisisCombinedRisk(tlsRisk, canaryRisk)
+					if combinedRisk != "" {
 						newStatus = crisis.ActionStatusBlocked
-						lastError = crisisTruncateRunes(tlsRisk, 500)
-						note = fmt.Sprintf("migration %s succeeded but %s; finding %s is still %s", action.CommandID, tlsRisk, action.FindingID, findingStatus)
+						lastError = crisisTruncateRunes(combinedRisk, 500)
+						note = fmt.Sprintf("migration %s succeeded but %s; finding %s is still %s", action.CommandID, combinedRisk, action.FindingID, findingStatus)
 						outcome = "blocked"
 						resp.Blocked++
 					} else {
@@ -264,32 +369,51 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 						} else {
 							note = fmt.Sprintf("migration %s succeeded but finding %s is still %s; re-scan required", action.CommandID, action.FindingID, findingStatus)
 						}
+						if canaryPromotedPlan != "" {
+							note += fmt.Sprintf("; canary wave plan %s promoted", canaryPromotedPlan)
+						}
 						outcome = "in_progress"
 						resp.InProgress++
 					}
 				default:
-					newStatus = crisis.ActionStatusInProgress
-					lastError = ""
-					note = fmt.Sprintf("migration %s is %s; finding %s is still %s", action.CommandID, result.CommandState, action.FindingID, findingStatus)
-					outcome = "in_progress"
-					resp.InProgress++
+					if canaryRisk != "" {
+						newStatus = crisis.ActionStatusBlocked
+						lastError = crisisTruncateRunes(canaryRisk, 500)
+						note = fmt.Sprintf("migration %s is %s; finding %s is still %s; %s; action blocked pending canary correction", action.CommandID, result.CommandState, action.FindingID, findingStatus, canaryRisk)
+						outcome = "blocked"
+						resp.Blocked++
+					} else {
+						newStatus = crisis.ActionStatusInProgress
+						lastError = ""
+						note = fmt.Sprintf("migration %s is %s; finding %s is still %s", action.CommandID, result.CommandState, action.FindingID, findingStatus)
+						outcome = "in_progress"
+						resp.InProgress++
+					}
 				}
 			}
 		default:
 			note = fmt.Sprintf("finding %s is still %s", action.FindingID, findingStatus)
-			switch action.Status {
-			case crisis.ActionStatusBlocked:
-				if action.LastError != "" {
-					note += "; " + action.LastError
-				}
+			if canaryRisk != "" {
+				newStatus = crisis.ActionStatusBlocked
+				lastError = crisisTruncateRunes(canaryRisk, 500)
+				note += "; " + canaryRisk + "; action blocked pending canary correction"
 				outcome = "blocked"
 				resp.Blocked++
-			case crisis.ActionStatusInProgress:
-				outcome = "in_progress"
-				resp.InProgress++
-			default:
-				outcome = "open"
-				resp.Open++
+			} else {
+				switch action.Status {
+				case crisis.ActionStatusBlocked:
+					if action.LastError != "" {
+						note += "; " + action.LastError
+					}
+					outcome = "blocked"
+					resp.Blocked++
+				case crisis.ActionStatusInProgress:
+					outcome = "in_progress"
+					resp.InProgress++
+				default:
+					outcome = "open"
+					resp.Open++
+				}
 			}
 		}
 

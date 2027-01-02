@@ -445,6 +445,15 @@ current tenant findings and linked migration command state, persisting
   succeeded, and exposes `observed_tls`/`tls_risk` on the verify result; a safe
   TLS 1.3/PQC-hybrid handshake clears the risk and allows normal verified or
   in-progress outcomes.
+- **Canary wave verification correlation**: verification also loads tenant wave
+  plans (`GetWavePlans`) and maps their `canary_targets` to action hosts
+  (`canary_wave_plan_id`, `canary_decision`). A host in a completed/promoted
+  canary wave records positive `promoted` evidence and appends a note; an
+  evaluated active wave records `pending` without blocking. A host in a
+  rolled-back canary wave (or `auto_rolled_back` decision) records `canary_risk`
+  with the wave/decision/rollback reason and blocks the action with
+  `last_error` and a canary-correction note, even when the finding closed or
+  the linked migration succeeded. Other tenants' wave plans never correlate.
 - **Background verification**: the server runs a periodic worker
   (`JANUS_CRISIS_VERIFY_INTERVAL`, default 5m, `<=0` disables) that selects open
   (`active`/`mitigating`) plans with at least one non-dismissed action whose
@@ -584,10 +593,11 @@ Next phases (not yet automated):
    OpenSSL config, Windows trust store and certificate rotation, broader SSH
    PQC signature support, and separately signed/distributed recipe catalog
    manifests.
-3. **Verification expansion:** scheduled/background verification workers,
-   direct correlation with wave canary promotion/auto-rollback results and
-   post-change TLS/PQC handshake evidence (explicit finding/command-based
-   verification and plan auto-close are implemented).
+3. **Verification expansion:** finding/command verification, plan auto-close,
+   scheduled background workers, post-change TLS/PQC handshake correlation and
+   wave canary promotion/auto-rollback correlation are implemented; remaining
+   work is broader multi-endpoint probe scheduling and external canary health
+   sources.
 4. **ITSM/SIEM/chat synchronization expansion:** crisis event dispatch to
    Jira/ServiceNow/chat/SIEM routes is implemented; remaining work is
    bidirectional status sync from externally updated tickets back into crisis
