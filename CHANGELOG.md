@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- TLS certificate inventory keyset cursor pagination (JT-054): `GET
+  /api/certificates` now accepts an opaque `cursor` for the default
+  soonest-expiry order (unknown expiry last, `cert_id` ascending tie-break),
+  requiring `offset=0` and returning `X-Next-Cursor` on full pages while
+  `X-Total-Count` remains the filtered total; filters (`state`, `host_uuid`,
+  `q`) apply before cursor paging and decimal-offset requests keep working.
+  Cursor payloads are versioned base64url JSON validated on decode (encoding,
+  version, non-empty bounded cert_id), with malformed or cursor+offset
+  requests rejected as `400`. Tests cover multi-page walk, filtered cursor
+  paging, equal-expiry and null-expiry tie ordering, cursor helper validation
+  and invalid query matrix; OpenAPI/API_REFERENCE/GUIDE/CHANGELOG updated.
 - Git/PR diff crypto review import (JT-051): added operator/admin
   `POST /api/imports/git-diff` accepting unified diffs (max 4 MiB / 200
   changed files / 20000 added lines) with optional provider/repository/

@@ -71,3 +71,43 @@ func decodeComponentCursor(raw string) (*store.ComponentCursor, error) {
 		BomRef: payload.BomRef, ScanID: payload.ScanID,
 	}, nil
 }
+
+type certificateCursor struct {
+	NotAfter *time.Time
+	CertID   string
+}
+
+type certificateCursorPayload struct {
+	Version  string     `json:"v"`
+	NotAfter *time.Time `json:"not_after,omitempty"`
+	CertID   string     `json:"cert_id"`
+}
+
+func encodeCertificateCursor(notAfter *time.Time, certID string) string {
+	payload := certificateCursorPayload{Version: listCursorVersion, CertID: certID}
+	if notAfter != nil {
+		utc := notAfter.UTC()
+		payload.NotAfter = &utc
+	}
+	data, _ := json.Marshal(payload)
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+func decodeCertificateCursor(raw string) (*certificateCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, errors.New("invalid cursor encoding")
+	}
+	var payload certificateCursorPayload
+	if err := json.Unmarshal(decoded, &payload); err != nil || payload.Version != listCursorVersion {
+		return nil, errors.New("invalid cursor payload")
+	}
+	if payload.CertID == "" || len(payload.CertID) > 256 {
+		return nil, errors.New("invalid cursor payload")
+	}
+	if payload.NotAfter != nil {
+		utc := payload.NotAfter.UTC()
+		payload.NotAfter = &utc
+	}
+	return &certificateCursor{NotAfter: payload.NotAfter, CertID: payload.CertID}, nil
+}

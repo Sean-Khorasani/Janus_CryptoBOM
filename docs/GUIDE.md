@@ -988,7 +988,9 @@ expiry last) with `state` (`expired` < now, `expiring_30d`, `expiring_90d`,
 `valid`, `unknown` when `not_after` is absent) and `days_until_expiry`.
 Optional filters are `state`, `host_uuid`, free-text `q` (subject, issuer,
 target, cipher suite, hostname, certificate/host ids) and `limit`/`offset`
-paging (`X-Total-Count` reports the filtered total on components and findings even without pagination params, and limits above 500 clamp to 500 rather than resetting; components support name/path/BOM/host/scan sort with deterministic tie-breaks and findings support severity/algorithm/asset/rule/date/status/hostname/host sort). A background worker
+paging; opaque `cursor` enables keyset paging for the default soonest-expiry
+order (`cert_id` tie-break, unknown expiry last) with `offset=0`, full pages
+return `X-Next-Cursor`, and `X-Total-Count` reports the filtered total on components and findings even without pagination params, and limits above 500 clamp to 500 rather than resetting; components support name/path/BOM/host/scan sort with deterministic tie-breaks and findings support severity/algorithm/asset/rule/date/status/hostname/host sort). A background worker
 (`JANUS_CERT_ALERT_INTERVAL`, default 12h; `0` disables) scans certificates
 expired or expiring within 90 days across tenants and dispatches alerts through
 each tenant's enabled notification routes (dedup/quiet-hours/retry apply):

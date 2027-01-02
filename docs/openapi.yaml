@@ -2073,11 +2073,13 @@ paths:
         - { name: q, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
         - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque keyset cursor for default soonest-expiry order (unknown last, cert_id ascending tie-break); requires offset=0; incompatible/invalid cursor returns 400 }
       responses:
         '200':
-          description: Certificates (filtered total in X-Total-Count)
+          description: Certificates (filtered total in X-Total-Count; full pages include X-Next-Cursor for the next keyset page)
           headers:
             X-Total-Count: { schema: { type: integer } }
+            X-Next-Cursor: { schema: { type: string } }
           content:
             application/json:
               schema:

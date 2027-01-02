@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -188,5 +189,136 @@ func TestCertificateInventoryStatesFiltersAndPagination(t *testing.T) {
 	api.certificates(rec, iamCtxRequest(http.MethodGet, "/api/certificates", "", "viewer-a", "viewer", "tenant-a"))
 	if rec.Code == http.StatusOK {
 		t.Fatalf("store error should fail inventory: %d", rec.Code)
+	}
+}
+
+func TestCertificateInventoryKeysetCursorPagination(t *testing.T) {
+	st := &certInventoryMockStore{
+		handlerMockStore: &handlerMockStore{hostTenants: map[string]string{}},
+		certs:            certInventoryFixture(),
+	}
+	api := &API{store: st, revoked: newRevocationCache()}
+	do := func(path string) (*httptest.ResponseRecorder, []store.TLSCertificate) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.certificates(rec, iamCtxRequest(http.MethodGet, path, "", "viewer-a", "viewer", "tenant-a"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body.String())
+		}
+		var page []store.TLSCertificate
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		return rec, page
+	}
+
+	rec, page := do("/api/certificates?limit=2")
+	if rec.Header().Get("X-Total-Count") != "5" || len(page) != 2 || page[0].CertID != "cert-expired" || page[1].CertID != "cert-30" {
+		t.Fatalf("page 1 = %+v total=%q", page, rec.Header().Get("X-Total-Count"))
+	}
+	cursor := rec.Header().Get("X-Next-Cursor")
+	if cursor == "" {
+		t.Fatal("page 1 missing X-Next-Cursor")
+	}
+	rec, page = do("/api/certificates?limit=2&cursor=" + cursor)
+	if rec.Header().Get("X-Total-Count") != "5" || len(page) != 2 || page[0].CertID != "cert-90" || page[1].CertID != "cert-valid" {
+		t.Fatalf("page 2 = %+v total=%q", page, rec.Header().Get("X-Total-Count"))
+	}
+	cursor = rec.Header().Get("X-Next-Cursor")
+	if cursor == "" {
+		t.Fatal("page 2 missing X-Next-Cursor")
+	}
+	rec, page = do("/api/certificates?limit=2&cursor=" + cursor)
+	if rec.Header().Get("X-Total-Count") != "5" || len(page) != 1 || page[0].CertID != "cert-unknown" {
+		t.Fatalf("page 3 = %+v total=%q", page, rec.Header().Get("X-Total-Count"))
+	}
+	if rec.Header().Get("X-Next-Cursor") != "" {
+		t.Fatalf("short final page should not return cursor: %q", rec.Header().Get("X-Next-Cursor"))
+	}
+
+	// Filters apply before cursor paging and X-Total-Count remains the filtered total.
+	rec, page = do("/api/certificates?host_uuid=host-a2&limit=1")
+	if rec.Header().Get("X-Total-Count") != "2" || len(page) != 1 || page[0].CertID != "cert-90" {
+		t.Fatalf("filtered page 1 = %+v total=%q", page, rec.Header().Get("X-Total-Count"))
+	}
+	rec, page = do("/api/certificates?host_uuid=host-a2&limit=1&cursor=" + rec.Header().Get("X-Next-Cursor"))
+	if rec.Header().Get("X-Total-Count") != "2" || len(page) != 1 || page[0].CertID != "cert-valid" {
+		t.Fatalf("filtered page 2 = %+v total=%q", page, rec.Header().Get("X-Total-Count"))
+	}
+
+	// Equal expiry timestamps and unknown expiry sort by cert_id; cursor walks ties without skips.
+	now := time.Now().UTC().Truncate(time.Second)
+	same := now.Add(24 * time.Hour)
+	tieStore := &certInventoryMockStore{
+		handlerMockStore: &handlerMockStore{hostTenants: map[string]string{}},
+		certs: []store.TLSCertificate{
+			{CertID: "d-nil", HostUUID: "h", Target: "h:1", Subject: "CN=d", Issuer: "CA", LastSeenAt: now},
+			{CertID: "c-same", HostUUID: "h", Target: "h:2", Subject: "CN=c", Issuer: "CA", NotAfter: &same, LastSeenAt: now},
+			{CertID: "a-same", HostUUID: "h", Target: "h:3", Subject: "CN=a", Issuer: "CA", NotAfter: &same, LastSeenAt: now},
+			{CertID: "b-nil", HostUUID: "h", Target: "h:4", Subject: "CN=b", Issuer: "CA", LastSeenAt: now},
+		},
+	}
+	tieAPI := &API{store: tieStore, revoked: newRevocationCache()}
+	walk := func(path string) (*httptest.ResponseRecorder, []store.TLSCertificate) {
+		rec := httptest.NewRecorder()
+		tieAPI.certificates(rec, iamCtxRequest(http.MethodGet, path, "", "viewer-a", "viewer", "tenant-a"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("tie GET %s = %d %s", path, rec.Code, rec.Body.String())
+		}
+		var out []store.TLSCertificate
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return rec, out
+	}
+	gotIDs := []string{}
+	next := ""
+	for pageIndex := 0; pageIndex < 6; pageIndex++ {
+		path := "/api/certificates?limit=1"
+		if next != "" {
+			path += "&cursor=" + next
+		}
+		rec, page := walk(path)
+		if rec.Header().Get("X-Total-Count") != "4" {
+			t.Fatalf("tie total = %q", rec.Header().Get("X-Total-Count"))
+		}
+		if len(page) == 0 {
+			break
+		}
+		gotIDs = append(gotIDs, page[0].CertID)
+		next = rec.Header().Get("X-Next-Cursor")
+		if next == "" {
+			break
+		}
+	}
+	wantIDs := []string{"a-same", "c-same", "b-nil", "d-nil"}
+	if strings.Join(gotIDs, ",") != strings.Join(wantIDs, ",") {
+		t.Fatalf("tie cursor walk = %v, want %v", gotIDs, wantIDs)
+	}
+
+	// Invalid cursor validation.
+	rec, _ = do("/api/certificates?limit=2")
+	validCursor := rec.Header().Get("X-Next-Cursor")
+	for _, path := range []string{
+		"/api/certificates?cursor=a",
+		"/api/certificates?cursor=bm90LWpzb24",
+		"/api/certificates?cursor=" + base64.RawURLEncoding.EncodeToString([]byte(`{"v":"v1"}`)),
+		"/api/certificates?cursor=" + base64.RawURLEncoding.EncodeToString([]byte(`{"v":"bad","cert_id":"cert-30"}`)),
+		"/api/certificates?cursor=" + validCursor + "&offset=1",
+	} {
+		reqRec := httptest.NewRecorder()
+		api.certificates(reqRec, iamCtxRequest(http.MethodGet, path, "", "viewer-a", "viewer", "tenant-a"))
+		if reqRec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid %q = %d %s, want 400", path, reqRec.Code, reqRec.Body.String())
+		}
+	}
+	reqRec := httptest.NewRecorder()
+	api.certificates(reqRec, iamCtxRequest(http.MethodGet, "/api/certificates?cursor=a", "", "viewer-a", "viewer", "tenant-a"))
+	if !strings.Contains(reqRec.Body.String(), "invalid cursor encoding") {
+		t.Fatalf("invalid encoding body = %s", reqRec.Body.String())
+	}
+	api.certificates(reqRec, iamCtxRequest(http.MethodGet, "/api/certificates?cursor="+base64.RawURLEncoding.EncodeToString([]byte(`{"v":"v1"}`)), "", "viewer-a", "viewer", "tenant-a"))
+	if !strings.Contains(reqRec.Body.String(), "invalid cursor payload") {
+		t.Fatalf("invalid payload body = %s", reqRec.Body.String())
 	}
 }

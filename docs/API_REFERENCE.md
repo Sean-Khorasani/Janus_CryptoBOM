@@ -441,7 +441,7 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/api/certificates` | - | tenant-scoped TLS certificate inventory ordered by soonest expiry (`X-Total-Count`; `?state=expired\|expiring_30d\|expiring_90d\|valid\|unknown`, `host_uuid`, `q`, `limit` 1–500 default 100, `offset`); each item includes `state` and `days_until_expiry` |
+| GET | `/api/certificates` | - | tenant-scoped TLS certificate inventory ordered by soonest expiry (`X-Total-Count`; `?state=expired\|expiring_30d\|expiring_90d\|valid\|unknown`, `host_uuid`, `q`, `limit` 1–500 default 100, `offset`, and opaque `cursor` keyset pagination for the default soonest-expiry order with unknown expiry last and `cert_id` tie-break; using `cursor` requires `offset=0`, malformed/incompatible cursors return `400`, full pages return `X-Next-Cursor`, and `X-Total-Count` remains the filtered total); each item includes `state` and `days_until_expiry` |
 | POST | `/api/certificates/csr` | op/admin | generate a PQC CSR (ML-DSA / SLH-DSA / ECDSA-P384) |
 | POST | `/api/certificates/issue` | op/admin | sign `{csr_pem}` through the caller tenant's configured Vault PKI mount/role: validates PEM CSR signature, POSTs to Vault `/v1/{mount}/sign/{role}` with token/namespace, verifies returned certificate public key matches the CSR, returns `{certificate, issuing_ca, ca_chain, serial_number, common_name, not_before, not_after, issued_at}`, records last issue metadata and audits `PKI_ISSUE`; `400` invalid CSR/unconfigured, `502` Vault/upstream or certificate mismatch errors |
 
