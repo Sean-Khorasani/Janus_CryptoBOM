@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Java security properties deterministic remediation recipe (JT-048/JT-083):
+  added `java.security_hardening` v1 to the recipe catalog/matcher (service
+  `java-security`, extensionless `java.security` now allowed by both server
+  `agentcfg` and agent path policy) updating/appending
+  `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms` with
+  hardened algorithm lists while preserving comments, indentation and CRLF/LF.
+  Agent recipe transform validates parameter chars/lengths, rejects line
+  continuation on target properties, applies local Java properties syntax
+  validation, records restart-required reload notice, and keeps idempotent
+  no-op/backup behavior. Tests: Go agentcfg paths + recipe catalog/matcher,
+  recipe manifest count/fidelity, Rust recipe transform tests and mutation
+  active/dry-run/idempotent/precondition tests; docs updated.
 - Signed deterministic recipe catalog manifest (JT-083): added unauthenticated
   read-only `GET /api/crisis/recipes/manifest` returning
   `janus-recipe-catalog-v1` with `recipe_count`, canonical `catalog_json`

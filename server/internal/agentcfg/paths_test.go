@@ -11,7 +11,8 @@ func TestWillApplyPathAndPatch(t *testing.T) {
 		{"/etc/ssh/sshd_config", true},
 		{"C:\\ProgramData\\nginx\\nginx.conf", true},
 		{"app/config.yaml", true},
-		{"java.security", false}, // extensionless, not on the no-ext allowlist
+		{"java.security", true}, // known extensionless dot-containing config file
+		{"C:\\Windows\\System32\\drivers\\etc\\hosts", false},
 		{"src/app.go", false},
 		{"handler.ts", false},
 		{"", false},

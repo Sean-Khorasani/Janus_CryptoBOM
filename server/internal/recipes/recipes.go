@@ -21,20 +21,23 @@ const (
 	IDApacheTLSProtocols = "apache.tls_protocols"
 	IDApacheTLSCiphers   = "apache.tls_ciphers"
 	IDSSHHardening       = "ssh.sshd_crypto_hardening"
+	IDJavaSecurity       = "java.security_hardening"
 	IDWindowsSchannel    = "windows.schannel_disable_legacy"
 	recipeVersionV1      = 1
 	SchannelRegistryRoot = `HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL`
 )
 
 const (
-	nginxHardenedCiphers   = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1"
-	apacheHardenedCiphers  = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1"
-	apacheHardenedProtocol = "all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1"
-	sshKexAlgorithms       = "mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512"
-	sshCiphers             = "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr"
-	sshMACs                = "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512,hmac-sha2-256"
-	sshHostKeyAlgorithms   = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
-	sshPubkeyAlgorithms    = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
+	nginxHardenedCiphers           = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1"
+	apacheHardenedCiphers          = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1"
+	apacheHardenedProtocol         = "all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1"
+	sshKexAlgorithms               = "mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512"
+	sshCiphers                     = "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr"
+	sshMACs                        = "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512,hmac-sha2-256"
+	sshHostKeyAlgorithms           = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
+	sshPubkeyAlgorithms            = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
+	javaTLSDisabledAlgorithms      = "SSLv3, TLSv1, TLSv1.1, RC4, DES, MD5withRSA, DH keySize < 1024, EC keySize < 224, 3DES_EDE_CBC, anon, NULL"
+	javaCertpathDisabledAlgorithms = "MD2, MD5, SHA1 jdkCA & usage TLSServer, RSA keySize < 1024, DSA keySize < 1024, EC keySize < 224"
 )
 
 // RecipeInfo is machine-readable catalog metadata for one deterministic recipe.
@@ -117,6 +120,12 @@ func Catalog() []RecipeInfo {
 			AppliesWhen: "sshd_config/ssh_config file with a legacy SSH algorithm or key finding",
 		},
 		{
+			ID: IDJavaSecurity, Version: recipeVersionV1, Title: "Java security properties crypto hardening",
+			Description: "Update or add jdk.tls.disabledAlgorithms and jdk.certpath.disabledAlgorithms in java.security to disable legacy protocols, ciphers and weak key sizes.",
+			Service:     "java-security", PayloadSchema: SchemaV1,
+			AppliesWhen: "java.security file with a legacy TLS/certpath/cipher or key-size finding",
+		},
+		{
 			ID: IDWindowsSchannel, Version: recipeVersionV1, Title: "Windows Schannel legacy protocol/cipher disable",
 			Description: "Apply Schannel registry policy changes disabling SSL 2.0/3.0, TLS 1.0/1.1, RC4, 3DES and DES while enabling TLS 1.2.",
 			Service:     "windows-schannel-policy", PayloadSchema: "janus-schannel-json-v1",
@@ -165,6 +174,13 @@ func sshParameters() map[string]any {
 		"macs":                sshMACs,
 		"host_key_algorithms": sshHostKeyAlgorithms,
 		"pubkey_algorithms":   sshPubkeyAlgorithms,
+	}
+}
+
+func javaSecurityParameters() map[string]any {
+	return map[string]any{
+		"tls_disabled_algorithms":      javaTLSDisabledAlgorithms,
+		"certpath_disabled_algorithms": javaCertpathDisabledAlgorithms,
 	}
 }
 
@@ -242,6 +258,19 @@ func Match(f Finding) (Plan, bool) {
 				Title: "OpenSSH crypto hardening", Service: "ssh", ConfigPath: configPath,
 				Summary: "update or add global KexAlgorithms/Ciphers/MACs/HostKeyAlgorithms/PubkeyAcceptedAlgorithms hardening directives",
 				Payload: buildRecipeDocument(IDSSHHardening, sshParameters()),
+			}, true
+		}
+		return Plan{}, false
+	}
+
+	// Java security properties (java.security is extensionless but explicitly allowed).
+	if base == "java.security" || strings.HasSuffix(pathLower, "/security/java.security") || f.Service == "java-security" || f.Service == "java" {
+		if hasAny(keywords, "JAVA", "JAVA.SECURITY", "DISABLEDALGORITHMS", "TLS", "SSL", "RC4", "3DES", "DES", "CBC", "MD5", "SHA1", "SHA-1", "CIPHER", "PROTOCOL", "KEY SIZE", "RSA", "DSA", "ECDSA") {
+			return Plan{
+				RecipeID: IDJavaSecurity, Version: recipeVersionV1,
+				Title: "Java security properties crypto hardening", Service: "java-security", ConfigPath: configPath,
+				Summary: "update or add jdk.tls.disabledAlgorithms and jdk.certpath.disabledAlgorithms hardening properties",
+				Payload: buildRecipeDocument(IDJavaSecurity, javaSecurityParameters()),
 			}, true
 		}
 		return Plan{}, false

@@ -51,6 +51,7 @@ pub fn apply_if_recipe(original: &str, payload: &str) -> Result<Option<RecipeOut
         ("apache.tls_protocols", 1) => apply_apache_tls_protocols(original, &doc.parameters)?,
         ("apache.tls_ciphers", 1) => apply_apache_tls_ciphers(original, &doc.parameters)?,
         ("ssh.sshd_crypto_hardening", 1) => apply_ssh_hardening(original, &doc.parameters)?,
+        ("java.security_hardening", 1) => apply_java_security_hardening(original, &doc.parameters)?,
         (id, version) => bail!("unsupported recipe {id} v{version}"),
     };
     outcome.recipe_id = doc.recipe_id;
@@ -326,6 +327,110 @@ fn replace_ssh_line(body: &str, keyword: &str, new_value: &str) -> Option<String
     Some(line)
 }
 
+fn java_property_key(trimmed: &str) -> Option<&str> {
+    let mut end = trimmed.len();
+    for (idx, ch) in trimmed.char_indices() {
+        if ch == '=' || ch == ':' || ch.is_whitespace() {
+            end = idx;
+            break;
+        }
+    }
+    if end == 0 {
+        None
+    } else {
+        Some(&trimmed[..end])
+    }
+}
+
+fn apply_java_security_hardening(original: &str, params: &Value) -> Result<RecipeOutcome> {
+    let tls = params
+        .get("tls_disabled_algorithms")
+        .and_then(Value::as_str)
+        .context("java.security_hardening requires tls_disabled_algorithms")?;
+    validate_value(tls, " ,<>&.", 512)?;
+    let certpath = params
+        .get("certpath_disabled_algorithms")
+        .and_then(Value::as_str)
+        .context("java.security_hardening requires certpath_disabled_algorithms")?;
+    validate_value(certpath, " ,<>&.", 512)?;
+    let targets = [
+        ("jdk.tls.disabledAlgorithms", tls),
+        ("jdk.certpath.disabledAlgorithms", certpath),
+    ];
+    let eol = if original.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut out = String::with_capacity(original.len() + 256);
+    let mut found: Vec<&str> = Vec::new();
+    let mut changed = 0usize;
+    let mut continuation = false;
+    for line in original.split_inclusive('\n') {
+        let (body, ending) = split_line_ending(line);
+        if continuation {
+            continuation = body.ends_with('\\');
+            out.push_str(body);
+            out.push_str(ending);
+            continue;
+        }
+        let trimmed = body.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            out.push_str(body);
+            out.push_str(ending);
+            continue;
+        }
+        let key = java_property_key(trimmed)
+            .context("recipe precondition failed: malformed java.security property line")?;
+        if let Some((target_key, value)) = targets.iter().find(|(k, _)| *k == key) {
+            if body.ends_with('\\') {
+                bail!("recipe precondition failed: {target_key} uses line continuation");
+            }
+            if !found.contains(target_key) {
+                found.push(target_key);
+            }
+            let indent = &body[..body.len() - trimmed.len()];
+            let new_body = format!("{indent}{target_key}={value}");
+            if new_body != body {
+                changed += 1;
+            }
+            out.push_str(&new_body);
+            out.push_str(ending);
+        } else {
+            if body.ends_with('\\') {
+                continuation = true;
+            }
+            out.push_str(body);
+            out.push_str(ending);
+        }
+    }
+    if continuation {
+        bail!("recipe precondition failed: java.security properties use an unterminated line continuation");
+    }
+    if found.is_empty() {
+        bail!("recipe precondition failed: java.security file contains neither jdk.tls.disabledAlgorithms nor jdk.certpath.disabledAlgorithms");
+    }
+    for (key, value) in targets {
+        if !found.contains(&key) {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push_str(eol);
+            }
+            out.push_str(key);
+            out.push('=');
+            out.push_str(value);
+            out.push_str(eol);
+            changed += 1;
+        }
+    }
+    Ok(RecipeOutcome {
+        recipe_id: String::new(),
+        version: 0,
+        content: out,
+        changed: changed > 0,
+        summary: "jdk.tls.disabledAlgorithms/jdk.certpath.disabledAlgorithms hardened".to_string(),
+    })
+}
+
 fn apply_ssh_hardening(original: &str, params: &Value) -> Result<RecipeOutcome> {
     let fields: [(&str, &str); 5] = [
         ("kex_algorithms", "KexAlgorithms"),
@@ -592,6 +697,50 @@ mod tests {
           }
         }"#;
         assert!(apply_if_recipe("Port 22\n", bad_chars).is_err());
+    }
+
+    #[test]
+    fn java_security_hardening_updates_existing_and_appends_missing_properties() {
+        let original = "# Java security\r\njdk.tls.disabledAlgorithms=SSLv3, RC4\r\nsecurity.provider.1=sun.security.provider.Sun\r\n";
+        let payload = r#"{"schema":"janus-recipe-v1","recipe_id":"java.security_hardening","version":1,"parameters":{"tls_disabled_algorithms":"TLSv1.1, RC4, NULL","certpath_disabled_algorithms":"MD5, RSA keySize < 1024"}}"#;
+        let outcome = run(original, payload);
+        assert!(outcome.changed);
+        assert_eq!(outcome.recipe_id, "java.security_hardening");
+        assert_eq!(outcome.version, 1);
+        assert_eq!(
+            outcome.content,
+            "# Java security\r\njdk.tls.disabledAlgorithms=TLSv1.1, RC4, NULL\r\nsecurity.provider.1=sun.security.provider.Sun\r\njdk.certpath.disabledAlgorithms=MD5, RSA keySize < 1024\r\n"
+        );
+        assert!(!run(&outcome.content, payload).changed);
+        assert!(outcome
+            .content
+            .contains("security.provider.1=sun.security.provider.Sun"));
+
+        let lf_original = "jdk.certpath.disabledAlgorithms=MD5\njdk.tls.disabledAlgorithms=SSLv3\n";
+        let lf_outcome = run(lf_original, payload);
+        assert_eq!(
+            lf_outcome.content,
+            "jdk.certpath.disabledAlgorithms=MD5, RSA keySize < 1024\njdk.tls.disabledAlgorithms=TLSv1.1, RC4, NULL\n"
+        );
+        assert!(!run(&lf_outcome.content, payload).changed);
+
+        let no_tls = run(
+            "jdk.tls.disabledAlgorithms=SSLv3\n",
+            r#"{"schema":"janus-recipe-v1","recipe_id":"java.security_hardening","version":1,"parameters":{"tls_disabled_algorithms":"TLSv1.1","certpath_disabled_algorithms":"MD5"}}"#,
+        );
+        assert!(no_tls
+            .content
+            .ends_with("jdk.certpath.disabledAlgorithms=MD5\n"));
+
+        let missing_both = r#"{"schema":"janus-recipe-v1","recipe_id":"java.security_hardening","version":1,"parameters":{"tls_disabled_algorithms":"TLSv1.1","certpath_disabled_algorithms":"MD5"}}"#;
+        assert!(apply_if_recipe("security.provider.1=sun\n", missing_both).is_err());
+        let bad_value = r#"{"schema":"janus-recipe-v1","recipe_id":"java.security_hardening","version":1,"parameters":{"tls_disabled_algorithms":"TLSv1.1\nPort 1","certpath_disabled_algorithms":"MD5"}}"#;
+        assert!(apply_if_recipe("jdk.tls.disabledAlgorithms=SSLv3\n", bad_value).is_err());
+        let missing_param = r#"{"schema":"janus-recipe-v1","recipe_id":"java.security_hardening","version":1,"parameters":{"tls_disabled_algorithms":"TLSv1.1"}}"#;
+        assert!(apply_if_recipe("jdk.tls.disabledAlgorithms=SSLv3\n", missing_param).is_err());
+        let continuation =
+            "jdk.tls.disabledAlgorithms=SSLv3, \\\nRC4\njdk.certpath.disabledAlgorithms=MD5\n";
+        assert!(apply_if_recipe(continuation, missing_both).is_err());
     }
 
     #[test]

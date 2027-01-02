@@ -16,7 +16,9 @@ var allowedExtensions = map[string]bool{
 }
 
 // allowedNoExtNames mirrors ALLOWED_NO_EXT_NAMES in agent/src/mutation.rs.
-var allowedNoExtNames = map[string]bool{"sshd_config": true, "ssh_config": true}
+// java.security is extensionless but dot-containing, so it is checked as a
+// known base file name before extension validation.
+var allowedNoExtNames = map[string]bool{"sshd_config": true, "ssh_config": true, "java.security": true}
 
 // PatchTargetPath extracts the post-image file path from a unified diff (the
 // `+++ b/...` header), stripping the `b/` prefix and any trailing tab-delimited
@@ -49,15 +51,15 @@ func WillApplyPath(target string) (bool, string) {
 	// Normalize Windows separators when deriving the base name.
 	normalized := strings.ReplaceAll(target, "\\", "/")
 	base := path.Base(normalized)
+	if allowedNoExtNames[base] {
+		return true, ""
+	}
 	if dot := strings.LastIndexByte(base, '.'); dot >= 0 && dot < len(base)-1 {
 		ext := strings.ToLower(base[dot+1:])
 		if allowedExtensions[ext] {
 			return true, ""
 		}
 		return false, fmt.Sprintf("agent will not apply file type .%s (only config file types are mutable); use manual remediation for source files", ext)
-	}
-	if allowedNoExtNames[base] {
-		return true, ""
 	}
 	return false, fmt.Sprintf("agent will not apply extensionless file %q (not a known config file)", base)
 }

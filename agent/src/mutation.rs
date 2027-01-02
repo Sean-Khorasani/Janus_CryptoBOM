@@ -367,14 +367,15 @@ impl MutationEngine {
             "ini",
             "properties",
         ];
-        const ALLOWED_NO_EXT_NAMES: &[&str] = &["sshd_config", "ssh_config"];
-        let permitted = match canonical.extension().and_then(|s| s.to_str()) {
-            Some(ext) => ALLOWED_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()),
-            None => canonical
-                .file_name()
-                .and_then(|s| s.to_str())
-                .map(|name| ALLOWED_NO_EXT_NAMES.contains(&name))
-                .unwrap_or(false),
+        const ALLOWED_NO_EXT_NAMES: &[&str] = &["sshd_config", "ssh_config", "java.security"];
+        let file_name = canonical.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let permitted = if ALLOWED_NO_EXT_NAMES.contains(&file_name) {
+            true
+        } else {
+            match canonical.extension().and_then(|s| s.to_str()) {
+                Some(ext) => ALLOWED_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()),
+                None => false,
+            }
         };
         if !permitted {
             anyhow::bail!(
@@ -405,15 +406,21 @@ impl MutationEngine {
     }
 
     async fn validate(&self, service: &str, config_path: &Path) -> Result<String> {
-        let config_path = config_path.display().to_string();
+        let config_path_display = config_path.display().to_string();
         let candidates: Vec<(&str, Vec<String>)> = match service.to_ascii_lowercase().as_str() {
-            "nginx" => vec![("nginx", vec!["-t".into(), "-c".into(), config_path])],
+            "java-security" => {
+                let content = fs::read_to_string(config_path)
+                    .with_context(|| format!("read {} for validation", config_path.display()))?;
+                validate_java_security_properties(&content)?;
+                return Ok("java security properties syntax OK".to_string());
+            }
+            "nginx" => vec![("nginx", vec!["-t".into(), "-c".into(), config_path_display])],
             "apache" => vec![
                 ("apachectl", vec!["configtest".into()]),
                 ("apache2ctl", vec!["configtest".into()]),
                 ("httpd", vec!["-t".into()]),
             ],
-            "ssh" => vec![("sshd", vec!["-t".into(), "-f".into(), config_path])],
+            "ssh" => vec![("sshd", vec!["-t".into(), "-f".into(), config_path_display])],
             other => anyhow::bail!("no validator for service {other}"),
         };
         self.run_adapter_candidates(&candidates).await
@@ -421,6 +428,12 @@ impl MutationEngine {
 
     async fn reload(&self, service: &str) -> Result<String> {
         let candidates: Vec<(&str, Vec<String>)> = match service.to_ascii_lowercase().as_str() {
+            "java-security" => {
+                return Ok(
+                    "java security properties written; restart Java processes to apply changes"
+                        .to_string(),
+                )
+            }
             "nginx" => vec![
                 ("nginx", vec!["-s".into(), "reload".into()]),
                 ("systemctl", vec!["reload".into(), "nginx".into()]),
@@ -632,9 +645,51 @@ impl MutationEngine {
 
 fn ensure_supported_service(service: &str) -> Result<()> {
     match service.to_ascii_lowercase().as_str() {
-        "nginx" | "apache" | "ssh" | "windows-trust-store" | "windows-schannel-policy" => Ok(()),
+        "nginx"
+        | "apache"
+        | "ssh"
+        | "java-security"
+        | "windows-trust-store"
+        | "windows-schannel-policy" => Ok(()),
         other => anyhow::bail!("no migration adapter for service {other}"),
     }
+}
+
+fn validate_java_security_properties(content: &str) -> Result<()> {
+    let mut continuation = false;
+    for (index, raw) in content.lines().enumerate() {
+        let line = raw.trim_end_matches('\r');
+        if continuation {
+            if line.trim().is_empty() {
+                anyhow::bail!(
+                    "java security properties line {} is empty inside a line continuation",
+                    index + 1
+                );
+            }
+            continuation = line.ends_with('\\');
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            continue;
+        }
+        match trimmed.find(|c: char| c == '=' || c == ':' || c.is_whitespace()) {
+            None => anyhow::bail!(
+                "java security properties line {} is missing a key/value separator",
+                index + 1
+            ),
+            Some(0) => anyhow::bail!(
+                "java security properties line {} has an empty key",
+                index + 1
+            ),
+            Some(_) => {}
+        }
+        continuation = line.ends_with('\\');
+    }
+    if continuation {
+        anyhow::bail!("java security properties end with a dangling line continuation");
+    }
+    Ok(())
 }
 
 const CONTAINMENT_SAFE_TOKENS: &[&str] = &["ML-KEM", "ML-DSA", "SLH-DSA", "X25519MLKEM", "MLKEM"];
@@ -1560,6 +1615,110 @@ mod tests {
             fs::read_dir(&backup_dir).expect("backups dir").count(),
             1,
             "precondition failure must not write a backup"
+        );
+    }
+
+    #[tokio::test]
+    async fn java_security_recipe_dry_run_apply_validate_and_idempotency() {
+        let dir = TestDir::new();
+        let config = dir.0.join("java.security");
+        let original = "# Java security\r\njdk.tls.disabledAlgorithms=SSLv3, RC4\r\nsecurity.provider.1=sun.security.provider.Sun\r\n";
+        fs::write(&config, original).expect("write java.security");
+        let engine = active_engine(&dir, "java-security");
+        let payload = r#"{"schema":"janus-recipe-v1","recipe_id":"java.security_hardening","version":1,"parameters":{"tls_disabled_algorithms":"TLSv1.1, RC4, NULL","certpath_disabled_algorithms":"MD5, RSA keySize < 1024"}}"#;
+
+        let dry = engine
+            .execute(signed_command_with_payload(
+                &engine,
+                "java-security",
+                &config,
+                payload,
+                true,
+            ))
+            .await;
+        assert_eq!(
+            dry.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            dry.error_vector
+        );
+        assert!(dry
+            .output
+            .contains("recipe=java.security_hardening version=1 changes=true"));
+        assert_eq!(
+            fs::read_to_string(&config).expect("read java.security"),
+            original
+        );
+        assert!(!dir.0.join("backups").exists(), "dry-run must not back up");
+
+        let active = engine
+            .execute(signed_command_with_payload(
+                &engine,
+                "java-security",
+                &config,
+                payload,
+                false,
+            ))
+            .await;
+        assert_eq!(
+            active.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            active.error_vector
+        );
+        assert!(active
+            .output
+            .contains("migration applied: service=java-security"));
+        assert!(active.output.contains("recipe=java.security_hardening"));
+        assert_eq!(
+            fs::read_to_string(&config).expect("read updated java.security"),
+            "# Java security\r\njdk.tls.disabledAlgorithms=TLSv1.1, RC4, NULL\r\nsecurity.provider.1=sun.security.provider.Sun\r\njdk.certpath.disabledAlgorithms=MD5, RSA keySize < 1024\r\n"
+        );
+        let backup_dir = dir.0.join("backups");
+        assert_eq!(fs::read_dir(&backup_dir).expect("backups").count(), 1);
+
+        let idempotent = engine
+            .execute(signed_command_with_payload(
+                &engine,
+                "java-security",
+                &config,
+                payload,
+                false,
+            ))
+            .await;
+        assert_eq!(
+            idempotent.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            idempotent.error_vector
+        );
+        assert!(idempotent.output.contains("already compliant"));
+        assert_eq!(fs::read_dir(&backup_dir).expect("backups").count(), 1);
+
+        // A continuation on a target property fails before writing or backing up.
+        let continuation_config = dir.0.join("security/java.security");
+        fs::create_dir_all(continuation_config.parent().unwrap()).expect("create security dir");
+        let continuation_original = "jdk.tls.disabledAlgorithms=SSLv3, \\\n  RC4\n";
+        fs::write(&continuation_config, continuation_original).expect("write continuation file");
+        let before_count = fs::read_dir(&backup_dir).expect("backups").count();
+        let failed = engine
+            .execute(signed_command_with_payload(
+                &engine,
+                "java-security",
+                &continuation_config,
+                payload,
+                false,
+            ))
+            .await;
+        assert_eq!(failed.state, MigrationState::Failed as i32);
+        assert!(failed.error_vector.contains("precondition failed"));
+        assert_eq!(
+            fs::read_to_string(&continuation_config).expect("read continuation file"),
+            continuation_original
+        );
+        assert_eq!(
+            fs::read_dir(&backup_dir).expect("backups").count(),
+            before_count
         );
     }
 

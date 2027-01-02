@@ -8,8 +8,8 @@ import (
 
 func TestCatalogIsCompleteAndUnique(t *testing.T) {
 	cat := Catalog()
-	if len(cat) != 6 {
-		t.Fatalf("catalog size = %d, want 6", len(cat))
+	if len(cat) != 7 {
+		t.Fatalf("catalog size = %d, want 7", len(cat))
 	}
 	seen := map[string]bool{}
 	for _, info := range cat {
@@ -154,6 +154,28 @@ func TestMatchSSHWindowsSchannelAndExclusions(t *testing.T) {
 	}
 	if !seenDisableTLS10 || !seenEnableTLS12 || !seenRC4 {
 		t.Fatalf("schannel payload missing expected changes: tls10=%v tls12=%v rc4=%v", seenDisableTLS10, seenEnableTLS12, seenRC4)
+	}
+
+	javaPlan, ok := Match(Finding{
+		ConfigPath: "/opt/java/openjdk/conf/security/java.security", Service: "java-security",
+		Algorithm: "TLSv1.1", Title: "Java security properties weak TLS protocol",
+	})
+	if !ok || javaPlan.RecipeID != IDJavaSecurity || javaPlan.Service != "java-security" ||
+		javaPlan.ConfigPath != "/opt/java/openjdk/conf/security/java.security" || javaPlan.Version != 1 {
+		t.Fatalf("java security plan = %+v ok=%v", javaPlan, ok)
+	}
+	if err := json.Unmarshal([]byte(javaPlan.Payload), &doc); err != nil || doc.Schema != SchemaV1 ||
+		doc.RecipeID != IDJavaSecurity || doc.Parameters["tls_disabled_algorithms"] != javaTLSDisabledAlgorithms ||
+		doc.Parameters["certpath_disabled_algorithms"] != javaCertpathDisabledAlgorithms {
+		t.Fatalf("java recipe document = %+v err=%v payload=%s", doc, err, javaPlan.Payload)
+	}
+	if !strings.Contains(javaTLSDisabledAlgorithms, "TLSv1.1") || !strings.Contains(javaCertpathDisabledAlgorithms, "MD5") {
+		t.Fatalf("java disabled algorithm lists not hardened: %s / %s", javaTLSDisabledAlgorithms, javaCertpathDisabledAlgorithms)
+	}
+	if plan, ok := Match(Finding{
+		ConfigPath: "/opt/java/openjdk/conf/security/java.security", Algorithm: "ML-DSA-65", Title: "PQC already present",
+	}); ok {
+		t.Fatalf("safe PQC java finding unexpectedly matched %+v", plan)
 	}
 
 	// Exclusions: safe PQC algorithms, non-mutable source files, unrelated
