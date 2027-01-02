@@ -4320,7 +4320,7 @@ paths:
   /api/cases:
     get:
       tags: [Fleet & inventory]
-      summary: List tenant SOC cases ordered by priority, due time and recency
+      summary: List tenant SOC cases ordered by priority, due time and recency with server-side limit/offset pagination
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [new, triaged, in_progress, pending_approval, resolved, closed] } }
         - { name: priority, in: query, schema: { type: string, enum: [low, medium, high, critical] } }
@@ -4328,9 +4328,16 @@ paths:
         - { name: assignee, in: query, schema: { type: string, maxLength: 120 } }
         - { name: overdue, in: query, schema: { type: string, enum: [true, false] } }
         - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
-          description: SOC cases (X-Total-Count header)
+          description: SOC case page ordered by priority, due time and recency with filtered X-Total-Count and pagination headers
+          headers:
+            X-Total-Count: { schema: { type: integer }, description: Filtered total matching cases }
+            X-Limit: { schema: { type: integer } }
+            X-Offset: { schema: { type: integer } }
+            X-Next-Offset: { schema: { type: integer }, description: Next offset when more matching cases remain }
           content:
             application/json:
               schema:

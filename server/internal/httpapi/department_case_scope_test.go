@@ -92,15 +92,13 @@ func (m *scopedCaseMockStore) FindFindingIDsOutsideDepartments(_ context.Context
 	return outside, nil
 }
 
-func (m *scopedCaseMockStore) ListSOCCases(ctx context.Context, tenantID string, filter store.SOCCaseFilter) ([]store.SOCCase, error) {
-	m.listCalls++
-	m.lastFilter = filter
+func (m *scopedCaseMockStore) listSOCCases(ctx context.Context, tenantID string, filter store.SOCCaseFilter, recordCall bool) ([]store.SOCCase, error) {
+	if recordCall {
+		m.listCalls++
+		m.lastFilter = filter
+	}
 	if len(filter.DepartmentIDs) == 0 {
 		return m.socCaseMockStore.ListSOCCases(ctx, tenantID, filter)
-	}
-	allowed := map[string]bool{}
-	for _, id := range filter.DepartmentIDs {
-		allowed[id] = true
 	}
 	out := []store.SOCCase{}
 	for _, c := range m.cases[tenantID] {
@@ -115,7 +113,30 @@ func (m *scopedCaseMockStore) ListSOCCases(ctx context.Context, tenantID string,
 			out = append(out, c)
 		}
 	}
+	if filter.Offset > 0 {
+		if filter.Offset >= len(out) {
+			return []store.SOCCase{}, nil
+		}
+		out = out[filter.Offset:]
+	}
+	if filter.Limit > 0 && len(out) > filter.Limit {
+		out = out[:filter.Limit]
+	}
 	return out, nil
+}
+
+func (m *scopedCaseMockStore) ListSOCCases(ctx context.Context, tenantID string, filter store.SOCCaseFilter) ([]store.SOCCase, error) {
+	return m.listSOCCases(ctx, tenantID, filter, true)
+}
+
+func (m *scopedCaseMockStore) CountSOCCases(ctx context.Context, tenantID string, filter store.SOCCaseFilter) (int64, error) {
+	filter.Limit = 0
+	filter.Offset = 0
+	rows, err := m.listSOCCases(ctx, tenantID, filter, false)
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(rows)), nil
 }
 
 func (m *scopedCaseMockStore) ListCaseComments(_ context.Context, _, _ string) ([]store.CaseComment, error) {

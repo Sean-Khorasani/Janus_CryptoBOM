@@ -1330,8 +1330,13 @@ title, summary, status (`new`, `triaged`, `in_progress`, `pending_approval`,
 assignee, optional RFC3339 SLA `due_at`, linked `finding_ids` (deduped, max 50,
 validated against caller-tenant findings) and a computed `overdue` flag for
 open cases past due. List supports `status`, `priority`, `queue`, `assignee`,
-`overdue=true|false` and `q` filters with `X-Total-Count`, ordered by priority,
-due time and recency. Reads are authenticated; writes require operator/admin,
+`overdue=true|false` and `q` filters plus server-side pagination (`limit`
+1-200 default 50, `offset` >=0) with `X-Total-Count` (filtered total),
+`X-Limit`, `X-Offset` and `X-Next-Offset` headers, ordered by priority, due
+time and recency. The **Cases** tab sends `limit`/`offset` to the server and
+shows pagination controls (`Showing X–Y of Z`, Previous/Next) for both table
+and Kanban views, resetting to the first page when filters change. Reads are
+authenticated; writes require operator/admin,
 audit `CASE_CREATE`/`UPDATE`/`DELETE`, and cases participate in DSAR
 export/purge. The **Cases** tab provides create/edit/delete, inline status
 updates, server-side status/priority filters, viewer read-only mode and

@@ -277,6 +277,7 @@ type Store interface {
 	UpdateCustomDashboard(ctx context.Context, d *CustomDashboard) (*CustomDashboard, error)
 	DeleteCustomDashboard(ctx context.Context, tenantID, dashboardID string) (bool, error)
 	ListSOCCases(ctx context.Context, tenantID string, filter SOCCaseFilter) ([]SOCCase, error)
+	CountSOCCases(ctx context.Context, tenantID string, filter SOCCaseFilter) (int64, error)
 	GetSOCCase(ctx context.Context, tenantID, caseID string) (*SOCCase, error)
 	CreateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)
 	UpdateSOCCase(ctx context.Context, c *SOCCase) (*SOCCase, error)

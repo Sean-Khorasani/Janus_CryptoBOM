@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SOC case server-side pagination (JT-054/JT-053): `GET /api/cases` now
+  supports `limit` (1-200, default 50) and `offset` (>=0) with filtered
+  `X-Total-Count`, `X-Limit`, `X-Offset` and `X-Next-Offset` headers while
+  preserving status/priority/queue/assignee/overdue/q filters, tenant and
+  department scoping, and priority/due/recency ordering; invalid pagination
+  values return `400`. Cases UI requests 25-row server pages, shows
+  `Showing X–Y of Z`, Previous/Next controls and page indicator for table and
+  Kanban views, and resets to page 1 when filters change. Tests cover handler
+  pagination headers/slicing/filtered totals/validation, live Postgres
+  `Limit`/`Offset` and `CountSOCCases` assertions, and Playwright
+  `cases-server-pagination.spec.ts`; docs/OpenAPI updated.
 - Agent quarantine runtime containment (JT-050/JT-083): active agent quarantine
   state/reason is now pushed to agents through `GET /api/agent/config`
   (`quarantined`/`quarantine_reason`) from `ActiveAgentQuarantine` and

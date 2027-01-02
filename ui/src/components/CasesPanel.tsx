@@ -138,8 +138,12 @@ function statusLabel(value: string) {
   return value.replace(/_/g, " ");
 }
 
+const CASES_PAGE_SIZE = 25;
+
 export function CasesPanel() {
   const [cases, setCases] = useState<SOCCase[]>([]);
+  const [totalCases, setTotalCases] = useState(0);
+  const [pageOffset, setPageOffset] = useState(0);
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [status, setStatus] = useState("new");
@@ -229,20 +233,31 @@ export function CasesPanel() {
       const params = new URLSearchParams();
       if (statusFilter) params.set("status", statusFilter);
       if (priorityFilter) params.set("priority", priorityFilter);
-      const query = params.toString();
-      const res = await fetch(`/api/cases${query ? `?${query}` : ""}`, { headers: authHeaders() });
+      params.set("limit", String(CASES_PAGE_SIZE));
+      params.set("offset", String(pageOffset));
+      const res = await fetch(`/api/cases?${params.toString()}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const rows = await res.json();
       const nextCases: SOCCase[] = Array.isArray(rows) ? rows : [];
+      const totalHeader = Number(res.headers.get("X-Total-Count"));
+      const total = Number.isFinite(totalHeader) && res.headers.get("X-Total-Count") !== null && res.headers.get("X-Total-Count") !== ""
+        ? totalHeader
+        : nextCases.length;
+      if (nextCases.length === 0 && pageOffset > 0 && total > 0) {
+        setPageOffset(Math.max(0, pageOffset - CASES_PAGE_SIZE));
+        return;
+      }
+      setTotalCases(total);
       setCases(nextCases);
       setSelectedCaseIDs(prev => prev.filter(id => nextCases.some(row => row.case_id === id)));
     } catch {
       setCases([]);
+      setTotalCases(0);
       setSelectedCaseIDs([]);
     } finally {
       setLoading(false);
     }
-  }, [priorityFilter, statusFilter]);
+  }, [pageOffset, priorityFilter, statusFilter]);
 
   const clearBulkFields = () => {
     setBulkStatus("");
@@ -1443,14 +1458,14 @@ export function CasesPanel() {
       <div className="mb-3 flex flex-wrap items-end gap-3 text-xs">
         <label>
           Filter status
-          <select aria-label="Filter cases by status" value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="ml-2 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+          <select aria-label="Filter cases by status" value={statusFilter} onChange={event => { setStatusFilter(event.target.value); setPageOffset(0); }} className="ml-2 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]">
             <option value="">All statuses</option>
             {STATUS_OPTIONS.map(option => <option key={option} value={option}>{statusLabel(option)}</option>)}
           </select>
         </label>
         <label>
           Filter priority
-          <select aria-label="Filter cases by priority" value={priorityFilter} onChange={event => setPriorityFilter(event.target.value)} className="ml-2 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]">
+          <select aria-label="Filter cases by priority" value={priorityFilter} onChange={event => { setPriorityFilter(event.target.value); setPageOffset(0); }} className="ml-2 rounded border border-[#dfe5dc] px-2 py-1 dark:border-[#2a3a30] dark:bg-[#0d1210]">
             <option value="">All priorities</option>
             {PRIORITY_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
           </select>
@@ -1879,6 +1894,35 @@ export function CasesPanel() {
           </div>
         </div>
       )}
+
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs" data-testid="cases-pagination">
+        <span>
+          {totalCases === 0
+            ? "0 cases"
+            : `Showing ${pageOffset + 1}–${Math.min(pageOffset + cases.length, totalCases)} of ${totalCases} case(s)`}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Previous cases page"
+            disabled={pageOffset === 0 || loading}
+            onClick={() => setPageOffset(prev => Math.max(0, prev - CASES_PAGE_SIZE))}
+            className="rounded border border-[#dfe5dc] px-2 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+          >
+            Previous
+          </button>
+          <span>Page {Math.floor(pageOffset / CASES_PAGE_SIZE) + 1} of {Math.max(1, Math.ceil(totalCases / CASES_PAGE_SIZE))}</span>
+          <button
+            type="button"
+            aria-label="Next cases page"
+            disabled={pageOffset + CASES_PAGE_SIZE >= totalCases || loading}
+            onClick={() => setPageOffset(prev => prev + CASES_PAGE_SIZE)}
+            className="rounded border border-[#dfe5dc] px-2 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+          >
+            Next
+          </button>
+        </div>
+      </div>
 
       {viewMode === "table" && (
       <div className="overflow-x-auto">

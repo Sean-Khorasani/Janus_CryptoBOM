@@ -130,6 +130,21 @@ VALUES ($1,$2,$3,4,'Test case finding','desc',$4,'RSA','JANUS-1','pqc','open')`,
 	if _, err := pg.GetSOCCase(ctx, other, standard.CaseID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("cross-tenant get err=%v", err)
 	}
+	paged, err := pg.ListSOCCases(ctx, tenant, SOCCaseFilter{Limit: 1, Offset: 1})
+	if err != nil || len(paged) != 1 || paged[0].CaseID != standard.CaseID {
+		t.Fatalf("paged cases = %+v err=%v", paged, err)
+	}
+	total, err := pg.CountSOCCases(ctx, tenant, SOCCaseFilter{})
+	if err != nil || total != 3 {
+		t.Fatalf("count cases = %d err=%v", total, err)
+	}
+	incidentTotal, err := pg.CountSOCCases(ctx, tenant, SOCCaseFilter{Queue: "incident"})
+	if err != nil || incidentTotal != 1 {
+		t.Fatalf("count incident cases = %d err=%v", incidentTotal, err)
+	}
+	if otherTotal, err := pg.CountSOCCases(ctx, other, SOCCaseFilter{}); err != nil || otherTotal != 1 {
+		t.Fatalf("count other tenant cases = %d err=%v", otherTotal, err)
+	}
 
 	updated, err := pg.UpdateSOCCase(ctx, &SOCCase{
 		TenantID: tenant, CaseID: standard.CaseID, Title: "Investigate legacy RSA exposure",

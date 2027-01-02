@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,7 +16,11 @@ import (
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
-const maxCaseFindingIDs = 50
+const (
+	maxCaseFindingIDs       = 50
+	socCaseDefaultPageLimit = 50
+	socCaseMaxPageLimit     = 200
+)
 
 var socCaseStatuses = map[string]bool{
 	"new":              true,
@@ -171,6 +176,26 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 			}
 			filter.Query = raw
 		}
+		limit := socCaseDefaultPageLimit
+		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > socCaseMaxPageLimit {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be an integer between 1 and 200"})
+				return
+			}
+			limit = n
+		}
+		offset := 0
+		if raw := strings.TrimSpace(r.URL.Query().Get("offset")); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offset must be a non-negative integer"})
+				return
+			}
+			offset = n
+		}
+		filter.Limit = limit
+		filter.Offset = offset
 		scope, err := a.departmentScopeSet(r)
 		if err != nil {
 			writeError(w, err)
@@ -179,10 +204,17 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 		if scope != nil {
 			if len(scope) == 0 {
 				w.Header().Set("X-Total-Count", "0")
+				w.Header().Set("X-Limit", strconv.Itoa(limit))
+				w.Header().Set("X-Offset", strconv.Itoa(offset))
 				writeJSON(w, http.StatusOK, []store.SOCCase{})
 				return
 			}
 			filter.DepartmentIDs = departmentScopeSortedIDs(scope)
+		}
+		total, err := a.store.CountSOCCases(r.Context(), tenant, filter)
+		if err != nil {
+			writeError(w, err)
+			return
 		}
 		cases, err := a.store.ListSOCCases(r.Context(), tenant, filter)
 		if err != nil {
@@ -195,7 +227,12 @@ func (a *API) socCases(w http.ResponseWriter, r *http.Request) {
 		for i := range cases {
 			cases[i].ETag = computeSOCCaseETag(&cases[i])
 		}
-		w.Header().Set("X-Total-Count", fmt.Sprintf("%d", len(cases)))
+		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
+		w.Header().Set("X-Limit", strconv.Itoa(limit))
+		w.Header().Set("X-Offset", strconv.Itoa(offset))
+		if next := offset + len(cases); int64(next) < total {
+			w.Header().Set("X-Next-Offset", strconv.Itoa(next))
+		}
 		writeJSON(w, http.StatusOK, cases)
 	case http.MethodPost:
 		if !requireWriteRole(w, r) {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -223,7 +224,26 @@ func (m *socCaseMockStore) ListSOCCases(_ context.Context, tenantID string, filt
 		m.annotateCase(tenantID, &c)
 		out = append(out, c)
 	}
+	if filter.Offset > 0 {
+		if filter.Offset >= len(out) {
+			return []store.SOCCase{}, nil
+		}
+		out = out[filter.Offset:]
+	}
+	if filter.Limit > 0 && len(out) > filter.Limit {
+		out = out[:filter.Limit]
+	}
 	return out, nil
+}
+
+func (m *socCaseMockStore) CountSOCCases(ctx context.Context, tenantID string, filter store.SOCCaseFilter) (int64, error) {
+	filter.Limit = 0
+	filter.Offset = 0
+	rows, err := m.ListSOCCases(ctx, tenantID, filter)
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(rows)), nil
 }
 
 func (m *socCaseMockStore) GetSOCCase(_ context.Context, tenantID, caseID string) (*store.SOCCase, error) {
@@ -486,12 +506,52 @@ func TestSOCCasesCRUDFiltersValidationAndAudit(t *testing.T) {
 	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "0" {
 		t.Fatalf("overdue=false = %d %q %s", w.Code, w.Header().Get("X-Total-Count"), w.Body.String())
 	}
-	for _, query := range []string{"?status=bogus", "?priority=bogus", "?queue=" + strings.Repeat("q", 65), "?assignee=" + strings.Repeat("a", 121), "?overdue=maybe", "?q=" + strings.Repeat("z", 201)} {
+	for _, query := range []string{"?status=bogus", "?priority=bogus", "?queue=" + strings.Repeat("q", 65), "?assignee=" + strings.Repeat("a", 121), "?overdue=maybe", "?q=" + strings.Repeat("z", 201), "?limit=0", "?limit=201", "?limit=x", "?offset=-1", "?offset=x"} {
 		w = httptest.NewRecorder()
 		api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases"+query, "", "viewer", "viewer", "tenant-a"))
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("bad filter %q = %d", query, w.Code)
 		}
+	}
+
+	// Server-side pagination headers and offset slicing.
+	for i := 2; i <= 5; i++ {
+		st.cases["tenant-a"] = append(st.cases["tenant-a"], store.SOCCase{
+			CaseID: "case-page-" + strconv.Itoa(i), TenantID: "tenant-a",
+			Title: "Paged case " + strconv.Itoa(i), Status: "new", Priority: "medium",
+			Queue: "triage", FindingIDs: []string{}, CreatedBy: "alice",
+		})
+	}
+	w = httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases?limit=2&offset=1", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "5" ||
+		w.Header().Get("X-Limit") != "2" || w.Header().Get("X-Offset") != "1" ||
+		w.Header().Get("X-Next-Offset") != "3" {
+		t.Fatalf("paged cases headers = %d %v %s", w.Code, w.Header(), w.Body.String())
+	}
+	var paged []store.SOCCase
+	if err := json.Unmarshal(w.Body.Bytes(), &paged); err != nil || len(paged) != 2 {
+		t.Fatalf("paged cases body = %s err=%v", w.Body.String(), err)
+	}
+	if paged[0].CaseID != "case-page-2" || paged[1].CaseID != "case-page-3" {
+		t.Fatalf("paged cases ids = %+v", paged)
+	}
+	w = httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases?limit=2&offset=4", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "5" ||
+		w.Header().Get("X-Next-Offset") != "" {
+		t.Fatalf("last page headers = %d %v", w.Code, w.Header())
+	}
+	w = httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases?limit=2&offset=1&queue=triage&status=new", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "5" {
+		t.Fatalf("filtered paged headers = %d %v", w.Code, w.Header())
+	}
+	w = httptest.NewRecorder()
+	api.socCases(w, iamCtxRequest(http.MethodGet, "/api/cases?limit=2&offset=1&priority=high", "", "viewer", "viewer", "tenant-a"))
+	if w.Code != http.StatusOK || w.Header().Get("X-Total-Count") != "1" ||
+		w.Header().Get("X-Next-Offset") != "" {
+		t.Fatalf("filtered count headers = %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
 
 	// Viewer cannot write.

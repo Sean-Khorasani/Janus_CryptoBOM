@@ -53,6 +53,8 @@ type SOCCaseFilter struct {
 	Overdue       *bool
 	Query         string
 	DepartmentIDs []string
+	Limit         int
+	Offset        int
 }
 
 // ErrSOCCaseFindingLimit is returned when merging would exceed 50 linked findings.
@@ -116,13 +118,12 @@ func marshalCaseFindingIDs(ids []string) (string, error) {
 	return string(b), nil
 }
 
-// ListSOCCases returns tenant cases ordered by priority, due time and recency.
-func (p *Postgres) ListSOCCases(ctx context.Context, tenantID string, filter SOCCaseFilter) ([]SOCCase, error) {
+func socCaseFilterQuery(tenantID string, filter SOCCaseFilter) (string, []any) {
 	if tenantID == "" {
 		tenantID = "default"
 	}
 	args := []any{tenantID}
-	query := `SELECT ` + socCaseColumns + ` FROM soc_cases WHERE tenant_id=$1`
+	query := ` FROM soc_cases WHERE tenant_id=$1`
 	if filter.Status != "" {
 		args = append(args, filter.Status)
 		query += ` AND status=$` + fmt.Sprint(len(args))
@@ -166,8 +167,24 @@ func (p *Postgres) ListSOCCases(ctx context.Context, tenantID string, filter SOC
 			  OR NOT (m.department_id::text = ANY($` + n + `::text[]))
 		)`
 	}
-	query += ` ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
+	return query, args
+}
+
+// ListSOCCases returns tenant cases ordered by priority, due time and recency,
+// with optional limit/offset pagination (Limit <= 0 returns all matching rows).
+func (p *Postgres) ListSOCCases(ctx context.Context, tenantID string, filter SOCCaseFilter) ([]SOCCase, error) {
+	filterSQL, args := socCaseFilterQuery(tenantID, filter)
+	query := `SELECT ` + socCaseColumns + filterSQL +
+		` ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
  due_at ASC NULLS LAST, created_at DESC, case_id ASC`
+	if filter.Limit > 0 {
+		args = append(args, filter.Limit)
+		query += ` LIMIT $` + fmt.Sprint(len(args))
+	}
+	if filter.Offset > 0 {
+		args = append(args, filter.Offset)
+		query += ` OFFSET $` + fmt.Sprint(len(args))
+	}
 	rows, err := p.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -184,8 +201,27 @@ func (p *Postgres) ListSOCCases(ctx context.Context, tenantID string, filter SOC
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	p.annotateCaseApprovals(ctx, tenantID, out)
+	p.annotateCaseApprovals(ctx, tenantIDOrDefault(tenantID), out)
 	return out, nil
+}
+
+func tenantIDOrDefault(tenantID string) string {
+	if tenantID == "" {
+		return "default"
+	}
+	return tenantID
+}
+
+// CountSOCCases returns the filtered tenant case count for pagination headers.
+func (p *Postgres) CountSOCCases(ctx context.Context, tenantID string, filter SOCCaseFilter) (int64, error) {
+	filter.Limit = 0
+	filter.Offset = 0
+	filterSQL, args := socCaseFilterQuery(tenantID, filter)
+	var total int64
+	if err := p.pool.QueryRow(ctx, `SELECT count(*)`+filterSQL, args...).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 // GetSOCCase returns one tenant case or pgx.ErrNoRows.
