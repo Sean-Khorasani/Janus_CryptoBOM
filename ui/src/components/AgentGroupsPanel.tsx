@@ -535,6 +535,14 @@ export function AgentGroupsPanel() {
                 </button>
                 <button
                   type="button"
+                  disabled={loading}
+                  onClick={() => void runBulk(group, "rollback-upgrade")}
+                  className="text-[10px] font-semibold text-[#8b2d16] underline disabled:opacity-50 dark:text-[#f87171]"
+                >
+                  Rollback upgrade
+                </button>
+                <button
+                  type="button"
                   disabled={loading || !group.profile_id}
                   onClick={() => void runBulk(group, "assign-profile")}
                   className="text-[10px] font-semibold text-[#0e6b4a] underline disabled:opacity-50 dark:text-[#8fe3b8]"

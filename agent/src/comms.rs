@@ -85,6 +85,7 @@ pub enum ControlAction {
     None,
     ScanNow,
     UpdateNow,
+    RollbackUpdate,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -161,6 +162,14 @@ pub fn apply_control_command(command: &ControlCommand) -> Option<ControlOutcome>
                 success: true,
                 output: "Update check requested; the agent will verify the signed update manifest and rollout policy".to_string(),
                 action: ControlAction::UpdateNow,
+            }
+        }
+        "rollback-upgrade" => {
+            crate::discovery::status::request_rollback();
+            ControlOutcome {
+                success: true,
+                output: "Rollback requested; the agent will restore the previous binary and hold the rolled-back version".to_string(),
+                action: ControlAction::RollbackUpdate,
             }
         }
         other => ControlOutcome {
@@ -1563,6 +1572,13 @@ mod remote_config_tests {
         assert!(upgrade.output.contains("Update check requested"));
         assert!(crate::discovery::status::take_update_request());
         assert!(!crate::discovery::status::take_update_request());
+
+        let rollback = apply_control_command(&command("rollback-upgrade", "")).unwrap();
+        assert!(rollback.success);
+        assert_eq!(rollback.action, ControlAction::RollbackUpdate);
+        assert!(rollback.output.contains("restore the previous binary"));
+        assert!(crate::discovery::status::take_rollback_request());
+        assert!(!crate::discovery::status::take_rollback_request());
     }
 }
 

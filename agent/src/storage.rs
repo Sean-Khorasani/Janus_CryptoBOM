@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS executed_commands (
   outcome TEXT NOT NULL,
   executed_at_unix INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_meta (
+  meta_key TEXT PRIMARY KEY,
+  meta_value TEXT NOT NULL
+);
 "#,
         )?;
         Ok(())
@@ -193,6 +197,31 @@ CREATE TABLE IF NOT EXISTS executed_commands (
             "INSERT OR REPLACE INTO scan_stats (stat_key, stat_value) VALUES (?1, ?2)",
             params![key, val as i64],
         )?;
+        Ok(())
+    }
+
+    pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT meta_value FROM agent_meta WHERE meta_key = ?1")?;
+        let mut rows = stmt.query([key])?;
+        if let Some(row) = rows.next()? {
+            return Ok(Some(row.get(0)?));
+        }
+        Ok(None)
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT OR REPLACE INTO agent_meta (meta_key, meta_value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_meta(&self, key: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM agent_meta WHERE meta_key = ?1", params![key])?;
         Ok(())
     }
 

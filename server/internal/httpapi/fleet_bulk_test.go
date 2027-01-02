@@ -390,6 +390,21 @@ func TestFleetGroupBulkOperationsAndRollback(t *testing.T) {
 		t.Fatalf("upgrade op = %+v", upgradeOp)
 	}
 
+	// Bulk rollback-upgrade queues the same durable control channel.
+	rec = do(http.MethodPost, "/api/fleet/groups/bulk", `{"group_id":"grp-1","action":"rollback-upgrade"}`, "op-a", "operator", "tenant-a")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("bulk rollback-upgrade = %d %s", rec.Code, rec.Body.String())
+	}
+	var rollbackOp store.AgentBulkOperation
+	if err := json.Unmarshal(rec.Body.Bytes(), &rollbackOp); err != nil {
+		t.Fatal(err)
+	}
+	if rollbackOp.OperationID != "op-5" || rollbackOp.Action != "rollback-upgrade" || rollbackOp.Status != "queued" ||
+		rollbackOp.TotalItems != 2 || len(rollbackOp.Items) != 2 || rollbackOp.Items[0].CommandID == "" ||
+		rollbackOp.Items[1].CommandID == "" || rollbackOp.ProfileID != "" {
+		t.Fatalf("rollback-upgrade op = %+v", rollbackOp)
+	}
+
 	// Other tenant cannot see or act on the operation.
 	if rec := do(http.MethodGet, "/api/fleet/bulk-operations/op-1", "", "viewer-b", "viewer", "tenant-b"); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant detail = %d", rec.Code)

@@ -48,8 +48,8 @@ test("agent groups create, preview, edit and delete with config inheritance", as
     if (path === "/api/fleet/groups/bulk" && request.method() === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
       bulkPosts.push(body);
-      const scanLike = body.action === "scan-now" || body.action === "upgrade";
-      const opId = body.action === "scan-now" ? "op-1" : body.action === "upgrade" ? "op-3" : "op-2";
+      const scanLike = body.action === "scan-now" || body.action === "upgrade" || body.action === "rollback-upgrade";
+      const opId = body.action === "scan-now" ? "op-1" : body.action === "upgrade" ? "op-3" : body.action === "rollback-upgrade" ? "op-4" : "op-2";
       const op = {
         operation_id: opId,
         group_id: body.group_id,
@@ -216,6 +216,13 @@ test("agent groups create, preview, edit and delete with config inheritance", as
   );
   expect(bulkPosts[2]).toEqual({ group_id: "grp-1", action: "upgrade" });
   await expect(bulkPanel).toContainText("upgrade · Finance Windows Servers · queued · 0/1 completed, 1 pending");
+
+  await panel.getByRole("button", { name: "Rollback upgrade" }).click();
+  await expect(panel.getByRole("status")).toContainText(
+    "Bulk rollback-upgrade (op-4) for Finance Windows Servers: queued — 1 agent(s), 0 completed, 0 failed, 1 pending.",
+  );
+  expect(bulkPosts[3]).toEqual({ group_id: "grp-1", action: "rollback-upgrade" });
+  await expect(bulkPanel).toContainText("rollback-upgrade · Finance Windows Servers · queued · 0/1 completed, 1 pending");
 
   await panel.getByRole("button", { name: "Delete group Finance Windows Servers" }).click();
   await expect(panel.getByRole("status")).toContainText("Deleted agent group Finance Windows Servers.");

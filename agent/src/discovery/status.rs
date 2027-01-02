@@ -14,6 +14,9 @@ static SCAN_REQUESTED: AtomicBool = AtomicBool::new(false);
 // Set by the `upgrade` control verb; consumed by the daemon idle loop to run
 // an immediate signed update check/apply instead of waiting for the interval.
 static UPDATE_REQUESTED: AtomicBool = AtomicBool::new(false);
+// Set by the `rollback-upgrade` control verb; consumed by the daemon idle loop
+// to restore `<exe>.prev`, hold the rolled-back version and re-exec.
+static ROLLBACK_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// Request an immediate scan (scan-now / scan-target).
 pub fn request_scan() {
@@ -30,6 +33,14 @@ pub fn request_update() {
 /// Consume a pending immediate-update request.
 pub fn take_update_request() -> bool {
     UPDATE_REQUESTED.swap(false, Ordering::SeqCst)
+}
+/// Request a rollback to the previous agent binary (rollback-upgrade verb).
+pub fn request_rollback() {
+    ROLLBACK_REQUESTED.store(true, Ordering::SeqCst);
+}
+/// Consume a pending rollback request.
+pub fn take_rollback_request() -> bool {
+    ROLLBACK_REQUESTED.swap(false, Ordering::SeqCst)
 }
 /// Request the in-progress scan to stop early (it uploads partial results).
 pub fn request_cancel() {

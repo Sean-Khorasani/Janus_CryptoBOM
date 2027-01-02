@@ -34,6 +34,12 @@ type agentEndpointsMockStore struct {
 	redeemedAgentID  string
 	redeemedLabel    string
 	pluginRegistry   map[string][]store.PluginRegistryEntry
+	enqueuedCommands []*pb.MigrationCommand
+}
+
+func (m *agentEndpointsMockStore) EnqueueAgentCommand(_ context.Context, cmd *pb.MigrationCommand) error {
+	m.enqueuedCommands = append(m.enqueuedCommands, cmd)
+	return nil
 }
 
 func (m *agentEndpointsMockStore) ListPluginRegistryForTenant(_ context.Context, tenantID string) ([]store.PluginRegistryEntry, error) {
@@ -480,5 +486,33 @@ func TestAuthMiddlewareAllowsAgentEnrollWithoutJWT(t *testing.T) {
 	guarded.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/agent/enroll", strings.NewReader(`{}`)))
 	if rr.Code != http.StatusOK || !reached {
 		t.Fatalf("public enrollment status=%d reached=%v", rr.Code, reached)
+	}
+}
+
+func TestAgentEnqueueRollbackCommand(t *testing.T) {
+	m := &agentEndpointsMockStore{}
+	api := &API{store: m}
+	rec := httptest.NewRecorder()
+	req := iamCtxRequest(http.MethodPost, "/api/agents/host-1/commands", `{"command":"rollback-upgrade"}`, "op-a", "operator", "tenant-a")
+	api.agentEnqueueCommand(rec, req, "host-1")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(m.enqueuedCommands) != 1 {
+		t.Fatalf("enqueued = %d", len(m.enqueuedCommands))
+	}
+	cmd := m.enqueuedCommands[0]
+	if cmd.HostUuid != "host-1" || cmd.TargetService != "janus-agent" || cmd.MigrationProfile != "rollback-upgrade" {
+		t.Fatalf("command = %+v", cmd)
+	}
+	if len(m.audits) != 1 || m.audits[0].Action != "AGENT_SCAN_CONTROL" || !strings.Contains(m.audits[0].Details, "command=rollback-upgrade") {
+		t.Fatalf("audit = %+v", m.audits)
+	}
+	// Unsupported verbs are rejected and the error lists the rollback verb.
+	rec = httptest.NewRecorder()
+	req = iamCtxRequest(http.MethodPost, "/api/agents/host-1/commands", `{"command":"bogus"}`, "op-a", "operator", "tenant-a")
+	api.agentEnqueueCommand(rec, req, "host-1")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "rollback-upgrade") {
+		t.Fatalf("unsupported = %d: %s", rec.Code, rec.Body.String())
 	}
 }

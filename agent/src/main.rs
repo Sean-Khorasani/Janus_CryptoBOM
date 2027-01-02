@@ -536,6 +536,9 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
                 ca_cert: cfg.tls_ca_cert.clone(),
             };
             refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
+            if discovery::status::take_rollback_request() {
+                perform_rollback_update(&db, args.once);
+            }
             let update_requested = discovery::status::take_update_request();
             if cfg.auto_update {
                 let now = unix_now_secs();
@@ -571,6 +574,39 @@ fn unix_now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// Restore the previous agent binary after an operator `rollback-upgrade`
+/// control verb, hold the version rolled back from so automatic updates do not
+/// immediately re-apply it, and re-exec on Unix (unless `--once` was requested).
+fn perform_rollback_update(db: &storage::OfflineStore, once: bool) {
+    let exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(err) => {
+            logging::warn(format!(
+                "requested update rollback skipped: cannot resolve current executable: {err}"
+            ));
+            return;
+        }
+    };
+    let rolled_back_from = version::VERSION.to_string();
+    match update::rollback_installed_update(&exe) {
+        Ok(()) => {
+            if let Err(err) = db.set_meta("update_rollback_hold_version", &rolled_back_from) {
+                logging::warn(format!("persist update rollback hold failed: {err}"));
+            }
+            logging::info(format!(
+                "rolled back agent binary to previous version; holding {rolled_back_from} against automatic re-upgrade"
+            ));
+            if !once {
+                #[cfg(unix)]
+                restart_into_updated_binary();
+                #[cfg(not(unix))]
+                logging::warn("restart the Janus agent service to activate the rolled-back binary");
+            }
+        }
+        Err(err) => logging::warn(format!("requested update rollback failed: {err:#}")),
+    }
+}
+
 /// Check for a signed agent update when `auto_update` is enabled. Verification
 /// failures and rollbacks are logged, never fatal; successful installs
 /// re-exec the updated binary on Unix (unless `--once` was requested).
@@ -581,6 +617,13 @@ async fn maybe_apply_signed_update(
     once: bool,
 ) {
     let floor = db.get_stat("update_manifest_floor_unix").unwrap_or(0) as i64;
+    let held_version = match db.get_meta("update_rollback_hold_version") {
+        Ok(value) => value.filter(|v| !v.trim().is_empty()),
+        Err(err) => {
+            logging::warn(format!("read update rollback hold failed: {err}"));
+            None
+        }
+    };
     let exe = match std::env::current_exe() {
         Ok(path) => path,
         Err(err) => {
@@ -590,12 +633,39 @@ async fn maybe_apply_signed_update(
             return;
         }
     };
-    match update::check_and_install_update(cfg, host_uuid, true, unix_now_secs(), floor, &exe).await
+    match update::check_and_install_update(
+        cfg,
+        host_uuid,
+        true,
+        unix_now_secs(),
+        floor,
+        &exe,
+        held_version.as_deref(),
+    )
+    .await
     {
         Ok((outcome, new_floor)) => {
             if new_floor > floor {
                 if let Err(err) = db.set_stat("update_manifest_floor_unix", new_floor as usize) {
                     logging::warn(format!("persist update manifest watermark failed: {err}"));
+                }
+            }
+            let recommended = match &outcome {
+                update::UpdateOutcome::UpToDate { recommended }
+                | update::UpdateOutcome::Unavailable { recommended, .. }
+                | update::UpdateOutcome::Available { recommended, .. } => recommended.clone(),
+                update::UpdateOutcome::Applied { to, .. } => to.clone(),
+            };
+            if let Some(held) = held_version.as_deref() {
+                if !recommended.trim().is_empty() && recommended.trim() != held.trim() {
+                    match db.delete_meta("update_rollback_hold_version") {
+                        Ok(()) => logging::info(format!(
+                            "cleared rollback hold on {held}: server recommends {recommended}"
+                        )),
+                        Err(err) => {
+                            logging::warn(format!("clear update rollback hold failed: {err}"))
+                        }
+                    }
                 }
             }
             match outcome {
@@ -654,10 +724,7 @@ fn restart_into_updated_binary() -> ! {
         }
     };
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    logging::info(format!(
-        "re-executing updated agent binary {}",
-        exe.display()
-    ));
+    logging::info(format!("re-executing agent binary {}", exe.display()));
     let err = std::process::Command::new(&exe).args(&args).exec();
     logging::warn(format!(
         "re-exec of updated agent failed: {err}; exiting for service restart"

@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agent upgrade rollback command (JT-050): added `rollback-upgrade` to
+  single-agent control commands (`POST /api/agents/{id}/commands`) and group
+  bulk actions (`POST /api/fleet/groups/bulk`), with an Agent Groups **Rollback
+  upgrade** button. The agent restores the `<exe>.prev` binary saved by the
+  last signed update, renames the current binary aside, runs the `--version`
+  health check and re-execs on Unix; a missing backup or failed health check
+  leaves/restores the current binary and reports the failure. A successful
+  rollback records `update_rollback_hold_version` in the agent cache so the
+  automatic updater reports the rolled-back version as held (without
+  downloading its artifact) until the server recommends a different version.
+  Added `agent_meta` key/value storage in the offline SQLite cache, Go handler
+  tests (`TestFleetGroupBulkOperationsAndRollback`,
+  `TestAgentEnqueueRollbackCommand`), Rust tests (control verb parsing,
+  rollback swap/no-backup/health-check-failure, held-version skip; suite 153
+  passed), Playwright coverage and OpenAPI/docs updates.
 - Remote signed agent plugin distribution (JT-050): enabled tenant plugin
   registry entries are rendered and HMAC-SHA256 signed with the server command
   signing key and pushed to matching tenant agents through `GET

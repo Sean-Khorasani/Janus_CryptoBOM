@@ -422,10 +422,21 @@ paths:
   /api/agents/{id}/commands:
     post:
       tags: [Fleet & inventory]
-      summary: Enqueue a scan-control command (operator/admin; tenant-checked)
+      summary: Enqueue an agent scan-control command or signed-update trigger/rollback (operator/admin; tenant-checked)
       parameters: [ { $ref: '#/components/parameters/HostId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [command]
+              properties:
+                command: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, scan-target, upgrade, rollback-upgrade] }
+                path: { type: string, description: Required for scan-target; target path override }
       responses:
         '202': { description: Command queued }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /api/agents/{id}/quarantine:
@@ -4841,7 +4852,7 @@ paths:
   /api/fleet/groups/bulk:
     post:
       tags: [Fleet & inventory]
-      summary: Apply a bulk action to every current member of a tenant agent group, including durable control commands (scan verbs, upgrade) and profile assignment (operator/admin; audit FLEET_BULK_OPERATION_CREATE)
+      summary: Apply a bulk action to every current member of a tenant agent group, including durable control commands (scan verbs, upgrade, rollback-upgrade) and profile assignment (operator/admin; audit FLEET_BULK_OPERATION_CREATE)
       requestBody:
         required: true
         content:
@@ -4851,7 +4862,7 @@ paths:
               required: [group_id, action]
               properties:
                 group_id: { type: string }
-                action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, upgrade, assign-profile] }
+                action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, upgrade, rollback-upgrade, assign-profile] }
                 profile_id: { type: string, description: Required for assign-profile; must belong to caller tenant }
       responses:
         '202':
@@ -5940,7 +5951,7 @@ components:
         item_id: { type: integer }
         host_uuid: { type: string }
         hostname: { type: string }
-        command_id: { type: string, description: Durable janus-agent control command for scan actions }
+        command_id: { type: string, description: Durable janus-agent control command for scan actions, upgrade or rollback-upgrade }
         status: { type: string, enum: [queued, delivered, executing, completed, failed, rolled_back, rollback_failed] }
         error: { type: string }
         previous_profile_id: { type: string }
@@ -5953,7 +5964,7 @@ components:
         operation_id: { type: string, format: uuid }
         group_id: { type: string }
         group_name: { type: string }
-        action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, upgrade, assign-profile] }
+        action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, upgrade, rollback-upgrade, assign-profile] }
         profile_id: { type: string }
         status: { type: string, enum: [queued, in_progress, completed, partially_completed, failed, rolled_back, rollback_partial] }
         actor: { type: string }

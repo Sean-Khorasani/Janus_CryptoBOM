@@ -530,6 +530,59 @@ pub fn install_binary_update(target_exe: &Path, new_bytes: &[u8]) -> Result<Path
     Ok(backup)
 }
 
+/// Restore the `<target>.prev` binary saved by `install_binary_update` after an
+/// operator-requested `rollback-upgrade` control verb.
+///
+/// The current binary is moved aside, the backup is renamed into place and
+/// health-checked with `--version`. On any failure the current binary is
+/// restored so a failed rollback never leaves the agent without a working
+/// executable. On success the displaced binary is removed and `<target>.prev`
+/// is consumed, so a second rollback fails without touching the binary.
+pub fn rollback_installed_update(target_exe: &Path) -> Result<()> {
+    let parent = target_exe
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = target_exe
+        .file_name()
+        .context("agent executable path has no file name")?
+        .to_string_lossy()
+        .to_string();
+    let backup = parent.join(format!("{file_name}.prev"));
+    if !backup.exists() {
+        bail!("no previous agent binary available at {}", backup.display());
+    }
+    if !target_exe.exists() {
+        bail!("current agent binary {} is missing", target_exe.display());
+    }
+    let displaced = parent.join(format!(".{file_name}.rolled-back.{}", std::process::id()));
+    if displaced.exists() {
+        let _ = std::fs::remove_file(&displaced);
+    }
+    if let Err(err) = std::fs::rename(target_exe, &displaced) {
+        return Err(err).context("move current agent binary aside for rollback");
+    }
+    if let Err(err) = std::fs::rename(&backup, target_exe) {
+        let _ = std::fs::rename(&displaced, target_exe);
+        return Err(err).context("restore previous agent binary");
+    }
+    if !health_check_binary(target_exe) {
+        let restored_backup = std::fs::rename(target_exe, &backup).is_ok();
+        let restored_current = std::fs::rename(&displaced, target_exe).is_ok();
+        if restored_backup && restored_current {
+            bail!(
+                "previous agent binary failed health check; kept current binary {}",
+                target_exe.display()
+            );
+        }
+        bail!(
+            "previous agent binary failed health check; restore incomplete (backup_moved={restored_backup}, current_restored={restored_current})"
+        );
+    }
+    let _ = std::fs::remove_file(&displaced);
+    Ok(())
+}
+
 /// Fetch, verify, select, download, checksum-verify and optionally install the
 /// signed agent update. Returns the outcome and the updated manifest timestamp
 /// watermark.
@@ -541,6 +594,7 @@ pub async fn check_and_install_update(
     now_unix: i64,
     floor_unix: i64,
     target_exe: &Path,
+    held_version: Option<&str>,
 ) -> Result<(UpdateOutcome, i64)> {
     let response = fetch_update_manifest(
         &cfg.http_endpoint(),
@@ -556,6 +610,20 @@ pub async fn check_and_install_update(
     let manifest = verify_update_manifest(cfg.command_signing_key.as_bytes(), &response)?;
     check_manifest_freshness(&manifest, now_unix, floor_unix)?;
     let new_floor = floor_unix.max(manifest.signed_at_unix);
+    if let Some(held) = held_version.map(str::trim).filter(|v| !v.is_empty()) {
+        if held == manifest.recommended_version.trim() {
+            return Ok((
+                UpdateOutcome::Unavailable {
+                    recommended: manifest.recommended_version.clone(),
+                    reason: format!(
+                        "recommended version {} is held after operator rollback",
+                        manifest.recommended_version
+                    ),
+                },
+                new_floor,
+            ));
+        }
+    }
 
     if !response.auto_upgrade_available {
         return Ok((
@@ -949,6 +1017,56 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn rollback_restores_previous_binary_and_fails_without_backup() {
+        let dir = tempfile_dir("update-rollback");
+        let target = dir.join("janus-agent");
+        write_fake_agent(&target, "janus-agent 0.15.0", 0);
+        let backup = dir.join("janus-agent.prev");
+        write_fake_agent(&backup, "janus-agent 0.14.0", 0);
+
+        rollback_installed_update(&target).expect("rollback to backup");
+        let restored = std::fs::read_to_string(&target).unwrap();
+        assert!(restored.contains("0.14.0"));
+        assert!(!backup.exists());
+        // The displaced binary is removed on success.
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("rolled-back"))
+            .collect();
+        assert!(leftovers.is_empty());
+
+        // A second rollback has no backup and leaves the binary untouched.
+        let err = rollback_installed_update(&target).expect_err("no backup");
+        assert!(
+            format!("{err:#}").contains("no previous agent binary"),
+            "{err:#}"
+        );
+        assert!(std::fs::read_to_string(&target).unwrap().contains("0.14.0"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rollback_restores_current_binary_when_backup_fails_health_check() {
+        let dir = tempfile_dir("update-rollback-bad");
+        let target = dir.join("janus-agent");
+        write_fake_agent(&target, "janus-agent 0.15.0", 0);
+        let backup = dir.join("janus-agent.prev");
+        write_fake_agent(&backup, "janus-agent 0.14.0", 1);
+
+        let err = rollback_installed_update(&target).expect_err("bad backup health check");
+        assert!(
+            format!("{err:#}").contains("failed health check"),
+            "{err:#}"
+        );
+        assert!(std::fs::read_to_string(&target).unwrap().contains("0.15.0"));
+        assert!(backup.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn signed_update_end_to_end_download_swap_and_rollback() {
         let dir = tempfile_dir("update-e2e");
@@ -978,7 +1096,7 @@ mod tests {
 
         // Apply enabled: downloads, verifies, swaps and health checks.
         let (outcome, floor) =
-            check_and_install_update(&cfg, host_uuid, true, 1_700_000_100, 0, &target)
+            check_and_install_update(&cfg, host_uuid, true, 1_700_000_100, 0, &target, None)
                 .await
                 .unwrap();
         match outcome {
@@ -1016,16 +1134,60 @@ mod tests {
             1_700_000_100,
             1_700_000_000,
             &target,
+            None,
         )
         .await
         .unwrap();
         assert!(matches!(outcome, UpdateOutcome::Available { .. }));
 
+        // A version that was rolled back is held and its artifact is not downloaded.
+        let artifacts_before = seen
+            .lock()
+            .await
+            .iter()
+            .filter(|r| r.starts_with("GET /api/agent/upgrade/artifact/"))
+            .count();
+        let (outcome, _) = check_and_install_update(
+            &cfg,
+            host_uuid,
+            true,
+            1_700_000_100,
+            1_700_000_000,
+            &target,
+            Some("0.15.0"),
+        )
+        .await
+        .unwrap();
+        match outcome {
+            UpdateOutcome::Unavailable {
+                recommended,
+                reason,
+            } => {
+                assert_eq!(recommended, "0.15.0");
+                assert!(reason.contains("held after operator rollback"), "{reason}");
+            }
+            other => panic!("expected held Unavailable, got {other:?}"),
+        }
+        let artifacts_after = seen
+            .lock()
+            .await
+            .iter()
+            .filter(|r| r.starts_with("GET /api/agent/upgrade/artifact/"))
+            .count();
+        assert_eq!(artifacts_before, artifacts_after);
+
         // Stale manifest is rejected before download/install.
-        let err =
-            check_and_install_update(&cfg, host_uuid, true, 1_700_000_100, 1_700_000_001, &target)
-                .await
-                .unwrap_err();
+        let err = check_and_install_update(
+            &cfg,
+            host_uuid,
+            true,
+            1_700_000_100,
+            1_700_000_001,
+            &target,
+            None,
+        )
+        .await
+        .unwrap_err();
         assert!(format!("{err:#}").contains("replay/downgrade"));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1055,7 +1217,7 @@ mod tests {
         let cfg = test_cfg(&base);
         let dir = tempfile_dir("update-tamper");
         let target = dir.join("janus-agent");
-        let err = check_and_install_update(&cfg, "host-1", true, 1_700_000_100, 0, &target)
+        let err = check_and_install_update(&cfg, "host-1", true, 1_700_000_100, 0, &target, None)
             .await
             .expect_err("wrong signing key must fail");
         assert!(format!("{err:#}").contains("signature"));
