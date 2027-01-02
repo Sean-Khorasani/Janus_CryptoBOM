@@ -7,6 +7,30 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Container image archive and layer scanning import (JT-051): added
+  operator/admin `POST /api/imports/container-image` accepting Docker save
+  (`manifest.json`) or OCI image layout (`oci-layout`/`index.json`) tar or
+  gzip-compressed tar archives (max 64 MiB input; bounded images/layers/
+  entries/archive/decompressed/tracked-file limits) with tenant-safe
+  `host_uuid` or deterministic `source` (`img-<hash>`) identity. Parses
+  image config metadata and layer tar/gzip blobs with overlay semantics
+  (whiteouts, opaque directories, overwritten files), creates `container-image`
+  components (`<os>/<arch>`) plus up to 200 crypto-relevant `container-package`
+  components from dpkg/apk databases, and scans env/cmd/entrypoint/labels
+  (sensitive keys skipped, values never echoed) and layer crypto configs for
+  weak TLS protocols, weak ciphers (honoring `!`/`-` exclusions), disabled
+  TLS verification, legacy crypto-policies and baked private key material in
+  any layer (content never included). Emits deterministic
+  `IMAGE-TLS-WEAK-PROTOCOL`, `IMAGE-TLS-WEAK-CIPHER`,
+  `IMAGE-TLS-VERIFY-DISABLED`, `IMAGE-CRYPTO-POLICY-LEGACY` (severity 4,
+  `enable-tls13-hybrid`) and `IMAGE-PRIVATE-KEY-MATERIAL` (severity 4,
+  `container-image-secret-removal`) findings, runs active policy assessment,
+  inserts telemetry and audits `CONTAINER_IMAGE_IMPORT`; returns
+  format/archive_format/images/layers/packages/components/weak_settings/
+  findings plus truncation flags. Tests cover Docker save archive mapping,
+  overlay/whiteout suppression, OCI layout gzip outer/layer scanning, private
+  key detection, sensitive env non-echo, validation/role/tenant limits and
+  helpers; OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE/CHANGELOG updated.
 - Cloud KMS/HSM key inventory discovery import (JT-051): added
   operator/admin `POST /api/imports/kms` accepting a JSON key inventory
   (`{provider?, keys:[...]}` or `Keys`/`items`; max 4 MiB / 1000 keys) with

@@ -333,6 +333,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.Handle("/api/imports/terraform", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importTerraform)))
 	mux.Handle("/api/imports/ci", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importCI)))
 	mux.Handle("/api/imports/kms", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importKMS)))
+	mux.Handle("/api/imports/container-image", RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.importContainerImage)))
 	// Local-user directory, scoped API tokens (IAM).
 	mux.Handle("/api/admin/users", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUsers)))
 	mux.Handle("/api/admin/users/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminUserByUsername)))
