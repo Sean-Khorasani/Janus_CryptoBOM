@@ -13,6 +13,7 @@ import (
 
 	"github.com/janus-cbom/janus/server/internal/crisis"
 	"github.com/janus-cbom/janus/server/internal/pb"
+	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
 
@@ -54,15 +55,47 @@ func findingVerificationState(f store.Finding, found bool) (closed bool, status 
 }
 
 type crisisVerifyResult struct {
-	ActionID       string `json:"action_id"`
-	FindingID      string `json:"finding_id"`
-	PreviousStatus string `json:"previous_status"`
-	Status         string `json:"status"`
-	Outcome        string `json:"outcome"`
-	FindingStatus  string `json:"finding_status,omitempty"`
-	CommandID      string `json:"command_id,omitempty"`
-	CommandState   string `json:"command_state,omitempty"`
-	Note           string `json:"note,omitempty"`
+	ActionID       string                 `json:"action_id"`
+	FindingID      string                 `json:"finding_id"`
+	PreviousStatus string                 `json:"previous_status"`
+	Status         string                 `json:"status"`
+	Outcome        string                 `json:"outcome"`
+	FindingStatus  string                 `json:"finding_status,omitempty"`
+	CommandID      string                 `json:"command_id,omitempty"`
+	CommandState   string                 `json:"command_state,omitempty"`
+	ObservedTLS    *pb.NetworkObservation `json:"observed_tls,omitempty"`
+	TLSRisk        string                 `json:"tls_risk,omitempty"`
+	Note           string                 `json:"note,omitempty"`
+}
+
+// crisisObservedTLSRisk correlates the agent's post-migration TLS handshake
+// observation with the crisis scenario's affected algorithms. It returns a
+// non-empty reason when the observed handshake still negotiates a denied
+// protocol/cipher/key-exchange/signature or is cleartext.
+func crisisObservedTLSRisk(plan *crisis.Plan, mig *store.Migration) string {
+	if plan == nil || mig == nil || mig.ObservedTLS == nil {
+		return ""
+	}
+	obs := mig.ObservedTLS
+	if obs.Cleartext {
+		return "post-migration TLS probe observed cleartext instead of TLS"
+	}
+	candidates := []struct{ label, value string }{
+		{"protocol", obs.TlsVersion},
+		{"cipher", obs.CipherSuite},
+		{"named_group", obs.NamedGroup},
+		{"signature", obs.SignatureAlgorithm},
+	}
+	for _, candidate := range candidates {
+		value := strings.TrimSpace(candidate.value)
+		if value == "" {
+			continue
+		}
+		if policy.DeniedByPattern(value, plan.Scenario.AffectedAlgorithms) {
+			return fmt.Sprintf("post-migration TLS handshake still presents %s=%s", candidate.label, value)
+		}
+	}
+	return ""
 }
 
 type crisisVerifyResponse struct {
@@ -155,11 +188,15 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 			} else {
 				note = fmt.Sprintf("finding %s no longer reported by scans", action.FindingID)
 			}
+			tlsRisk := ""
 			if action.CommandID != "" {
 				mig, merr := a.store.GetMigrationByCommandID(ctx, tenant, action.CommandID)
 				if merr == nil {
 					stateName := verifyMigrationStateLabel(mig.State)
 					result.CommandState = stateName
+					result.ObservedTLS = mig.ObservedTLS
+					tlsRisk = crisisObservedTLSRisk(plan, mig)
+					result.TLSRisk = tlsRisk
 					switch mig.State {
 					case int32(pb.MigrationStateSucceeded):
 						note += fmt.Sprintf("; migration %s succeeded", action.CommandID)
@@ -176,8 +213,16 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 					note += fmt.Sprintf("; migration %s not found", action.CommandID)
 				}
 			}
-			outcome = "verified"
-			resp.Verified++
+			if tlsRisk != "" {
+				newStatus = crisis.ActionStatusBlocked
+				lastError = crisisTruncateRunes(tlsRisk, 500)
+				note += "; " + tlsRisk + "; action blocked pending correction"
+				outcome = "blocked"
+				resp.Blocked++
+			} else {
+				outcome = "verified"
+				resp.Verified++
+			}
 		case action.CommandID != "":
 			mig, merr := a.store.GetMigrationByCommandID(ctx, tenant, action.CommandID)
 			if errors.Is(merr, pgx.ErrNoRows) {
@@ -189,6 +234,9 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 				return nil, merr
 			} else {
 				result.CommandState = verifyMigrationStateLabel(mig.State)
+				result.ObservedTLS = mig.ObservedTLS
+				tlsRisk := crisisObservedTLSRisk(plan, mig)
+				result.TLSRisk = tlsRisk
 				switch mig.State {
 				case int32(pb.MigrationStateFailed), int32(pb.MigrationStateRollingBack):
 					newStatus = crisis.ActionStatusBlocked
@@ -202,15 +250,23 @@ func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string
 					outcome = "blocked"
 					resp.Blocked++
 				case int32(pb.MigrationStateSucceeded):
-					newStatus = crisis.ActionStatusInProgress
-					lastError = ""
-					if mig.DryRun {
-						note = fmt.Sprintf("dry-run migration %s succeeded; execute an active command and re-scan (finding %s still %s)", action.CommandID, action.FindingID, findingStatus)
+					if tlsRisk != "" {
+						newStatus = crisis.ActionStatusBlocked
+						lastError = crisisTruncateRunes(tlsRisk, 500)
+						note = fmt.Sprintf("migration %s succeeded but %s; finding %s is still %s", action.CommandID, tlsRisk, action.FindingID, findingStatus)
+						outcome = "blocked"
+						resp.Blocked++
 					} else {
-						note = fmt.Sprintf("migration %s succeeded but finding %s is still %s; re-scan required", action.CommandID, action.FindingID, findingStatus)
+						newStatus = crisis.ActionStatusInProgress
+						lastError = ""
+						if mig.DryRun {
+							note = fmt.Sprintf("dry-run migration %s succeeded; execute an active command and re-scan (finding %s still %s)", action.CommandID, action.FindingID, findingStatus)
+						} else {
+							note = fmt.Sprintf("migration %s succeeded but finding %s is still %s; re-scan required", action.CommandID, action.FindingID, findingStatus)
+						}
+						outcome = "in_progress"
+						resp.InProgress++
 					}
-					outcome = "in_progress"
-					resp.InProgress++
 				default:
 					newStatus = crisis.ActionStatusInProgress
 					lastError = ""

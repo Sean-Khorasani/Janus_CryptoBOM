@@ -206,6 +206,13 @@ func (e *Engine) assessWithProfile(payload *pb.CbomTelemetryPayload, profile Pro
 
 var containmentSafeAlgorithms = []string{"ML-KEM", "ML-DSA", "SLH-DSA", "X25519MLKEM", "MLKEM"}
 
+// DeniedByPattern reports whether value matches any denied algorithm pattern
+// using the same case-insensitive substring rules and safe-PQC exclusions as
+// containment assessment.
+func DeniedByPattern(value string, denied []string) bool {
+	return deniedUnderContainment(value, denied)
+}
+
 func deniedUnderContainment(value string, denied []string) bool {
 	v := strings.ToUpper(strings.TrimSpace(value))
 	if v == "" {

@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis verify post-migration TLS handshake correlation (JT-083): added
+  `policy.DeniedByPattern` (case-insensitive deny matching with safe-PQC
+  exclusions, shared with containment assessment) and
+  `crisisObservedTLSRisk` comparing agent-reported `observed_tls` protocol,
+  cipher suite, named group and signature algorithm against the scenario's
+  affected algorithms plus cleartext detection. Verification now blocks
+  actions (even when the finding closed or command succeeded) with a `tls_risk`
+  reason and `last_error`, exposes `observed_tls`/`tls_risk` on verify results,
+  while safe TLS 1.3/PQC-hybrid handshakes clear the risk and preserve normal
+  verified/in-progress outcomes. Added
+  `TestCrisisVerifyTLSCorrelation` covering weak RSA/X25519 handshake, safe
+  hybrid handshake, closed+weak blocking, cleartext and audit/plan counters;
+  updated OpenAPI/API_REFERENCE/CRISIS_RESPONSE/CHANGELOG.
 - Scheduled crisis plan verification worker (JT-083): extracted the crisis
   verification loop into shared `verifyCrisisPlan` (used by the existing
   `POST /api/crisis/plans/{id}/verify` endpoint and the new background

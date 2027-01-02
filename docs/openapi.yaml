@@ -6211,6 +6211,21 @@ components:
         finding_status: { type: string, enum: [missing, open, remediated, resolved, accepted_risk, false_positive] }
         command_id: { type: string }
         command_state: { type: string }
+        observed_tls:
+          type: object
+          description: Agent post-migration TLS handshake observation correlated with scenario affected algorithms
+          properties:
+            endpoint: { type: string }
+            protocol: { type: string }
+            tls_version: { type: string }
+            cipher_suite: { type: string }
+            named_group: { type: string }
+            signature_algorithm: { type: string }
+            pqc_hybrid: { type: boolean }
+            cleartext: { type: boolean }
+        tls_risk:
+          type: string
+          description: Non-empty when the observed handshake still presents a scenario-affected algorithm or cleartext (action blocked)
         note: { type: string }
     CrisisVerifyResponse:
       type: object

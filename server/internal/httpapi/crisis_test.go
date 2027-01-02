@@ -1872,3 +1872,106 @@ func TestCrisisVerifyScheduledWorker(t *testing.T) {
 		t.Fatalf("resolved verify = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestCrisisVerifyTLSCorrelation(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	rec := httptest.NewRecorder()
+	api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var plan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	action := plan.Actions[0]
+	findFinding := func(id string) *store.Finding {
+		for i := range st.findings {
+			if st.findings[i].FindingID == id {
+				return &st.findings[i]
+			}
+		}
+		t.Fatalf("finding %s not found", id)
+		return nil
+	}
+	verifyAction := func() crisisVerifyResult {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+plan.PlanID+"/verify", "", "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("verify = %d %s", rec.Code, rec.Body.String())
+		}
+		var resp crisisVerifyResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		for _, result := range resp.Results {
+			if result.ActionID == action.ActionID {
+				return result
+			}
+		}
+		t.Fatalf("action %s missing from verify results", action.ActionID)
+		return crisisVerifyResult{}
+	}
+
+	st.plans[plan.PlanID].Actions[0].Status = crisis.ActionStatusInProgress
+	st.plans[plan.PlanID].Actions[0].CommandID = "cmd-tls"
+	st.migrations = append(st.migrations, store.Migration{
+		CommandID: "cmd-tls", HostUUID: action.HostUUID, TargetService: "nginx",
+		State: int32(pb.MigrationStateSucceeded),
+		ObservedTLS: &pb.NetworkObservation{
+			Protocol: "tls", TlsVersion: "TLSv1.2", CipherSuite: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+			NamedGroup: "X25519", PqcHybrid: false,
+		},
+	})
+	result := verifyAction()
+	if result.Status != crisis.ActionStatusBlocked || result.Outcome != "blocked" || result.TLSRisk == "" ||
+		!strings.Contains(result.TLSRisk, "TLS handshake still presents") || result.ObservedTLS == nil ||
+		!strings.Contains(result.Note, "post-migration TLS handshake") {
+		t.Fatalf("weak TLS verify result = %+v", result)
+	}
+	lastAudit := st.audits[len(st.audits)-1]
+	if !strings.Contains(lastAudit.Details, "blocked=") {
+		t.Fatalf("verify audit = %+v", lastAudit)
+	}
+
+	// Safe PQC hybrid handshake clears the TLS risk and keeps the action in progress
+	// while the finding is still open.
+	st.migrations[len(st.migrations)-1].ObservedTLS = &pb.NetworkObservation{
+		Protocol: "tls", TlsVersion: "TLSv1.3", CipherSuite: "TLS_AES_256_GCM_SHA384",
+		NamedGroup: "X25519MLKEM768", PqcHybrid: true,
+	}
+	result = verifyAction()
+	if result.Status != crisis.ActionStatusInProgress || result.Outcome != "in_progress" ||
+		result.TLSRisk != "" || result.ObservedTLS == nil || result.ObservedTLS.NamedGroup != "X25519MLKEM768" {
+		t.Fatalf("safe TLS verify result = %+v", result)
+	}
+
+	// Once the finding is closed and the handshake is safe the action verifies done.
+	findFinding(action.FindingID).Status = "remediated"
+	result = verifyAction()
+	if result.Status != crisis.ActionStatusDone || result.Outcome != "verified" || result.TLSRisk != "" ||
+		!strings.Contains(result.Note, "migration cmd-tls succeeded") {
+		t.Fatalf("closed+verified result = %+v", result)
+	}
+
+	// A closed finding paired with a weak observed handshake is blocked, not verified.
+	st.migrations[len(st.migrations)-1].ObservedTLS = &pb.NetworkObservation{
+		Protocol: "tls", TlsVersion: "TLSv1.2", CipherSuite: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+		NamedGroup: "X25519",
+	}
+	st.plans[plan.PlanID].Actions[0].Status = crisis.ActionStatusInProgress
+	result = verifyAction()
+	if result.Status != crisis.ActionStatusBlocked || result.Outcome != "blocked" ||
+		!strings.Contains(result.TLSRisk, "RSA") || !strings.Contains(result.Note, "action blocked pending correction") {
+		t.Fatalf("closed+weak TLS result = %+v", result)
+	}
+
+	// Cleartext observation is always a blocking risk regardless of scenario patterns.
+	st.migrations[len(st.migrations)-1].ObservedTLS = &pb.NetworkObservation{Protocol: "tcp", Cleartext: true}
+	result = verifyAction()
+	if result.Status != crisis.ActionStatusBlocked || !strings.Contains(result.TLSRisk, "cleartext") {
+		t.Fatalf("cleartext result = %+v", result)
+	}
+}

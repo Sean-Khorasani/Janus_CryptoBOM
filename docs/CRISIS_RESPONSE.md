@@ -326,6 +326,15 @@ current tenant findings and linked migration command state, persisting
 - **Command succeeded but finding still open**: action is `in_progress`; a
   dry-run command notes that an active command and re-scan are required, while
   an active command notes re-scan is required.
+- **Post-migration TLS handshake correlation**: when a linked migration
+  carries agent-reported `observed_tls`, verification compares the observed
+  protocol, cipher suite, named group and signature algorithm against the
+  scenario's affected algorithms (using the same case-insensitive safe-PQC
+  exemptions) and treats cleartext as a risk. Any match blocks the action with
+  `tls_risk` and `last_error`, even if the finding closed or the command
+  succeeded, and exposes `observed_tls`/`tls_risk` on the verify result; a safe
+  TLS 1.3/PQC-hybrid handshake clears the risk and allows normal verified or
+  in-progress outcomes.
 - **Background verification**: the server runs a periodic worker
   (`JANUS_CRISIS_VERIFY_INTERVAL`, default 5m, `<=0` disables) that selects open
   (`active`/`mitigating`) plans with at least one non-dismissed action whose
