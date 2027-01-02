@@ -15,9 +15,10 @@ workflows.
   scan coverage/evidence freshness, Compliance tab (posture matrix, exceptions
   and finding baselines), CBOM viewer tables/pagination, the shared findings
   table (toolbar, saved views, bulk actions, table headers/status labels,
-  pagination, usage/verdict badges and finding-drawer labels/actions) and
-  severity badges have component-level translations; remediation-blueprint
-  guidance prose remains English and is part of the remaining coverage.
+  pagination, usage/verdict badges and finding-drawer labels/actions),
+  Organization tab department hierarchy/form/rollup table and severity badges
+  have component-level translations; remediation-blueprint guidance prose
+  remains English and is part of the remaining coverage.
   Dates, times, relative times, numbers, percentages, currency and short dates
   use locale-aware `Intl` formatters (`ui/src/i18n/format.ts`, `useFormat()`),
   including Persian digits and the Persian calendar. Messages with placeholders
@@ -38,7 +39,9 @@ workflows.
   pagination and empty states with Persian axe checks;
   `ui/tests/i18n-findings.spec.ts` covers the localized findings toolbar,
   saved-view messages, table headers/pagination and finding drawer across
-  `en`/`fa`/`es`/`zh`, RTL and Persian axe checks.
+  `en`/`fa`/`es`/`zh`, RTL and Persian axe checks; `ui/tests/i18n-org.spec.ts`
+  covers the localized Organization hierarchy, department form, rollups,
+  created-status interpolation, RTL and Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live

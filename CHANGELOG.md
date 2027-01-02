@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Organization tab localization (JT-058): translated `DepartmentsPanel`
+  hierarchy heading/description, unassigned-assets summary, department form
+  labels/aria/placeholders, create/update/cancel/save/validation messages,
+  read-only role notice, department table headers, localized rollup counts and
+  tooltips, edit/delete/loading/empty states and interpolated created/updated/
+  deleted/error status messages with 48 new keys across `en`/`fa`/`zh`/`es`
+  plus typed union (using `tf()` and locale-aware numbers). Tests:
+  `ui/tests/i18n-org.spec.ts` verifies en/fa/es/zh Organization rendering,
+  localized form/aria labels, rollup numbers, created-status interpolation,
+  RTL and Persian axe serious/critical zero; existing departments spec passes;
+  entry JS 241.8 KB gzip (budget 245 KB) and all JS 259.4 KB (budget 265 KB).
+  Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Shared findings table and drawer localization (JT-058): translated
   `FindingsGrid` toolbar, confidence/SLA controls, CSV/CBOM/report actions,
   saved-views controls and localized saved/applied/deleted/restore messages,
