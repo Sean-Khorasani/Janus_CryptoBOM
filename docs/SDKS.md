@@ -12,8 +12,9 @@ contract described in [API_REFERENCE.md](API_REFERENCE.md) and
 
 The Ansible collection ships at
 [`ansible/collections/ansible_collections/janus/cryptobom`](../ansible/collections/ansible_collections/janus/cryptobom/README.md)
-(see [Ansible collection](#ansible-collection) below). A Terraform provider is
-**not** shipped yet and is tracked on the public [ROADMAP.md](../ROADMAP.md).
+(see [Ansible collection](#ansible-collection) below) and the Terraform provider
+ships at [`terraform/provider`](../terraform/provider/README.md) (see
+[Terraform provider](#terraform-provider) below).
 
 All three clients are tested against the **real server middleware stack**
 (auth, RBAC/`ScopeEnforce`, tenant status guard, idempotency middleware and
@@ -209,6 +210,27 @@ helpers against a local HTTP server and runs without Ansible installed:
 ```bash
 python3 -B -m unittest discover -s ansible/collections/ansible_collections/janus/cryptobom/tests/unit -v
 ```
+
+## Terraform provider
+
+The `janus/janus` provider in `terraform/provider` is built on
+`terraform-plugin-sdk/v2` and talks to the same REST API (bearer token or
+login, redirect refusal, status/code error diagnostics):
+
+| Type | Kind | Purpose |
+|---|---|---|
+| `janus_overview` | data source | Reads `/api/health` and `/api/overview` (findings/readiness/histogram fields). |
+| `janus_plugin` | resource | Manages tenant plugin registry entries (`/api/fleet/plugins`), exposes computed `health`, `agents_reporting`, `last_reported_at`; supports import by `plugin_id`. |
+| `janus_agent_group` | resource | Manages tenant agent groups (`/api/fleet/groups`) with static/dynamic selectors, priority, enabled and profile binding; supports import by `group_id`. |
+
+Build with `cd terraform/provider && go build -o terraform-provider-janus .`
+and point Terraform CLI dev overrides at that directory (`janus/janus`). The
+provider configuration accepts `url`/`JANUS_URL`, `token`/`JANUS_TOKEN`, or
+`username`/`password`/`totp_code`, plus optional `api_prefix` and
+`timeout_seconds`; see `terraform/provider/README.md` and
+`terraform/provider/examples/basic/main.tf`. Run provider unit tests with
+`cd terraform/provider && go test -mod=readonly -count=1 ./...` (wired into
+`make test-sdks` and the CI server job; no Terraform CLI required).
 
 ## TypeScript / JavaScript quickstart
 

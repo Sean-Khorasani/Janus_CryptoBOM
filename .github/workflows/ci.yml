@@ -44,6 +44,10 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: server
         run: go test -mod=readonly -count=1 ./...
+      - name: Test Terraform provider
+        if: runner.os == 'Linux'
+        working-directory: terraform/provider
+        run: go test -mod=readonly -count=1 ./...
       - name: Upload coverage profile
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7

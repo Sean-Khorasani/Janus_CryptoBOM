@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Terraform provider `janus/janus` (JT-054): added `terraform/provider`
+  (`terraform-plugin-sdk/v2`) with provider configuration (url/token or
+  username/password/TOTP login, api_prefix, timeout; redirect refusal and
+  API error diagnostics), `janus_overview` data source, and `janus_plugin` and
+  `janus_agent_group` resources with full create/read/update/delete, computed
+  health/usage fields and import support. Added unit tests against a fake
+  Janus HTTP server covering schema validation, base URL normalization,
+  login/config, overview, plugin/group CRUD and error/redirect handling
+  (wired into `make test-sdks` and the CI Linux server job), README and
+  `examples/basic/main.tf`; SDKS/GUIDE/CHANGELOG updated.
 - Ansible collection `janus.cryptobom` (JT-054): added
   `ansible/collections/ansible_collections/janus/cryptobom` with a
   stdlib-only `plugins/module_utils/janus_api.py` client (base URL

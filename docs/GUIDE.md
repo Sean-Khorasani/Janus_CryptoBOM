@@ -2293,9 +2293,11 @@ bodies.
 Full reference and examples: **[SDKS.md](SDKS.md)** (endpoint contract:
 [API_REFERENCE.md](API_REFERENCE.md)). Run `make test-sdks` from a checkout to
 execute the Go SDK unit tests, Python `unittest` suite, TypeScript `node:test`
-suite and the stdlib-only Ansible collection unit suite (`janus.cryptobom`
+suite, the stdlib-only Ansible collection unit suite (`janus.cryptobom`
 modules for overview gating, finding status, plugin registry and agent groups
-under `ansible/collections/ansible_collections/janus/cryptobom`); CI also runs
+under `ansible/collections/ansible_collections/janus/cryptobom`) and the
+Terraform provider unit tests (`janus/janus` provider for overview, plugin
+registry and agent groups under `terraform/provider`); CI also runs
 the Go, Python and TypeScript SDKs against the real server middleware stack
 (`sdk_contract_test.go`, `sdk/python/tests/smoke_live.py` and
 `sdk/typescript/tests/smoke_live.mjs`).

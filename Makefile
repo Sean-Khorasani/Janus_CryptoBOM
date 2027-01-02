@@ -56,6 +56,7 @@ test-sdks:
 	node --test sdk/typescript/tests/*.test.mjs
 	python3 -B -m unittest discover -s ansible/collections/ansible_collections/janus/cryptobom/tests/unit -v
 	python3 -B -c "import ast, glob; [ast.parse(open(p, encoding='utf-8').read(), filename=p) for p in glob.glob('ansible/collections/ansible_collections/janus/cryptobom/plugins/**/*.py', recursive=True)]"
+	cd terraform/provider && go test -mod=readonly -count=1 ./...
 
 # Reproducible benchmark harness (server policy benchmark + agent scan
 # throughput) and detection accuracy corpora. Writes dist/benchmarks/<mode>/.
