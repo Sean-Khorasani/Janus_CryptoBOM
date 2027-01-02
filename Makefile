@@ -57,6 +57,8 @@ test-sdks:
 	python3 -B -m unittest discover -s ansible/collections/ansible_collections/janus/cryptobom/tests/unit -v
 	python3 -B -c "import ast, glob; [ast.parse(open(p, encoding='utf-8').read(), filename=p) for p in glob.glob('ansible/collections/ansible_collections/janus/cryptobom/plugins/**/*.py', recursive=True)]"
 	cd terraform/provider && go test -mod=readonly -count=1 ./...
+	python3 -B -m unittest discover -s actions/janus-ci-gate/tests -v
+	python3 -B -c "import ast; ast.parse(open('actions/janus-ci-gate/janus_ci_gate.py', encoding='utf-8').read())"
 
 # Reproducible benchmark harness (server policy benchmark + agent scan
 # throughput) and detection accuracy corpora. Writes dist/benchmarks/<mode>/.

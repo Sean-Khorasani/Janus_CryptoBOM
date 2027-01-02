@@ -1,0 +1,110 @@
+name: Janus CryptoBOM CI Gate
+description: Gate a workflow on a local janus-agent cryptographic scan or on a running Janus server's open findings and readiness score.
+author: Janus CryptoBOM
+branding:
+  icon: shield
+  color: green
+inputs:
+  mode:
+    description: "'scan' runs janus-agent check on the workspace; 'api' checks a running Janus server."
+    required: false
+    default: scan
+  path:
+    description: Workspace path to scan (scan mode).
+    required: false
+    default: .
+  fail-on:
+    description: Severity threshold for local scan mode (any|info|low|medium|high|critical).
+    required: false
+    default: critical
+  agent-bin:
+    description: Path or name of the janus-agent binary (scan mode).
+    required: false
+    default: janus-agent
+  output-dir:
+    description: Directory for SARIF, coverage JSON and CBOM outputs (scan mode).
+    required: false
+    default: janus-ci-output
+  url:
+    description: Janus server URL (api mode; origin, /api or /api/v1).
+    required: false
+    default: ""
+  token:
+    description: Bearer JWT or jn_ API token (api mode).
+    required: false
+    default: ""
+  severity:
+    description: Fail when open findings at or above this severity exist (api mode).
+    required: false
+    default: critical
+  min-readiness:
+    description: Fail when readiness_score is below this value (-1 disables; api mode).
+    required: false
+    default: "-1"
+  timeout:
+    description: HTTP timeout in seconds (api mode).
+    required: false
+    default: "30"
+  step-summary:
+    description: Write a markdown summary to GITHUB_STEP_SUMMARY (api mode).
+    required: false
+    default: "true"
+  json-output:
+    description: Optional path for the JSON gate report (api mode).
+    required: false
+    default: ""
+outputs:
+  sarif-path:
+    description: SARIF report path (scan mode).
+    value: ${{ steps.scan.outputs.sarif-path }}
+  cbom-path:
+    description: CycloneDX CBOM path (scan mode).
+    value: ${{ steps.scan.outputs.cbom-path }}
+  findings-count:
+    description: Open findings at or above the threshold (api mode).
+    value: ${{ steps.api.outputs.findings-count }}
+  readiness-score:
+    description: Server readiness score (api mode).
+    value: ${{ steps.api.outputs.readiness-score }}
+  passed:
+    description: "'true' when the API gate passed (api mode)."
+    value: ${{ steps.api.outputs.passed }}
+runs:
+  using: composite
+  steps:
+    - name: Run local Janus scan gate
+      id: scan
+      if: inputs.mode == 'scan'
+      shell: bash
+      env:
+        JANUS_INPUT_AGENT_BIN: ${{ inputs.agent-bin }}
+        JANUS_INPUT_OUTPUT_DIR: ${{ inputs.output-dir }}
+        JANUS_INPUT_PATH: ${{ inputs.path }}
+        JANUS_INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        export JANUS_BIN="$JANUS_INPUT_AGENT_BIN"
+        export OUTPUT_DIR="$JANUS_INPUT_OUTPUT_DIR"
+        bash "${{ github.action_path }}/../../scripts/janus-ci.sh" "$JANUS_INPUT_PATH" --fail-on "$JANUS_INPUT_FAIL_ON"
+        {
+          echo "sarif-path=$OUTPUT_DIR/janus-findings.sarif"
+          echo "cbom-path=$OUTPUT_DIR/janus-cbom.json"
+        } >> "$GITHUB_OUTPUT"
+    - name: Run Janus API posture gate
+      id: api
+      if: inputs.mode == 'api'
+      shell: bash
+      env:
+        JANUS_URL: ${{ inputs.url }}
+        JANUS_TOKEN: ${{ inputs.token }}
+        JANUS_INPUT_SEVERITY: ${{ inputs.severity }}
+        JANUS_INPUT_MIN_READINESS: ${{ inputs.min-readiness }}
+        JANUS_INPUT_TIMEOUT: ${{ inputs.timeout }}
+        JANUS_INPUT_STEP_SUMMARY: ${{ inputs.step-summary }}
+        JANUS_INPUT_JSON_OUTPUT: ${{ inputs.json-output }}
+      run: |
+        python3 "${{ github.action_path }}/janus_ci_gate.py" \
+          --severity "$JANUS_INPUT_SEVERITY" \
+          --min-readiness "$JANUS_INPUT_MIN_READINESS" \
+          --timeout "$JANUS_INPUT_TIMEOUT" \
+          --summary "$JANUS_INPUT_STEP_SUMMARY" \
+          --json-output "$JANUS_INPUT_JSON_OUTPUT"

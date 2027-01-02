@@ -211,6 +211,30 @@ helpers against a local HTTP server and runs without Ansible installed:
 python3 -B -m unittest discover -s ansible/collections/ansible_collections/janus/cryptobom/tests/unit -v
 ```
 
+## GitHub Action (Janus CI Gate)
+
+`actions/janus-ci-gate/action.yml` is a composite action for workflow gates:
+
+- `mode: scan` runs `scripts/janus-ci.sh` with `janus-agent` on the workspace
+  (`fail-on` severity, `sarif-path`/`cbom-path` outputs).
+- `mode: api` runs the stdlib-only `actions/janus-ci-gate/janus_ci_gate.py`
+  against a Janus server (`url`/`token`, `severity`, `min-readiness`), failing
+  when health is not `ok`, open findings exist at/above the threshold, or
+  readiness is below the minimum; it writes a markdown step summary, JSON
+  report and `findings-count`/`readiness-score`/`passed` outputs.
+
+```yaml
+- uses: Sean-Khorasani/Janus_CryptoBOM/actions/janus-ci-gate@main
+  with:
+    mode: api
+    url: ${{ vars.JANUS_URL }}
+    token: ${{ secrets.JANUS_API_TOKEN }}
+    severity: high
+    min-readiness: 80
+```
+
+See `actions/janus-ci-gate/README.md` for inputs/outputs and local unit tests.
+
 ## Terraform provider
 
 The `janus/janus` provider in `terraform/provider` is built on

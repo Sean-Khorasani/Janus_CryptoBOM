@@ -191,3 +191,9 @@ jobs:
         run: |
           python3 -B -m unittest discover -s ansible/collections/ansible_collections/janus/cryptobom/tests/unit -v
           python3 -B -c "import ast, glob; [ast.parse(open(p, encoding='utf-8').read(), filename=p) for p in glob.glob('ansible/collections/ansible_collections/janus/cryptobom/plugins/**/*.py', recursive=True)]"
+      - name: Test Janus CI gate action unit suite
+        run: |
+          python3 -B -m unittest discover -s actions/janus-ci-gate/tests -v
+          python3 -B -c "import ast; ast.parse(open('actions/janus-ci-gate/janus_ci_gate.py', encoding='utf-8').read())"
+      - name: Validate GitHub action metadata
+        run: python3 -c "import yaml; d=yaml.safe_load(open('actions/janus-ci-gate/action.yml', encoding='utf-8')); assert d['runs']['using']=='composite' and d['inputs']['mode']['default']=='scan'"

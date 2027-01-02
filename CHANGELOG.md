@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- GitHub Action Janus CI Gate (JT-054): added composite action
+  `actions/janus-ci-gate/action.yml` with `mode: scan` (wraps
+  `scripts/janus-ci.sh` with `fail-on`, outputting SARIF/CBOM paths) and
+  `mode: api` (stdlib `janus_ci_gate.py` checking `/api/health` ok,
+  `/api/overview` `readiness_score` against `min-readiness`, and open findings
+  at/above `severity` via `/api/findings?status=open&severity_gte=N`), step
+  summary, JSON report and `findings-count`/`readiness-score`/`passed` outputs.
+  Added 4-test unittest suite against a local HTTP server wired into
+  `make test-sdks` and CI docs job (with action metadata YAML validation and
+  script syntax check), README and GUIDE/SDKS/CHANGELOG updates.
 - Terraform provider `janus/janus` (JT-054): added `terraform/provider`
   (`terraform-plugin-sdk/v2`) with provider configuration (url/token or
   username/password/TOTP login, api_prefix, timeout; redirect refusal and
