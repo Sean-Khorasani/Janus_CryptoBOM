@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agentless SSH scan UI (JT-050): Fleet Command adds `AgentlessScanPanel` to
+  manage tenant SSH credentials (create/edit/delete, blank secret preserves
+  stored secret, passphrase clear), pinned-fingerprint targets, target-scoped
+  schedules with interval, run-now scans and scan job listing with stored
+  output/error detail. Playwright `agentless-scans.spec.ts` covers credential
+  creation/update without echoing secrets, target and schedule payloads, scan
+  enqueue, job output display and schedule deletion. GUIDE/CHANGELOG updated.
 - Agentless SSH scan orchestration (JT-050): migration 130 adds
   `agentless_credentials`, `agentless_targets`, `agentless_schedules` and
   `agentless_scan_jobs`. Added tenant-scoped encrypted SSH credential vault

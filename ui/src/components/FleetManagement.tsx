@@ -12,6 +12,7 @@ import { NotificationRoutes } from "./NotificationRoutes";
 import { AgentGroupsPanel } from "./AgentGroupsPanel";
 import { FleetHealthPanel } from "./FleetHealthPanel";
 import { PluginRegistryPanel } from "./PluginRegistryPanel";
+import { AgentlessScanPanel } from "./AgentlessScanPanel";
 
 interface FleetManagementProps {
   assets: Asset[];
@@ -444,6 +445,7 @@ export function FleetManagement({
       <FleetHealthPanel />
       <AgentGroupsPanel />
       <PluginRegistryPanel />
+      <AgentlessScanPanel />
       {/* Toast Alert */}
       {toastMessage && (
         <div
