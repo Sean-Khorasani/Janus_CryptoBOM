@@ -153,7 +153,8 @@
         {"expr": "janus_crisis_auto_actions_pending_command", "legendFormat": "auto pending command ({{tenant}})"},
         {"expr": "janus_crisis_critical_business_services", "legendFormat": "critical services ({{tenant}})"},
         {"expr": "janus_crisis_pending_linked_cases", "legendFormat": "pending linked cases ({{tenant}})"},
-        {"expr": "janus_crisis_oldest_open_plan_age_seconds", "legendFormat": "oldest open plan age s ({{tenant}})"}
+        {"expr": "janus_crisis_oldest_open_plan_age_seconds", "legendFormat": "oldest open plan age s ({{tenant}})"},
+        {"expr": "janus_crisis_sla_breached_actions", "legendFormat": "SLA breached actions ({{tenant}})"}
       ]
     }
   ],

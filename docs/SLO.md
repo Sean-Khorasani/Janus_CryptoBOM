@@ -20,6 +20,10 @@ gateway auth failures, rate limiting, upstream failover and offload backlog.
 | Migration success | `rate(janus_migrations_total{state="succeeded"}[1h]) / rate(janus_migrations_total[1h])` | >= 99% of attempted migrations | Stop active rollouts, inspect failed command output/rollback state |
 | Notification delivery | `janus_queue_depth{queue="notification_deliveries",state="retrying"}` | < 10 due retries sustained 15m | Verify destination credentials, DNS/TLS, and retry worker health |
 | Authentication integrity | `janus_auth_failures_total` rate | baseline + anomaly alert | Investigate credential stuffing vs. stale/revoked agents |
+| Crisis action SLA adherence | `1 - (sum(janus_crisis_sla_breached_actions) / clamp_min(sum(janus_crisis_actions{status=~"open|in_progress|blocked"}), 1))` | >= 95% of non-terminal actions within priority SLA (P0/P1/P2/P3 defaults 4/24/72/168h or tenant `case_sla_policies`) | At 50% burn review crisis staffing/approval bottlenecks; at 100% pause non-critical changes and run a crisis readiness review |
+| Crisis auto-remediation queue | `sum(janus_crisis_auto_actions_pending_command)` | zero pending auto actions for >= 99% of 5m windows (alert after 15m) | Verify approval/change-window/step-up gates, agent connectivity and command delivery; investigate stuck migrations |
+| Crisis plan timeliness | `max(janus_crisis_oldest_open_plan_age_seconds)` | open plan age < 86400s for >= 99% of 30m windows | Review blocked/open actions, verify progress, resolve or explicitly dismiss with rationale |
+| Crisis containment hygiene | `sum(janus_crisis_containment_active)` | emergency containment policies reverted or justified within 24h of exposure remediation | Revert containment after verification or record incident justification; audit plan/containment state |
 
 ## Error budget mechanics
 

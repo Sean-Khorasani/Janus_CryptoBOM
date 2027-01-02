@@ -7,6 +7,14 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis SLO and error-budget definitions (JT-083): `docs/SLO.md` now
+  includes suggested SLOs/error-budget policies for crisis action SLA
+  adherence, auto-remediation queue freshness, open-plan timeliness and
+  containment hygiene using `janus_crisis_sla_breached_actions`,
+  `janus_crisis_auto_actions_pending_command`,
+  `janus_crisis_oldest_open_plan_age_seconds` and
+  `janus_crisis_containment_active`; Grafana crisis dashboard adds the SLA
+  breached series.
 - Crisis SLA breach metric, alert and runbook (JT-083): store
   `CrisisResponseMetrics` now counts non-terminal actions past their priority
   SLA due time using P0-P3 defaults and tenant `case_sla_policies` overrides;

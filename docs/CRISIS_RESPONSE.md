@@ -454,6 +454,9 @@ migration; timers derive from the plan snapshot and tenant case SLA policies):
   defaults/override rules (SQL join on `case_sla_policies`); the bundled
   `JanusCrisisSLABreached` alert points to the
   `Crisis action SLA breached` runbook.
+- `docs/SLO.md` defines suggested crisis SLOs/error-budget policies for action
+  SLA adherence, auto-remediation queue freshness, open-plan timeliness and
+  containment hygiene using these metrics.
 
 ### Verification and auto-close loop
 
