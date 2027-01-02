@@ -9,9 +9,9 @@ checked by [`scripts/check-web-budgets.py`](../scripts/check-web-budgets.py).
 | Metric | Budget | Checked by |
 |---|---|---|
 | Entry JS bundle (gzip, `assets/index-*.js`) | 255,000 bytes | `entry_js_gzip_bytes` |
-| All JS assets (gzip) | 310,000 bytes | `total_js_gzip_bytes` |
+| All JS assets (gzip) | 320,000 bytes | `total_js_gzip_bytes` |
 | All CSS assets (gzip) | 20,000 bytes | `total_css_gzip_bytes` |
-| All dist files (gzip) | 320,000 bytes | `total_dist_gzip_bytes` |
+| All dist files (gzip) | 340,000 bytes | `total_dist_gzip_bytes` |
 | All dist files (raw) | 1,500,000 bytes | `total_dist_raw_bytes` |
 
 The entry dashboard bundle sits close to its gzip budget for JS (roughly
@@ -26,8 +26,10 @@ catalogs for remaining Fleet/Admin/Migrations/Policy/Analytics/Waves/LLM/Cases/
 Crisis panels have explicit, reviewed headroom while the entry budget stays
 unchanged and the deterministic gates remain reviewed; the all-dist raw budget
 was raised from 1.4 MB to 1.5 MB with the LDAP/SAML localization because the
-four-locale JSON catalogs also count toward uncompressed dist size. Keep
-feature work code-split rather than consuming this margin without review.
+four-locale JSON catalogs also count toward uncompressed dist size. The all-JS
+and all-dist gzip budgets were raised from 310 KB/320 KB to 320 KB/340 KB with
+the KMS/PKI localization; entry JS remains capped at 255 KB. Keep feature work
+code-split rather than consuming this margin without review.
 
 ## How it runs
 

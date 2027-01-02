@@ -26,8 +26,9 @@ workflows.
   and legal-hold controls), Settings & Admin tenant feature flags/demo sample
   data/security health panels, OIDC single sign-on configuration, Policy Git
   sync and CMDB inventory sync panels, LDAP/Active Directory and SAML 2.0 SSO
-  configuration panels, tenant memberships management, guided setup checklist
-  and tenant data-encryption-key panel and crypto-exposure graph
+  configuration panels, external KMS key inventory and external PKI
+  configuration/issuance panels, tenant memberships management, guided setup
+  checklist and tenant data-encryption-key panel and crypto-exposure graph
   labels/legend/aria and severity badges have component-level translations
   (server-provided check/flag/guide/onboarding step content remains as
   returned by the API).
@@ -79,7 +80,9 @@ workflows.
   save/sync/delete messages) with Persian axe checks;
   `ui/tests/i18n-ldap-saml.spec.ts` covers localized LDAP/AD and SAML SSO
   configuration panels, sync counts and save/sync/delete messages with Persian
-  axe checks.
+  axe checks; `ui/tests/i18n-kms-pki.spec.ts` covers localized external KMS
+  and PKI panels, KMS inventory table, PKI inventory/CSR issuance and
+  save/sync/issue/delete flows with Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live

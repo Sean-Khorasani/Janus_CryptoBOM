@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { KeyRound, RefreshCw, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { errorMessage } from "../apiError";
-import { useFormat } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 
 type PKIConfig = {
   configured: boolean;
@@ -60,7 +60,8 @@ const buttonClass = "inline-flex h-8 items-center gap-1.5 rounded border border-
 const primaryClass = "inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]";
 
 export function AdminPKIPanel() {
-  const { formatDateTime: formatTime } = useFormat();
+  const { formatDateTime: formatTime, formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const [config, setConfig] = useState<PKIConfig>({ configured: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -126,7 +127,7 @@ export function AdminPKIPanel() {
         setCertificates(Array.isArray(certs) ? certs : []);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load PKI configuration");
+      setError(err instanceof Error ? err.message : t("pki.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -175,9 +176,9 @@ export function AdminPKIPanel() {
       if (!response.ok) throw new Error(await errorMessage(response));
       const saved = await response.json() as PKIConfig;
       applyConfig(saved);
-      setStatus("External PKI configuration saved.");
+      setStatus(t("pki.saved"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PKI configuration save failed");
+      setError(err instanceof Error ? err.message : t("pki.save_failed"));
     } finally {
       setSaving(false);
     }
@@ -192,9 +193,9 @@ export function AdminPKIPanel() {
       if (!response.ok) throw new Error(await errorMessage(response));
       applyConfig({ configured: false });
       setIssued(null);
-      setStatus("External PKI configuration deleted.");
+      setStatus(t("pki.deleted"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PKI configuration delete failed");
+      setError(err instanceof Error ? err.message : t("pki.delete_failed"));
     } finally {
       setSaving(false);
     }
@@ -213,11 +214,12 @@ export function AdminPKIPanel() {
       });
       if (!response.ok) throw new Error(await errorMessage(response));
       const result = await response.json() as { provider?: string; count?: number; total_keys?: number; truncated?: boolean };
-      const providerLabel = result.provider === "venafi" ? "Venafi" : result.provider === "keyfactor" ? "Keyfactor" : "Vault";
-      setStatus(`Synced ${result.count ?? 0} ${providerLabel} certificate(s)${result.truncated ? ` (truncated from ${result.total_keys ?? 0})` : ""}.`);
+      const statusKey = result.provider === "venafi" ? "pki.synced_venafi" : result.provider === "keyfactor" ? "pki.synced_keyfactor" : "pki.synced_vault";
+      const truncated = result.truncated ? tf("pki.truncated", { total: formatNumber(result.total_keys ?? 0) }) : "";
+      setStatus(tf(statusKey, { count: formatNumber(result.count ?? 0), truncated }));
       await load();
     } catch (err) {
-      setInventoryError(err instanceof Error ? err.message : "PKI inventory sync failed");
+      setInventoryError(err instanceof Error ? err.message : t("pki.sync_failed"));
     } finally {
       setSyncingInventory(false);
     }
@@ -238,7 +240,7 @@ export function AdminPKIPanel() {
       if (!response.ok) throw new Error(await errorMessage(response));
       const result = await response.json() as IssueResult;
       setIssued(result);
-      setStatus(`Issued certificate ${result.serial_number || "-"} for ${result.common_name || "-"} via Vault PKI.`);
+      setStatus(tf("pki.issued", { serial: result.serial_number || "-", commonName: result.common_name || "-" }));
       const refresh = await fetch("/api/admin/pki", { headers: authHeaders() });
       if (refresh.ok) {
         const refreshed = await refresh.json() as PKIConfig;
@@ -247,7 +249,7 @@ export function AdminPKIPanel() {
         }
       }
     } catch (err) {
-      setIssueError(err instanceof Error ? err.message : "Certificate issuance failed");
+      setIssueError(err instanceof Error ? err.message : t("pki.issue_failed"));
     } finally {
       setIssuing(false);
     }
@@ -258,127 +260,127 @@ export function AdminPKIPanel() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 id="admin-pki-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
-            <ShieldCheck size={16} aria-hidden="true" /> External PKI (Vault / Venafi / Keyfactor)
+            <ShieldCheck size={16} aria-hidden="true" /> {t("pki.title")}
           </h3>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-            Sign certificate requests and sync inventory through a tenant HashiCorp Vault PKI mount/role, or sync certificate inventory from Venafi TLS Protect Cloud or Keyfactor Command. Tokens, passwords and API keys are encrypted at rest and masked after saving.
+            {t("pki.description")}
           </p>
         </div>
         <button type="button" className={buttonClass} onClick={() => void load()} disabled={loading}>
-          <RefreshCw size={13} aria-hidden="true" /> Refresh PKI
+          <RefreshCw size={13} aria-hidden="true" /> {t("pki.refresh")}
         </button>
       </div>
       {error && <div role="alert" className="mt-2 rounded border border-[#efd2c8] bg-[#fff4ee] px-3 py-2 text-xs text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{error}</div>}
       {status && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{status}</div>}
       {loading ? (
-        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading PKI configuration...</p>
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("pki.loading")}</p>
       ) : (
         <>
           {!config.configured && (
-            <p className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">No external PKI configuration yet.</p>
+            <p className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{t("pki.not_configured")}</p>
           )}
           {config.configured && (
             <div className="mt-2 grid gap-1 rounded border border-[#edf1ea] p-2 text-[11px] dark:border-[#2a3a30] sm:grid-cols-2">
               {config.provider === "keyfactor" ? (
                 <>
-                  <div>Provider: keyfactor ({config.base_url || "-"})</div>
-                  <div>Username: {config.username || "(bearer token)"}</div>
-                  <div>Token: {config.token_configured ? "configured (masked)" : "not set"}</div>
+                  <div>{t("pki.provider_label")} keyfactor ({config.base_url || "-"})</div>
+                  <div>{t("pki.username_label")} {config.username || t("pki.bearer_token")}</div>
+                  <div>{t("pki.token_label")} {config.token_configured ? t("pki.masked") : t("pki.not_set")}</div>
                 </>
               ) : config.provider === "venafi" ? (
                 <>
-                  <div>Provider: venafi ({config.base_url || "https://api.venafi.cloud"})</div>
-                  <div>Token: {config.token_configured ? "configured (masked)" : "not set"}</div>
+                  <div>{t("pki.provider_label")} venafi ({config.base_url || "https://api.venafi.cloud"})</div>
+                  <div>{t("pki.token_label")} {config.token_configured ? t("pki.masked") : t("pki.not_set")}</div>
                 </>
               ) : (
                 <>
-                  <div>Provider: {config.provider || "-"} ({config.mount || "pki"} / {config.role || "-"})</div>
-                  <div>Token: {config.token_configured ? "configured (masked)" : "not set"}</div>
-                  <div>Last issue: {config.last_issue_status || "-"} {config.last_issued_at ? `(${formatTime(config.last_issued_at)})` : ""}</div>
-                  <div>Last serial: <span className="font-mono">{config.last_issued_serial || "-"}</span> {config.last_issued_common_name ? `(${config.last_issued_common_name})` : ""}</div>
-                  {config.last_issue_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">Last error: {config.last_issue_error}</div>}
+                  <div>{t("pki.provider_label")} {config.provider || "-"} ({config.mount || "pki"} / {config.role || "-"})</div>
+                  <div>{t("pki.token_label")} {config.token_configured ? t("pki.masked") : t("pki.not_set")}</div>
+                  <div>{tf("pki.last_issue", { status: config.last_issue_status || "-", at: config.last_issued_at ? ` (${formatTime(config.last_issued_at)})` : "" })}</div>
+                  <div>{t("pki.last_serial")} <span className="font-mono">{config.last_issued_serial || "-"}</span> {config.last_issued_common_name ? `(${config.last_issued_common_name})` : ""}</div>
+                  {config.last_issue_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">{t("pki.last_error")} {config.last_issue_error}</div>}
                 </>
               )}
-              <div>Last inventory: {config.last_inventory_status || "-"} {config.last_inventory_synced_at ? `(${formatTime(config.last_inventory_synced_at)})` : ""} · {config.last_inventory_count ?? 0} certificate(s)</div>
-              {config.last_inventory_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">Inventory error: {config.last_inventory_error}</div>}
+              <div>{tf("pki.last_inventory", { status: config.last_inventory_status || "-", at: config.last_inventory_synced_at ? ` (${formatTime(config.last_inventory_synced_at)})` : "", count: formatNumber(config.last_inventory_count ?? 0) })}</div>
+              {config.last_inventory_error && <div className="sm:col-span-2 text-[#8b2d16] dark:text-[#f87171]">{t("pki.inventory_error")} {config.last_inventory_error}</div>}
             </div>
           )}
-          <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void save(event)} aria-label="External PKI configuration">
+          <form className="mt-3 grid gap-2 text-xs sm:grid-cols-3" onSubmit={event => void save(event)} aria-label={t("pki.form_aria")}>
             <label className="flex flex-col gap-1">
-              <span>Provider</span>
-              <select aria-label="PKI provider" className={inputClass} value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value })}>
+              <span>{t("pki.provider")}</span>
+              <select aria-label={t("pki.provider_aria")} className={inputClass} value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value })}>
                 <option value="vault">vault</option>
                 <option value="venafi">venafi</option>
                 <option value="keyfactor">keyfactor</option>
               </select>
             </label>
             <label className="flex flex-col gap-1">
-              <span>{form.provider === "venafi" ? "Venafi base URL (optional)" : form.provider === "keyfactor" ? "Keyfactor base URL" : "Vault base URL"}</span>
-              <input aria-label="PKI base URL" className={inputClass} required={form.provider === "vault" || form.provider === "keyfactor"} value={form.base_url} onChange={event => setForm({ ...form, base_url: event.target.value })} placeholder={form.provider === "venafi" ? "https://api.venafi.cloud" : form.provider === "keyfactor" ? "https://keyfactor.example.com" : "https://vault.example:8200"} />
+              <span>{form.provider === "venafi" ? t("pki.venafi_base_url") : form.provider === "keyfactor" ? t("pki.keyfactor_base_url") : t("pki.vault_base_url")}</span>
+              <input aria-label={t("pki.base_url_aria")} className={inputClass} required={form.provider === "vault" || form.provider === "keyfactor"} value={form.base_url} onChange={event => setForm({ ...form, base_url: event.target.value })} placeholder={form.provider === "venafi" ? "https://api.venafi.cloud" : form.provider === "keyfactor" ? "https://keyfactor.example.com" : "https://vault.example:8200"} />
             </label>
             {form.provider === "vault" && (
               <>
                 <label className="flex flex-col gap-1">
-                  <span>Mount</span>
-                  <input aria-label="PKI mount" className={inputClass} value={form.mount} onChange={event => setForm({ ...form, mount: event.target.value })} placeholder="pki" />
+                  <span>{t("pki.mount")}</span>
+                  <input aria-label={t("pki.mount_aria")} className={inputClass} value={form.mount} onChange={event => setForm({ ...form, mount: event.target.value })} placeholder="pki" />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span>Role</span>
-                  <input aria-label="PKI role" className={inputClass} required value={form.role} onChange={event => setForm({ ...form, role: event.target.value })} placeholder="web-server" />
+                  <span>{t("pki.role")}</span>
+                  <input aria-label={t("pki.role_aria")} className={inputClass} required value={form.role} onChange={event => setForm({ ...form, role: event.target.value })} placeholder="web-server" />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span>Namespace (optional)</span>
-                  <input aria-label="PKI namespace" className={inputClass} value={form.namespace} onChange={event => setForm({ ...form, namespace: event.target.value })} placeholder="team-a" />
+                  <span>{t("pki.namespace")}</span>
+                  <input aria-label={t("pki.namespace_aria")} className={inputClass} value={form.namespace} onChange={event => setForm({ ...form, namespace: event.target.value })} placeholder="team-a" />
                 </label>
               </>
             )}
             {form.provider === "keyfactor" && (
               <>
                 <label className="flex flex-col gap-1">
-                  <span>Username (optional, Basic auth)</span>
-                  <input aria-label="Keyfactor username" className={inputClass} value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} placeholder="domain\\service-account" />
+                  <span>{t("pki.keyfactor_username")}</span>
+                  <input aria-label={t("pki.keyfactor_username_aria")} className={inputClass} value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} placeholder="domain\\service-account" />
                 </label>
                 {config.username && (
                   <label className="flex items-center gap-2">
-                    <input type="checkbox" aria-label="Clear stored Keyfactor username" checked={form.clear_username} onChange={event => setForm({ ...form, clear_username: event.target.checked })} />
-                    <span>Clear stored Keyfactor username</span>
+                    <input type="checkbox" aria-label={t("pki.clear_username_aria")} checked={form.clear_username} onChange={event => setForm({ ...form, clear_username: event.target.checked })} />
+                    <span>{t("pki.clear_username")}</span>
                   </label>
                 )}
               </>
             )}
             <label className="flex flex-col gap-1">
-              <span>{form.provider === "venafi" ? "Venafi API key (masked)" : form.provider === "keyfactor" ? "Keyfactor API token / password (masked)" : "Vault token (masked)"}</span>
-              <input aria-label="PKI token" type="password" autoComplete="new-password" className={`${inputClass} font-mono`} value={form.token} onChange={event => setForm({ ...form, token: event.target.value })} placeholder={config.token_configured ? "configured — leave blank to keep" : form.provider === "venafi" ? "API key" : form.provider === "keyfactor" ? "token or password" : "token"} />
+              <span>{form.provider === "venafi" ? t("pki.venafi_api_key") : form.provider === "keyfactor" ? t("pki.keyfactor_token") : t("pki.vault_token")}</span>
+              <input aria-label={t("pki.token_aria")} type="password" autoComplete="new-password" className={`${inputClass} font-mono`} value={form.token} onChange={event => setForm({ ...form, token: event.target.value })} placeholder={config.token_configured ? t("pki.token_placeholder_configured") : form.provider === "venafi" ? t("pki.placeholder_api_key") : form.provider === "keyfactor" ? t("pki.placeholder_token_password") : t("pki.placeholder_token")} />
             </label>
             {config.token_configured && (
               <label className="flex items-center gap-2 sm:col-span-3">
-                <input type="checkbox" aria-label="Clear PKI token" checked={form.clear_token} onChange={event => setForm({ ...form, clear_token: event.target.checked })} />
-                <span>Clear stored {form.provider === "venafi" ? "Venafi API key" : form.provider === "keyfactor" ? "Keyfactor token" : "Vault token"}</span>
+                <input type="checkbox" aria-label={t("pki.clear_token_aria")} checked={form.clear_token} onChange={event => setForm({ ...form, clear_token: event.target.checked })} />
+                <span>{form.provider === "venafi" ? t("pki.clear_token_venafi") : form.provider === "keyfactor" ? t("pki.clear_token_keyfactor") : t("pki.clear_token_vault")}</span>
               </label>
             )}
             <div className="flex flex-wrap items-end gap-2 sm:col-span-3">
               <button type="submit" className={primaryClass} disabled={saving}>
-                <Save size={13} aria-hidden="true" /> {saving ? "Saving..." : "Save PKI config"}
+                <Save size={13} aria-hidden="true" /> {saving ? t("pki.saving") : t("pki.save")}
               </button>
               <button type="button" className={buttonClass} disabled={!config.configured || syncingInventory} onClick={() => void syncInventory()}>
-                <RefreshCw size={13} aria-hidden="true" /> {syncingInventory ? "Syncing..." : "Sync PKI inventory"}
+                <RefreshCw size={13} aria-hidden="true" /> {syncingInventory ? t("pki.syncing") : t("pki.sync")}
               </button>
               {config.configured && (
                 <button type="button" className={buttonClass} disabled={saving} onClick={() => void removeConfig()}>
-                  <Trash2 size={13} aria-hidden="true" /> Delete PKI config
+                  <Trash2 size={13} aria-hidden="true" /> {t("pki.delete")}
                 </button>
               )}
             </div>
           </form>
 
           {config.provider !== "venafi" && config.provider !== "keyfactor" && (
-          <form className="mt-4 grid gap-2 border-t border-[#edf1ea] pt-3 text-xs dark:border-[#22302a]" onSubmit={event => void issueCertificate(event)} aria-label="Issue certificate via Vault PKI">
-            <p className="flex items-center gap-1.5 font-semibold dark:text-[#e8ede9]"><KeyRound size={14} aria-hidden="true" /> Issue certificate from CSR</p>
+          <form className="mt-4 grid gap-2 border-t border-[#edf1ea] pt-3 text-xs dark:border-[#22302a]" onSubmit={event => void issueCertificate(event)} aria-label={t("pki.issue_form_aria")}>
+            <p className="flex items-center gap-1.5 font-semibold dark:text-[#e8ede9]"><KeyRound size={14} aria-hidden="true" /> {t("pki.issue_heading")}</p>
             {issueError && <p role="alert" className="rounded border border-[#efb7a5] bg-[#fff4ee] px-2 py-1 text-[11px] text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{issueError}</p>}
             <label className="flex flex-col gap-1">
-              <span>PEM certificate request (CSR)</span>
+              <span>{t("pki.csr_label")}</span>
               <textarea
-                aria-label="PKI CSR PEM"
+                aria-label={t("pki.csr_aria")}
                 rows={4}
                 required
                 className="rounded border border-[#dfe5dc] bg-white p-2 font-mono text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
@@ -389,14 +391,14 @@ export function AdminPKIPanel() {
             </label>
             <div>
               <button type="submit" className={primaryClass} disabled={!config.configured || issuing}>
-                {issuing ? "Issuing..." : "Issue certificate"}
+                {issuing ? t("pki.issuing") : t("pki.issue")}
               </button>
             </div>
             {issued && (
               <div className="grid gap-1 rounded border border-[#edf1ea] p-2 text-[11px] dark:border-[#2a3a30]">
-                <div>Serial: <span className="font-mono">{issued.serial_number || "-"}</span></div>
-                <div>Common name: {issued.common_name || "-"}</div>
-                <div>Expires: {formatTime(issued.not_after)}</div>
+                <div>{t("pki.issued_serial")} <span className="font-mono">{issued.serial_number || "-"}</span></div>
+                <div>{t("pki.issued_common_name")} {issued.common_name || "-"}</div>
+                <div>{t("pki.issued_expires")} {formatTime(issued.not_after)}</div>
                 <code className="mt-1 block max-h-40 overflow-auto break-all rounded bg-[#f7f8f5] p-2 font-mono dark:bg-[#0d1210]">{issued.certificate || ""}</code>
                 {issued.issuing_ca && <code className="block max-h-24 overflow-auto break-all rounded bg-[#f7f8f5] p-2 font-mono dark:bg-[#0d1210]">{issued.issuing_ca}</code>}
               </div>
@@ -405,19 +407,20 @@ export function AdminPKIPanel() {
           )}
 
           <div className="mt-4 border-t border-[#edf1ea] pt-3 text-xs dark:border-[#22302a]">
-            <p className="font-semibold dark:text-[#e8ede9]">Synced certificate inventory ({certificates.length})</p>
+            <p className="font-semibold dark:text-[#e8ede9]">{tf("pki.inventory_heading", { count: formatNumber(certificates.length) })}</p>
             {inventoryError && <p role="alert" className="mt-2 rounded border border-[#efb7a5] bg-[#fff4ee] px-2 py-1 text-[11px] text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{inventoryError}</p>}
             {certificates.length === 0 ? (
-              <p className="mt-2 text-[#697469] dark:text-[#8fa991]">No synced certificates yet.</p>
+              <p className="mt-2 text-[#697469] dark:text-[#8fa991]">{t("pki.inventory_empty")}</p>
             ) : (
               <div className="mt-2 overflow-x-auto">
-                <table className="w-full text-left text-[11px]" aria-label="PKI certificate inventory">
+                <table className="w-full text-left text-[11px]" aria-label={t("pki.table_aria")}>
                   <thead className="text-[#697469] dark:text-[#8fa991]">
-                    <tr><th className="py-1">Serial</th><th>Provider</th><th>Common name</th><th>Issuer</th><th>Not after</th><th>Status</th></tr>
+                    <tr><th className="py-1">{t("pki.col_serial")}</th><th>{t("pki.col_provider")}</th><th>{t("pki.col_common_name")}</th><th>{t("pki.col_issuer")}</th><th>{t("pki.col_not_after")}</th><th>{t("pki.col_status")}</th></tr>
                   </thead>
                   <tbody>
                     {certificates.map(cert => {
-                      const status = cert.revoked_at ? "revoked" : (cert.not_after && new Date(cert.not_after).getTime() < Date.now() ? "expired" : "valid");
+                      const certStatus = cert.revoked_at ? "revoked" : (cert.not_after && new Date(cert.not_after).getTime() < Date.now() ? "expired" : "valid");
+                      const certStatusLabel = certStatus === "revoked" ? t("pki.status_revoked") : certStatus === "expired" ? t("pki.status_expired") : t("pki.status_valid");
                       return (
                         <tr key={`${cert.provider || "pki"}:${cert.serial_number}`} className="border-t border-[#edf1ea] dark:border-[#22302a]">
                           <td className="py-1 font-mono">{cert.serial_number}</td>
@@ -425,7 +428,7 @@ export function AdminPKIPanel() {
                           <td>{cert.common_name || "-"}</td>
                           <td className="max-w-64 truncate" title={cert.issuer}>{cert.issuer || "-"}</td>
                           <td>{formatTime(cert.not_after)}</td>
-                          <td>{status}</td>
+                          <td>{certStatusLabel}</td>
                         </tr>
                       );
                     })}

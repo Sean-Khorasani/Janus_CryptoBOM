@@ -7,6 +7,29 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- External KMS and PKI admin panel localization (JT-058): translated
+  `AdminKMSPanel` heading/description, refresh/loading/unconfigured states,
+  provider/endpoint/masked-token/access-key/masked-secret/session-token
+  summaries, localized last-sync/key-count and sync-error labels, AWS and
+  Vault Transit form labels/aria/placeholders, clear-secret/session/Vault-token
+  checkboxes, save/sync/delete actions, localized sync status/truncation,
+  inventory heading/empty state/table headers and localized yes/no and
+  multi-region markers; translated `AdminPKIPanel` heading/description,
+  refresh/loading/unconfigured states, provider/username/masked-token/last-
+  issue/last-serial/last-inventory summaries, provider-specific base-URL/token
+  labels and placeholders, mount/role/namespace/Keyfactor username controls,
+  clear-username/token checkboxes, save/sync/delete actions, localized
+  sync/issuance statuses, CSR form labels/aria/issued serial/common-name/
+  expiry labels, inventory heading/empty state/table headers and localized
+  revoked/expired/valid statuses with 157 new keys across
+  `en`/`fa`/`zh`/`es` plus typed union. Raised all-JS gzip budget
+  310,000→320,000 B and all-dist gzip budget 320,000→340,000 B with rationale
+  in `docs/PERFORMANCE.md` (entry JS unchanged at 255,000; build entry
+  250,335 B gzip / all JS 303,211 B). Tests:
+  `ui/tests/i18n-kms-pki.spec.ts` covers en/fa/es/zh panels, localized KMS
+  inventory table, PKI inventory/CSR issuance and save/sync/issue/delete flows
+  plus Persian axe serious/critical zero; existing KMS/PKI specs pass. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/CHANGELOG updated.
 - LDAP/Active Directory and SAML SSO admin panel localization (JT-058):
   translated `AdminLDAPPanel` heading/description, setup status and
   updated-by, loading state, bind-password masked/not-set, last-sync/sync-
