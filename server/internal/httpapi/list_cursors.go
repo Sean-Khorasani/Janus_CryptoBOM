@@ -111,3 +111,31 @@ func decodeCertificateCursor(raw string) (*certificateCursor, error) {
 	}
 	return &certificateCursor{NotAfter: payload.NotAfter, CertID: payload.CertID}, nil
 }
+
+type deliveryCursorPayload struct {
+	Version    string    `json:"v"`
+	CreatedAt  time.Time `json:"created_at"`
+	DeliveryID string    `json:"delivery_id"`
+}
+
+func encodeDeliveryCursor(createdAt time.Time, deliveryID string) string {
+	data, _ := json.Marshal(deliveryCursorPayload{
+		Version: listCursorVersion, CreatedAt: createdAt.UTC(), DeliveryID: deliveryID,
+	})
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+func decodeDeliveryCursor(raw string) (*store.DeliveryCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, errors.New("invalid cursor encoding")
+	}
+	var payload deliveryCursorPayload
+	if err := json.Unmarshal(decoded, &payload); err != nil || payload.Version != listCursorVersion {
+		return nil, errors.New("invalid cursor payload")
+	}
+	if payload.CreatedAt.IsZero() || payload.DeliveryID == "" || len(payload.DeliveryID) > 256 {
+		return nil, errors.New("invalid cursor payload")
+	}
+	return &store.DeliveryCursor{CreatedAt: payload.CreatedAt.UTC(), DeliveryID: payload.DeliveryID}, nil
+}

@@ -219,8 +219,17 @@ func (a *API) webhookDeliveries(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	items, err := a.store.ListWebhookDeliveries(r.Context(), TenantFromContext(r.Context()),
-		status, strings.TrimSpace(r.URL.Query().Get("webhook_id")), limit)
+	var cursor *store.DeliveryCursor
+	if rawCursor := strings.TrimSpace(r.URL.Query().Get("cursor")); rawCursor != "" {
+		decoded, err := decodeDeliveryCursor(rawCursor)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		cursor = decoded
+	}
+	items, total, err := a.store.ListWebhookDeliveries(r.Context(), TenantFromContext(r.Context()),
+		status, strings.TrimSpace(r.URL.Query().Get("webhook_id")), limit, cursor)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -228,7 +237,11 @@ func (a *API) webhookDeliveries(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []store.WebhookDelivery{}
 	}
-	w.Header().Set("X-Total-Count", intStr(int64(len(items))))
+	w.Header().Set("X-Total-Count", intStr(total))
+	if len(items) == limit && len(items) > 0 {
+		last := items[len(items)-1]
+		w.Header().Set("X-Next-Cursor", encodeDeliveryCursor(last.CreatedAt, last.DeliveryID))
+	}
 	writeJSON(w, http.StatusOK, items)
 }
 

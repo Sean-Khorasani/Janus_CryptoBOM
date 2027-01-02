@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -128,7 +129,7 @@ func (m *notificationMockStore) RecentNotificationDelivery(_ context.Context, ro
 	return false, nil
 }
 
-func (m *notificationMockStore) ListNotificationDeliveries(_ context.Context, tenantID, routeID string, _ int) ([]store.NotificationDelivery, error) {
+func (m *notificationMockStore) ListNotificationDeliveries(_ context.Context, tenantID, routeID string, limit int, cursor *store.DeliveryCursor) ([]store.NotificationDelivery, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := []store.NotificationDelivery{}
@@ -141,7 +142,33 @@ func (m *notificationMockStore) ListNotificationDeliveries(_ context.Context, te
 		}
 		out = append(out, *d)
 	}
-	return out, nil
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].DeliveryID > out[j].DeliveryID
+	})
+	total := int64(len(out))
+	if cursor != nil {
+		next := make([]store.NotificationDelivery, 0, len(out))
+		for _, d := range out {
+			if d.CreatedAt.Before(cursor.CreatedAt) ||
+				(d.CreatedAt.Equal(cursor.CreatedAt) && d.DeliveryID < cursor.DeliveryID) {
+				next = append(next, d)
+			}
+		}
+		out = next
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total, nil
 }
 
 func (m *notificationMockStore) ListDueNotificationDeliveries(_ context.Context, _ int) ([]store.NotificationDelivery, error) {

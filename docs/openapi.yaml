@@ -2171,16 +2171,18 @@ paths:
   /api/webhooks/deliveries:
     get:
       tags: [Admin & governance]
-      summary: List tenant signed webhook deliveries (status/webhook_id/limit filters; payload omitted from list)
+      summary: List tenant signed webhook deliveries (status/webhook_id/limit/cursor filters; payload omitted from list)
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [pending, delivering, retrying, delivered, dlq] } }
         - { name: webhook_id, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 200 } }
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque keyset cursor for created_at DESC, delivery_id DESC order }
       responses:
         '200':
-          description: Deliveries
+          description: Deliveries ordered created_at DESC, delivery_id DESC; X-Total-Count is the filtered total and full pages include X-Next-Cursor
           headers:
             X-Total-Count: { schema: { type: integer } }
+            X-Next-Cursor: { schema: { type: string } }
         '400': { $ref: '#/components/responses/BadRequest' }
   /api/webhooks/deliveries/{id}:
     get:
@@ -2229,11 +2231,18 @@ paths:
   /api/notifications/deliveries:
     get:
       tags: [Admin & governance]
-      summary: Recent notification delivery attempts for the caller's tenant (status, attempts, last_error, next_attempt_at)
+      summary: Tenant notification delivery attempts (status, attempts, last_error, next_attempt_at) with cursor keyset pagination
       parameters:
         - { name: route_id, in: query, schema: { type: string } }
-        - { name: limit, in: query, schema: { type: integer, default: 50 } }
-      responses: { '200': { description: Deliveries } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 500 } }
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque keyset cursor for created_at DESC, delivery_id DESC order }
+      responses:
+        '200':
+          description: Deliveries ordered created_at DESC, delivery_id DESC; X-Total-Count is the filtered total and full pages include X-Next-Cursor
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+            X-Next-Cursor: { schema: { type: string } }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/notifications/test:
     post:
       tags: [Admin & governance]

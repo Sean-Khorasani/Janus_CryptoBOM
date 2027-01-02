@@ -144,7 +144,7 @@ func (m *webhookMockStore) GetWebhookDelivery(_ context.Context, tenantID, deliv
 	return copyDelivery(d, true), nil
 }
 
-func (m *webhookMockStore) ListWebhookDeliveries(_ context.Context, tenantID, status, webhookID string, limit int) ([]store.WebhookDelivery, error) {
+func (m *webhookMockStore) ListWebhookDeliveries(_ context.Context, tenantID, status, webhookID string, limit int, cursor *store.DeliveryCursor) ([]store.WebhookDelivery, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if tenantID == "" {
@@ -164,11 +164,33 @@ func (m *webhookMockStore) ListWebhookDeliveries(_ context.Context, tenantID, st
 		}
 		out = append(out, *copyDelivery(d, false))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	if limit > 0 && len(out) > limit {
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].DeliveryID > out[j].DeliveryID
+	})
+	total := int64(len(out))
+	if cursor != nil {
+		next := make([]store.WebhookDelivery, 0, len(out))
+		for _, d := range out {
+			if d.CreatedAt.Before(cursor.CreatedAt) ||
+				(d.CreatedAt.Equal(cursor.CreatedAt) && d.DeliveryID < cursor.DeliveryID) {
+				next = append(next, d)
+			}
+		}
+		out = next
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	return out, total, nil
 }
 
 func (m *webhookMockStore) ClaimDueWebhookDeliveries(_ context.Context, limit int) ([]store.WebhookDelivery, error) {

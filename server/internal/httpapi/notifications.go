@@ -171,14 +171,36 @@ func (a *API) notificationDeliveries(w http.ResponseWriter, r *http.Request, ten
 		return
 	}
 	routeID := r.URL.Query().Get("route_id")
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := a.store.ListNotificationDeliveries(r.Context(), tenant, routeID, limit)
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 500 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be an integer between 1 and 500"})
+			return
+		}
+		limit = n
+	}
+	var cursor *store.DeliveryCursor
+	if rawCursor := strings.TrimSpace(r.URL.Query().Get("cursor")); rawCursor != "" {
+		decoded, err := decodeDeliveryCursor(rawCursor)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		cursor = decoded
+	}
+	list, total, err := a.store.ListNotificationDeliveries(r.Context(), tenant, routeID, limit, cursor)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	if list == nil {
 		list = []store.NotificationDelivery{}
+	}
+	w.Header().Set("X-Total-Count", intStr(total))
+	if len(list) == limit && len(list) > 0 {
+		last := list[len(list)-1]
+		w.Header().Set("X-Next-Cursor", encodeDeliveryCursor(last.CreatedAt, last.DeliveryID))
 	}
 	writeJSON(w, http.StatusOK, list)
 }

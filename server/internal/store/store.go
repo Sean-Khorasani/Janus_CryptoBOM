@@ -406,7 +406,7 @@ type Store interface {
 	DeleteWebhook(ctx context.Context, webhookID, tenantID string) error
 	InsertWebhookDelivery(ctx context.Context, d *WebhookDelivery) error
 	GetWebhookDelivery(ctx context.Context, tenantID, deliveryID string) (*WebhookDelivery, error)
-	ListWebhookDeliveries(ctx context.Context, tenantID, status, webhookID string, limit int) ([]WebhookDelivery, error)
+	ListWebhookDeliveries(ctx context.Context, tenantID, status, webhookID string, limit int, cursor *DeliveryCursor) ([]WebhookDelivery, int64, error)
 	ClaimDueWebhookDeliveries(ctx context.Context, limit int) ([]WebhookDelivery, error)
 	RecordWebhookDeliveryResult(ctx context.Context, deliveryID, status string, httpStatus int, errMsg string, nextAttemptAt *time.Time) error
 	RetryWebhookDelivery(ctx context.Context, tenantID, deliveryID string) (*WebhookDelivery, error)
@@ -419,7 +419,7 @@ type Store interface {
 	InsertNotificationDelivery(ctx context.Context, d *NotificationDelivery) error
 	RecordNotificationDeliveryAttempt(ctx context.Context, deliveryID, status, lastError string, nextAttemptAt *time.Time, delivered bool) error
 	RecentNotificationDelivery(ctx context.Context, routeID, findingID string, since time.Time) (bool, error)
-	ListNotificationDeliveries(ctx context.Context, tenantID, routeID string, limit int) ([]NotificationDelivery, error)
+	ListNotificationDeliveries(ctx context.Context, tenantID, routeID string, limit int, cursor *DeliveryCursor) ([]NotificationDelivery, int64, error)
 	ListDueNotificationDeliveries(ctx context.Context, limit int) ([]NotificationDelivery, error)
 	GetRetentionPolicy(ctx context.Context) (*RetentionPolicy, error)
 	UpdateRetentionPolicy(ctx context.Context, rp *RetentionPolicy) error
@@ -1052,6 +1052,13 @@ type Webhook struct {
 // WebhookDelivery is one durable signed webhook attempt for a tenant webhook.
 // Status flows pending -> delivering -> delivered, or retrying with exponential
 // backoff, eventually dlq after max attempts (operator redrive resets it).
+// DeliveryCursor is the keyset position for delivery lists ordered by
+// created_at DESC, delivery_id DESC.
+type DeliveryCursor struct {
+	CreatedAt  time.Time
+	DeliveryID string
+}
+
 type WebhookDelivery struct {
 	DeliveryID     string          `json:"delivery_id"`
 	WebhookID      string          `json:"webhook_id"`
@@ -8796,7 +8803,7 @@ FROM webhook_deliveries WHERE tenant_id=$1 AND delivery_id=$2`, tenantID, delive
 	return scanWebhookDelivery(row, true)
 }
 
-func (p *Postgres) ListWebhookDeliveries(ctx context.Context, tenantID, status, webhookID string, limit int) ([]WebhookDelivery, error) {
+func (p *Postgres) ListWebhookDeliveries(ctx context.Context, tenantID, status, webhookID string, limit int, cursor *DeliveryCursor) ([]WebhookDelivery, int64, error) {
 	if tenantID == "" {
 		tenantID = "default"
 	}
@@ -8806,32 +8813,42 @@ func (p *Postgres) ListWebhookDeliveries(ctx context.Context, tenantID, status, 
 	if limit > 200 {
 		limit = 200
 	}
-	args := []any{tenantID}
-	where := " WHERE tenant_id=$1"
+	baseArgs := []any{tenantID}
+	baseWhere := " WHERE tenant_id=$1"
 	if status != "" {
-		args = append(args, status)
-		where += " AND status=$" + fmt.Sprint(len(args))
+		baseArgs = append(baseArgs, status)
+		baseWhere += " AND status=$" + fmt.Sprint(len(baseArgs))
 	}
 	if webhookID != "" {
-		args = append(args, webhookID)
-		where += " AND webhook_id=$" + fmt.Sprint(len(args))
+		baseArgs = append(baseArgs, webhookID)
+		baseWhere += " AND webhook_id=$" + fmt.Sprint(len(baseArgs))
+	}
+	var total int64
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries`+baseWhere, baseArgs...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args := append([]any{}, baseArgs...)
+	where := baseWhere
+	if cursor != nil && !cursor.CreatedAt.IsZero() && cursor.DeliveryID != "" {
+		args = append(args, cursor.CreatedAt, cursor.DeliveryID)
+		where += fmt.Sprintf(" AND (created_at, delivery_id) < ($%d::timestamptz, $%d)", len(args)-1, len(args))
 	}
 	args = append(args, limit)
 	rows, err := p.pool.Query(ctx, `SELECT `+webhookDeliveryColumns+`
 FROM webhook_deliveries`+where+` ORDER BY created_at DESC, delivery_id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []WebhookDelivery{}
 	for rows.Next() {
 		d, err := scanWebhookDelivery(rows, false)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, *d)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // ClaimDueWebhookDeliveries atomically leases due deliveries across replicas
@@ -9080,34 +9097,46 @@ func scanNotificationDelivery(sc rowScanner) (*NotificationDelivery, error) {
 
 const notificationDeliveryColumns = `delivery_id, route_id, tenant_id, finding_id, host_uuid, channel, severity, subject, status, attempts, last_error, next_attempt_at, payload, created_at, delivered_at`
 
-func (p *Postgres) ListNotificationDeliveries(ctx context.Context, tenantID, routeID string, limit int) ([]NotificationDelivery, error) {
+func (p *Postgres) ListNotificationDeliveries(ctx context.Context, tenantID, routeID string, limit int, cursor *DeliveryCursor) ([]NotificationDelivery, int64, error) {
 	if tenantID == "" {
 		tenantID = "default"
 	}
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	query := `SELECT ` + notificationDeliveryColumns + ` FROM notification_deliveries WHERE tenant_id=$1`
-	args := []any{tenantID}
+	baseArgs := []any{tenantID}
+	baseWhere := ` WHERE tenant_id=$1`
 	if routeID != "" {
-		query += ` AND route_id=$2`
-		args = append(args, routeID)
+		baseArgs = append(baseArgs, routeID)
+		baseWhere += fmt.Sprintf(` AND route_id=$%d`, len(baseArgs))
 	}
-	query += ` ORDER BY created_at DESC LIMIT ` + fmt.Sprintf("%d", limit)
+	var total int64
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM notification_deliveries`+baseWhere, baseArgs...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args := append([]any{}, baseArgs...)
+	where := baseWhere
+	if cursor != nil && !cursor.CreatedAt.IsZero() && cursor.DeliveryID != "" {
+		args = append(args, cursor.CreatedAt, cursor.DeliveryID)
+		where += fmt.Sprintf(` AND (created_at, delivery_id) < ($%d::timestamptz, $%d)`, len(args)-1, len(args))
+	}
+	args = append(args, limit)
+	query := `SELECT ` + notificationDeliveryColumns + ` FROM notification_deliveries` + where +
+		` ORDER BY created_at DESC, delivery_id DESC LIMIT $` + fmt.Sprint(len(args))
 	rows, err := p.pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	var out []NotificationDelivery
 	for rows.Next() {
 		d, err := scanNotificationDelivery(rows)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, *d)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // ListDueNotificationDeliveries atomically claims up to limit due pending/retrying

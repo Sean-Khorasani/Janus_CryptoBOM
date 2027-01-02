@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Webhook and notification delivery cursor pagination (JT-054): `GET
+  /api/webhooks/deliveries` and `GET /api/notifications/deliveries` now return
+  deterministic `created_at DESC, delivery_id DESC` pages with opaque
+  versioned `cursor` keyset pagination, real filtered `X-Total-Count`
+  totals (instead of page length) and `X-Next-Cursor` on full pages;
+  notification delivery `limit` validates 1-500 (default 50) and invalid
+  limit/cursor returns `400`. Store list methods now take a shared
+  `DeliveryCursor` and return filtered totals via count + keyset SQL
+  (`(created_at, delivery_id) < (...)`), with webhook/notification filter
+  support and tenant isolation preserved. Tests cover cursor helper
+  encoding/validation, multi-page walks, tied timestamps/id ordering,
+  route/status filters, tenant isolation, invalid cursor/limit matrices and
+  live Postgres cursor/count queries; OpenAPI/API_REFERENCE/GUIDE/CHANGELOG
+  updated.
 - Outbound GitHub/GitLab PR comment and commit-status posting (JT-051):
   added operator/admin `POST /api/git/pr-comment` and `POST
   /api/git/commit-status` reusing the tenant's Policy Git integration
