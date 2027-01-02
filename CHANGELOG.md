@@ -7,6 +7,24 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- CI workflow crypto discovery import (JT-051): added operator/admin
+  `POST /api/imports/ci` accepting a single GitHub Actions workflow or GitLab
+  CI pipeline YAML/JSON (max 1 MiB / 500 jobs) with tenant-safe `host_uuid` /
+  deterministic `source` (`ci-<hash>`) identity. Creates workflow/global and
+  per-job components and scans env/`with` maps and script lines (skipping
+  sensitive keys and never echoing values) for disabled TLS verification
+  (`NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k`/`--insecure`,
+  `wget --no-check-certificate`, `git config http.sslVerify false`,
+  `insecure: true` inputs), legacy `update-crypto-policies --set LEGACY`,
+  weak TLS protocols (config values and CLI flags) and weak cipher tokens,
+  emitting deterministic `CI-TLS-WEAK-PROTOCOL`, `CI-TLS-WEAK-CIPHER`,
+  `CI-TLS-VERIFY-DISABLED` and `CI-CRYPTO-POLICY-LEGACY` findings (severity 4,
+  `enable-tls13-hybrid`). Runs active policy assessment, inserts telemetry and
+  audits `CI_IMPORT`; returns format/provider/jobs/components/weak_settings/
+  findings counts. Tests cover GitHub Actions and GitLab CI mapping, unknown
+  GitLab hidden-job skipping, sensitive value non-echo, rule/algorithm counts,
+  tenant isolation, role guard, validation and job cap; OpenAPI/API_REFERENCE/
+  GUIDE/ARCHITECTURE/CHANGELOG updated.
 - SSH hybrid PQC signature hardening recipe (JT-048/JT-083): added
   `ssh.pqc_signature_hardening` v1 to the recipe catalog/matcher (10 recipes;
   service `ssh`) selecting for SSH PQC/signature findings and updating or
