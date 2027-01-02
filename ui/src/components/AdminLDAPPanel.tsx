@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorMessage } from "../apiError";
+import { useFormat } from "../i18n";
 
 type LDAPConfig = {
   configured?: boolean;
@@ -36,11 +37,6 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
 }
 
-function formatTime(value?: string): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
 
 function mappingsToText(mappings?: Record<string, string>): string {
   if (!mappings) return "";
@@ -66,6 +62,7 @@ const buttonClass = "inline-flex h-8 items-center gap-1.5 rounded border border-
 const primaryClass = "inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]";
 
 export function AdminLDAPPanel() {
+  const { formatDateTime: formatTime } = useFormat();
   const [config, setConfig] = useState<LDAPConfig>({ configured: false });
   const [enabled, setEnabled] = useState(false);
   const [url, setUrl] = useState("");

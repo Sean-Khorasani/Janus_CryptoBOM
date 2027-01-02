@@ -5,7 +5,7 @@ import { clearSession, notifyAuthChanged } from "../auth";
 import { openAuthenticatedResource } from "../authenticatedResource";
 import { uiVersion } from "../version";
 import { GlobalSearch, type SearchHit } from "./GlobalSearch";
-import { useI18n } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 
 interface HeaderProps {
   error: string;
@@ -35,17 +35,17 @@ function tokenTenant(): string {
   }
 }
 
-function freshnessLabel(lastUpdated?: number | null): string {
-  if (!lastUpdated) return "";
-  const seconds = Math.max(0, Math.round((Date.now() - lastUpdated) / 1000));
-  if (seconds < 5) return "just now";
-  if (seconds < 60) return `${seconds}s ago`;
-  const minutes = Math.round(seconds / 60);
-  return `${minutes}m ago`;
-}
-
 export function Header({ error, authenticated, live, lastUpdated, onSearchNavigate }: HeaderProps) {
   const { t, locale, setLocale, locales } = useI18n();
+  const { formatRelativeTime } = useFormat();
+  const freshnessLabel = (updated?: number | null): string => {
+    if (!updated) return "";
+    const seconds = Math.max(0, Math.round((Date.now() - updated) / 1000));
+    if (seconds < 5) return t("header.just_now");
+    if (seconds < 60) return formatRelativeTime(-seconds, "second", { style: "narrow", numeric: "always" });
+    const minutes = Math.max(1, Math.round(seconds / 60));
+    return formatRelativeTime(-minutes, "minute", { style: "narrow", numeric: "always" });
+  };
   const [user, setUser] = useState<string | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [isLoginOpen, setIsLoginOpen] = useState(!authenticated);
@@ -169,12 +169,12 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
           </div>
           <div>
             <h1 className="text-xl font-semibold tracking-normal">Janus CryptoBOM</h1>
-            <p className="text-sm text-[#697469] dark:text-[#8fa991]">Cryptographic exposure graph and PQC migration control <span className="font-mono text-xs">v{uiVersion}</span></p>
+            <p className="text-sm text-[#697469] dark:text-[#8fa991]">{t("header.subtitle")} <span className="font-mono text-xs">v{uiVersion}</span></p>
           </div>
         </div>
         <div
           className="flex items-center gap-2 rounded-md border border-[#dfe5dc] bg-[#f7f8f5] px-3 py-2 text-sm dark:border-[#2a3a30] dark:bg-[#0d1210]"
-          title={error ? error : live ? "Real-time updates connected" : "Polling for updates"}
+          title={error ? error : live ? t("header.realtime_connected") : t("header.polling_updates")}
         >
           <Activity
             size={16}
@@ -182,7 +182,7 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
             aria-hidden="true"
           />
           <span>
-            {error ? "Controller offline" : live ? "Live" : "Polling"}
+            {error ? t("header.offline") : live ? t("header.live") : t("header.polling")}
             {!error && lastUpdated ? (
               <span className="ml-1 text-xs text-[#697469] dark:text-[#8fa991]">· {freshnessLabel(lastUpdated)}</span>
             ) : null}
@@ -211,9 +211,9 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {memberships.length > 1 && (
                 <label className="flex items-center gap-1">
-                  <span className="sr-only">Switch tenant</span>
+                  <span className="sr-only">{t("header.switch_tenant")}</span>
                   <select
-                    aria-label="Switch tenant"
+                    aria-label={t("header.switch_tenant")}
                     value={currentTenant}
                     disabled={switchingTenant}
                     onChange={event => void switchTenant(event.target.value)}
@@ -229,17 +229,17 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
               )}
               {tenantError && <span role="alert" className="text-red-600 dark:text-red-400">{tenantError}</span>}
               <span className="text-[#697469] dark:text-[#8fa991]">
-                Session: <strong className="dark:text-[#e8ede9]">{user}</strong> ({role})
+                {t("header.session")}: <strong className="dark:text-[#e8ede9]">{user}</strong> ({role})
               </span>
               <button
                 onClick={handleLogout}
                 className="text-red-600 hover:text-red-800 font-semibold flex items-center gap-0.5 dark:text-red-400 dark:hover:text-red-300"
-                title="Logout"
+                title={t("header.logout")}
                 type="button"
-                aria-label="Logout"
+                aria-label={t("header.logout")}
               >
                 <LogOut size={12} aria-hidden="true" />
-                Logout
+                {t("header.logout")}
               </button>
             </div>
           ) : (
@@ -251,7 +251,7 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
               aria-expanded={isLoginOpen}
             >
               <Lock size={14} aria-hidden="true" />
-              Login
+              {t("header.login")}
             </button>
           )}
 
@@ -260,10 +260,10 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
               type="button"
               onClick={() => openAuthenticatedResource("/api/report.html", "text/html").catch(error => setLoginError(`Report failed: ${error.message}`))}
               className="flex h-9 items-center gap-2 rounded-md border border-[#dfe5dc] bg-white px-3 text-sm text-[#17211c] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#e8ede9] dark:hover:bg-[#22302a]"
-              aria-label="Open HTML report (opens in new tab)"
+              aria-label={t("header.report_aria")}
             >
               <FileText size={16} aria-hidden="true" />
-              Report
+              {t("header.report")}
             </button>
           )}
         </div>
@@ -280,7 +280,7 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
           >
             <div className="w-full max-w-sm rounded-md shadow-2xl p-6 border border-[#dfe5dc] bg-white dark:border-[#2a3a30] dark:bg-[#1a2620]">
               <h3 id="login-modal-title" className="text-base font-bold mb-4 text-[#17211c] dark:text-[#e8ede9]">
-                Sign in to Janus Console
+                {t("header.sign_in_title")}
               </h3>
               {loginError && (
                 <div className="text-xs text-red-600 mb-3 font-semibold bg-red-50 p-2 rounded dark:bg-[#2d1518] dark:text-red-400" role="alert">
@@ -290,7 +290,7 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <label htmlFor="login-username" className="block text-xs font-semibold text-[#697469] mb-1 dark:text-[#8fa991]">
-                    Username
+                    {t("header.username")}
                   </label>
                   <input
                     id="login-username"
@@ -305,7 +305,7 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
                 </div>
                 <div>
                   <label htmlFor="login-password" className="block text-xs font-semibold text-[#697469] mb-1 dark:text-[#8fa991]">
-                    Password
+                    {t("header.password")}
                   </label>
                   <input
                     id="login-password"
@@ -326,14 +326,14 @@ export function Header({ error, authenticated, live, lastUpdated, onSearchNaviga
                       onClick={() => setIsLoginOpen(false)}
                       className="rounded border border-[#dfe5dc] px-3 py-1.5 text-xs dark:border-[#2a3a30] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
                     >
-                      Cancel
+                      {t("action.cancel")}
                     </button>
                   )}
                   <button
                     type="submit"
                     className="rounded bg-[#17211c] text-white px-4 py-1.5 text-xs font-bold dark:bg-[#2a3a32] dark:hover:bg-[#3a4a42]"
                   >
-                    Sign In
+                    {t("header.sign_in")}
                   </button>
                 </div>
               </form>

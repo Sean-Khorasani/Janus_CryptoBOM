@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormat } from "../i18n";
 
 type FindingBaseline = {
   baseline_id: string;
@@ -30,6 +31,7 @@ function statusClass(status: string) {
 }
 
 export function FindingBaselinesPanel() {
+  const { formatDateTime } = useFormat();
   const [baselines, setBaselines] = useState<FindingBaseline[]>([]);
   const [assetRef, setAssetRef] = useState("");
   const [ruleId, setRuleId] = useState("");
@@ -241,7 +243,7 @@ export function FindingBaselinesPanel() {
                   <span className={statusClass(baseline.status)}>{baseline.status}</span>
                 </td>
                 <td className="p-2 whitespace-nowrap">
-                  {baseline.expires_at ? new Date(baseline.expires_at).toLocaleString() : "Never"}
+                  {formatDateTime(baseline.expires_at, "Never")}
                 </td>
                 <td className="p-2">{baseline.created_by || "-"}</td>
                 {canManage && (

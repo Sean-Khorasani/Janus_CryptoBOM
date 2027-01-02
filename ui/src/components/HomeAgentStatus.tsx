@@ -2,6 +2,7 @@ import { Activity, ExternalLink, HelpCircle, RefreshCw, RotateCcw, Server, Setti
 import { useEffect, useState } from "react";
 import type { Asset } from "../hooks/useApi";
 import { FocusTrap } from "../a11y/FocusTrap";
+import { useFormat } from "../i18n";
 
 interface HomeAgentStatusProps {
   assets: Asset[];
@@ -25,12 +26,6 @@ function authHeaders(extra: Record<string, string> = {}) {
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
 }
 
-function formatDate(value?: string) {
-  if (!value) return "Never";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleString();
-}
-
 function stateFor(asset: Asset) {
   const state = (asset.status || "").toLowerCase();
   if (state === "offline") return { label: "Offline", color: "bg-[#d33f49]", text: "text-[#b42318] dark:text-[#f87171]" };
@@ -51,6 +46,8 @@ function FieldHelp({ text }: { text: string }) {
 }
 
 export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
+  const { formatDateTime, formatNumber, formatPercentValue } = useFormat();
+  const formatDate = (value?: string) => (value ? formatDateTime(value, "Unknown") : "Never");
   const [commandState, setCommandState] = useState<Record<string, string>>({});
   const [reportState, setReportState] = useState<Record<string, string>>({});
   const [configAgent, setConfigAgent] = useState<Asset | null>(null);
@@ -332,18 +329,18 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
                       <div className="mb-1 text-[10px] uppercase text-[#697469] dark:text-[#8fa991]">Current Work</div>
                       {isScanning ? (
                         <>
-                          <div className="flex items-center justify-between gap-2"><span>{asset.status}</span><span>{progress}%</span></div>
+                          <div className="flex items-center justify-between gap-2"><span>{asset.status}</span><span>{formatPercentValue(progress, { maximumFractionDigits: 0 })}</span></div>
                           <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-[#edf1ea] dark:bg-[#0d1210]">
                             <div className="h-full rounded bg-[#f59e0b]" style={{ width: `${progress}%` }} />
                           </div>
                           <div className="mt-1 max-w-56 truncate font-mono text-[10px] text-[#697469] dark:text-[#8fa991]" title={asset.current_scan_path}>
-                            {asset.current_scan_path || `${(asset.total_files_scanned || 0).toLocaleString()} files processed`}
+                            {asset.current_scan_path || `${formatNumber(asset.total_files_scanned || 0)} files processed`}
                           </div>
                         </>
                       ) : (
                         <div className="text-[#697469] dark:text-[#8fa991]">
                           {state.label === "Offline" ? "Not connected — no active scan" : "Idle — no scan running"}
-                          <div className="mt-1 text-[10px]">{(asset.total_files_scanned || 0).toLocaleString()} files in last scan</div>
+                          <div className="mt-1 text-[10px]">{formatNumber(asset.total_files_scanned || 0)} files in last scan</div>
                         </div>
                       )}
                     </div>

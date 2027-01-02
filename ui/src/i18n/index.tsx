@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from "react";
 import type { Locale, TranslationKey } from "./types";
+import { getLocaleFormatters, type LocaleFormatters } from "./format";
 import en from "./locales/en.json";
 import fa from "./locales/fa.json";
 import zh from "./locales/zh.json";
@@ -83,4 +84,10 @@ export function useI18n(): I18nContextValue {
     throw new Error("useI18n must be used within an I18nProvider");
   }
   return ctx;
+}
+
+/** Locale-aware Intl formatters bound to the active UI locale. */
+export function useFormat(): LocaleFormatters {
+  const { locale } = useI18n();
+  return useMemo(() => getLocaleFormatters(locale), [locale]);
 }

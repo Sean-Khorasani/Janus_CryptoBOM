@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useFormat } from "../i18n";
 
 type AssetMetadata = {
   host_uuid: string;
@@ -46,6 +47,7 @@ async function responseError(response: Response): Promise<string> {
 }
 
 export function AssetMetadataPanel({ hostUuid }: { hostUuid: string }) {
+  const { formatDateTime } = useFormat();
   const [meta, setMeta] = useState<AssetMetadata | null>(null);
   const [history, setHistory] = useState<AssetMetadataHistoryEntry[]>([]);
   const [owner, setOwner] = useState("");
@@ -225,7 +227,7 @@ export function AssetMetadataPanel({ hostUuid }: { hostUuid: string }) {
           {history.map(entry => (
             <li key={entry.history_id} className="rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30]">
               <div className="font-medium">
-                {entry.action} by {entry.changed_by || "system"} at {new Date(entry.changed_at).toLocaleString()}
+                {entry.action} by {entry.changed_by || "system"} at {formatDateTime(entry.changed_at)}
               </div>
               <div className="mt-1 text-[#4d594f] dark:text-[#8fa991]">
                 owner={entry.snapshot.owner || "(none)"} / service={entry.snapshot.business_service || "(none)"} / criticality={entry.snapshot.criticality} / lifecycle={entry.snapshot.lifecycle_status}{entry.snapshot.decommission_reason ? ` (${entry.snapshot.decommission_reason})` : ""} / tags={(entry.snapshot.tags || []).join(",") || "(none)"}

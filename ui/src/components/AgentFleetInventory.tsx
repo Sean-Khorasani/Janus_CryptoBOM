@@ -4,6 +4,7 @@ import type { Asset, Finding, ScanRun } from "../hooks/useApi";
 import { useWebSocket } from "../hooks/useWebSocket";
 import { openAuthenticatedResource } from "../authenticatedResource";
 import { AssetMetadataPanel } from "./AssetMetadataPanel";
+import { useFormat, useI18n } from "../i18n";
 
 type Connection = {
   session_id: string;
@@ -20,11 +21,13 @@ function headers(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-function severityLabel(value: number) {
-  return value >= 5 ? "Critical" : value === 4 ? "High" : value === 3 ? "Medium" : value === 2 ? "Low" : "None";
+function severityLabel(value: number, t: (key: string) => string) {
+  return value >= 5 ? t("label.critical") : value === 4 ? t("label.high") : value === 3 ? t("label.medium") : value === 2 ? t("label.low") : t("label.none");
 }
 
 export function AgentFleetInventory() {
+  const { formatDateTime, formatNumber, formatPercentValue } = useFormat();
+  const { t } = useI18n();
   const initialQuery = useMemo(() => new URLSearchParams(window.location.search), []);
   const [agents, setAgents] = useState<Asset[]>([]);
   const [total, setTotal] = useState(0);
@@ -239,9 +242,9 @@ export function AgentFleetInventory() {
             <td className="p-2 font-mono">{agent.observed_ip || "unknown"}<div>{agent.dns_name}</div></td>
             <td className="p-2">{agent.agent_version || "unknown"}</td>
             <td className="p-2">{agent.status || "unknown"}</td>
-            <td className="p-2"><div>{agent.scan_progress || 0}%</div><div className="h-1.5 w-24 rounded bg-gray-100"><div className="h-full rounded bg-orange-500" style={{width:`${agent.scan_progress || 0}%`}} /></div><div className="max-w-32 truncate" title={agent.current_scan_path}>{agent.current_scan_path}</div></td>
-            <td className="p-2">{new Date(agent.last_seen).toLocaleString()}</td>
-            <td className="p-2">{severityLabel(agent.last_scan_severity)}</td>
+            <td className="p-2"><div>{formatPercentValue(agent.scan_progress || 0, { maximumFractionDigits: 0 })}</div><div className="h-1.5 w-24 rounded bg-gray-100"><div className="h-full rounded bg-orange-500" style={{width:`${agent.scan_progress || 0}%`}} /></div><div className="max-w-32 truncate" title={agent.current_scan_path}>{agent.current_scan_path}</div></td>
+            <td className="p-2">{formatDateTime(agent.last_seen)}</td>
+            <td className="p-2">{severityLabel(agent.last_scan_severity, t)}</td>
             <td className="p-2">{agent.open_findings || 0}</td>
           </tr>)}</tbody>
         </table>
@@ -267,8 +270,8 @@ export function AgentFleetInventory() {
             <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
               <div><dt className="text-[#697469] dark:text-[#8fa991]">OS</dt><dd>{agent.os_name} {agent.os_version}</dd></div>
               <div><dt className="text-[#697469] dark:text-[#8fa991]">IP</dt><dd className="font-mono">{agent.observed_ip || "unknown"}</dd></div>
-              <div><dt className="text-[#697469] dark:text-[#8fa991]">Last connection</dt><dd>{new Date(agent.last_seen).toLocaleString()}</dd></div>
-              <div><dt className="text-[#697469] dark:text-[#8fa991]">Last scan risk</dt><dd>{severityLabel(agent.last_scan_severity)}</dd></div>
+              <div><dt className="text-[#697469] dark:text-[#8fa991]">Last connection</dt><dd>{formatDateTime(agent.last_seen)}</dd></div>
+              <div><dt className="text-[#697469] dark:text-[#8fa991]">Last scan risk</dt><dd>{severityLabel(agent.last_scan_severity, t)}</dd></div>
               <div><dt className="text-[#697469] dark:text-[#8fa991]">Open findings</dt><dd>{agent.open_findings || 0}</dd></div>
               <div><dt className="text-[#697469] dark:text-[#8fa991]">Agent</dt><dd>{agent.agent_version || "unknown"}</dd></div>
             </dl>
@@ -287,9 +290,9 @@ export function AgentFleetInventory() {
           <dl className="my-4 grid grid-cols-2 gap-3 text-xs">
             <div><dt className="font-semibold">Identity</dt><dd>{selected.os_name} {selected.os_version} / {selected.arch} / agent {selected.agent_version || "unknown"}</dd></div>
             <div><dt className="font-semibold">Network</dt><dd>{selected.observed_ip || "unknown"} / {selected.dns_name || "unknown"}</dd></div>
-            <div><dt className="font-semibold">Registered</dt><dd>{new Date(selected.first_registered_at).toLocaleString()}</dd></div>
-            <div><dt className="font-semibold">Current progress</dt><dd>{selected.status}: {selected.scan_progress}% {selected.current_scan_path}</dd></div>
-            <div><dt className="font-semibold">Files</dt><dd>{selected.total_files_scanned || 0} scanned{(selected.files_skipped ?? 0) > 0 ? ` · ${selected.files_skipped} unchanged skipped` : ""}</dd></div>
+            <div><dt className="font-semibold">Registered</dt><dd>{formatDateTime(selected.first_registered_at)}</dd></div>
+            <div><dt className="font-semibold">Current progress</dt><dd>{selected.status}: {formatPercentValue(selected.scan_progress, { maximumFractionDigits: 0 })} {selected.current_scan_path}</dd></div>
+            <div><dt className="font-semibold">Files</dt><dd>{formatNumber(selected.total_files_scanned || 0)} scanned{(selected.files_skipped ?? 0) > 0 ? ` · ${selected.files_skipped} unchanged skipped` : ""}</dd></div>
           </dl>
           {detailsStatus && <div className="my-3 rounded bg-[#edf1ea] p-3 text-xs dark:bg-[#22302a]" role="status">{detailsStatus}</div>}
           <AssetMetadataPanel hostUuid={selected.host_uuid} />
@@ -297,12 +300,12 @@ export function AgentFleetInventory() {
           {latestFindings.length === 0 ? (
             <p className="mt-2 rounded border border-dashed border-[#dfe5dc] p-3 text-xs text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">The latest completed scan reported no findings.</p>
           ) : (
-            <table className="mt-2 w-full text-xs"><thead><tr><th>Severity</th><th>Finding</th><th>Asset</th><th>Algorithm</th></tr></thead><tbody>{latestFindings.map(finding => <tr key={finding.finding_id}><td>{severityLabel(finding.severity)}</td><td><strong>{finding.title}</strong><div className="text-[10px] text-[#697469]">{finding.description}</div></td><td className="font-mono text-[10px]">{finding.asset_ref}</td><td>{finding.algorithm}</td></tr>)}</tbody></table>
+            <table className="mt-2 w-full text-xs"><thead><tr><th>Severity</th><th>Finding</th><th>Asset</th><th>Algorithm</th></tr></thead><tbody>{latestFindings.map(finding => <tr key={finding.finding_id}><td>{severityLabel(finding.severity, t)}</td><td><strong>{finding.title}</strong><div className="text-[10px] text-[#697469]">{finding.description}</div></td><td className="font-mono text-[10px]">{finding.asset_ref}</td><td>{finding.algorithm}</td></tr>)}</tbody></table>
           )}
           <h3 className="mt-5 font-semibold">Scan History</h3>
-          <table className="mt-2 w-full text-xs"><thead><tr><th>Finished</th><th>Status</th><th>Findings</th><th>Risk</th><th>Report</th></tr></thead><tbody>{scans.map(scan => <tr key={scan.scan_id}><td>{new Date(scan.scan_finished).toLocaleString()}</td><td>{scan.status}</td><td>{scan.finding_count}</td><td>{severityLabel(scan.max_severity)}</td><td><button className="text-blue-600 underline" onClick={() => openAuthenticatedResource(`/api/reports/${scan.scan_id}/findings`, "application/json")}>Findings JSON</button></td></tr>)}</tbody></table>
+          <table className="mt-2 w-full text-xs"><thead><tr><th>Finished</th><th>Status</th><th>Findings</th><th>Risk</th><th>Report</th></tr></thead><tbody>{scans.map(scan => <tr key={scan.scan_id}><td>{formatDateTime(scan.scan_finished)}</td><td>{scan.status}</td><td>{scan.finding_count}</td><td>{severityLabel(scan.max_severity, t)}</td><td><button className="text-blue-600 underline" onClick={() => openAuthenticatedResource(`/api/reports/${scan.scan_id}/findings`, "application/json")}>Findings JSON</button></td></tr>)}</tbody></table>
           <h3 className="mt-5 font-semibold">Connection History</h3>
-          <table className="mt-2 w-full text-xs"><thead><tr><th>Connected</th><th>Disconnected</th><th>IP</th><th>Version</th><th>Status</th></tr></thead><tbody>{connections.map(row => <tr key={row.session_id}><td>{new Date(row.connected_at).toLocaleString()}</td><td>{row.disconnected_at ? new Date(row.disconnected_at).toLocaleString() : "Active"}</td><td>{row.observed_ip}</td><td>{row.agent_version}</td><td>{row.status}</td></tr>)}</tbody></table>
+          <table className="mt-2 w-full text-xs"><thead><tr><th>Connected</th><th>Disconnected</th><th>IP</th><th>Version</th><th>Status</th></tr></thead><tbody>{connections.map(row => <tr key={row.session_id}><td>{formatDateTime(row.connected_at)}</td><td>{row.disconnected_at ? formatDateTime(row.disconnected_at) : "Active"}</td><td>{row.observed_ip}</td><td>{row.agent_version}</td><td>{row.status}</td></tr>)}</tbody></table>
         </div>
       </div>}
     </section>

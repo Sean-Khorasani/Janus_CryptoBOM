@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormat } from "../i18n";
 
 type CaseEvidence = {
   evidence_id: string;
@@ -141,6 +142,7 @@ function statusLabel(value: string) {
 const CASES_PAGE_SIZE = 25;
 
 export function CasesPanel() {
+  const { formatDateTime } = useFormat();
   const [cases, setCases] = useState<SOCCase[]>([]);
   const [totalCases, setTotalCases] = useState(0);
   const [pageOffset, setPageOffset] = useState(0);
@@ -1574,7 +1576,7 @@ export function CasesPanel() {
                 </div>
                 <div className="mt-1 text-[11px] text-[#697469] dark:text-[#8fa991]">
                   {entry.external_url && <a href={entry.external_url} target="_blank" rel="noreferrer" className="underline">{entry.external_url}</a>}
-                  {entry.last_synced_at ? ` · synced ${new Date(entry.last_synced_at).toLocaleString()}` : ""}
+                  {entry.last_synced_at ? ` · synced ${formatDateTime(entry.last_synced_at)}` : ""}
                   {entry.last_sync_error ? ` · error: ${entry.last_sync_error}` : ""}
                 </div>
               </li>
@@ -1627,7 +1629,7 @@ export function CasesPanel() {
             ) : discussionComments.map(entry => (
               <li key={entry.comment_id} data-testid={`comment-${entry.comment_id}`} className="rounded border border-[#edf1ea] p-2 dark:border-[#2a3a30]">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#697469] dark:text-[#8fa991]">
-                  <span><strong className="dark:text-[#e8ede9]">{entry.actor || "user"}</strong>{entry.created_at ? ` · ${new Date(entry.created_at).toLocaleString()}` : ""}</span>
+                  <span><strong className="dark:text-[#e8ede9]">{entry.actor || "user"}</strong>{entry.created_at ? ` · ${formatDateTime(entry.created_at)}` : ""}</span>
                   {(entry.mentions?.length ?? 0) > 0 && <span>Mentions: {entry.mentions.map(name => `@${name}`).join(" ")}</span>}
                 </div>
                 <div className="mt-1 break-words whitespace-pre-wrap">{entry.body}</div>
@@ -1863,7 +1865,7 @@ export function CasesPanel() {
                         </div>
                         {entry.due_at && (
                           <div className="mt-0.5 text-[11px] text-[#697469] dark:text-[#8fa991]">
-                            Due {new Date(entry.due_at).toLocaleString()}{entry.overdue ? " · Overdue" : ""}
+                            Due {formatDateTime(entry.due_at)}{entry.overdue ? " · Overdue" : ""}
                           </div>
                         )}
                         {(entry.escalation_count ?? 0) > 0 && (
@@ -2039,12 +2041,12 @@ export function CasesPanel() {
                 <td className="p-2">{entry.queue}</td>
                 <td className="p-2">{entry.assignee || "-"}</td>
                 <td className="p-2 whitespace-nowrap">
-                  {entry.due_at ? new Date(entry.due_at).toLocaleString() : "-"}
+                  {entry.due_at ? formatDateTime(entry.due_at) : "-"}
                   {entry.overdue && <span className="ml-1 rounded bg-[#fff4ee] px-1.5 py-0.5 text-[10px] font-semibold text-[#b42318] dark:bg-[#2a1512] dark:text-[#f87171]">Overdue</span>}
                   {(entry.escalation_count ?? 0) > 0 && (
                     <span
                       className="ml-1 rounded bg-[#fff7e6] px-1.5 py-0.5 text-[10px] font-semibold text-[#9a5b00] dark:bg-[#2a2112] dark:text-[#fbbf24]"
-                      title={entry.escalated_at ? `Last escalated ${new Date(entry.escalated_at).toLocaleString()}` : undefined}
+                      title={entry.escalated_at ? `Last escalated ${formatDateTime(entry.escalated_at)}` : undefined}
                     >
                       Escalated {entry.escalation_count}x
                     </span>

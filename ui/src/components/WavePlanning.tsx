@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import { Waves, Plus, Trash2, CheckSquare, Square, ChevronRight, X, AlertCircle, Loader2 } from "lucide-react";
 import { FocusTrap } from "../a11y/FocusTrap";
 import { WaveDependencyGraph } from "./WaveDependencyGraph";
+import { useFormat } from "../i18n";
 
 interface WavePlan {
   plan_id: string;
@@ -56,15 +57,6 @@ function getAuthHeaders(extra: Record<string, string> = {}): Record<string, stri
     headers["Authorization"] = `Bearer ${token}`;
   }
   return headers;
-}
-
-function formatDate(iso?: string): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-  } catch {
-    return iso;
-  }
 }
 
 function StatusBadge({ status }: { status: WavePlan["status"] }) {
@@ -409,6 +401,8 @@ type PendingAction =
     };
 
 export function WavePlanning() {
+  const { formatDate: formatLocalDate } = useFormat();
+  const formatDate = (iso?: string) => (iso ? formatLocalDate(iso, "—", { year: "numeric", month: "short", day: "numeric" }) : "—");
   const [plans, setPlans] = useState<WavePlan[]>([]);
   const [checklist, setChecklist] = useState<string[]>([]);
   const [checkedItems, setCheckedItems] = useState<Set<number>>(new Set());

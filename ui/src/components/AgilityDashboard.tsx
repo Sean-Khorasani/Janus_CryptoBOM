@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { RefreshCw, ChevronLeft, Shield, TrendingDown, TrendingUp, Zap, Clock, AlertTriangle } from "lucide-react";
+import { useFormat } from "../i18n";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -35,10 +36,6 @@ function getAuthHeaders(): Record<string, string> {
     headers["Authorization"] = `Bearer ${token}`;
   }
   return headers;
-}
-
-function pct(value: number): string {
-  return `${Math.round(value * 100)}%`;
 }
 
 /** Returns a Tailwind text + bg badge class set for a maturity name. */
@@ -111,6 +108,7 @@ interface MetricBarProps {
 }
 
 function MetricBar({ label, value, inverted }: MetricBarProps) {
+  const { formatPercent } = useFormat();
   const widthPct = Math.round(value * 100);
   const color = barColor(value, inverted);
   const id = `bar-${label.replace(/\s+/g, "-").toLowerCase()}`;
@@ -118,7 +116,7 @@ function MetricBar({ label, value, inverted }: MetricBarProps) {
     <div>
       <div className="flex items-center justify-between mb-1">
         <span className="text-xs text-[#49504a] dark:text-[#8fa991]">{label}</span>
-        <span className="text-xs font-semibold text-[#17211c] dark:text-[#e8ede9]">{pct(value)}</span>
+        <span className="text-xs font-semibold text-[#17211c] dark:text-[#e8ede9]">{formatPercent(value, { maximumFractionDigits: 0 })}</span>
       </div>
       <div
         role="progressbar"
@@ -144,6 +142,7 @@ interface ScorecardPanelProps {
 }
 
 function ScorecardPanel({ sc, title }: ScorecardPanelProps) {
+  const { formatDateTime, formatPercent } = useFormat();
   const ttsa = sc.ttsa_days != null
     ? `${Math.round(sc.ttsa_days)}d`
     : null;
@@ -166,19 +165,19 @@ function ScorecardPanel({ sc, title }: ScorecardPanelProps) {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 mb-5">
         <MetricTile
           label="Hardcode Index"
-          value={pct(sc.hardcode_index)}
+          value={formatPercent(sc.hardcode_index, { maximumFractionDigits: 0 })}
           icon={<TrendingDown size={16} aria-hidden="true" />}
           note="lower is better"
         />
         <MetricTile
           label="Negotiation Coverage"
-          value={pct(sc.negotiation_coverage)}
+          value={formatPercent(sc.negotiation_coverage, { maximumFractionDigits: 0 })}
           icon={<TrendingUp size={16} aria-hidden="true" />}
           note="higher is better"
         />
         <MetricTile
           label="Blast Radius Score"
-          value={pct(sc.blast_radius_score)}
+          value={formatPercent(sc.blast_radius_score, { maximumFractionDigits: 0 })}
           icon={<Zap size={16} aria-hidden="true" />}
           note="lower is better"
         />
@@ -198,7 +197,7 @@ function ScorecardPanel({ sc, title }: ScorecardPanelProps) {
       </div>
 
       <div className="mt-3 text-[10px] text-[#697469] dark:text-[#8fa991] text-right">
-        Computed {new Date(sc.computed_at).toLocaleString()}
+        Computed {formatDateTime(sc.computed_at)}
       </div>
     </section>
   );
@@ -209,6 +208,7 @@ function ScorecardPanel({ sc, title }: ScorecardPanelProps) {
 // ---------------------------------------------------------------------------
 
 export function AgilityDashboard() {
+  const { formatPercent } = useFormat();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -490,7 +490,7 @@ export function AgilityDashboard() {
                             />
                           </div>
                           <span className="text-xs tabular-nums text-[#4d594f] dark:text-[#6b7e6f]">
-                            {pct(host.hardcode_index)}
+                            {formatPercent(host.hardcode_index, { maximumFractionDigits: 0 })}
                           </span>
                         </div>
                       </td>
@@ -503,7 +503,7 @@ export function AgilityDashboard() {
                             />
                           </div>
                           <span className="text-xs tabular-nums text-[#4d594f] dark:text-[#6b7e6f]">
-                            {pct(host.negotiation_coverage)}
+                            {formatPercent(host.negotiation_coverage, { maximumFractionDigits: 0 })}
                           </span>
                         </div>
                       </td>

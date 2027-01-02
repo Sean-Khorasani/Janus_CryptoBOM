@@ -11,11 +11,19 @@ workflows.
 - The dashboard ships a header locale selector for `en`, `fa`, `zh` and `es`
   with persisted selection, `html[lang]`/`html[dir]` updates and right-to-left
   layout for Persian (`fa`, `dir="rtl"`). Navigation, tab labels and shell
-  strings are translated; many component-level strings still fall back to
+  strings are translated; header chrome, Overview metrics/certificate health,
+  scan coverage/evidence freshness and severity badges have component-level
+  translations. Dates, times, relative times, numbers, percentages, currency
+  and short dates use locale-aware `Intl` formatters
+  (`ui/src/i18n/format.ts`, `useFormat()`), including Persian digits and the
+  Persian calendar. Many remaining component strings still fall back to
   English, so complete translation coverage remains in progress. To contribute
   strings, add matching keys to `ui/src/i18n/locales/en.json`,
-  `fa.json`, `zh.json`, `es.json` and `ui/src/i18n/types.ts`; missing keys fall
-  back to the English/fallback string without breaking layout.
+  `fa.json`, `zh.json`, `es.json` and `ui/src/i18n/types.ts`, and use
+  `useFormat()` for dates/numbers; missing keys fall back to the
+  English/fallback string without breaking layout. `ui/tests/i18n-format.spec.ts`
+  covers formatter behaviour in all four locales plus localized
+  Overview/coverage rendering, Persian RTL and axe checks.
 - Automated `@axe-core/playwright` checks (`ui/tests/accessibility.spec.ts`)
   scan Overview, Fleet Command, Settings & Admin and Compliance in light and
   dark themes and fail on any serious/critical WCAG violation; recent fixes

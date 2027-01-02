@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { X, Clock, RefreshCw, ArrowRight, RotateCcw, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
-import { formatDate, Empty } from "./FindingsGrid";
+import { Empty } from "./FindingsGrid";
 import { errorMessage } from "../apiError";
 import { FocusTrap } from "../a11y/FocusTrap";
+import { useFormat } from "../i18n";
 
 interface FindingLifecycleEvent {
   event_id: string;
@@ -92,6 +93,7 @@ interface FindingComment {
 }
 
 export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
+  const { formatDate } = useFormat();
   const [events, setEvents] = useState<FindingLifecycleEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -242,7 +244,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
                           {evt.event_type.replace(/_/g, " ")}
                         </span>
                         <span className="text-[10px] text-[#697469] dark:text-[#8fa991] whitespace-nowrap">
-                          {formatDate(evt.occurred_at)}
+                          {formatDate(evt.occurred_at, "n/a")}
                         </span>
                       </div>
 
@@ -317,7 +319,7 @@ export function FindingTimeline({ findingId, onClose }: FindingTimelineProps) {
                       <li key={c.comment_id} className="rounded-md border border-[#edf1ea] bg-[#f7f8f5] p-2.5 dark:border-[#2a3a30] dark:bg-[#0d1210]">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold text-[#4d594f] dark:text-[#6b7e6f]">{c.actor || "—"}</span>
-                          <span className="text-[10px] text-[#697469] dark:text-[#8fa991]">{formatDate(c.created_at)}</span>
+                          <span className="text-[10px] text-[#697469] dark:text-[#8fa991]">{formatDate(c.created_at, "n/a")}</span>
                         </div>
                         <p className="mt-1 whitespace-pre-wrap text-xs text-[#17211c] dark:text-[#e8ede9]">{c.body}</p>
                       </li>

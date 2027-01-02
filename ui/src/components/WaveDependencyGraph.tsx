@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { GitBranch, AlertTriangle, RefreshCw, CheckCircle2, Lock } from "lucide-react";
+import { useFormat } from "../i18n";
 
 // Mirrors server/internal/waveplan/graph.go (WP-022) GET /api/waves/graph.
 interface GraphNode {
@@ -58,6 +59,7 @@ function StatusDot({ status }: { status: string }) {
  * consuming GET /api/waves/graph (WP-022). UX-007.
  */
 export function WaveDependencyGraph() {
+  const { formatPercentValue } = useFormat();
   const [data, setData] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -122,7 +124,7 @@ export function WaveDependencyGraph() {
             {budget.variance_hours > 0 ? "+" : ""}{budget.variance_hours}{budget.over_budget ? " (over)" : ""}
           </dd>
         </div>
-        <div><dt className="text-[#697469] dark:text-[#8fa991]">Completion</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">{budget.completion_percent.toFixed(0)}%</dd></div>
+        <div><dt className="text-[#697469] dark:text-[#8fa991]">Completion</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">{formatPercentValue(budget.completion_percent, { maximumFractionDigits: 0 })}</dd></div>
       </dl>
 
       {graph.cycles.length > 0 && (

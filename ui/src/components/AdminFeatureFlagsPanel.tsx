@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Flag, RefreshCw } from "lucide-react";
 import { errorMessage } from "../apiError";
+import { useFormat } from "../i18n";
 
 type FeatureFlagDefinition = {
   key: string;
@@ -21,13 +22,9 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
 }
 
-function formatUpdated(value?: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
 export function AdminFeatureFlagsPanel() {
+  const { formatDateTime } = useFormat();
+  const formatUpdated = (value?: string) => (value ? formatDateTime(value, "") : "");
   const [tenantId, setTenantId] = useState("");
   const [available, setAvailable] = useState<FeatureFlagDefinition[]>([]);
   const [flags, setFlags] = useState<Record<string, boolean>>({});

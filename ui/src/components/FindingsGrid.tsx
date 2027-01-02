@@ -5,11 +5,13 @@ import { FocusTrap } from "../a11y/FocusTrap";
 import { openAuthenticatedResource } from "../authenticatedResource";
 import { normalizeFindingStatus } from "../findingStatus";
 import { FindingTimeline } from "./FindingTimeline";
+import { useFormat, useI18n } from "../i18n";
 
 export function SeverityBadge({ severity }: { severity: number }) {
-  const label = severity >= 5 ? "Critical" : severity === 4 ? "High" : severity === 3 ? "Medium" : severity === 2 ? "Low" : "Info";
+  const { t } = useI18n();
+  const label = severity >= 5 ? t("label.critical") : severity === 4 ? t("label.high") : severity === 3 ? t("label.medium") : severity === 2 ? t("label.low") : t("label.info");
   const color = severity >= 5 ? "bg-[#d33f49] text-white" : severity === 4 ? "bg-[#b45309] text-white" : severity === 3 ? "bg-[#ffd166] text-[#3a2a00]" : "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]";
-  return <span className={`rounded px-2 py-1 text-xs font-medium ${color}`}>{label}</span>;
+  return <span className={`rounded px-2 py-1 text-xs font-medium ${color}`} data-severity={severity}>{label}</span>;
 }
 
 export function UsageContextBadge({ description }: { description: string }) {
@@ -45,6 +47,7 @@ function llmHeaders(): Record<string, string> {
 }
 
 export function VerdictBadge({ v }: { v: FindingVerdict }) {
+  const { formatPercent } = useFormat();
   const key = (v.verdict || "").toLowerCase();
   const styles: Record<string, [string, string]> = {
     real: ["AI: Real", "bg-[#d33f49] text-white"],
@@ -55,7 +58,7 @@ export function VerdictBadge({ v }: { v: FindingVerdict }) {
     abstain: ["AI: Abstain", "bg-[#fef3c7] text-[#78350f] dark:bg-[#2d2010] dark:text-[#fbbf24]"],
   };
   const [label, color] = styles[key] || [`AI: ${v.verdict}`, "bg-sky-100 text-sky-800 dark:bg-[#152238] dark:text-[#60a5fa]"];
-  const pct = typeof v.confidence === "number" ? ` ${Math.round(v.confidence * 100)}%` : "";
+  const pct = typeof v.confidence === "number" ? ` ${formatPercent(v.confidence, { maximumFractionDigits: 0 })}` : "";
   return (
     <span
       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${color}`}
@@ -64,13 +67,6 @@ export function VerdictBadge({ v }: { v: FindingVerdict }) {
       {label}{pct}
     </span>
   );
-}
-
-export function formatDate(value: string) {
-  if (!value) return "n/a";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString();
 }
 
 function getResolutionDetails(ruleId: string, algorithm: string, description: string) {
@@ -268,6 +264,7 @@ interface FindingTableProps {
 }
 
 export function FindingTable({ findings, components, assets = [], statuses, updateStatus, serverPaginated = true }: FindingTableProps) {
+  const { formatDate, formatPercent } = useFormat();
   const [selected, setSelected] = useState<Finding | null>(null);
   const [timelineFindingId, setTimelineFindingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -1183,7 +1180,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                     <div><strong>OS:</strong> {currentSelectedAgent ? `${currentSelectedAgent.os_name} ${currentSelectedAgent.os_version}` : "unknown"}</div>
                     <div><strong>IP / DNS:</strong> {currentSelectedAgent?.observed_ip || "unknown"} / {currentSelectedAgent?.dns_name || "unknown"}</div>
                     <div><strong>Scan ID:</strong> <span className="font-mono">{currentSelected.telemetry_id || currentSelectedAgent?.last_scan_id || "unknown"}</span></div>
-                    <div><strong>Observed:</strong> {formatDate(currentSelected.scan_finished || currentSelected.created_at)}</div>
+                    <div><strong>Observed:</strong> {formatDate(currentSelected.scan_finished || currentSelected.created_at, "n/a")}</div>
                   </div>
                 </div>
                 <div>
@@ -1207,7 +1204,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                   <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">Scanner Confidence Rating</span>
                   <div className="flex items-center gap-2">
                     <span className="font-medium text-sm dark:text-[#e8ede9]" data-testid="confidence-rating">
-                      {currentSelected.confidence ? (currentSelected.confidence * 100).toFixed(0) : "82"}%
+                      {formatPercent(currentSelected.confidence || 0.82, { maximumFractionDigits: 0 })}
                     </span>
                     {currentSelected.confidence && currentSelected.confidence >= 0.85 ? (
                       <span className="inline-block rounded bg-green-100 text-green-800 text-[10px] px-1.5 py-0.5 font-semibold dark:bg-[#0f2a1a] dark:text-[#4ade80]">

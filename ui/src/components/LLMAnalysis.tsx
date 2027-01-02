@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, Fragment } from "react";
 import { Brain, AlertCircle, CheckCircle, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
-import { formatDate } from "./FindingsGrid";
 import { LLMGovernancePanel } from "./LLMGovernancePanel";
+import { useFormat } from "../i18n";
 
 interface LLMStatus {
   capability_mode: string;
@@ -253,6 +253,7 @@ function StatusCard({ status, loading }: { status: LLMStatus | null; loading: bo
 }
 
 function VerdictPanel({ verdict, onReviewed }: { verdict: LLMVerdict; onReviewed?: (v: LLMVerdict) => void }) {
+  const { formatPercent } = useFormat();
   const [note, setNote] = useState("");
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -288,7 +289,7 @@ function VerdictPanel({ verdict, onReviewed }: { verdict: LLMVerdict; onReviewed
       <div className="flex flex-wrap items-center gap-2">
         <VerdictBadge verdict={verdict.verdict} />
         <span className="text-[#697469] dark:text-[#8fa991]">
-          Confidence: <span className="font-semibold text-[#17211c] dark:text-[#e8ede9]">{(verdict.confidence * 100).toFixed(0)}%</span>
+          Confidence: <span className="font-semibold text-[#17211c] dark:text-[#e8ede9]">{formatPercent(verdict.confidence, { maximumFractionDigits: 0 })}</span>
         </span>
         {verdict.adjusted_severity != null && (
           <span className="text-[#697469] dark:text-[#8fa991]">
@@ -371,6 +372,7 @@ function VerdictPanel({ verdict, onReviewed }: { verdict: LLMVerdict; onReviewed
 // shown only when it passed the deterministic LLM-013 check; a failed check shows why
 // instead. Approve/Reject is advisory — it records a decision and never applies the patch.
 function SuggestionPanel({ suggestion, onReviewed }: { suggestion: LLMSuggestion; onReviewed?: (s: LLMSuggestion) => void }) {
+  const { formatPercent } = useFormat();
   const [note, setNote] = useState("");
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -443,7 +445,7 @@ function SuggestionPanel({ suggestion, onReviewed }: { suggestion: LLMSuggestion
           </span>
         )}
         <span className="text-[#697469] dark:text-[#8fa991]">
-          Confidence: <span className="font-semibold text-[#17211c] dark:text-[#e8ede9]">{(suggestion.confidence * 100).toFixed(0)}%</span>
+          Confidence: <span className="font-semibold text-[#17211c] dark:text-[#e8ede9]">{formatPercent(suggestion.confidence, { maximumFractionDigits: 0 })}</span>
         </span>
         <span className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${passed ? "bg-[#edf7ef] text-[#3a7d44] dark:bg-[#16281e] dark:text-[#4ade80]" : "bg-[#fff4ee] text-[#8b2d16] dark:bg-[#2d1518] dark:text-[#f87171]"}`}>
           patch {suggestion.validation_status || "n/a"}
@@ -567,6 +569,7 @@ function SuggestionPanel({ suggestion, onReviewed }: { suggestion: LLMSuggestion
 }
 
 export function LLMAnalysis() {
+  const { formatCurrency, formatDate, formatNumber, formatPercent } = useFormat();
   const [status, setStatus] = useState<LLMStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -763,9 +766,9 @@ export function LLMAnalysis() {
           <h2 className="mb-3 text-sm font-semibold text-[#17211c] dark:text-[#e8ede9]">LLM Usage &amp; Cost</h2>
           <dl className="mb-3 grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-4">
             <div><dt className="text-[#697469] dark:text-[#8fa991]">Calls</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">{usage.total_calls}</dd></div>
-            <div><dt className="text-[#697469] dark:text-[#8fa991]">Tokens (in/out)</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">{usage.total_tokens_input.toLocaleString()} / {usage.total_tokens_output.toLocaleString()}</dd></div>
-            <div><dt className="text-[#697469] dark:text-[#8fa991]">Est. cost</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">${usage.total_estimated_cost_usd.toFixed(4)}</dd></div>
-            <div><dt className="text-[#697469] dark:text-[#8fa991]">Job success</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">{(usage.job_success_rate * 100).toFixed(0)}%</dd></div>
+            <div><dt className="text-[#697469] dark:text-[#8fa991]">Tokens (in/out)</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">{formatNumber(usage.total_tokens_input)} / {formatNumber(usage.total_tokens_output)}</dd></div>
+            <div><dt className="text-[#697469] dark:text-[#8fa991]">Est. cost</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">{formatCurrency(usage.total_estimated_cost_usd, "USD", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}</dd></div>
+            <div><dt className="text-[#697469] dark:text-[#8fa991]">Job success</dt><dd className="font-medium text-[#17211c] dark:text-[#e8ede9]">{formatPercent(usage.job_success_rate, { maximumFractionDigits: 0 })}</dd></div>
           </dl>
           {usage.by_model.length > 0 && (
             <div className="overflow-x-auto">
@@ -784,9 +787,9 @@ export function LLMAnalysis() {
                     <tr key={m.model} className="border-b border-[#edf1ea] dark:border-[#2a3a30]">
                       <td className="py-1 pr-3 font-mono text-[#4d594f] dark:text-[#6b7e6f]">{m.model}</td>
                       <td className="py-1 pr-3 text-[#4d594f] dark:text-[#6b7e6f]">{m.calls}</td>
-                      <td className="py-1 pr-3 text-[#4d594f] dark:text-[#6b7e6f]">{(m.tokens_input + m.tokens_output).toLocaleString()}</td>
+                      <td className="py-1 pr-3 text-[#4d594f] dark:text-[#6b7e6f]">{formatNumber(m.tokens_input + m.tokens_output)}</td>
                       <td className="py-1 pr-3 text-[#4d594f] dark:text-[#6b7e6f]">{m.avg_latency_ms}</td>
-                      <td className="py-1 pr-3 text-[#4d594f] dark:text-[#6b7e6f]">{m.priced ? `$${m.estimated_cost_usd.toFixed(4)}` : "—"}</td>
+                      <td className="py-1 pr-3 text-[#4d594f] dark:text-[#6b7e6f]">{m.priced ? formatCurrency(m.estimated_cost_usd, "USD", { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -855,7 +858,7 @@ export function LLMAnalysis() {
                           <td className="py-2 pr-3">
                             <JobStatusBadge status={job.status} />
                           </td>
-                          <td className="py-2 pr-3 text-xs text-[#697469] dark:text-[#8fa991]">{formatDate(job.created_at)}</td>
+                          <td className="py-2 pr-3 text-xs text-[#697469] dark:text-[#8fa991]">{formatDate(job.created_at, "n/a")}</td>
                           <td className="py-2 pr-3 text-[#697469] dark:text-[#8fa991]">
                             {isExpanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
                           </td>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Finding } from "../hooks/useApi";
+import { useFormat } from "../i18n";
 
 type ComplianceException = {
   exception_id: string;
@@ -31,6 +32,7 @@ function statusClass(status: string) {
 }
 
 export function ComplianceExceptions({ findings }: { findings: Finding[] }) {
+  const { formatDateTime } = useFormat();
   const [exceptions, setExceptions] = useState<ComplianceException[]>([]);
   const [ruleId, setRuleId] = useState("");
   const [assetRef, setAssetRef] = useState("");
@@ -146,7 +148,7 @@ export function ComplianceExceptions({ findings }: { findings: Finding[] }) {
                   <td className="p-2 font-semibold"><span className={statusClass(effectiveStatus)}>{effectiveStatus}</span></td>
                   <td className="p-2">{exc.requested_by || "-"}</td>
                   <td className="p-2">{exc.approved_by || "-"}</td>
-                  <td className="p-2 whitespace-nowrap">{exc.expires_at ? new Date(exc.expires_at).toLocaleString() : "Never"}</td>
+                  <td className="p-2 whitespace-nowrap">{formatDateTime(exc.expires_at, "Never")}</td>
                   <td className="p-2">
                     <div className="flex flex-wrap gap-2">
                       {canApprove && effectiveStatus === "pending" && (

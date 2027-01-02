@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormat } from "../i18n";
 
 type DashboardWidget = {
   type: string;
@@ -46,6 +47,7 @@ function role() {
 }
 
 export function CustomDashboardsPanel() {
+  const { formatDateTime } = useFormat();
   const [dashboards, setDashboards] = useState<CustomDashboard[]>([]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -298,7 +300,7 @@ export function CustomDashboardsPanel() {
                 ))}
               </ul>
               <p className="mt-2 text-[11px] text-[#697469] dark:text-[#8fa991]">
-                Updated {new Date(dashboard.updated_at).toLocaleString()}{dashboard.updated_by ? ` by ${dashboard.updated_by}` : ""}
+                Updated {formatDateTime(dashboard.updated_at)}{dashboard.updated_by ? ` by ${dashboard.updated_by}` : ""}
               </p>
               {canManage && (
                 <div className="mt-2 flex gap-2">

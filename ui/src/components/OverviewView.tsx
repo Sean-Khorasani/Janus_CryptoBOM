@@ -5,6 +5,7 @@ import { Empty, FindingTable } from "./FindingsGrid";
 import { CryptoGraph, GraphSelection } from "./CryptoGraph";
 import { HomeAgentStatus } from "./HomeAgentStatus";
 import { HonestCoverage } from "./HonestCoverage";
+import { useFormat, useI18n } from "../i18n";
 
 // ---------------------------------------------------------------------------
 // Cert Health types & helpers
@@ -27,54 +28,56 @@ function getAuthHeaders(): Record<string, string> {
 }
 
 function CertHealthCard({ certHealth }: { certHealth: CertHealth }) {
+  const { formatNumber } = useFormat();
+  const { t } = useI18n();
   return (
     <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-[#17211c] dark:text-[#e8ede9]">Certificate Health</h2>
+        <h2 className="text-sm font-semibold text-[#17211c] dark:text-[#e8ede9]">{t("overview.certificate_health")}</h2>
         <ShieldAlert size={17} className="text-[#2f6fed]" aria-hidden="true" />
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
           <div className="text-xl font-bold text-[#17211c] dark:text-[#e8ede9]">
-            {certHealth.total_tracked}
+            {formatNumber(certHealth.total_tracked ?? 0)}
           </div>
-          <div className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">Total Tracked</div>
+          <div className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">{t("overview.total_tracked")}</div>
         </div>
         <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
           <div className="flex items-center gap-1.5">
             <span className="text-xl font-bold text-[#17211c] dark:text-[#e8ede9]">
-              {certHealth.expired ?? 0}
+              {formatNumber(certHealth.expired ?? 0)}
             </span>
             {(certHealth.expired ?? 0) > 0 && (
               <span className="rounded bg-[#d33f49] px-1.5 py-0.5 text-[10px] font-bold text-white">
                 !</span>
             )}
           </div>
-          <div className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">Expired</div>
+          <div className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">{t("overview.expired")}</div>
         </div>
         <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
           <div className="flex items-center gap-1.5">
             <span className="text-xl font-bold text-[#17211c] dark:text-[#e8ede9]">
-              {certHealth.expiring_30_days ?? 0}
+              {formatNumber(certHealth.expiring_30_days ?? 0)}
             </span>
             {(certHealth.expiring_30_days ?? 0) > 0 && (
               <span className="rounded bg-[#e07a2f] px-1.5 py-0.5 text-[10px] font-bold text-white">
                 !</span>
             )}
           </div>
-          <div className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">Expiring in 30d</div>
+          <div className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">{t("overview.expiring_30d")}</div>
         </div>
         <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
           <div className="flex items-center gap-1.5">
             <span className="text-xl font-bold text-[#17211c] dark:text-[#e8ede9]">
-              {certHealth.expiring_90_days ?? 0}
+              {formatNumber(certHealth.expiring_90_days ?? 0)}
             </span>
             {(certHealth.expiring_90_days ?? 0) > 0 && (
               <span className="rounded bg-[#ffd166] px-1.5 py-0.5 text-[10px] font-bold text-[#3a2a00]">
                 !</span>
             )}
           </div>
-          <div className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">Expiring in 90d</div>
+          <div className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">{t("overview.expiring_90d")}</div>
         </div>
       </div>
     </section>
@@ -105,6 +108,8 @@ interface OverviewViewProps {
 }
 
 export function OverviewView({ overview, score, findings, components, assets, statuses, updateStatus, onOpenFleet }: OverviewViewProps) {
+  const { formatNumber, formatPercentValue } = useFormat();
+  const { t } = useI18n();
   const [graphSelection, setGraphSelection] = React.useState<GraphSelection | null>(null);
   const [certHealth, setCertHealth] = React.useState<CertHealth | null>(null);
   const readiness = overview.readiness_config;
@@ -178,12 +183,12 @@ export function OverviewView({ overview, score, findings, components, assets, st
     return findings.filter(f => f.algorithm === graphSelection.algorithm);
   }, [components, findings, graphSelection]);
   const findingsTitle = graphSelection?.type === "host"
-    ? `Latest findings from ${graphSelection.label}`
+    ? `${t("overview.latest_findings_from")} ${graphSelection.label}`
     : graphSelection?.type === "component"
-      ? `Findings for ${graphSelection.label}`
+      ? `${t("overview.findings_for")} ${graphSelection.label}`
       : graphSelection?.type === "algorithm"
-        ? `${graphSelection.label} findings`
-        : "Highest Priority Findings";
+        ? `${graphSelection.label} ${t("overview.findings_suffix")}`
+        : t("overview.highest_priority_findings");
 
   return (
     <div className="space-y-5">
@@ -196,21 +201,21 @@ export function OverviewView({ overview, score, findings, components, assets, st
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-bold text-sm md:text-base">Active Scan: {asset.hostname}</span>
+                <span className="font-bold text-sm md:text-base">{t("overview.active_scan")}: {asset.hostname}</span>
                 <span className="px-2 py-0.5 rounded text-xs font-semibold bg-[#fef3c7] border border-[#f59e0b] dark:bg-[#2d2010] dark:text-[#fbbf24]">
                   {asset.status}
                 </span>
               </div>
               <div className="mt-1 text-xs md:text-sm text-[#92400e] dark:text-[#f59e0b]">
-                <span className="font-medium">Path:</span> <span className="font-mono">{asset.current_scan_path || "N/A"}</span>
+                <span className="font-medium">{t("overview.path")}:</span> <span className="font-mono">{asset.current_scan_path || "N/A"}</span>
                 <span className="mx-2">|</span>
-                <span className="font-medium">Files Scanned:</span> <span>{asset.total_files_scanned?.toLocaleString() ?? 0}</span>
+                <span className="font-medium">{t("overview.files_scanned")}:</span> <span>{formatNumber(asset.total_files_scanned ?? 0)}</span>
               </div>
             </div>
             <div className="w-full md:w-64 space-y-1">
               <div className="flex justify-between text-xs font-semibold">
-                <span>Progress</span>
-                <span>{asset.scan_progress}%</span>
+                <span>{t("overview.progress")}</span>
+                <span>{formatPercentValue(asset.scan_progress, { maximumFractionDigits: 0 })}</span>
               </div>
               <div className="h-2 w-full rounded-full bg-[#fef3c7] overflow-hidden border border-[#f59e0b]/30 dark:bg-[#2d2010]">
                 <div
@@ -226,12 +231,12 @@ export function OverviewView({ overview, score, findings, components, assets, st
       )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Metric icon={<Gauge aria-hidden="true" />} label="Safety Score" value={`${score}/100`} accent="bg-[#11845b]" hint={safetyHint} />
-        <Metric icon={<Database aria-hidden="true" />} label="Tracked Assets" value={overview.assets.toLocaleString()} accent="bg-[#2f6fed]" />
-        <Metric icon={<Layers3 aria-hidden="true" />} label="CBOM Components" value={overview.components.toLocaleString()} accent="bg-[#8b5cf6]" />
-        <Metric icon={<AlertTriangle aria-hidden="true" />} label="Critical Warnings" value={overview.critical_findings.toLocaleString()} accent="bg-[#d33f49]" />
+        <Metric icon={<Gauge aria-hidden="true" />} label={t("label.safety_score")} value={`${formatNumber(score)}/100`} accent="bg-[#11845b]" hint={safetyHint} />
+        <Metric icon={<Database aria-hidden="true" />} label={t("overview.tracked_assets")} value={formatNumber(overview.assets)} accent="bg-[#2f6fed]" />
+        <Metric icon={<Layers3 aria-hidden="true" />} label={t("overview.cbom_components")} value={formatNumber(overview.components)} accent="bg-[#8b5cf6]" />
+        <Metric icon={<AlertTriangle aria-hidden="true" />} label={t("overview.critical_warnings")} value={formatNumber(overview.critical_findings)} accent="bg-[#d33f49]" />
         {(overview.stalled_agents ?? 0) > 0 && (
-          <Metric icon={<AlertTriangle aria-hidden="true" />} label="Stalled Agents" value={(overview.stalled_agents ?? 0).toLocaleString()} accent="bg-[#b42318]" />
+          <Metric icon={<AlertTriangle aria-hidden="true" />} label={t("label.stalled_agents")} value={formatNumber(overview.stalled_agents ?? 0)} accent="bg-[#b42318]" />
         )}
       </div>
 
@@ -248,13 +253,13 @@ export function OverviewView({ overview, score, findings, components, assets, st
 
           <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-semibold dark:text-[#e8ede9]">Algorithm Exposure Distribution</h2>
+              <h2 className="text-base font-semibold dark:text-[#e8ede9]">{t("overview.algorithm_exposure")}</h2>
               <GitBranch size={18} className="text-[#8b5cf6]" aria-hidden="true" />
             </div>
             <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
               {histogram.length === 0 ? (
                 <div className="text-xs text-[#697469] text-center py-8 dark:text-[#8fa991]">
-                  No algorithms cataloged in the CBOM index yet.
+                  {t("overview.no_algorithms")}
                 </div>
               ) : (
                 histogram.map(([alg, count]) => {
@@ -264,7 +269,7 @@ export function OverviewView({ overview, score, findings, components, assets, st
                     <div key={alg} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold font-mono text-[#17211c] dark:text-[#e8ede9]">{alg}</span>
-                        <span className="text-[#697469] font-medium dark:text-[#8fa991]">{count} instances</span>
+                        <span className="text-[#697469] font-medium dark:text-[#8fa991]">{formatNumber(count)} {t("overview.instances")}</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-[#f7f8f5] overflow-hidden dark:bg-[#0d1210]">
                         <div
@@ -288,7 +293,7 @@ export function OverviewView({ overview, score, findings, components, assets, st
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h2 className="text-base font-semibold dark:text-[#e8ede9]">{findingsTitle}</h2>
-                {graphSelection && <button type="button" onClick={() => setGraphSelection(null)} className="text-xs text-[#2f6fed] hover:underline">Clear report scope</button>}
+                {graphSelection && <button type="button" onClick={() => setGraphSelection(null)} className="text-xs text-[#2f6fed] hover:underline">{t("overview.clear_scope")}</button>}
               </div>
               <AlertTriangle size={18} className="text-[#d33f49]" aria-hidden="true" />
             </div>
@@ -296,11 +301,11 @@ export function OverviewView({ overview, score, findings, components, assets, st
           </section>
 
           <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
-            <h2 className="text-base font-semibold mb-3 dark:text-[#e8ede9]">Asset Remediation Status</h2>
+            <h2 className="text-base font-semibold mb-3 dark:text-[#e8ede9]">{t("overview.asset_remediation_status")}</h2>
             <div className="flex max-h-72 flex-wrap gap-4 overflow-y-auto pr-1">
               {assets.length === 0 ? (
                 <span className="remediation-progress text-sm font-medium text-[#4d594f] dark:text-[#6b7e6f]" data-testid="remediation-progress">
-                  {findings.filter(f => statuses[f.finding_id] === "remediated" || statuses[f.finding_id] === "false_positive").length}/{findings.length} findings remediated
+                  {formatNumber(findings.filter(f => statuses[f.finding_id] === "remediated" || statuses[f.finding_id] === "false_positive").length)}/{formatNumber(findings.length)} {t("overview.findings_remediated")}
                 </span>
               ) : (
                 (() => {
@@ -316,9 +321,9 @@ export function OverviewView({ overview, score, findings, components, assets, st
                     }).length;
                     return (
                       <div key={asset.host_uuid} className="rounded border border-[#edf1ea] p-3 bg-[#f7f8f5] flex-1 min-w-[200px] dark:border-[#2a3a30] dark:bg-[#0d1210]">
-                        <div className="text-xs font-semibold text-[#697469] mb-1 dark:text-[#8fa991]">Asset Status ({asset.hostname})</div>
+                        <div className="text-xs font-semibold text-[#697469] mb-1 dark:text-[#8fa991]">{t("overview.asset_status")} ({asset.hostname})</div>
                         <span className="remediation-progress font-medium text-sm text-[#17211c] dark:text-[#e8ede9]" data-testid="remediation-progress">
-                          {remediated}/{total} findings remediated
+                          {formatNumber(remediated)}/{formatNumber(total)} {t("overview.findings_remediated")}
                         </span>
                       </div>
                     );

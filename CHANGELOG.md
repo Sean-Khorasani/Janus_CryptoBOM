@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Locale-aware date/number formatting and component localization (JT-058):
+  added `ui/src/i18n/format.ts` and `useFormat()` with cached `Intl`
+  formatters bound to the active locale (`en-US`, `fa-IR`, `zh-CN`, `es-ES`)
+  for date/time/short date, relative time, numbers, percentages and currency;
+  replaced browser-locale `toLocaleString`/`toLocaleDateString`/
+  `toLocaleTimeString` calls and raw percent formatting across components,
+  including Persian digits/calendar, while preserving English output.
+  Localized header chrome and relative freshness, Overview
+  metric/certificate-health/remediation labels, scan coverage/evidence
+  freshness table and severity badges with new translations in all four
+  locale files and the typed key union. Tests: `ui/tests/i18n-format.spec.ts`
+  covers formatter output in all four locales, fallback handling, localized
+  Overview numbers/dates/severity badges/coverage labels, RTL switching and
+  axe serious/critical (zero); existing accessibility/i18n Playwright suites
+  pass. Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Audit log keyset cursor pagination (JT-054): `GET /api/audit-logs` now
   accepts `limit` (1-500, default 100) and an opaque versioned `cursor` for
   append-sequence DESC ordering, returns filtered tenant `X-Total-Count` and

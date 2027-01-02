@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, RadioTower } from "lucide-react";
 import { Asset, ComponentRecord, Finding, Overview } from "../hooks/useApi";
-import { FindingTable, Empty, formatDate } from "./FindingsGrid";
+import { FindingTable, Empty } from "./FindingsGrid";
+import { useFormat } from "../i18n";
 
 interface CbomViewerProps {
   assets: Asset[];
@@ -22,6 +23,7 @@ function componentHeaders(): Record<string, string> {
 }
 
 export function CbomViewer({ assets, components, findings, overview, statuses, updateStatus }: CbomViewerProps) {
+  const { formatDate } = useFormat();
   const [search, setSearch] = useState("");
   const [sortCol, setSortCol] = useState<ComponentSortCol | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc" | null>(null);
@@ -175,7 +177,7 @@ export function CbomViewer({ assets, components, findings, overview, statuses, u
                           {remediated}/{total} findings remediated
                         </span>
                       </td>
-                      <td className="py-2 pr-3 dark:text-[#8fa991]">{formatDate(asset.last_seen)}</td>
+                      <td className="py-2 pr-3 dark:text-[#8fa991]">{formatDate(asset.last_seen, "n/a")}</td>
                     </tr>
                   );
                 });

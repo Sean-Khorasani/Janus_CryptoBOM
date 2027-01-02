@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Play, RadioTower, TerminalSquare } from "lucide-react";
 import { Asset, Migration } from "../hooks/useApi";
-import { Empty, formatDate } from "./FindingsGrid";
+import { Empty } from "./FindingsGrid";
 import { Metric } from "./OverviewView";
 import { MigrationApprovalsPanel } from "./MigrationApprovalsPanel";
 import { BlastRadiusPreviewPanel } from "./BlastRadiusPreviewPanel";
 import { MigrationCommandStatusPanel } from "./MigrationCommandStatusPanel";
+import { useFormat } from "../i18n";
 
 interface MigrationConsoleProps {
   migrations: Migration[];
@@ -20,6 +21,7 @@ function StateBadge({ state }: { state: number }) {
 }
 
 export function MigrationConsole({ migrations, assets, enqueueMigration }: MigrationConsoleProps) {
+  const { formatDate } = useFormat();
   const [hostUuid, setHostUuid] = useState(assets[0]?.host_uuid ?? "");
   const [targetService, setTargetService] = useState("nginx");
   const [configPath, setConfigPath] = useState("");
@@ -188,7 +190,7 @@ export function MigrationConsole({ migrations, assets, enqueueMigration }: Migra
                       <td className="py-2 pr-3 dark:text-[#e8ede9]">{m.target_service}</td>
                       <td className="py-2 pr-3 dark:text-[#e8ede9]">{m.target_kem} / {m.target_signature}</td>
                       <td className="py-2 pr-3"><StateBadge state={m.state} /></td>
-                      <td className="py-2 pr-3 dark:text-[#8fa991]">{formatDate(m.updated_at)}</td>
+                      <td className="py-2 pr-3 dark:text-[#8fa991]">{formatDate(m.updated_at, "n/a")}</td>
                     </tr>
                     {isExpanded && (
                       <tr className="bg-gray-50/50 dark:bg-[#0d1210]/50">

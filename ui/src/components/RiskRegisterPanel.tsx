@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormat } from "../i18n";
 
 type RiskRegisterEntry = {
   entry_id: string;
@@ -32,6 +33,7 @@ function role() {
 }
 
 export function RiskRegisterPanel() {
+  const { formatDate } = useFormat();
   const [entries, setEntries] = useState<RiskRegisterEntry[]>([]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -304,7 +306,7 @@ export function RiskRegisterPanel() {
                 <td className="p-2">{entry.impact}</td>
                 <td className="p-2 font-semibold dark:text-[#e8ede9]" data-testid={`risk-score-${entry.entry_id}`}>{entry.score}</td>
                 <td className="p-2 max-w-64">{entry.treatment || "-"}</td>
-                <td className="p-2 whitespace-nowrap">{entry.review_due_at ? new Date(entry.review_due_at).toLocaleDateString() : "-"}</td>
+                <td className="p-2 whitespace-nowrap">{entry.review_due_at ? formatDate(entry.review_due_at) : "-"}</td>
                 {canManage && (
                   <td className="p-2">
                     <button

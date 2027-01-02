@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarChart3, Camera, RefreshCw } from "lucide-react";
 import { errorMessage } from "../apiError";
 import type { Asset } from "../hooks/useApi";
+import { useFormat } from "../i18n";
 
 type TrendPoint = {
   snapshot_id: number;
@@ -145,13 +146,9 @@ function signedDelta(value: number): string {
   return value > 0 ? `+${value}` : String(value);
 }
 
-function formatCaptured(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
-}
-
 export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
+  const { formatDateTime, formatNumber, formatPercentValue } = useFormat();
+  const formatCaptured = (value: string) => formatDateTime(value);
   const [days, setDays] = useState(30);
   const [trends, setTrends] = useState<TrendsResponse | null>(null);
   const [trendsLoading, setTrendsLoading] = useState(true);
@@ -292,7 +289,7 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
           label: win.label,
           x: x1,
           w: Math.max(1.5, x2 - x1),
-          rangeText: `${new Date(win.starts_at).toLocaleString()} – ${new Date(win.ends_at).toLocaleString()}`,
+          rangeText: `${formatDateTime(win.starts_at)} – ${formatDateTime(win.ends_at)}`,
         });
       }
     }
@@ -525,7 +522,7 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
               <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
                 <dt className="text-xs text-[#697469] dark:text-[#8fa991]">Resolved in window</dt>
                 <dd className="mt-1 text-xl font-semibold text-[#17211c] dark:text-[#e8ede9]">{remediation.totals.resolved}</dd>
-                <dd className="text-[11px] text-[#697469] dark:text-[#8fa991]">{remediation.totals.velocity_per_day.toFixed(2)} per day</dd>
+                <dd className="text-[11px] text-[#697469] dark:text-[#8fa991]">{formatNumber(remediation.totals.velocity_per_day, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} per day</dd>
               </div>
               <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
                 <dt className="text-xs text-[#697469] dark:text-[#8fa991]">Reopened</dt>
@@ -536,7 +533,7 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
                 <dd className="mt-1 text-xl font-semibold text-[#17211c] dark:text-[#e8ede9]">
                   {remediation.totals.mean_time_to_remediate_hours === null
                     ? "-"
-                    : `${remediation.totals.mean_time_to_remediate_hours.toFixed(1)}h`}
+                    : `${formatNumber(remediation.totals.mean_time_to_remediate_hours, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}h`}
                 </dd>
               </div>
               <div className="rounded border border-[#edf1ea] bg-[#f7f8f5] p-3 dark:border-[#2a3a30] dark:bg-[#0d1210]">
@@ -545,7 +542,7 @@ export function AnalyticsPanel({ assets }: { assets: Asset[] }) {
                   {remediation.sla.breached_total} / {remediation.sla.assigned_total}
                 </dd>
                 <dd className="text-[11px] text-[#697469] dark:text-[#8fa991]">
-                  {remediation.sla.breach_rate_pct === null ? "no assignments" : `${remediation.sla.breach_rate_pct.toFixed(1)}% breach rate`}
+                  {remediation.sla.breach_rate_pct === null ? "no assignments" : `${formatPercentValue(remediation.sla.breach_rate_pct, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} breach rate`}
                 </dd>
               </div>
             </dl>

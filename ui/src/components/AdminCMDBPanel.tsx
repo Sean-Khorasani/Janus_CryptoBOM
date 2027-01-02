@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Database, RefreshCw, Save, Trash2 } from "lucide-react";
 import { errorMessage } from "../apiError";
+import { useFormat } from "../i18n";
 
 type CMDBConfig = {
   configured: boolean;
@@ -37,11 +38,6 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
 }
 
-function formatTime(value?: string): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
 
 const cardClass = "rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]";
 const inputClass = "h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]";
@@ -49,6 +45,7 @@ const buttonClass = "inline-flex h-8 items-center gap-1.5 rounded border border-
 const primaryClass = "inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]";
 
 export function AdminCMDBPanel() {
+  const { formatDateTime: formatTime } = useFormat();
   const [config, setConfig] = useState<CMDBConfig>({ configured: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

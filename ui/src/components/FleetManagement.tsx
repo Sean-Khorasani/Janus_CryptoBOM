@@ -13,6 +13,7 @@ import { AgentGroupsPanel } from "./AgentGroupsPanel";
 import { FleetHealthPanel } from "./FleetHealthPanel";
 import { PluginRegistryPanel } from "./PluginRegistryPanel";
 import { AgentlessScanPanel } from "./AgentlessScanPanel";
+import { useFormat } from "../i18n";
 
 interface FleetManagementProps {
   assets: Asset[];
@@ -29,6 +30,7 @@ export function FleetManagement({
   fetchAuditLogs,
   fetchAgentDiagnostics
 }: FleetManagementProps) {
+  const { formatDateTime, formatNumber, formatPercentValue } = useFormat();
   const [assets, setAssets] = useState<Asset[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
@@ -537,7 +539,7 @@ export function FleetManagement({
                             {asset.os_name} {asset.os_version} ({asset.arch})
                           </div>
                           <div className="text-[10px] text-[#4d594f] mt-0.5 dark:text-[#8fa991]">
-                            Last seen: {new Date(asset.last_seen).toLocaleString()}
+                            Last seen: {formatDateTime(asset.last_seen)}
                           </div>
                         </td>
                         <td className="p-3">
@@ -545,11 +547,11 @@ export function FleetManagement({
                             <div className="space-y-1 text-xs text-[#4d594f] dark:text-[#6b7e6f]">
                               <div className="flex items-center gap-1.5">
                                 <Cpu size={12} className="text-[#697469] dark:text-[#8fa991]" aria-hidden="true" />
-                                <span>CPU: {asset.cpu_usage.toFixed(1)}%</span>
+                                <span>CPU: {formatPercentValue(asset.cpu_usage, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
                               </div>
                               <div className="flex items-center gap-1.5">
                                 <HardDrive size={12} className="text-[#697469] dark:text-[#8fa991]" aria-hidden="true" />
-                                <span>RAM: {asset.mem_usage.toFixed(1)} MB</span>
+                                <span>RAM: {formatNumber(asset.mem_usage, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB</span>
                               </div>
                             </div>
                           )}
@@ -571,7 +573,7 @@ export function FleetManagement({
                                   <span className="truncate max-w-[80px]" title={asset.current_scan_path}>
                                     {asset.current_scan_path}
                                   </span>
-                                  <span>{asset.scan_progress}%</span>
+                                  <span>{formatPercentValue(asset.scan_progress, { maximumFractionDigits: 0 })}</span>
                                 </div>
                                 <div className="h-1 w-full rounded-full bg-gray-100 overflow-hidden dark:bg-[#22302a]">
                                   <div
@@ -1174,7 +1176,7 @@ export function FleetManagement({
                 auditLogs.map((log) => (
                   <tr key={log.log_id} className="hover:bg-[#f7f8f5] transition dark:hover:bg-[#0d1210]">
                     <td className="p-3 text-xs text-[#697469] font-mono dark:text-[#8fa991]">
-                      {new Date(log.created_at).toLocaleString()}
+                      {formatDateTime(log.created_at)}
                     </td>
                     <td className="p-3 font-medium text-[#17211c] dark:text-[#e8ede9]">{log.username}</td>
                     <td className="p-3">

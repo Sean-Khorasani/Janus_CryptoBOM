@@ -4,6 +4,7 @@ import { PolicyProposalsPanel } from "./PolicyProposalsPanel";
 import { errorMessage } from "../apiError";
 import { Shield, CheckCircle, AlertCircle, ChevronDown, ChevronUp, Clock } from "lucide-react";
 import { SeverityBadge, Empty } from "./FindingsGrid";
+import { useFormat } from "../i18n";
 
 // ---------------------------------------------------------------------------
 // Compliance Rules types
@@ -272,6 +273,7 @@ function formatDiffValue(value: unknown): string {
 }
 
 export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyChanged }: PolicyStudioProps) {
+  const { formatDateTime } = useFormat();
   const [switching, setSwitching] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const role = (typeof localStorage !== "undefined" && localStorage.getItem("janus_role")) || "";
@@ -486,7 +488,7 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
       const data = await res.json() as { effective_at?: string };
       setScheduledPolicy({ version, effective_at: data.effective_at || when.toISOString() });
       setScheduleTimes(prev => ({ ...prev, [version]: "" }));
-      setScheduleMessage(`Scheduled ${version} activation for ${when.toLocaleString()}.`);
+      setScheduleMessage(`Scheduled ${version} activation for ${formatDateTime(when)}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to schedule policy activation");
     } finally {
@@ -595,7 +597,7 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#cfe3d4] bg-[#eef7f0] px-3 py-2 text-xs text-[#287243] dark:border-[#2f6638] dark:bg-[#16281e] dark:text-[#4ade80]" data-testid="scheduled-policy-banner" role="status">
           <Clock size={14} aria-hidden="true" />
           <span>
-            Scheduled activation: <strong>{scheduledPolicy.version}</strong> effective {new Date(scheduledPolicy.effective_at).toLocaleString()}
+            Scheduled activation: <strong>{scheduledPolicy.version}</strong> effective {formatDateTime(scheduledPolicy.effective_at)}
             {scheduledPolicy.scheduled_by ? ` (by ${scheduledPolicy.scheduled_by})` : ""}
           </span>
         </div>
@@ -913,7 +915,7 @@ export function PolicyStudio({ activePolicy, policies, switchPolicy, onPolicyCha
                         <td className="py-2 pr-3 font-mono text-[#17211c] dark:text-[#e8ede9]">#{rev.revision_id}</td>
                         <td className="py-2 pr-3 text-[#17211c] dark:text-[#e8ede9]">{rev.action}</td>
                         <td className="py-2 pr-3 text-[#4d594f] dark:text-[#a8bbab]">{rev.changed_by || "-"}</td>
-                        <td className="py-2 pr-3 text-[#4d594f] dark:text-[#a8bbab]">{new Date(rev.created_at).toLocaleString()}</td>
+                        <td className="py-2 pr-3 text-[#4d594f] dark:text-[#a8bbab]">{formatDateTime(rev.created_at)}</td>
                         <td className="py-2 pr-3 font-mono text-[#4d594f] dark:text-[#a8bbab]">{rev.profile_sha256.slice(0, 12)}</td>
                         {canManage && (
                           <td className="py-2">

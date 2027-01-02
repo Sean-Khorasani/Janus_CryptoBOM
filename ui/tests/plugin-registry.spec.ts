@@ -129,7 +129,7 @@ test("plugin registry catalogs versions, health and signed manifests", async ({ 
   const list = panel.getByRole("list", { name: "Registered plugins" });
   await expect(list).toContainText("cng-probe 1.2.0 [no_data · enabled]");
   await expect(list).toContainText("/usr/bin/certutil -csplist -v · Windows CNG probe");
-  await expect(list).toContainText("Limits: 45s / 1024 MB / 75% CPU · 0 agent(s) reporting");
+  await expect(list).toContainText("Limits: 45s / 1,024 MB / 75% CPU · 0 agent(s) reporting");
 
   await panel.getByRole("button", { name: "View signed manifest for cng-probe" }).click();
   await expect(panel.getByRole("status")).toContainText("Signed manifest loaded for cng-probe 1.2.0.");

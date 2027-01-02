@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Bell, Play, Plus, Trash2, Edit3 } from "lucide-react";
+import { useFormat } from "../i18n";
 
 type NotificationRoute = {
   route_id: string;
@@ -113,6 +114,7 @@ function roleCanWrite() {
 }
 
 export function NotificationRoutes() {
+  const { formatDateTime, formatTime } = useFormat();
   const [routes, setRoutes] = useState<NotificationRoute[]>([]);
   const [deliveries, setDeliveries] = useState<NotificationDelivery[]>([]);
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -544,11 +546,11 @@ export function NotificationRoutes() {
                 <tr><td colSpan={5} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">No notification deliveries recorded yet.</td></tr>
               ) : deliveries.map(delivery => (
                 <tr key={delivery.delivery_id} className="border-b border-[#edf1ea] dark:border-[#2a3a30]">
-                  <td className="p-2 whitespace-nowrap">{new Date(delivery.created_at).toLocaleString()}</td>
+                  <td className="p-2 whitespace-nowrap">{formatDateTime(delivery.created_at)}</td>
                   <td className="p-2 font-mono">{delivery.route_id.slice(0, 8)} / {delivery.channel}</td>
                   <td className="p-2"><span className={delivery.status === "success" ? "text-[#08734d]" : delivery.status === "failed" ? "text-[#b42318]" : "text-[#a15c00]"}>{delivery.status}</span></td>
                   <td className="p-2">{delivery.attempts}</td>
-                  <td className="p-2">{delivery.subject}{delivery.last_error ? <div className="text-[#b42318]">{delivery.last_error}</div> : null}{delivery.next_attempt_at ? <div className="text-[#697469]">Retry at {new Date(delivery.next_attempt_at).toLocaleTimeString()}</div> : null}</td>
+                  <td className="p-2">{delivery.subject}{delivery.last_error ? <div className="text-[#b42318]">{delivery.last_error}</div> : null}{delivery.next_attempt_at ? <div className="text-[#697469]">Retry at {formatTime(delivery.next_attempt_at)}</div> : null}</td>
                 </tr>
               ))}
             </tbody>

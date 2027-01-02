@@ -1,3 +1,4 @@
+import { useFormat } from "../i18n";
 import { Asset, Finding } from "../hooks/useApi";
 
 interface ComplianceMatrixProps {
@@ -7,6 +8,7 @@ interface ComplianceMatrixProps {
 }
 
 export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatrixProps) {
+  const { formatPercentValue } = useFormat();
   const categories = ["JANUS-PQC", "JANUS-NET", "JANUS-CLASSICAL"];
 
   // Returns "pass" | "fail" | "unknown"
@@ -98,7 +100,7 @@ export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatri
                     className="asset-compliance-score py-2 pr-3 font-semibold dark:text-[#e8ede9]"
                     data-testid="compliance-score"
                   >
-                    {score !== null ? `${score}%` : "—"}
+                    {score !== null ? formatPercentValue(score, { maximumFractionDigits: 0 }) : "—"}
                   </td>
                 </tr>
               );
@@ -109,11 +111,11 @@ export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatri
                 <td className="py-2 pr-3 dark:text-[#e8ede9]">Fleet Summary</td>
                 {fleetRates.map((rate, idx) => (
                   <td key={idx} className="py-2 pr-3 text-xs uppercase tracking-wider text-[#4d594f] dark:text-[#6b7e6f]">
-                    {rate}%
+                    {rate !== null ? formatPercentValue(rate, { maximumFractionDigits: 0 }) : "—"}
                   </td>
                 ))}
                 <td className="py-2 pr-3 text-xs uppercase tracking-wider text-[#4d594f] dark:text-[#6b7e6f]">
-                  {fleetOverall}%
+                  {fleetOverall !== null ? formatPercentValue(fleetOverall, { maximumFractionDigits: 0 }) : "—"}
                 </td>
               </tr>
             )}

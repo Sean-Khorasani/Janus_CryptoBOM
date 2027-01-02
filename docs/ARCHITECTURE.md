@@ -81,7 +81,7 @@ Four layers connected by a single protobuf contract (`proto/janus.proto`).
 
 - **Vite + React + TypeScript** — type-safe component architecture.
 - **Tailwind CSS** — utility-first styling with `dark:` variant (`[data-theme='dark']`).
-- **i18n** — header locale selector for `en`/`fa`/`zh`/`es` with localStorage persistence, `html[lang]`/`html[dir]` updates (Persian RTL) and translated navigation/shell strings; missing component keys fall back to English while full translation coverage is expanded.
+- **i18n** — header locale selector for `en`/`fa`/`zh`/`es` with localStorage persistence, `html[lang]`/`html[dir]` updates (Persian RTL), translated navigation/shell and initial component surfaces (header chrome, Overview metrics/certificate health, scan coverage, severity badges), and locale-aware `Intl` date/time/relative-time/number/percent/currency formatters in `ui/src/i18n/format.ts` (`useFormat()`); missing component keys fall back to English while full translation coverage is expanded.
 - **a11y** - FocusTrap, SkipLink, A11yAnnouncer, keyboard navigation, labeled controls and Playwright axe-core scans of critical flows in light/dark themes (WCAG 2.1/2.2 AA targets).
 - **Real-time** — `useWebSocket` hook on `/api/ws`, 10s polling fallback.
 - Tenant finding-baseline registry (`GET/POST /api/finding-baselines`, `DELETE /api/finding-baselines/{id}`) with expiry/revocation audit; active baselines are excluded from findings and Overview scoring (`include_baselined=true` exposes them).

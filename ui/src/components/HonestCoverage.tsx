@@ -1,20 +1,33 @@
 import { useMemo } from "react";
 import { Eye } from "lucide-react";
 import type { Asset, ComponentRecord } from "../hooks/useApi";
+import { useFormat, useI18n } from "../i18n";
+import type { LocaleFormatters } from "../i18n/format";
 
 interface HonestCoverageProps {
   assets: Asset[];
   components: ComponentRecord[];
 }
 
-function freshness(unixSeconds: number): { label: string; stale: boolean } {
-  if (!unixSeconds) return { label: "never", stale: true };
+function freshness(
+  unixSeconds: number,
+  formatRelativeTime: LocaleFormatters["formatRelativeTime"],
+  neverLabel: string,
+): { label: string; stale: boolean } {
+  if (!unixSeconds) return { label: neverLabel, stale: true };
   const ageMs = Date.now() - unixSeconds * 1000;
   const days = ageMs / 86_400_000;
-  if (days >= 1) return { label: `${Math.round(days)}d ago`, stale: days > 7 };
+  if (days >= 1) {
+    return { label: formatRelativeTime(-Math.round(days), "day", { style: "narrow", numeric: "always" }), stale: days > 7 };
+  }
   const hours = ageMs / 3_600_000;
-  if (hours >= 1) return { label: `${Math.round(hours)}h ago`, stale: false };
-  return { label: `${Math.max(1, Math.round(ageMs / 60_000))}m ago`, stale: false };
+  if (hours >= 1) {
+    return { label: formatRelativeTime(-Math.round(hours), "hour", { style: "narrow", numeric: "always" }), stale: false };
+  }
+  return {
+    label: formatRelativeTime(-Math.max(1, Math.round(ageMs / 60_000)), "minute", { style: "narrow", numeric: "always" }),
+    stale: false,
+  };
 }
 
 /**
@@ -25,6 +38,8 @@ function freshness(unixSeconds: number): { label: string; stale: boolean } {
  * components), so it works on every platform with no extra endpoint.
  */
 export function HonestCoverage({ assets, components }: HonestCoverageProps) {
+  const { formatNumber, formatRelativeTime } = useFormat();
+  const { t } = useI18n();
   const rows = useMemo(() => {
     return assets.map((asset) => {
       const hostComponents = components.filter((c) => c.host_uuid === asset.host_uuid);
@@ -37,35 +52,35 @@ export function HonestCoverage({ assets, components }: HonestCoverageProps) {
         filesScanned: asset.total_files_scanned || 0,
         evidenceCount: hostComponents.length,
         sources,
-        fresh: freshness(Math.max(lastScanUnix, fileLastScan)),
+        fresh: freshness(Math.max(lastScanUnix, fileLastScan), formatRelativeTime, t("coverage.never")),
         scanned: hostComponents.length > 0 || (asset.total_files_scanned || 0) > 0,
       };
     });
-  }, [assets, components]);
+  }, [assets, components, formatRelativeTime, t]);
 
   return (
     <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-base font-semibold dark:text-[#e8ede9]">Scan Coverage &amp; Evidence Freshness</h2>
+        <h2 className="text-base font-semibold dark:text-[#e8ede9]">{t("coverage.title")}</h2>
         <Eye size={18} className="text-[#2f6fed]" aria-hidden="true" />
       </div>
       <p className="mb-3 text-xs text-[#697469] dark:text-[#8fa991]">
-        Best-effort inventory. The absence of a finding is <strong>not</strong> proof a host is clean — only proof of what these sensors observed, when.
+        {t("coverage.note_before")} <strong>{t("coverage.note_strong")}</strong> {t("coverage.note_after")}
       </p>
       {rows.length === 0 ? (
         <div className="rounded border border-dashed border-[#dfe5dc] p-3 text-xs text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">
-          No agents have reported evidence yet.
+          {t("coverage.no_agents")}
         </div>
       ) : (
         <div className="max-h-80 overflow-auto">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 bg-white dark:bg-[#1a2620]">
               <tr className="border-b border-[#dfe5dc] dark:border-[#2a3a30] text-[#697469] dark:text-[#8fa991]">
-                <th scope="col" className="p-2">Host</th>
-                <th scope="col" className="p-2">Evidence freshness</th>
-                <th scope="col" className="p-2">Files scanned</th>
-                <th scope="col" className="p-2">Evidence items</th>
-                <th scope="col" className="p-2">Sensor classes exercised</th>
+                <th scope="col" className="p-2">{t("coverage.host")}</th>
+                <th scope="col" className="p-2">{t("coverage.freshness")}</th>
+                <th scope="col" className="p-2">{t("coverage.files_scanned")}</th>
+                <th scope="col" className="p-2">{t("coverage.evidence_items")}</th>
+                <th scope="col" className="p-2">{t("coverage.sensor_classes")}</th>
               </tr>
             </thead>
             <tbody>
@@ -75,14 +90,14 @@ export function HonestCoverage({ assets, components }: HonestCoverageProps) {
                   <td className="p-2">
                     {row.scanned ? (
                       <span className={row.fresh.stale ? "text-[#d33f49] font-semibold" : ""}>
-                        {row.fresh.label}{row.fresh.stale ? " (stale)" : ""}
+                        {row.fresh.label}{row.fresh.stale ? ` ${t("coverage.stale")}` : ""}
                       </span>
                     ) : (
-                      <span className="text-[#d33f49] font-semibold">not scanned</span>
+                      <span className="text-[#d33f49] font-semibold">{t("coverage.not_scanned")}</span>
                     )}
                   </td>
-                  <td className="p-2">{row.filesScanned.toLocaleString()}</td>
-                  <td className="p-2">{row.evidenceCount.toLocaleString()}</td>
+                  <td className="p-2">{formatNumber(row.filesScanned)}</td>
+                  <td className="p-2">{formatNumber(row.evidenceCount)}</td>
                   <td className="p-2">
                     {row.sources.length > 0 ? (
                       <div className="flex flex-wrap gap-1">
@@ -91,7 +106,7 @@ export function HonestCoverage({ assets, components }: HonestCoverageProps) {
                         ))}
                       </div>
                     ) : (
-                      <span className="text-[#697469] dark:text-[#8fa991]">none</span>
+                      <span className="text-[#697469] dark:text-[#8fa991]">{t("coverage.none")}</span>
                     )}
                   </td>
                 </tr>

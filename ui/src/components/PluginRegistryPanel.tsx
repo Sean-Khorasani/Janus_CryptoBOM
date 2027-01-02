@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Puzzle, RefreshCw } from "lucide-react";
+import { useFormat } from "../i18n";
 
 interface PluginEntry {
   plugin_id: string;
@@ -31,6 +32,7 @@ interface PluginManifest {
 }
 
 export function PluginRegistryPanel() {
+  const { formatDateTime, formatNumber, formatPercentValue } = useFormat();
   const [plugins, setPlugins] = useState<PluginEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -397,9 +399,9 @@ export function PluginRegistryPanel() {
                   {plugin.description ? ` · ${plugin.description}` : ""}
                 </span>
                 <span className="block text-[10px] text-[#4d594f] dark:text-[#8fa991]">
-                  Limits: {plugin.timeout_seconds}s / {plugin.max_memory_mb} MB / {plugin.max_cpu_percent}% CPU ·{" "}
-                  {plugin.agents_reporting} agent(s) reporting
-                  {plugin.last_reported_at ? ` · last ${plugin.last_reported_at}` : ""}
+                  Limits: {formatNumber(plugin.timeout_seconds)}s / {formatNumber(plugin.max_memory_mb)} MB / {formatPercentValue(plugin.max_cpu_percent, { maximumFractionDigits: 1 })} CPU ·{" "}
+                  {formatNumber(plugin.agents_reporting)} agent(s) reporting
+                  {plugin.last_reported_at ? ` · last ${formatDateTime(plugin.last_reported_at, plugin.last_reported_at)}` : ""}
                 </span>
               </div>
               <div className="flex gap-2">

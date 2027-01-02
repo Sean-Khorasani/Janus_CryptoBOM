@@ -17,6 +17,7 @@ import { AdminPolicyGitPanel } from "./AdminPolicyGitPanel";
 import { AdminCMDBPanel } from "./AdminCMDBPanel";
 import { AdminPKIPanel } from "./AdminPKIPanel";
 import { AdminKMSPanel } from "./AdminKMSPanel";
+import { useFormat } from "../i18n";
 
 type Health = { status?: string; db?: string; api_version?: string };
 type ReleaseCheck = { release_ready?: boolean; checks?: { name: string; status: string; detail: string }[] };
@@ -124,11 +125,6 @@ function currentTenant(): string {
   }
 }
 
-function formatTime(value?: string): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
 
 const cardClass = "rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]";
 const inputClass = "h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]";
@@ -155,6 +151,7 @@ function StatusBadge({ value }: { value: string }) {
 }
 
 export function AdminConsole() {
+  const { formatDateTime: formatTime } = useFormat();
   const role = typeof localStorage !== "undefined" ? localStorage.getItem("janus_role") || "" : "";
   const isAdmin = role === "admin" || role === "dev-admin";
   const tenantId = currentTenant();

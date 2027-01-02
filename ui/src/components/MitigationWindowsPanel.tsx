@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormat } from "../i18n";
 
 type MitigationWindow = {
   window_id: string;
@@ -21,6 +22,7 @@ function role() {
 }
 
 export function MitigationWindowsPanel() {
+  const { formatDateTime } = useFormat();
   const [windows, setWindows] = useState<MitigationWindow[]>([]);
   const [label, setLabel] = useState("");
   const [description, setDescription] = useState("");
@@ -194,8 +196,8 @@ export function MitigationWindowsPanel() {
                   </span>
                 </td>
                 <td className="p-2 max-w-64">{window.description || "-"}</td>
-                <td className="p-2 whitespace-nowrap">{new Date(window.starts_at).toLocaleString()}</td>
-                <td className="p-2 whitespace-nowrap">{new Date(window.ends_at).toLocaleString()}</td>
+                <td className="p-2 whitespace-nowrap">{formatDateTime(window.starts_at)}</td>
+                <td className="p-2 whitespace-nowrap">{formatDateTime(window.ends_at)}</td>
                 <td className="p-2">{window.created_by || "-"}</td>
                 {canManage && (
                   <td className="p-2">

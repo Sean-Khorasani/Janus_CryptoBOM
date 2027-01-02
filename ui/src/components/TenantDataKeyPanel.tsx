@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useFormat } from "../i18n";
 
 type TenantDataKey = {
   tenant_id: string;
@@ -35,13 +36,9 @@ function role() {
   return localStorage.getItem("janus_role") || "";
 }
 
-function formatTime(value?: string): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
 
 export function TenantDataKeyPanel() {
+  const { formatDateTime: formatTime } = useFormat();
   const isAdmin = ["admin", "dev-admin"].includes(role());
   const [status, setStatus] = useState<TenantDataKeyStatus | null>(null);
   const [loading, setLoading] = useState(false);

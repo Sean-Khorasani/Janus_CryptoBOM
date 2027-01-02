@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormat } from "../i18n";
 
 type TenantMembership = {
   username: string;
@@ -21,6 +22,7 @@ function role() {
 }
 
 export function TenantMembershipsPanel() {
+  const { formatDateTime } = useFormat();
   const isAdmin = ["admin", "dev-admin"].includes(role());
   const [memberships, setMemberships] = useState<TenantMembership[]>([]);
   const [username, setUsername] = useState("");
@@ -198,7 +200,7 @@ export function TenantMembershipsPanel() {
                       </select>
                     </td>
                     <td className="p-2">{membership.created_by || "-"}</td>
-                    <td className="p-2 whitespace-nowrap">{new Date(membership.updated_at).toLocaleString()}</td>
+                    <td className="p-2 whitespace-nowrap">{formatDateTime(membership.updated_at)}</td>
                     <td className="p-2">
                       <button
                         type="button"

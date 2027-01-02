@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { KeyRound, RefreshCw, Save, Trash2 } from "lucide-react";
 import { errorMessage } from "../apiError";
+import { useFormat } from "../i18n";
 
 type KMSConfig = {
   configured: boolean;
@@ -46,11 +47,6 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
 }
 
-function formatTime(value?: string): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
 
 const cardClass = "rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]";
 const inputClass = "h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]";
@@ -73,6 +69,7 @@ const emptyForm = {
 };
 
 export function AdminKMSPanel() {
+  const { formatDateTime: formatTime } = useFormat();
   const [config, setConfig] = useState<KMSConfig>({ configured: false });
   const [keys, setKeys] = useState<KMSKey[]>([]);
   const [loading, setLoading] = useState(true);

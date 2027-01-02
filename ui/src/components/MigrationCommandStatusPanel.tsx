@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage } from "../apiError";
+import { useFormat } from "../i18n";
 
 type CommandStatusRow = {
   command_id: string;
@@ -97,11 +98,6 @@ function formatAge(seconds: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
-function formatTime(value: string): string {
-  if (!value) return "-";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
-}
 
 function orderedKeys(order: string[], counts: Record<string, number>): string[] {
   const keys = new Set(order);
@@ -143,6 +139,7 @@ function CountTable({
 }
 
 export function MigrationCommandStatusPanel() {
+  const { formatDateTime: formatTime } = useFormat();
   const [dashboard, setDashboard] = useState<MigrationCommandDashboard>(EMPTY_DASHBOARD);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");

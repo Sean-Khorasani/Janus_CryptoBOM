@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorMessage } from "../apiError";
 import { isStepUpRequiredResponse, requestStepUpToken } from "../stepUp";
 import { StepUpForm } from "./StepUpForm";
+import { useFormat } from "../i18n";
 
 type Scenario = {
   id: string;
@@ -401,11 +402,6 @@ function checkStatusClass(status: string) {
   }
 }
 
-function formatTime(value?: string): string {
-  if (!value) return "-";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
-}
 
 function coerceTrafficRule(raw: unknown): TrafficBlockRule {
   const value = (raw && typeof raw === "object" ? raw : {}) as Partial<TrafficBlockRule>;
@@ -444,6 +440,7 @@ function normalizeTrafficView(data: unknown, fallbackPlan?: CrisisPlan | null): 
 const cardClass = "rounded border border-[#dfe5dc] bg-[#f7f8f5] p-2 dark:border-[#2a3a30] dark:bg-[#0d1210]";
 
 export function CrisisResponsePanel() {
+  const { formatDateTime: formatTime, formatPercentValue } = useFormat();
   const role = (typeof localStorage !== "undefined" && localStorage.getItem("janus_role")) || "";
   const canManage = ["operator", "admin"].includes(role);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
@@ -658,7 +655,7 @@ export function CrisisResponsePanel() {
       setDrillResult(data);
       setNotice(
         `Tabletop drill for ${data.scenario.name}: ${data.readiness.status} ` +
-          `(${data.readiness.score}% ready, ${data.readiness.gaps.length} gap(s)).`,
+          `(${formatPercentValue(data.readiness.score, { maximumFractionDigits: 0 })} ready, ${data.readiness.gaps.length} gap(s)).`,
       );
       await loadDrills();
     } catch (err) {
@@ -676,7 +673,7 @@ export function CrisisResponsePanel() {
       if (!res.ok) throw new Error(await errorMessage(res));
       const data = (await res.json()) as CrisisDrillResponse;
       setDrillResult(data);
-      setNotice(`Loaded tabletop drill ${data.title} (${data.readiness.status}, score ${data.readiness.score}%).`);
+      setNotice(`Loaded tabletop drill ${data.title} (${data.readiness.status}, score ${formatPercentValue(data.readiness.score, { maximumFractionDigits: 0 })}).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Loading crisis tabletop drill failed");
     } finally {
@@ -1572,7 +1569,7 @@ export function CrisisResponsePanel() {
                     {drillResult.readiness.status}
                   </span>
                   <span className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-drill-score">
-                    Score {drillResult.readiness.score}%
+                    Score {formatPercentValue(drillResult.readiness.score, { maximumFractionDigits: 0 })}
                   </span>
                   <button
                     type="button"
@@ -1651,7 +1648,7 @@ export function CrisisResponsePanel() {
                           {drill.status}
                         </span>
                       </td>
-                      <td className="p-2">{drill.score}%</td>
+                      <td className="p-2">{formatPercentValue(drill.score, { maximumFractionDigits: 0 })}</td>
                       <td className="p-2">
                         {drill.passed} passed / {drill.warnings} warn / {drill.failed} fail
                       </td>
