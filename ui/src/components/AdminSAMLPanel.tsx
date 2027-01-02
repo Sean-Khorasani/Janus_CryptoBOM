@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorMessage } from "../apiError";
+import { useI18n } from "../i18n";
 
 type SAMLConfig = {
   enabled?: boolean;
@@ -44,6 +45,7 @@ const primaryClass = "inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] 
 const buttonClass = "inline-flex h-8 items-center gap-1.5 rounded border border-[#dfe5dc] bg-white px-3 text-xs font-medium hover:bg-[#edf1ea] disabled:opacity-50 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]";
 
 export function AdminSAMLPanel() {
+  const { t, tf } = useI18n();
   const [configured, setConfigured] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [idpEntityID, setIdpEntityID] = useState("");
@@ -101,7 +103,7 @@ export function AdminSAMLPanel() {
       setConfigured(true);
       apply(data as SAMLConfig);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load SAML configuration");
+      setError(err instanceof Error ? err.message : t("saml.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -142,9 +144,9 @@ export function AdminSAMLPanel() {
       const saved = await response.json() as SAMLConfig;
       setConfigured(true);
       apply(saved);
-      setStatus("SAML SSO configuration saved.");
+      setStatus(t("saml.saved"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "SAML configuration save failed");
+      setError(err instanceof Error ? err.message : t("saml.save_failed"));
     } finally {
       setSaving(false);
     }
@@ -159,9 +161,9 @@ export function AdminSAMLPanel() {
       if (!response.ok) throw new Error(await errorMessage(response));
       setConfigured(false);
       apply(emptySAML);
-      setStatus("SAML SSO configuration removed.");
+      setStatus(t("saml.removed"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "SAML configuration remove failed");
+      setError(err instanceof Error ? err.message : t("saml.remove_failed"));
     } finally {
       setSaving(false);
     }
@@ -171,79 +173,79 @@ export function AdminSAMLPanel() {
     <div className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]" aria-labelledby="admin-saml-heading" data-testid="admin-saml-panel">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 id="admin-saml-heading" className="text-sm font-semibold dark:text-[#e8ede9]">SAML 2.0 single sign-on</h3>
+          <h3 id="admin-saml-heading" className="text-sm font-semibold dark:text-[#e8ede9]">{t("saml.title")}</h3>
           <p className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">
-            Per-tenant SAML Service Provider configuration (SP-initiated AuthnRequest redirect, signed assertion validation, JIT users and group role mapping).
+            {t("saml.description")}
           </p>
         </div>
         <span className="text-xs text-[#697469] dark:text-[#8fa991]">
-          {configured ? "SAML set up" : "SAML not set up"}
-          {updatedBy ? ` - updated by ${updatedBy}` : ""}
+          {configured ? t("saml.setup") : t("saml.not_setup")}
+          {updatedBy ? tf("saml.updated_by", { user: updatedBy }) : ""}
         </span>
       </div>
       {error && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{error}</div>}
       {loading ? (
-        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading SAML configuration...</p>
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("saml.loading")}</p>
       ) : (
-        <form className="mt-3 space-y-3" onSubmit={event => void save(event)} aria-label="SAML SSO configuration">
+        <form className="mt-3 space-y-3" onSubmit={event => void save(event)} aria-label={t("saml.form_aria")}>
           <label className="flex items-center gap-2 text-xs text-[#17211c] dark:text-[#e8ede9]">
-            <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} aria-label="Enable SAML SSO" />
-            Enable SAML SSO for this tenant
+            <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} aria-label={t("saml.enable_aria")} />
+            {t("saml.enable_label")}
           </label>
           <div className="grid gap-3 text-xs sm:grid-cols-2">
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              IdP entity ID
-              <input aria-label="SAML IdP entity ID" className={inputClass} value={idpEntityID} onChange={event => setIdpEntityID(event.target.value)} placeholder="https://idp.example.com/metadata" />
+              {t("saml.idp_entity")}
+              <input aria-label={t("saml.idp_entity_aria")} className={inputClass} value={idpEntityID} onChange={event => setIdpEntityID(event.target.value)} placeholder="https://idp.example.com/metadata" />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              IdP SSO URL
-              <input aria-label="SAML IdP SSO URL" className={inputClass} value={idpSSOURL} onChange={event => setIdpSSOURL(event.target.value)} placeholder="https://idp.example.com/sso" />
+              {t("saml.idp_sso_url")}
+              <input aria-label={t("saml.idp_sso_aria")} className={inputClass} value={idpSSOURL} onChange={event => setIdpSSOURL(event.target.value)} placeholder="https://idp.example.com/sso" />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              SP entity ID
-              <input aria-label="SAML SP entity ID" className={inputClass} value={spEntityID} onChange={event => setSpEntityID(event.target.value)} placeholder="https://janus.example.com/saml" />
+              {t("saml.sp_entity")}
+              <input aria-label={t("saml.sp_entity_aria")} className={inputClass} value={spEntityID} onChange={event => setSpEntityID(event.target.value)} placeholder="https://janus.example.com/saml" />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Assertion Consumer Service (ACS) URL
-              <input aria-label="SAML ACS URL" className={inputClass} value={acsURL} onChange={event => setAcsURL(event.target.value)} placeholder="https://janus.example.com/api/auth/saml/acs" />
+              {t("saml.acs")}
+              <input aria-label={t("saml.acs_aria")} className={inputClass} value={acsURL} onChange={event => setAcsURL(event.target.value)} placeholder="https://janus.example.com/api/auth/saml/acs" />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Allowed email domains (comma separated, optional)
-              <input aria-label="SAML allowed domains" className={inputClass} value={allowedDomains} onChange={event => setAllowedDomains(event.target.value)} placeholder="example.com" />
+              {t("saml.allowed_domains")}
+              <input aria-label={t("saml.allowed_domains_aria")} className={inputClass} value={allowedDomains} onChange={event => setAllowedDomains(event.target.value)} placeholder="example.com" />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Default role
-              <select aria-label="SAML default role" className={inputClass} value={defaultRole} onChange={event => setDefaultRole(event.target.value)}>
+              {t("saml.default_role")}
+              <select aria-label={t("saml.default_role_aria")} className={inputClass} value={defaultRole} onChange={event => setDefaultRole(event.target.value)}>
                 <option value="viewer">viewer</option>
                 <option value="operator">operator</option>
                 <option value="admin">admin</option>
               </select>
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Group attribute
-              <input aria-label="SAML group attribute" className={inputClass} value={groupAttr} onChange={event => setGroupAttr(event.target.value)} />
+              {t("saml.group_attr")}
+              <input aria-label={t("saml.group_attr_aria")} className={inputClass} value={groupAttr} onChange={event => setGroupAttr(event.target.value)} />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Admin group (optional)
-              <input aria-label="SAML admin group" className={inputClass} value={adminGroup} onChange={event => setAdminGroup(event.target.value)} placeholder="SOC Admins" />
+              {t("saml.admin_group")}
+              <input aria-label={t("saml.admin_group_aria")} className={inputClass} value={adminGroup} onChange={event => setAdminGroup(event.target.value)} placeholder="SOC Admins" />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Operator group (optional)
-              <input aria-label="SAML operator group" className={inputClass} value={operatorGroup} onChange={event => setOperatorGroup(event.target.value)} placeholder="Operators" />
+              {t("saml.operator_group")}
+              <input aria-label={t("saml.operator_group_aria")} className={inputClass} value={operatorGroup} onChange={event => setOperatorGroup(event.target.value)} placeholder="Operators" />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Email attribute
-              <input aria-label="SAML email attribute" className={inputClass} value={emailAttr} onChange={event => setEmailAttr(event.target.value)} />
+              {t("saml.email_attr")}
+              <input aria-label={t("saml.email_attr_aria")} className={inputClass} value={emailAttr} onChange={event => setEmailAttr(event.target.value)} />
             </label>
             <label className="font-medium text-[#4d594f] dark:text-[#a8bbab]">
-              Display name attribute
-              <input aria-label="SAML display name attribute" className={inputClass} value={displayAttr} onChange={event => setDisplayAttr(event.target.value)} />
+              {t("saml.display_attr")}
+              <input aria-label={t("saml.display_attr_aria")} className={inputClass} value={displayAttr} onChange={event => setDisplayAttr(event.target.value)} />
             </label>
           </div>
           <label className="block text-xs font-medium text-[#4d594f] dark:text-[#a8bbab]">
-            IdP X.509 signing certificate (PEM)
+            {t("saml.cert")}
             <textarea
-              aria-label="SAML IdP certificate PEM"
+              aria-label={t("saml.cert_aria")}
               rows={4}
               className="mt-1 w-full rounded border border-[#dfe5dc] bg-white p-2 font-mono text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
               value={idpCert}
@@ -253,10 +255,10 @@ export function AdminSAMLPanel() {
           </label>
           <div className="flex flex-wrap gap-2">
             <button type="submit" className={primaryClass} disabled={saving}>
-              {saving ? "Saving..." : "Save SAML config"}
+              {saving ? t("saml.saving") : t("saml.save")}
             </button>
             <button type="button" className={buttonClass} disabled={saving} onClick={() => void remove()}>
-              Remove SAML config
+              {t("saml.remove")}
             </button>
           </div>
           {status && <div role="status" className="rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{status}</div>}

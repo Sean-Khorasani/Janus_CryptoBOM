@@ -12,7 +12,7 @@ checked by [`scripts/check-web-budgets.py`](../scripts/check-web-budgets.py).
 | All JS assets (gzip) | 310,000 bytes | `total_js_gzip_bytes` |
 | All CSS assets (gzip) | 20,000 bytes | `total_css_gzip_bytes` |
 | All dist files (gzip) | 320,000 bytes | `total_dist_gzip_bytes` |
-| All dist files (raw) | 1,400,000 bytes | `total_dist_raw_bytes` |
+| All dist files (raw) | 1,500,000 bytes | `total_dist_raw_bytes` |
 
 The entry dashboard bundle sits close to its gzip budget for JS (roughly
 247 KB) with roughly 12 KB gzip for CSS; non-English locale catalogs (`fa`,
@@ -24,8 +24,10 @@ Overview configuration-dialog translations; the all-JS budget was later raised
 from 285 KB to 310 KB with the Tenant Settings localization so the four-locale
 catalogs for remaining Fleet/Admin/Migrations/Policy/Analytics/Waves/LLM/Cases/
 Crisis panels have explicit, reviewed headroom while the entry budget stays
-unchanged and the deterministic gates remain enforced. Keep feature work
-code-split rather than consuming this margin without review.
+unchanged and the deterministic gates remain reviewed; the all-dist raw budget
+was raised from 1.4 MB to 1.5 MB with the LDAP/SAML localization because the
+four-locale JSON catalogs also count toward uncompressed dist size. Keep
+feature work code-split rather than consuming this margin without review.
 
 ## How it runs
 

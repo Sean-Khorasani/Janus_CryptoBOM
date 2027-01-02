@@ -7,6 +7,22 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- LDAP/Active Directory and SAML SSO admin panel localization (JT-058):
+  translated `AdminLDAPPanel` heading/description, setup status and
+  updated-by, loading state, bind-password masked/not-set, last-sync/sync-
+  counts/sync-error summaries with localized counts, all form labels/aria/
+  placeholders, enable/StartTLS controls, save/sync/delete actions and
+  saved/synced/deleted/error messages; translated `AdminSAMLPanel` heading/
+  description, setup status and updated-by, loading state, all form labels/
+  aria/placeholders, enable checkbox, save/remove actions and saved/removed/
+  error messages with 93 new keys across `en`/`fa`/`zh`/`es` plus typed
+  union. Raised the all-dist raw budget from 1.4 MB to 1.5 MB with rationale
+  in `docs/PERFORMANCE.md` for four-locale JSON catalogs (JS/CSS/gzip
+  budgets unchanged; build entry 249,156 B gzip / all JS 297,271 B). Tests:
+  `ui/tests/i18n-ldap-saml.spec.ts` covers en/fa/es/zh panels, localized
+  LDAP sync counts and save/sync/delete flows plus Persian axe serious/
+  critical zero; existing ldap-sync/saml-sso specs pass. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/CHANGELOG updated.
 - Admin Policy Git sync and CMDB inventory sync panel localization
   (JT-058): translated `AdminPolicyGitPanel` heading/description, refresh and
   loading states, unconfigured notice, last-sync/revision/proposal/token/

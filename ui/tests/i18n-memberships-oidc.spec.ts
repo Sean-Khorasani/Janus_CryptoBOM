@@ -151,7 +151,7 @@ test("Tenant memberships and OIDC SSO panels follow the selected locale", async 
 
   await page.getByRole("button", { name: "حذف پیکربندی OIDC" }).click();
   await expect(page.getByText("پیکربندی SSO OIDC حذف شد")).toBeVisible();
-  await expect(page.getByText("پیکربندی‌نشده")).toBeVisible();
+  await expect(page.getByText("پیکربندی‌نشده", { exact: true })).toBeVisible();
 
   await page.getByTestId("locale-select").selectOption("es");
   await expect(page.getByRole("heading", { name: "Membresías de inquilinos" })).toBeVisible();
