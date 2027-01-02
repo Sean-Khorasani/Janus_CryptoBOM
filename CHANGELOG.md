@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Windows trust-store certificate rotation recipe (JT-048/JT-083): added
+  catalog recipe `windows.trust_store_certificate` v1 (service
+  `windows-trust-store`, `janus-recipe-v1`) for operator-initiated signed
+  certificate import/rotation. Agent parses/validates recipe JSON or legacy
+  raw PEM payloads, rejects private key material/multiple/malformed
+  certificates and arbitrary stores, computes/verifies the SHA-1 thumbprint,
+  imports into allowed Windows stores, optionally exports and removes a
+  superseded `replace_thumbprint` after backup, validates presence/absence and
+  post-migration TLS, and restores the old certificate on failure. Added pure
+  cross-platform parsing/validation tests and updated recipe catalog counts
+  (9 recipes); CRISIS_RESPONSE/GUIDE/API_REFERENCE/CHANGELOG updated.
 - Terraform plan crypto discovery import (JT-051): added operator/admin
   `POST /api/imports/terraform` accepting Terraform plan JSON
   (`planned_values.root_module.resources` plus nested child modules, or a

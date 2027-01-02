@@ -159,6 +159,7 @@ config classes. Recipe metadata is returned with `GET /api/crisis/scenarios`
 | `java.security_hardening` | java-security | Update or append `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms` in extensionless `java.security` properties files (hardened TLS/certpath algorithm lists, CRLF/LF and comment preservation; local syntax validation, reload is a no-op requiring a Java process restart; refuses line continuation on target keys) |
 | `openssl.config_hardening` | openssl | Update or append `MinProtocol`, `CipherString` and `Ciphersuites` inside an existing OpenSSL config section (default `system_default_sect`), preserving comments/inline comments/other sections and CRLF/LF; local config syntax validation, restart-required reload notice, refuses line continuation on target keys |
 | `windows.schannel_disable_legacy` | windows-schannel-policy | Emit Schannel registry DWORD changes disabling SSL 2.0/3.0, TLS 1.0/1.1 and RC4/3DES/DES, enabling TLS 1.2 (uses the existing agent Schannel JSON applier) |
+| `windows.trust_store_certificate` | windows-trust-store | Validate a single PEM X.509 `certificate_pem` (no private keys), import it into an allowed Windows store (`LocalMachine\Root|CA|My`, `CurrentUser\Root|CA|My`; default from command `config_path`) and optionally export/remove a superseded `replace_thumbprint` (40 hex chars, spaces/colons allowed) after verifying the imported thumbprint, with post-migration TLS verification and rollback restoring the old certificate from backup on failure |
 
 Nginx/Apache/OpenSSH/Java/OpenSSL recipe payloads are `janus-recipe-v1` JSON documents
 (`{"schema":"janus-recipe-v1","recipe_id":"...","version":1,"parameters":{...}}`)
@@ -175,6 +176,20 @@ approvals and step-up authentication; dry-run is never gated. Recipe matching
 never matches safe PQC algorithm strings, source files or unrelated findings on
 mutable config files (for example an RSA certificate finding on `nginx.conf`
 does not trigger the TLS-protocol recipe).
+
+Windows trust-store certificate rotation is operator-initiated through the same
+signed migration command pipeline (`POST /api/migrations/enqueue` with
+`target_service: "windows-trust-store"`, `config_path` default store or the
+recipe's `store` parameter, and a `janus-recipe-v1` payload with
+`recipe_id: "windows.trust_store_certificate"`, `certificate_pem` and optional
+`replace_thumbprint`). The agent validates the PEM X.509 certificate and SHA-1
+thumbprint locally (rejecting private keys, multiple certificates and malformed
+PEM), computes the expected thumbprint, verifies the imported thumbprint, backs
+up/exports the superseded certificate before removal, re-checks store presence
+and post-migration TLS verification, and rolls back both the import and old
+certificate removal on failure. This brings the catalog to 9 recipes and is listed
+in the signed catalog manifest; active rotation still requires approvals,
+change-ticket/window gates and step-up authentication.
 
 ## 5. API and data model
 
@@ -712,12 +727,14 @@ Next phases (not yet automated):
    (scan/update/rollback/mutation blocking with heartbeat/config polling) are
    implemented; remaining work is active traffic-blocking/firewall enforcement
    and broader direct containment commands.
-2. **Additional deterministic recipe classes:** Windows trust store and
-   certificate rotation and broader SSH PQC signature support
-   (signed/distributed recipe catalog manifests plus Java security properties
-   and OpenSSL config hardening are implemented via
-   `/api/crisis/recipes/manifest`, `java.security_hardening` and
-   `openssl.config_hardening`).
+2. **Additional deterministic recipe classes:** Windows trust-store
+   certificate import/rotation is implemented via the signed
+   `windows.trust_store_certificate` recipe (single PEM validation, allowed
+   store, thumbprint verification, optional old-thumbprint backup/removal and
+   rollback); signed recipe catalog manifests, Java security properties and
+   OpenSSL config hardening are also implemented. Remaining work is automatic
+   finding-to-trust-store rotation targeting, additional certificate stores and
+   broader SSH PQC signature support.
 3. **Verification expansion:** finding/command verification, plan auto-close,
    scheduled background workers, post-change TLS/PQC handshake correlation and
    wave canary promotion/auto-rollback correlation are implemented; remaining

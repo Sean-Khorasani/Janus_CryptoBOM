@@ -24,6 +24,7 @@ const (
 	IDJavaSecurity       = "java.security_hardening"
 	IDOpenSSLConfig      = "openssl.config_hardening"
 	IDWindowsSchannel    = "windows.schannel_disable_legacy"
+	IDWindowsTrustStore  = "windows.trust_store_certificate"
 	recipeVersionV1      = 1
 	SchannelRegistryRoot = `HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL`
 )
@@ -141,6 +142,12 @@ func Catalog() []RecipeInfo {
 			Description: "Apply Schannel registry policy changes disabling SSL 2.0/3.0, TLS 1.0/1.1, RC4, 3DES and DES while enabling TLS 1.2.",
 			Service:     "windows-schannel-policy", PayloadSchema: "janus-schannel-json-v1",
 			AppliesWhen: "Windows Schannel registry finding for legacy protocol or cipher",
+		},
+		{
+			ID: IDWindowsTrustStore, Version: recipeVersionV1, Title: "Windows trust-store certificate import and rotation",
+			Description: "Validate a single PEM certificate, import it into an allowed Windows certificate store and optionally remove a superseded thumbprint with backup/rollback.",
+			Service:     "windows-trust-store", PayloadSchema: SchemaV1,
+			AppliesWhen: "Operator-initiated trust-store certificate rotation/import with PEM certificate and optional replace_thumbprint",
 		},
 	}
 }

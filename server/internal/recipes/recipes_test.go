@@ -8,8 +8,8 @@ import (
 
 func TestCatalogIsCompleteAndUnique(t *testing.T) {
 	cat := Catalog()
-	if len(cat) != 8 {
-		t.Fatalf("catalog size = %d, want 8", len(cat))
+	if len(cat) != 9 {
+		t.Fatalf("catalog size = %d, want 9", len(cat))
 	}
 	seen := map[string]bool{}
 	for _, info := range cat {

@@ -1225,6 +1225,12 @@ restart-required reload notice) (global `KexAlgorithms`/`Ciphers`/`MACs`/
 `HostKeyAlgorithms`/`PubkeyAcceptedAlgorithms` with hybrid PQ KEX, refusing
 Match-block partial edits) and `windows.schannel_disable_legacy` (legacy
 protocol/cipher disable, TLS 1.2 enable via existing Schannel JSON applier).
+`windows.trust_store_certificate` is an operator-initiated `janus-recipe-v1`
+recipe for signed Windows trust-store certificate import/rotation: its payload
+carries a single validated PEM `certificate_pem`, optional allowed `store` and
+optional `replace_thumbprint`; the agent verifies the SHA-1 thumbprint, imports
+the certificate, exports/removes the superseded certificate only after backup,
+checks post-migration TLS verification and rolls back both changes on failure.
 `GET /api/crisis/recipes/manifest` publishes the deterministic recipe catalog
 as canonical JSON signed with HMAC-SHA256 using the command signing key
 (`janus-recipe-catalog-v1`, `catalog_version`/`sha256`/`signature`, `503` when

@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use diffy::{apply, Patch};
 #[cfg(target_os = "windows")]
 use serde::Deserialize;
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +18,7 @@ use std::{
     process::Stdio,
 };
 use tokio::process::Command;
+use x509_parser::prelude::FromDer;
 
 #[derive(Clone)]
 pub struct MutationEngine {
@@ -507,28 +509,33 @@ impl MutationEngine {
     }
 
     async fn apply_windows_trust_store(&self, cmd: &MigrationCommand) -> Result<String> {
+        let request = parse_windows_trust_store_request(&cmd.patch_unified_diff, &cmd.config_path)?;
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = cmd;
+            let _ = (&request, cmd, self);
             anyhow::bail!("windows-trust-store mutation is only available on Windows");
         }
 
         #[cfg(target_os = "windows")]
         {
-            let store = normalize_windows_store(&cmd.config_path)?;
-            if !cmd.patch_unified_diff.contains("BEGIN CERTIFICATE") {
-                anyhow::bail!("windows-trust-store command requires PEM certificate payload in patch_unified_diff");
-            }
+            let store = request.store.clone();
             if cmd.dry_run {
-                return Ok(format!(
-                    "dry-run accepted: import certificate into Windows store {store}"
-                ));
+                return Ok(match &request.replace_thumbprint {
+                    Some(old) => format!(
+                        "dry-run accepted: import certificate {} into Windows store {} and remove old thumbprint {}",
+                        request.thumbprint_sha1, store, old
+                    ),
+                    None => format!(
+                        "dry-run accepted: import certificate {} into Windows store {}",
+                        request.thumbprint_sha1, store
+                    ),
+                });
             }
 
             fs::create_dir_all(&self.cfg.active.backup_dir).context("create backup directory")?;
             let cert_path = PathBuf::from(&self.cfg.active.backup_dir)
                 .join(format!("janus-cert-{}.cer", cmd.command_id));
-            fs::write(&cert_path, &cmd.patch_unified_diff)
+            fs::write(&cert_path, request.certificate_pem.as_bytes())
                 .with_context(|| format!("write certificate payload {}", cert_path.display()))?;
 
             let import_script = format!(
@@ -556,12 +563,61 @@ impl MutationEngine {
             if thumbprint.is_empty() {
                 anyhow::bail!("certificate import did not return a thumbprint");
             }
+            if !thumbprint.eq_ignore_ascii_case(&request.thumbprint_sha1) {
+                let _ = rollback_windows_cert(&store, &thumbprint).await;
+                anyhow::bail!(
+                    "imported certificate thumbprint {} did not match expected {}",
+                    thumbprint,
+                    request.thumbprint_sha1
+                );
+            }
 
-            let validate_script = format!(
-                "if (Test-Path 'Cert:\\{}\\{}') {{ 'present' }} else {{ exit 20 }}",
+            let old_backup_path = PathBuf::from(&self.cfg.active.backup_dir)
+                .join(format!("janus-cert-old-{}.cer", cmd.command_id));
+            let mut removed_old: Option<String> = None;
+            if let Some(old_thumb) = &request.replace_thumbprint {
+                let export_script = format!(
+                    "$old = Get-Item 'Cert:\\{}\\{}' -ErrorAction Stop; Export-Certificate -Cert $old -FilePath '{}' -Force | Out-Null; Remove-Item -Path 'Cert:\\{}\\{}' -Force; 'exported'",
+                    ps_escape(&store),
+                    ps_escape(old_thumb),
+                    ps_escape(&old_backup_path.display().to_string()),
+                    ps_escape(&store),
+                    ps_escape(old_thumb)
+                );
+                if let Err(err) = run(
+                    "powershell",
+                    &[
+                        "-NoProfile".into(),
+                        "-ExecutionPolicy".into(),
+                        "Bypass".into(),
+                        "-Command".into(),
+                        export_script,
+                    ],
+                )
+                .await
+                {
+                    let _ = rollback_windows_cert(&store, &thumbprint).await;
+                    anyhow::bail!(
+                        "failed to export/remove old certificate {} and rolled back import: {err:#}",
+                        old_thumb
+                    );
+                }
+                removed_old = Some(old_thumb.clone());
+            }
+
+            let mut validate_script = format!(
+                "$ok = Test-Path 'Cert:\\{}\\{}'",
                 ps_escape(&store),
                 ps_escape(&thumbprint)
             );
+            if let Some(old_thumb) = &removed_old {
+                validate_script.push_str(&format!(
+                    "; if (Test-Path 'Cert:\\{}\\{}') {{ $ok = $false }}",
+                    ps_escape(&store),
+                    ps_escape(old_thumb)
+                ));
+            }
+            validate_script.push_str("; if ($ok) { 'present' } else { exit 20 }");
             if let Err(err) = run(
                 "powershell",
                 &[
@@ -575,26 +631,37 @@ impl MutationEngine {
             .await
             {
                 let _ = rollback_windows_cert(&store, &thumbprint).await;
+                if removed_old.is_some() && old_backup_path.exists() {
+                    let _ = restore_windows_cert_from_backup(&store, &old_backup_path).await;
+                }
                 anyhow::bail!("certificate validation failed and rollback was attempted: {err:#}");
             }
 
             if !self.cfg.network_targets.is_empty() {
                 let has_tls_targets = self.cfg.network_targets.iter().any(|t| !t.ends_with(":80"));
-                if has_tls_targets {
-                    if verify_post_migration(&cmd.target_service, &self.cfg)
+                if has_tls_targets
+                    && verify_post_migration(&cmd.target_service, &self.cfg)
                         .await
                         .is_none()
-                    {
-                        let _ = rollback_windows_cert(&store, &thumbprint).await;
-                        anyhow::bail!("post-migration TLS handshake verification failed; certificate import rolled back");
+                {
+                    let _ = rollback_windows_cert(&store, &thumbprint).await;
+                    if removed_old.is_some() && old_backup_path.exists() {
+                        let _ = restore_windows_cert_from_backup(&store, &old_backup_path).await;
                     }
+                    anyhow::bail!("post-migration TLS handshake verification failed; certificate import rolled back");
                 }
             }
 
-            Ok(format!(
-                "certificate imported into Windows store {} with thumbprint {}",
-                store, thumbprint
-            ))
+            Ok(match removed_old {
+                Some(old) => format!(
+                    "certificate imported into Windows store {} with thumbprint {} and rotated out old thumbprint {}",
+                    store, thumbprint, old
+                ),
+                None => format!(
+                    "certificate imported into Windows store {} with thumbprint {}",
+                    store, thumbprint
+                ),
+            })
         }
     }
 
@@ -661,6 +728,135 @@ impl MutationEngine {
                 changes.len()
             ))
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WindowsTrustStoreRequest {
+    store: String,
+    certificate_pem: String,
+    thumbprint_sha1: String,
+    replace_thumbprint: Option<String>,
+}
+
+fn normalize_windows_thumbprint(raw: &str) -> Result<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != ':' && *c != '-')
+        .collect();
+    if cleaned.len() != 40 || !cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
+        anyhow::bail!("replace_thumbprint must be a 40-character hex SHA-1 thumbprint");
+    }
+    Ok(cleaned.to_ascii_uppercase())
+}
+
+fn validate_windows_trust_store_pem(raw: &str) -> Result<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 * 1024 {
+        anyhow::bail!("windows-trust-store certificate PEM must be 1-65536 bytes");
+    }
+    if trimmed.to_ascii_uppercase().contains("PRIVATE KEY") {
+        anyhow::bail!("windows-trust-store payload must not contain private key material");
+    }
+    if !trimmed.starts_with("-----BEGIN CERTIFICATE-----")
+        || !trimmed.ends_with("-----END CERTIFICATE-----")
+        || trimmed.matches("-----BEGIN ").count() != 1
+        || trimmed.matches("-----END ").count() != 1
+    {
+        anyhow::bail!(
+            "windows-trust-store certificate payload must contain exactly one PEM CERTIFICATE block"
+        );
+    }
+    let (_, pem) = x509_parser::pem::parse_x509_pem(trimmed.as_bytes())
+        .map_err(|err| anyhow::anyhow!("parse PEM certificate: {err:?}"))?;
+    if !pem.label.eq_ignore_ascii_case("CERTIFICATE") {
+        anyhow::bail!("windows-trust-store payload must be a CERTIFICATE PEM block");
+    }
+    x509_parser::certificate::X509Certificate::from_der(&pem.contents)
+        .map_err(|err| anyhow::anyhow!("parse X.509 certificate: {err:?}"))?;
+    let digest = Sha1::digest(&pem.contents);
+    Ok((trimmed.to_string(), hex::encode_upper(digest)))
+}
+
+fn parse_windows_trust_store_request(
+    payload: &str,
+    config_path: &str,
+) -> Result<WindowsTrustStoreRequest> {
+    if payload.len() > 128 * 1024 {
+        anyhow::bail!("windows-trust-store payload exceeds 131072 bytes");
+    }
+    let trimmed = payload.trim();
+    if trimmed.starts_with('{') {
+        let doc: serde_json::Value =
+            serde_json::from_str(trimmed).context("parse windows trust store recipe")?;
+        let schema = doc
+            .get("schema")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        if schema != crate::recipe::RECIPE_SCHEMA_V1 {
+            anyhow::bail!("unsupported recipe schema {schema:?}");
+        }
+        let recipe_id = doc
+            .get("recipe_id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let version = doc
+            .get("version")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        if recipe_id != "windows.trust_store_certificate" || version != 1 {
+            anyhow::bail!("unsupported recipe {recipe_id} v{version}");
+        }
+        let params = doc
+            .get("parameters")
+            .and_then(serde_json::Value::as_object)
+            .context("windows trust store recipe requires parameters")?;
+        for key in params.keys() {
+            if !matches!(
+                key.as_str(),
+                "store" | "certificate_pem" | "replace_thumbprint"
+            ) {
+                anyhow::bail!("unsupported windows trust store recipe parameter {key}");
+            }
+        }
+        let store_raw = params
+            .get("store")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(config_path);
+        let store = normalize_windows_store(store_raw)?;
+        let cert_raw = params
+            .get("certificate_pem")
+            .and_then(serde_json::Value::as_str)
+            .context("windows trust store recipe requires certificate_pem")?;
+        let (pem, thumbprint_sha1) = validate_windows_trust_store_pem(cert_raw)?;
+        let replace_thumbprint = match params.get("replace_thumbprint") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(raw)) if raw.trim().is_empty() => None,
+            Some(serde_json::Value::String(raw)) => Some(normalize_windows_thumbprint(raw)?),
+            _ => anyhow::bail!("replace_thumbprint must be a 40-character hex SHA-1 thumbprint"),
+        };
+        if replace_thumbprint.as_deref() == Some(thumbprint_sha1.as_str()) {
+            anyhow::bail!(
+                "replace_thumbprint must differ from the imported certificate thumbprint"
+            );
+        }
+        Ok(WindowsTrustStoreRequest {
+            store,
+            certificate_pem: pem,
+            thumbprint_sha1,
+            replace_thumbprint,
+        })
+    } else {
+        let store = normalize_windows_store(config_path)?;
+        let (pem, thumbprint_sha1) = validate_windows_trust_store_pem(payload)?;
+        Ok(WindowsTrustStoreRequest {
+            store,
+            certificate_pem: pem,
+            thumbprint_sha1,
+            replace_thumbprint: None,
+        })
     }
 }
 
@@ -1023,7 +1219,6 @@ async fn rollback_windows_cert(store: &str, thumbprint: &str) -> Result<String> 
     .await
 }
 
-#[cfg(target_os = "windows")]
 fn normalize_windows_store(raw: &str) -> Result<String> {
     let trimmed = raw.trim().trim_matches('\\').replace('/', "\\");
     let allowed = [
@@ -1043,6 +1238,26 @@ fn normalize_windows_store(raw: &str) -> Result<String> {
 #[cfg(target_os = "windows")]
 fn ps_escape(s: &str) -> String {
     s.replace('\'', "''")
+}
+
+#[cfg(target_os = "windows")]
+async fn restore_windows_cert_from_backup(store: &str, backup: &Path) -> Result<String> {
+    let script = format!(
+        "Import-Certificate -FilePath '{}' -CertStoreLocation 'Cert:\\{}' | Out-Null; 'restored'",
+        ps_escape(&backup.display().to_string()),
+        ps_escape(store)
+    );
+    run(
+        "powershell",
+        &[
+            "-NoProfile".into(),
+            "-ExecutionPolicy".into(),
+            "Bypass".into(),
+            "-Command".into(),
+            script,
+        ],
+    )
+    .await
 }
 
 async fn run(program: &str, args: &[String]) -> Result<String> {
@@ -1305,12 +1520,17 @@ async fn verify_post_migration(
 
 #[cfg(test)]
 mod tests {
-    use super::{atomic_write, canonical_command, rollback_file, MutationEngine};
+    use super::{
+        atomic_write, canonical_command, parse_windows_trust_store_request, rollback_file,
+        MutationEngine,
+    };
     use crate::{
         config::AgentConfig,
         proto::{MigrationCommand, MigrationState},
     };
     use hmac::{Hmac, Mac};
+    use sha1::Sha1;
+    use sha2::Digest;
     use sha2::Sha256;
     use std::{fs, path::PathBuf};
 
@@ -1901,6 +2121,102 @@ mod tests {
             engine.command_too_old(&cmd).is_none(),
             "window disabled accepts anything"
         );
+    }
+
+    #[test]
+    fn windows_trust_store_recipe_parsing_and_validation() {
+        use base64::Engine;
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/ocsp_cert_vector.json"))
+                .expect("fixture json");
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(fixture["issuer_der_b64"].as_str().expect("issuer_der_b64"))
+            .expect("decode fixture cert");
+        let pem = format!(
+            "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
+            base64::engine::general_purpose::STANDARD.encode(&der)
+        );
+        let expected_thumb = hex::encode_upper(Sha1::digest(&der));
+
+        let legacy = parse_windows_trust_store_request(&pem, "LocalMachine\\Root")
+            .expect("legacy raw PEM request");
+        assert_eq!(legacy.store, "LocalMachine\\Root");
+        assert_eq!(legacy.thumbprint_sha1, expected_thumb);
+        assert!(legacy.replace_thumbprint.is_none());
+        assert_eq!(legacy.certificate_pem, pem);
+
+        let old_thumb = if expected_thumb == "00".repeat(20) {
+            "11".repeat(20)
+        } else {
+            "00".repeat(20)
+        };
+        let recipe = serde_json::json!({
+            "schema": crate::recipe::RECIPE_SCHEMA_V1,
+            "recipe_id": "windows.trust_store_certificate",
+            "version": 1,
+            "parameters": {
+                "store": "CurrentUser\\Root",
+                "certificate_pem": pem,
+                "replace_thumbprint": old_thumb
+            }
+        });
+        let parsed = parse_windows_trust_store_request(&recipe.to_string(), "ignored")
+            .expect("recipe request");
+        assert_eq!(parsed.store, "CurrentUser\\Root");
+        assert_eq!(
+            parsed.replace_thumbprint.as_deref(),
+            Some(old_thumb.as_str())
+        );
+        assert_eq!(parsed.thumbprint_sha1, expected_thumb);
+
+        let spaced_old: Vec<String> = old_thumb
+            .as_bytes()
+            .chunks(2)
+            .map(|chunk| String::from_utf8_lossy(chunk).to_string())
+            .collect();
+        let spaced_recipe = recipe.to_string().replace(
+            &format!("\"{old_thumb}\""),
+            &format!("\"{}\"", spaced_old.join(":")),
+        );
+        let spaced = parse_windows_trust_store_request(&spaced_recipe, "ignored")
+            .expect("formatted old thumbprint");
+        assert_eq!(spaced.replace_thumbprint, Some(old_thumb.clone()));
+
+        // Legacy config_path cannot select arbitrary stores.
+        assert!(parse_windows_trust_store_request(&pem, "LocalMachine\\Disallowed").is_err());
+        // Recipe validation failures.
+        let mut bad = recipe.clone();
+        bad["schema"] = serde_json::json!("wrong-schema");
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["recipe_id"] = serde_json::json!("windows.other");
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["version"] = serde_json::json!(2);
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["parameters"]["extra"] = serde_json::json!(true);
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["parameters"]["store"] = serde_json::json!("LocalMachine\\Disallowed");
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["parameters"]["certificate_pem"] =
+            serde_json::json!("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----");
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["parameters"]["certificate_pem"] = serde_json::json!(format!("{pem}\n{pem}"));
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["parameters"]["certificate_pem"] =
+            serde_json::json!("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----");
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["parameters"]["replace_thumbprint"] = serde_json::json!(expected_thumb);
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
+        let mut bad = recipe.clone();
+        bad["parameters"]["replace_thumbprint"] = serde_json::json!("not-a-thumbprint");
+        assert!(parse_windows_trust_store_request(&bad.to_string(), "ignored").is_err());
     }
 
     #[tokio::test]
