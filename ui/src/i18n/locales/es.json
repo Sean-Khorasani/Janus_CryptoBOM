@@ -109,5 +109,8 @@
   "coverage.never": "nunca",
   "coverage.stale": "(obsoleto)",
   "coverage.none": "ninguno",
-  "label.none": "Ninguno"
+  "label.none": "Ninguno",
+  "header.contrast": "Contraste",
+  "header.contrast_high": "Alto",
+  "header.contrast_standard": "Estándar"
 }

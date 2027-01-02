@@ -129,6 +129,51 @@ function App() {
     localStorage.setItem("darkMode", theme === "dark" ? "true" : "false");
   }, [theme]);
 
+  const [highContrast, setHighContrast] = useState(() => {
+    try {
+      const saved = localStorage.getItem("janus_contrast");
+      if (saved === "high") return true;
+      if (saved === "standard") return false;
+    } catch {
+      // storage may be unavailable; fall back to the system preference
+    }
+    try {
+      return window.matchMedia?.("(prefers-contrast: more)").matches ?? false;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-contrast", highContrast ? "high" : "standard");
+  }, [highContrast]);
+
+  useEffect(() => {
+    const media = window.matchMedia?.("(prefers-contrast: more)");
+    if (!media?.addEventListener) return;
+    const onChange = (event: MediaQueryListEvent) => {
+      try {
+        if (localStorage.getItem("janus_contrast") === null) setHighContrast(event.matches);
+      } catch {
+        setHighContrast(event.matches);
+      }
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  const toggleHighContrast = () => {
+    setHighContrast(previous => {
+      const next = !previous;
+      try {
+        localStorage.setItem("janus_contrast", next ? "high" : "standard");
+      } catch {
+        // storage may be unavailable; switching still applies for this session
+      }
+      return next;
+    });
+  };
+
   // Safety Score is server-authoritative (Overview computes it from open findings with a
   // lifecycle-aware formula and publishes readiness_breakdown for explainability).
   const effectiveScore = score;
@@ -209,9 +254,6 @@ function App() {
           </nav>
 
           <div className="flex items-center gap-3">
-            {/* Locale switcher hidden for now: English-only until RTL + full
-                translation coverage land (see PROJECT-REVIEW.md rec 2 / B4). */}
-
             <button
               onClick={() => setTheme(t => t === "dark" ? "light" : "dark")}
               className="dark-mode-toggle h-9 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a] flex items-center gap-2"
@@ -220,6 +262,16 @@ function App() {
               aria-label={`Theme: ${theme === "dark" ? "Dark" : "Light"} - switch to ${theme === "dark" ? "light" : "dark"} mode`}
             >
               Theme: {theme === "dark" ? "Dark" : "Light"}
+            </button>
+            <button
+              onClick={toggleHighContrast}
+              className="high-contrast-toggle h-9 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a] flex items-center gap-2"
+              data-action="toggle-high-contrast"
+              type="button"
+              aria-pressed={highContrast}
+              aria-label={`${t("header.contrast")}: ${highContrast ? t("header.contrast_high") : t("header.contrast_standard")}`}
+            >
+              {t("header.contrast")}: {highContrast ? t("header.contrast_high") : t("header.contrast_standard")}
             </button>
           </div>
         </div>

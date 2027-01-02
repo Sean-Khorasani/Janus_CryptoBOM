@@ -251,3 +251,254 @@ button, input, textarea, select {
 [data-theme='dark'] .bg-black\/40 {
   background-color: rgba(0, 0, 0, 0.55);
 }
+
+/* ---------------------------------------------------------------------------
+   High-contrast accessibility mode (user toggle or prefers-contrast: more)
+   Overrides semantic CSS variables, flattens light arbitrary Tailwind
+   backgrounds/dark text/borders, and strengthens focus rings. Component
+   surfaces use both explicit hex tokens and dark: variants; the dark variant
+   rules below normalize those in dark high-contrast mode. When adding new
+   arbitrary light background/dark text/border palette classes to components,
+   extend the token lists below so high-contrast mode keeps the same contrast.
+   --------------------------------------------------------------------------- */
+[data-contrast='high'] {
+  --color-bg: #ffffff;
+  --color-surface: #ffffff;
+  --color-border: #000000;
+  --color-text-primary: #000000;
+  --color-text-muted: #1a1a1a;
+  --color-text-dim: #000000;
+  --color-subtle: #f2f2f2;
+  --color-hover: #e6e6e6;
+  --color-accent: #005a2f;
+  --color-accent-subtle: #e6f5ec;
+  --color-danger: #8a0000;
+  --color-danger-subtle: #fff0f0;
+  --color-warning: #5c2d00;
+  --color-warning-subtle: #fff5db;
+  --color-info: #003c8f;
+  --color-info-subtle: #eaf1ff;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+}
+
+[data-theme='dark'][data-contrast='high'] {
+  --color-bg: #000000;
+  --color-surface: #000000;
+  --color-border: #ffffff;
+  --color-text-primary: #ffffff;
+  --color-text-muted: #f0f0f0;
+  --color-text-dim: #ffffff;
+  --color-subtle: #141414;
+  --color-hover: #222222;
+  --color-accent: #8ff0b8;
+  --color-accent-subtle: #001a0e;
+  --color-danger: #ffb4b4;
+  --color-danger-subtle: #2a0000;
+  --color-warning: #ffd166;
+  --color-warning-subtle: #2a1c00;
+  --color-info: #9ecbff;
+  --color-info-subtle: #001a3d;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+}
+
+[data-contrast='high'] [class~="bg-[#4ade80]"],
+[data-contrast='high'] [class~="bg-[#bbf0d6]"],
+[data-contrast='high'] [class~="bg-[#bfdbfe]"],
+[data-contrast='high'] [class~="bg-[#d4ebd0]"],
+[data-contrast='high'] [class~="bg-[#dbeafe]"],
+[data-contrast='high'] [class~="bg-[#dfe5dc]"],
+[data-contrast='high'] [class~="bg-[#dff3e9]"],
+[data-contrast='high'] [class~="bg-[#e0e7ff]"],
+[data-contrast='high'] [class~="bg-[#e0f0e4]"],
+[data-contrast='high'] [class~="bg-[#e7f4ec]"],
+[data-contrast='high'] [class~="bg-[#e8eef9]"],
+[data-contrast='high'] [class~="bg-[#ecfdf3]"],
+[data-contrast='high'] [class~="bg-[#edf1ea]"],
+[data-contrast='high'] [class~="bg-[#edf7ef]"],
+[data-contrast='high'] [class~="bg-[#eef2ec]"],
+[data-contrast='high'] [class~="bg-[#eef7f0]"],
+[data-contrast='high'] [class~="bg-[#eefaf4]"],
+[data-contrast='high'] [class~="bg-[#f1f5f9]"],
+[data-contrast='high'] [class~="bg-[#f4f6f2]"],
+[data-contrast='high'] [class~="bg-[#f5f0dd]"],
+[data-contrast='high'] [class~="bg-[#f7f8f5]"],
+[data-contrast='high'] [class~="bg-[#f7f9f6]"],
+[data-contrast='high'] [class~="bg-[#fdecec]"],
+[data-contrast='high'] [class~="bg-[#fee2e2]"],
+[data-contrast='high'] [class~="bg-[#fef3c7]"],
+[data-contrast='high'] [class~="bg-[#fefce8]"],
+[data-contrast='high'] [class~="bg-[#ffd166]"],
+[data-contrast='high'] [class~="bg-[#ffe2d6]"],
+[data-contrast='high'] [class~="bg-[#ffe3dc]"],
+[data-contrast='high'] [class~="bg-[#ffe9e0]"],
+[data-contrast='high'] [class~="bg-[#fff0d6]"],
+[data-contrast='high'] [class~="bg-[#fff4ee]"],
+[data-contrast='high'] [class~="bg-[#fff7e6]"],
+[data-contrast='high'] [class~="bg-[#fff8e8]"],
+[data-contrast='high'] [class~="bg-[#fffaf0]"],
+[data-contrast='high'] [class~="bg-[#fffbeb]"],
+[data-contrast='high'] [class~="bg-amber-100"],
+[data-contrast='high'] [class~="bg-blue-100"],
+[data-contrast='high'] [class~="bg-gray-100"],
+[data-contrast='high'] [class~="bg-gray-50"],
+[data-contrast='high'] [class~="bg-green-100"],
+[data-contrast='high'] [class~="bg-green-50"],
+[data-contrast='high'] [class~="bg-orange-100"],
+[data-contrast='high'] [class~="bg-red-100"],
+[data-contrast='high'] [class~="bg-red-50"],
+[data-contrast='high'] [class~="bg-sky-100"],
+[data-contrast='high'] [class~="bg-violet-100"],
+[data-contrast='high'] [class~="bg-white"],
+[data-contrast='high'] [class~="bg-yellow-100"] {
+  background-color: var(--color-surface) !important;
+}
+
+[data-contrast='high'] [class~="text-[#08734d]"],
+[data-contrast='high'] [class~="text-[#096b45]"],
+[data-contrast='high'] [class~="text-[#0e6b4a]"],
+[data-contrast='high'] [class~="text-[#0f4227]"],
+[data-contrast='high'] [class~="text-[#0f6847]"],
+[data-contrast='high'] [class~="text-[#11845b]"],
+[data-contrast='high'] [class~="text-[#161a17]"],
+[data-contrast='high'] [class~="text-[#17211c]"],
+[data-contrast='high'] [class~="text-[#17603a]"],
+[data-contrast='high'] [class~="text-[#1a0f0d]"],
+[data-contrast='high'] [class~="text-[#1e40af]"],
+[data-contrast='high'] [class~="text-[#287243]"],
+[data-contrast='high'] [class~="text-[#2a3a30]"],
+[data-contrast='high'] [class~="text-[#2a6034]"],
+[data-contrast='high'] [class~="text-[#2d5a8b]"],
+[data-contrast='high'] [class~="text-[#2f6638]"],
+[data-contrast='high'] [class~="text-[#2f6fed]"],
+[data-contrast='high'] [class~="text-[#34d270]"],
+[data-contrast='high'] [class~="text-[#3730a3]"],
+[data-contrast='high'] [class~="text-[#3a2a00]"],
+[data-contrast='high'] [class~="text-[#3a7d44]"],
+[data-contrast='high'] [class~="text-[#3da06a]"],
+[data-contrast='high'] [class~="text-[#475569]"],
+[data-contrast='high'] [class~="text-[#49504a]"],
+[data-contrast='high'] [class~="text-[#4d594f]"],
+[data-contrast='high'] [class~="text-[#60a5fa]"],
+[data-contrast='high'] [class~="text-[#697469]"],
+[data-contrast='high'] [class~="text-[#6b4e0a]"],
+[data-contrast='high'] [class~="text-[#6b7e6f]"],
+[data-contrast='high'] [class~="text-[#713f12]"],
+[data-contrast='high'] [class~="text-[#725600]"],
+[data-contrast='high'] [class~="text-[#78350f]"],
+[data-contrast='high'] [class~="text-[#7a3e00]"],
+[data-contrast='high'] [class~="text-[#7fb0e8]"],
+[data-contrast='high'] [class~="text-[#8a6d3b]"],
+[data-contrast='high'] [class~="text-[#8b1d27]"],
+[data-contrast='high'] [class~="text-[#8b2d16]"],
+[data-contrast='high'] [class~="text-[#8b5cf6]"],
+[data-contrast='high'] [class~="text-[#8fa991]"],
+[data-contrast='high'] [class~="text-[#92400e]"],
+[data-contrast='high'] [class~="text-[#94a3b8]"],
+[data-contrast='high'] [class~="text-[#991b1b]"],
+[data-contrast='high'] [class~="text-[#9a5b00]"],
+[data-contrast='high'] [class~="text-[#9aa69c]"],
+[data-contrast='high'] [class~="text-[#a0afa3]"],
+[data-contrast='high'] [class~="text-[#a14a30]"],
+[data-contrast='high'] [class~="text-[#a15c00]"],
+[data-contrast='high'] [class~="text-[#a78bfa]"],
+[data-contrast='high'] [class~="text-[#a8bbab]"],
+[data-contrast='high'] [class~="text-[#b42318]"],
+[data-contrast='high'] [class~="text-[#b45309]"],
+[data-contrast='high'] [class~="text-[#d33f49]"],
+[data-contrast='high'] [class~="text-[#d9b45a]"],
+[data-contrast='high'] [class~="text-[#d9b566]"],
+[data-contrast='high'] [class~="text-[#e27d1d]"],
+[data-contrast='high'] [class~="text-[#f0a08c]"],
+[data-contrast='high'] [class~="text-[#f59e0b]"],
+[data-contrast='high'] [class~="text-[#f87171]"],
+[data-contrast='high'] [class~="text-[#fb923c]"],
+[data-contrast='high'] [class~="text-amber-500"],
+[data-contrast='high'] [class~="text-amber-800"],
+[data-contrast='high'] [class~="text-blue-600"],
+[data-contrast='high'] [class~="text-blue-700"],
+[data-contrast='high'] [class~="text-blue-800"],
+[data-contrast='high'] [class~="text-gray-400"],
+[data-contrast='high'] [class~="text-gray-500"],
+[data-contrast='high'] [class~="text-gray-600"],
+[data-contrast='high'] [class~="text-gray-700"],
+[data-contrast='high'] [class~="text-green-400"],
+[data-contrast='high'] [class~="text-green-600"],
+[data-contrast='high'] [class~="text-green-700"],
+[data-contrast='high'] [class~="text-green-800"],
+[data-contrast='high'] [class~="text-orange-500"],
+[data-contrast='high'] [class~="text-orange-800"],
+[data-contrast='high'] [class~="text-red-600"],
+[data-contrast='high'] [class~="text-red-700"],
+[data-contrast='high'] [class~="text-red-800"],
+[data-contrast='high'] [class~="text-sky-800"],
+[data-contrast='high'] [class~="text-violet-800"],
+[data-contrast='high'] [class~="text-yellow-800"] {
+  color: var(--color-text-primary) !important;
+}
+
+[data-contrast='high'] [class~="border-[#11845b]"],
+[data-contrast='high'] [class~="border-[#17211c]"],
+[data-contrast='high'] [class~="border-[#1e40af]"],
+[data-contrast='high'] [class~="border-[#22302a]"],
+[data-contrast='high'] [class~="border-[#2a3a30]"],
+[data-contrast='high'] [class~="border-[#2a3a32]"],
+[data-contrast='high'] [class~="border-[#2f6638]"],
+[data-contrast='high'] [class~="border-[#2f6fed]"],
+[data-contrast='high'] [class~="border-[#3a4a42]"],
+[data-contrast='high'] [class~="border-[#3da06a]"],
+[data-contrast='high'] [class~="border-[#5a2a22]"],
+[data-contrast='high'] [class~="border-[#5a4720]"],
+[data-contrast='high'] [class~="border-[#60a5fa]"],
+[data-contrast='high'] [class~="border-[#b7efd4]"],
+[data-contrast='high'] [class~="border-[#bcd5c2]"],
+[data-contrast='high'] [class~="border-[#cbd5c7]"],
+[data-contrast='high'] [class~="border-[#cfe3d4]"],
+[data-contrast='high'] [class~="border-[#d33f49]"],
+[data-contrast='high'] [class~="border-[#dfe5dc]"],
+[data-contrast='high'] [class~="border-[#edf1ea]"],
+[data-contrast='high'] [class~="border-[#efb7a5]"],
+[data-contrast='high'] [class~="border-[#efd2c8]"],
+[data-contrast='high'] [class~="border-[#f0d8a8]"],
+[data-contrast='high'] [class~="border-[#f3c3b3]"],
+[data-contrast='high'] [class~="border-[#f59e0b]"],
+[data-contrast='high'] [class~="border-[#f87171]"],
+[data-contrast='high'] [class~="border-gray-200"],
+[data-contrast='high'] [class~="border-green-200"],
+[data-contrast='high'] [class~="border-green-300"],
+[data-contrast='high'] [class~="border-green-800"],
+[data-contrast='high'] [class~="border-red-200"],
+[data-contrast='high'] [class~="border-red-300"] {
+  border-color: var(--color-border) !important;
+}
+
+[data-contrast='high'] [class*="hover:bg-[#"]:hover,
+[data-contrast='high'] [class~="hover:bg-white"]:hover {
+  background-color: var(--color-hover) !important;
+}
+
+[data-theme='dark'][data-contrast='high'] [class*="dark:bg-[#"] {
+  background-color: #000000 !important;
+}
+
+[data-theme='dark'][data-contrast='high'] [class*="dark:text-[#"] {
+  color: #ffffff !important;
+}
+
+[data-theme='dark'][data-contrast='high'] [class*="dark:border-[#"] {
+  border-color: #ffffff !important;
+}
+
+[data-contrast='high'] *:focus-visible {
+  outline: 3px solid var(--color-info);
+  outline-offset: 2px;
+}
+
+[data-contrast='high'] .severity-badge {
+  background-color: var(--color-surface) !important;
+  color: var(--color-text-primary) !important;
+  border: 2px solid var(--color-border);
+}

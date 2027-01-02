@@ -109,5 +109,8 @@
   "coverage.never": "从未",
   "coverage.stale": "（过期）",
   "coverage.none": "无",
-  "label.none": "无"
+  "label.none": "无",
+  "header.contrast": "对比度",
+  "header.contrast_high": "高",
+  "header.contrast_standard": "标准"
 }

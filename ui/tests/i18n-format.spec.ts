@@ -129,6 +129,7 @@ test.describe("localized dashboard rendering", () => {
     await expect(page.locator("html")).toHaveAttribute("lang", "fa");
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
     await expect(page.getByTestId("locale-select")).toHaveAttribute("aria-label", "زبان");
+    await expect(page.locator('[data-action="toggle-high-contrast"]')).toHaveAttribute("aria-label", "کنتراست: استاندارد");
     await expect(page.getByText("گراف قرارگیری رمزنگاری و کنترل مهاجرت PQC")).toBeVisible();
     await expect(page.getByText("دارایی‌های تحت رصد", { exact: true })).toBeVisible();
     await expect(page.getByText("۱٬۲۳۴٬۵۶۷", { exact: true }).first()).toBeVisible();

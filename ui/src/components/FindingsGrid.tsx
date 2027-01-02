@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { X, ChevronDown, ChevronUp, Clock } from "lucide-react";
+import { X, ChevronDown, ChevronUp, Clock, ShieldAlert, AlertTriangle, Diamond, Circle, Info } from "lucide-react";
 import { Finding, ComponentRecord, Asset } from "../hooks/useApi";
 import { FocusTrap } from "../a11y/FocusTrap";
 import { openAuthenticatedResource } from "../authenticatedResource";
@@ -11,7 +11,24 @@ export function SeverityBadge({ severity }: { severity: number }) {
   const { t } = useI18n();
   const label = severity >= 5 ? t("label.critical") : severity === 4 ? t("label.high") : severity === 3 ? t("label.medium") : severity === 2 ? t("label.low") : t("label.info");
   const color = severity >= 5 ? "bg-[#d33f49] text-white" : severity === 4 ? "bg-[#b45309] text-white" : severity === 3 ? "bg-[#ffd166] text-[#3a2a00]" : "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]";
-  return <span className={`rounded px-2 py-1 text-xs font-medium ${color}`} data-severity={severity}>{label}</span>;
+  const icon = severity >= 5
+    ? <ShieldAlert size={12} aria-hidden="true" />
+    : severity === 4
+      ? <AlertTriangle size={12} aria-hidden="true" />
+      : severity === 3
+        ? <Diamond size={12} aria-hidden="true" />
+        : severity === 2
+          ? <Circle size={12} aria-hidden="true" />
+          : <Info size={12} aria-hidden="true" />;
+  return (
+    <span
+      className={`severity-badge inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium ${color}`}
+      data-severity={severity}
+    >
+      {icon}
+      {label}
+    </span>
+  );
 }
 
 export function UsageContextBadge({ description }: { description: string }) {

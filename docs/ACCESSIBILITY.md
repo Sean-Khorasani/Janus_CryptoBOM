@@ -24,12 +24,26 @@ workflows.
   English/fallback string without breaking layout. `ui/tests/i18n-format.spec.ts`
   covers formatter behaviour in all four locales plus localized
   Overview/coverage rendering, Persian RTL and axe checks.
+- A header **Contrast** toggle switches between standard and high-contrast
+  palettes (`html[data-contrast="high"]`), persists the explicit choice in
+  localStorage, and honors `prefers-contrast: more` initially (including live
+  system changes until the user saves a preference). High-contrast light and
+  dark themes strengthen borders/focus outlines, remove shadow reliance and
+  override low-contrast arbitrary palette colors. Severity badges pair
+  localized text with distinct shape icons (shield for critical, triangle for
+  high, diamond for medium, circle for low, info for informational and below)
+  so severity is not conveyed by color alone; `ui/tests/high-contrast.spec.ts`
+  covers toggle persistence, system preference precedence and axe
+  serious/critical checks in both high-contrast themes.
 - Automated `@axe-core/playwright` checks (`ui/tests/accessibility.spec.ts`)
   scan Overview, Fleet Command, Settings & Admin and Compliance in light and
   dark themes and fail on any serious/critical WCAG violation; recent fixes
   removed nested interactive table-row controls, added accessible names for
   filter selects/download buttons, and raised low-contrast badge, dark-theme
-  tab and last-seen text colors. These checks do not replace a formal external
+  tab and last-seen text colors. `ui/tests/i18n-visual.spec.ts` captures
+  per-locale Overview screenshots (`en`, `fa`, `zh`, `es`) as Playwright test
+  artifacts and verifies localized labels, direction, PNG dimensions and
+  distinct locale output. These checks do not replace a formal external
   WCAG 2.2 AA audit or manual screen-reader review, which remain to be done;
   treat conformance as an ongoing goal rather than a certified state.
 - Complex visualizations (crypto-exposure graph, dashboards) have textual

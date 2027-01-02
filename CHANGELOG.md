@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- High-contrast accessibility mode and color-independent severity cues
+  (JT-058): added a persisted header **Contrast** toggle
+  (`data-contrast="high"` on the document element) that honors
+  `prefers-contrast: more` until an explicit preference is saved, with
+  high-contrast light/dark CSS palettes, stronger focus outlines/borders,
+  shadow removal and palette overrides for arbitrary component colors; new
+  `header.contrast*` keys in all four locales. Severity badges now pair
+  localized text with distinct shape icons (shield/triangle/diamond/circle/
+  info) and expose `severity-badge` styling in high contrast. Tests:
+  `ui/tests/high-contrast.spec.ts` covers toggle/persistence, system
+  preference precedence, golden computed colors and axe serious/critical
+  zero in light and dark high contrast; `ui/tests/i18n-visual.spec.ts`
+  captures distinct en/fa/zh/es Overview screenshots as Playwright artifacts
+  with localized-label, direction, PNG dimension and uniqueness assertions.
+  Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Locale-aware date/number formatting and component localization (JT-058):
   added `ui/src/i18n/format.ts` and `useFormat()` with cached `Intl`
   formatters bound to the active locale (`en-US`, `fa-IR`, `zh-CN`, `es-ES`)

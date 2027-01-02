@@ -109,5 +109,8 @@
   "coverage.never": "هرگز",
   "coverage.stale": "(کهنه)",
   "coverage.none": "هیچ",
-  "label.none": "هیچ"
+  "label.none": "هیچ",
+  "header.contrast": "کنتراست",
+  "header.contrast_high": "بالا",
+  "header.contrast_standard": "استاندارد"
 }
