@@ -1,13 +1,18 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/janus-cbom/janus/server/internal/crisis"
 	"github.com/janus-cbom/janus/server/internal/store"
@@ -37,6 +42,7 @@ type crisisDrillResponse struct {
 	DrillID          string                   `json:"drill_id"`
 	RunAt            time.Time                `json:"run_at"`
 	TenantID         string                   `json:"tenant_id"`
+	RunBy            string                   `json:"run_by"`
 	Title            string                   `json:"title"`
 	Scenario         crisis.Scenario          `json:"scenario"`
 	Summary          crisis.Summary           `json:"summary"`
@@ -46,10 +52,14 @@ type crisisDrillResponse struct {
 	Persisted        bool                     `json:"persisted"`
 }
 
-// crisisDrill runs a read-only tabletop assessment of a scenario and returns
-// readiness checks for people, routing, policy and remediation paths. It never
-// persists a plan, queues commands, sends notifications or mutates policy.
+// crisisDrill handles GET /api/crisis/drills (history) and POST
+// /api/crisis/drills (run and persist a tabletop assessment). Drills never
+// create plans, queue commands, send notifications or mutate policy.
 func (a *API) crisisDrill(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		a.crisisDrillList(w, r)
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -198,24 +208,124 @@ func (a *API) crisisDrill(w http.ResponseWriter, r *http.Request) {
 
 	drillID := uuid.NewString()
 	actor := auditActor(r)
-	a.insertAudit(r, &store.AuditLog{
-		Username: actor,
-		Action:   "CRISIS_DRILL_RUN",
-		Details: fmt.Sprintf("drill_id=%s plan_id=none scenario=%s actions=%d services=%d ready=%t passed=%d warnings=%d failed=%d tenant=%s",
-			drillID, scenario.ID, len(assessment.Actions), len(assessment.BusinessServices),
-			readiness.Ready, readiness.Passed, readiness.Warnings, readiness.Failed, tenant),
-	})
-	writeJSON(w, http.StatusOK, crisisDrillResponse{
+	response := crisisDrillResponse{
 		SchemaVersion:    crisisDrillSchemaVersion,
 		DrillID:          drillID,
 		RunAt:            now,
 		TenantID:         tenant,
+		RunBy:            actor,
 		Title:            title,
 		Scenario:         assessment.Scenario,
 		Summary:          assessment.Summary,
 		BusinessServices: assessment.BusinessServices,
 		Actions:          assessment.Actions,
 		Readiness:        readiness,
-		Persisted:        false,
+		Persisted:        true,
+	}
+	report, err := json.Marshal(response)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	record := &store.CrisisDrill{
+		DrillID: drillID, TenantID: tenant, Actor: actor, Title: title, ScenarioID: scenario.ID,
+		Ready: readiness.Ready, Status: readiness.Status, Score: readiness.Score,
+		Passed: readiness.Passed, Warnings: readiness.Warnings, Failed: readiness.Failed,
+		Report: report, CreatedAt: now,
+	}
+	if err := a.store.CreateCrisisDrill(r.Context(), record); err != nil {
+		writeError(w, err)
+		return
+	}
+	a.insertAudit(r, &store.AuditLog{
+		Username: actor,
+		Action:   "CRISIS_DRILL_RUN",
+		Details: fmt.Sprintf("drill_id=%s plan_id=none scenario=%s actions=%d services=%d ready=%t passed=%d warnings=%d failed=%d persisted=true tenant=%s",
+			drillID, scenario.ID, len(assessment.Actions), len(assessment.BusinessServices),
+			readiness.Ready, readiness.Passed, readiness.Warnings, readiness.Failed, tenant),
 	})
+	writeJSON(w, http.StatusOK, response)
+}
+
+// crisisDrillList handles GET /api/crisis/drills?limit=.
+func (a *API) crisisDrillList(w http.ResponseWriter, r *http.Request) {
+	limit := 20
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be an integer between 1 and 100"})
+			return
+		}
+		limit = n
+	}
+	tenant := normalizeTenant(TenantFromContext(r.Context()))
+	drills, err := a.store.ListCrisisDrills(r.Context(), tenant, limit)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if drills == nil {
+		drills = []store.CrisisDrill{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"schema_version": crisisDrillSchemaVersion,
+		"drills":         drills,
+	})
+}
+
+// crisisDrillByID handles GET /api/crisis/drills/{drill_id} and
+// GET /api/crisis/drills/{drill_id}/export.
+func (a *API) crisisDrillByID(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/crisis/drills/"), "/")
+	if rest == "" {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "crisis drill not found"})
+		return
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) > 2 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "crisis drill not found"})
+		return
+	}
+	drillID, err := url.PathUnescape(parts[0])
+	if err != nil || drillID == "" || strings.Contains(drillID, "/") {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "crisis drill not found"})
+		return
+	}
+	export := false
+	if len(parts) == 2 {
+		if parts[1] != "export" {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "crisis drill route not found"})
+			return
+		}
+		export = true
+	}
+	tenant := normalizeTenant(TenantFromContext(r.Context()))
+	drill, err := a.store.GetCrisisDrill(r.Context(), tenant, drillID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "crisis drill not found"})
+		return
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if len(drill.Report) == 0 {
+		writeError(w, errors.New("crisis drill report is empty"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if export {
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="crisis-drill-%s.json"`, drill.DrillID))
+		a.insertAudit(r, &store.AuditLog{
+			Username: auditActor(r),
+			Action:   "CRISIS_DRILL_EXPORT",
+			Details:  fmt.Sprintf("drill_id=%s tenant=%s", drill.DrillID, tenant),
+		})
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(drill.Report)
 }

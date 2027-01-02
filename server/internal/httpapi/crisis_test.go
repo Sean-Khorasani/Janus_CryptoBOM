@@ -30,6 +30,8 @@ type crisisMockStore struct {
 	migrations       []store.Migration
 	plans            map[string]*crisis.Plan
 	planOrder        []string
+	drills           map[string]*store.CrisisDrill
+	drillOrder       []string
 	audits           []store.AuditLog
 	cases            []store.SOCCase
 	commands         []*pb.MigrationCommand
@@ -53,6 +55,7 @@ func newCrisisMockStore() *crisisMockStore {
 	now := time.Now().UTC()
 	return &crisisMockStore{
 		plans:          map[string]*crisis.Plan{},
+		drills:         map[string]*store.CrisisDrill{},
 		policyState:    map[string]string{},
 		policyProfiles: map[string]map[string]string{},
 		assets: []store.Asset{
@@ -455,6 +458,69 @@ func (m *crisisMockStore) RecentNotificationDelivery(_ context.Context, routeID,
 
 func (m *crisisMockStore) ListDueNotificationDeliveries(_ context.Context, _ int) ([]store.NotificationDelivery, error) {
 	return nil, nil
+}
+
+func (m *crisisMockStore) CreateCrisisDrill(_ context.Context, d *store.CrisisDrill) error {
+	if d == nil {
+		return fmt.Errorf("nil drill")
+	}
+	if d.DrillID == "" {
+		d.DrillID = fmt.Sprintf("drill-%d", len(m.drillOrder)+1)
+	}
+	c := *d
+	if c.TenantID == "" {
+		c.TenantID = "default"
+	}
+	if c.Status == "" {
+		c.Status = "gaps"
+	}
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = time.Now().UTC()
+	}
+	c.Report = append(json.RawMessage(nil), d.Report...)
+	d.CreatedAt = c.CreatedAt
+	m.drills[c.DrillID] = &c
+	m.drillOrder = append([]string{c.DrillID}, m.drillOrder...)
+	return nil
+}
+
+func (m *crisisMockStore) ListCrisisDrills(_ context.Context, tenant string, limit int) ([]store.CrisisDrill, error) {
+	if tenant == "" {
+		tenant = "default"
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	out := []store.CrisisDrill{}
+	for _, id := range m.drillOrder {
+		d := m.drills[id]
+		if d == nil || d.TenantID != tenant {
+			continue
+		}
+		c := *d
+		c.Report = nil
+		out = append(out, c)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (m *crisisMockStore) GetCrisisDrill(_ context.Context, tenant, drillID string) (*store.CrisisDrill, error) {
+	if tenant == "" {
+		tenant = "default"
+	}
+	d, ok := m.drills[drillID]
+	if !ok || d.TenantID != tenant {
+		return nil, pgx.ErrNoRows
+	}
+	c := *d
+	c.Report = append(json.RawMessage(nil), d.Report...)
+	return &c, nil
 }
 
 func newCrisisTestAPI(st *crisisMockStore) *API {
@@ -1979,13 +2045,24 @@ func TestCrisisVerifyTLSCorrelation(t *testing.T) {
 func TestCrisisDrillReadinessAndGuards(t *testing.T) {
 	st := newCrisisMockStore()
 	api := newCrisisTestAPI(st)
-	handler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisDrill))
-	do := func(method, body, role, tenant string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, "/api/crisis/drills", strings.NewReader(body))
+	drillHandler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisDrill))
+	itemHandler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisDrillByID))
+	request := func(handler http.Handler, method, path, body, role, tenant string) *httptest.ResponseRecorder {
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, path, reader)
 		req = req.WithContext(context.WithValue(context.WithValue(context.WithValue(req.Context(), UserContextKey, "op-a"), RoleContextKey, role), TenantContextKey, tenant))
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		return w
+	}
+	do := func(method, body, role, tenant string) *httptest.ResponseRecorder {
+		return request(drillHandler, method, "/api/crisis/drills", body, role, tenant)
+	}
+	byID := func(method, path, role, tenant string) *httptest.ResponseRecorder {
+		return request(itemHandler, method, path, "", role, tenant)
 	}
 
 	// Configure a ready tenant: routed notification channel and active policy with deny list.
@@ -2000,9 +2077,31 @@ func TestCrisisDrillReadinessAndGuards(t *testing.T) {
 	st.policyState["tenant-a"] = "drill-policy"
 	st.policyProfiles["tenant-a"] = map[string]string{"drill-policy": string(profileJSON)}
 
+	// Empty history, method and role guards.
 	w := do(http.MethodGet, "", "operator", "tenant-a")
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET drill = %d", w.Code)
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty drill history = %d %s", w.Code, w.Body.String())
+	}
+	var emptyHistory struct {
+		SchemaVersion string              `json:"schema_version"`
+		Drills        []store.CrisisDrill `json:"drills"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &emptyHistory); err != nil {
+		t.Fatal(err)
+	}
+	if emptyHistory.SchemaVersion != crisisDrillSchemaVersion || emptyHistory.Drills == nil || len(emptyHistory.Drills) != 0 {
+		t.Fatalf("empty history = %+v", emptyHistory)
+	}
+	if w := do(http.MethodGet, "", "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer GET history = %d", w.Code)
+	}
+	if w := do(http.MethodPut, `{}`, "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT drill = %d", w.Code)
+	}
+	for _, path := range []string{"/api/crisis/drills?limit=0", "/api/crisis/drills?limit=101", "/api/crisis/drills?limit=x"} {
+		if w := request(drillHandler, http.MethodGet, path, "", "operator", "tenant-a"); w.Code != http.StatusBadRequest {
+			t.Fatalf("history %s = %d, want 400", path, w.Code)
+		}
 	}
 	if w := do(http.MethodPost, `{"scenario_id":"qday_public_key"}`, "viewer", "tenant-a"); w.Code != http.StatusForbidden {
 		t.Fatalf("viewer drill = %d", w.Code)
@@ -2030,8 +2129,8 @@ func TestCrisisDrillReadinessAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ready.SchemaVersion != crisisDrillSchemaVersion || ready.DrillID == "" || ready.TenantID != "tenant-a" ||
-		ready.Title != "Quarterly Q-Day drill" || ready.Scenario.ID != "qday_public_key" ||
-		ready.Persisted || len(ready.Actions) == 0 || len(ready.BusinessServices) == 0 {
+		ready.RunBy != "op-a" || ready.Title != "Quarterly Q-Day drill" || ready.Scenario.ID != "qday_public_key" ||
+		!ready.Persisted || len(ready.Actions) == 0 || len(ready.BusinessServices) == 0 {
 		t.Fatalf("ready drill response = %+v", ready)
 	}
 	if !ready.Readiness.Ready || ready.Readiness.Status != "ready" || ready.Readiness.Score != 100 ||
@@ -2052,11 +2151,92 @@ func TestCrisisDrillReadinessAndGuards(t *testing.T) {
 	if len(st.planOrder) != 0 || len(st.commands) != 0 {
 		t.Fatalf("drill must not persist plans/commands: plans=%d commands=%d", len(st.planOrder), len(st.commands))
 	}
+	if len(st.drillOrder) != 1 || st.drillOrder[0] != ready.DrillID {
+		t.Fatalf("drill history order = %v, want %s", st.drillOrder, ready.DrillID)
+	}
+	stored := st.drills[ready.DrillID]
+	if stored == nil || stored.TenantID != "tenant-a" || stored.Actor != "op-a" || stored.Ready != true ||
+		stored.Status != "ready" || stored.Score != 100 || stored.Passed != 7 || stored.Warnings != 0 || stored.Failed != 0 ||
+		stored.ScenarioID != "qday_public_key" || !strings.Contains(string(stored.Report), `"drill_id":"`+ready.DrillID+`"`) {
+		t.Fatalf("stored drill = %+v", stored)
+	}
 	last := st.audits[len(st.audits)-1]
 	if last.Action != "CRISIS_DRILL_RUN" || !strings.Contains(last.Details, "ready=true") ||
 		!strings.Contains(last.Details, "plan_id=none") || !strings.Contains(last.Details, "scenario=qday_public_key") ||
-		!strings.Contains(last.Details, "drill_id="+ready.DrillID) {
+		!strings.Contains(last.Details, "persisted=true") || !strings.Contains(last.Details, "drill_id="+ready.DrillID) {
 		t.Fatalf("drill audit = %+v", last)
+	}
+
+	// History list, detail and export are tenant-scoped and audited.
+	w = request(drillHandler, http.MethodGet, "/api/crisis/drills?limit=5", "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("drill history = %d %s", w.Code, w.Body.String())
+	}
+	var history struct {
+		SchemaVersion string              `json:"schema_version"`
+		Drills        []store.CrisisDrill `json:"drills"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Drills) != 1 || history.Drills[0].DrillID != ready.DrillID || history.Drills[0].Actor != "op-a" ||
+		history.Drills[0].Title != "Quarterly Q-Day drill" || history.Drills[0].ScenarioID != "qday_public_key" ||
+		!history.Drills[0].Ready || history.Drills[0].Status != "ready" || history.Drills[0].Score != 100 ||
+		history.Drills[0].CreatedAt.IsZero() || len(history.Drills[0].Report) != 0 {
+		t.Fatalf("drill history item = %+v", history.Drills)
+	}
+	detailPath := "/api/crisis/drills/" + ready.DrillID
+	w = byID(http.MethodGet, detailPath, "operator", "tenant-a")
+	if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("drill detail = %d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+	}
+	detailBody := w.Body.String()
+	var detail crisisDrillResponse
+	if err := json.Unmarshal([]byte(detailBody), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.DrillID != ready.DrillID || detail.RunBy != "op-a" || detail.Title != "Quarterly Q-Day drill" ||
+		!detail.Persisted || !detail.Readiness.Ready || len(detail.Readiness.Checks) != 7 {
+		t.Fatalf("drill detail = %+v", detail)
+	}
+	w = byID(http.MethodGet, detailPath+"/export", "operator", "tenant-a")
+	if w.Code != http.StatusOK || w.Body.String() != detailBody ||
+		!strings.Contains(w.Header().Get("Content-Disposition"), `attachment; filename="crisis-drill-`+ready.DrillID+`.json"`) {
+		t.Fatalf("drill export = %d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_DRILL_EXPORT" || !strings.Contains(last.Details, ready.DrillID) {
+		t.Fatalf("drill export audit = %+v", last)
+	}
+	if w := byID(http.MethodGet, detailPath, "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer detail = %d", w.Code)
+	}
+	if w := byID(http.MethodGet, detailPath, "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant detail = %d", w.Code)
+	}
+	if w := byID(http.MethodGet, detailPath+"/export", "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant export = %d", w.Code)
+	}
+	if w := byID(http.MethodGet, detailPath+"/nope", "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown drill route = %d", w.Code)
+	}
+	if w := byID(http.MethodPost, detailPath, "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST drill detail = %d", w.Code)
+	}
+	if w := byID(http.MethodGet, "/api/crisis/drills/", "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("empty drill id = %d", w.Code)
+	}
+	w = do(http.MethodGet, "", "operator", "tenant-b")
+	if w.Code != http.StatusOK {
+		t.Fatalf("tenant-b history = %d %s", w.Code, w.Body.String())
+	}
+	var otherHistory struct {
+		Drills []store.CrisisDrill `json:"drills"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &otherHistory); err != nil {
+		t.Fatal(err)
+	}
+	if otherHistory.Drills == nil || len(otherHistory.Drills) != 0 {
+		t.Fatalf("tenant-b history = %+v", otherHistory.Drills)
 	}
 
 	// Tenant with stale/none matching exposure and no routing/policy deny list has gaps.
@@ -2093,5 +2273,11 @@ func TestCrisisDrillReadinessAndGuards(t *testing.T) {
 	}
 	if last := st.audits[len(st.audits)-1]; !strings.Contains(last.Details, "ready=false") {
 		t.Fatalf("gap audit = %+v", last)
+	}
+	if len(st.drillOrder) != 2 || st.drillOrder[0] != gaps.DrillID || st.drillOrder[1] != ready.DrillID {
+		t.Fatalf("drill order = %v", st.drillOrder)
+	}
+	if gapsFromList, err := st.ListCrisisDrills(context.Background(), "tenant-a", 1); err != nil || len(gapsFromList) != 1 || gapsFromList[0].DrillID != gaps.DrillID {
+		t.Fatalf("limited history = %+v err=%v", gapsFromList, err)
 	}
 }

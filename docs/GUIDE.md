@@ -1159,9 +1159,13 @@ affected/safe algorithm patterns, replacement guidance and containment steps;
 built-in `scenario_id` or custom `affected_algorithms` (+ optional `title`)
 against the caller tenant's open findings, asset metadata, active migration
 commands and remediation suggestions. `POST /api/crisis/drills` runs the same
-assessment as a read-only tabletop drill and returns readiness checks/gaps
-(assets, exposure, ownership, action/automation paths, active policy deny list
-and enabled notification routing) without persisting plans or sending alerts. The response is the machine-readable
+assessment as a tabletop drill, stores the report in tenant drill history and
+returns readiness checks/gaps (assets, exposure, ownership, action/automation
+paths, active policy deny list and enabled notification routing) without
+creating plans/commands, sending alerts or changing policy. `GET
+/api/crisis/drills` lists recent drills and `GET
+/api/crisis/drills/{drill_id}` or `/export` reads/downloads a stored report
+(tenant-scoped, export audited). The response is the machine-readable
 `janus-crisis-plan-v1` assessment: business services ranked by priority with
 owners/criticality/finding/automation counts, and prioritized actions
 (`P0` immediate ≥75, `P1` high ≥55, `P2` medium ≥35, `P3` low) scored from

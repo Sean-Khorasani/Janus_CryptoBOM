@@ -308,11 +308,12 @@ monitoring signals remain roadmap work.
 
 ### Pre-crisis drills
 
-`POST /api/crisis/drills` runs a read-only tabletop drill for a built-in or
-custom scenario using the same request body as `/api/crisis/assess`. It runs
-the assessment without persisting a plan, queueing commands, sending
-notifications or changing policy, and returns a `janus-crisis-drill-v1` report
-with the assessment and readiness checks:
+`POST /api/crisis/drills` runs a tabletop drill for a built-in or custom
+scenario using the same request body as `/api/crisis/assess`. It runs the
+assessment without creating a plan, queueing commands, sending notifications
+or changing policy, stores a snapshot in `crisis_drills` (migration 134) for
+history/export, and returns a `janus-crisis-drill-v1` report with the
+assessment and readiness checks:
 
 - `active_assets` — tenant has active assets (fail when none).
 - `affected_exposure` — open findings match the scenario (warn when none).
@@ -329,7 +330,14 @@ with the assessment and readiness checks:
 `readiness.ready` is true only when all checks pass; `status` is `ready` or
 `gaps`, `score` is the percentage of passing checks, and `gaps` lists non-pass
 check details. Each drill is audited as `CRISIS_DRILL_RUN` with
-`drill_id`/`plan_id=none` and outcome counts.
+`drill_id`/`plan_id=none` and outcome counts. `GET /api/crisis/drills` lists
+tenant drill summaries newest first (`limit` 1-100, default 20);
+`GET /api/crisis/drills/{drill_id}` returns the stored report;
+`GET /api/crisis/drills/{drill_id}/export` downloads it as
+`crisis-drill-<id>.json` and audits `CRISIS_DRILL_EXPORT`. Drill history is
+included in tenant DSAR export and removed by tenant purge. The Crisis
+Response UI adds a **Run tabletop drill** action, readiness check/gap display,
+recent-drill history with View/Export and a Download JSON action.
 
 ### Verification and auto-close loop
 
@@ -455,9 +463,11 @@ Implemented in this slice:
   remediated actions, blocks failed/rolling-back commands, tracks in-progress
   commands, reopens regressions and auto-resolves completed plans with
   persisted verification notes/actor/time.
-- **Pre-crisis drills**: read-only tabletop assessments with readiness
-  checks for assets, exposure, ownership, action/automation paths, active
-  containment policy and notification routing, audited without side effects.
+- **Pre-crisis drills**: tabletop assessments with readiness checks for
+  assets, exposure, ownership, action/automation paths, active containment
+  policy and notification routing, persisted drill history, tenant-scoped
+  view/JSON export and UI pass/gap review, audited with no plan, command,
+  notification or policy side effects.
 - **Responder notifications/ITSM/SIEM/chat dispatch**: structured crisis
   summary/containment/verification alerts delivered through tenant
   notification routes with dedup, severity gate, quiet-hours queueing,
@@ -495,9 +505,10 @@ Next phases (not yet automated):
    Jira/ServiceNow/chat/SIEM routes is implemented; remaining work is
    bidirectional status sync from externally updated tickets back into crisis
    actions/cases, automatic event triggers and SLA timers per priority.
-5. **Pre-crisis readiness and drills:** scheduled what-if assessments, saved
-   baseline plans, tabletop drill evidence and TTSA estimates per business
-   service.
+5. **Pre-crisis readiness and drills:** tabletop drills, persisted
+   history/export and UI readiness/gap review are implemented; remaining work
+   is scheduled what-if assessments, saved baseline plans and TTSA estimates
+   per business service.
 6. **LLM-assisted planning with guardrails:** narrative executive summaries and
    step suggestions grounded in the deterministic plan, with DLP, provenance
    and human review; never allow LLM output to bypass execution gates.

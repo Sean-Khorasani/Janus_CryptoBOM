@@ -151,6 +151,53 @@ type CasesResponse = {
   cases: Array<{ case_id: string; business_service: string; priority: string; action_count: number; finding_count: number }>;
 };
 
+type CrisisDrillCheck = {
+  name: string;
+  status: string;
+  detail: string;
+};
+
+type CrisisDrillReadiness = {
+  ready: boolean;
+  status: string;
+  score: number;
+  passed: number;
+  warnings: number;
+  failed: number;
+  checks: CrisisDrillCheck[];
+  gaps: string[];
+};
+
+type CrisisDrillResponse = {
+  schema_version: string;
+  drill_id: string;
+  run_at: string;
+  tenant_id: string;
+  run_by?: string;
+  title: string;
+  scenario: Scenario;
+  summary: CrisisSummary;
+  business_services: BusinessService[];
+  actions: CrisisAction[];
+  readiness: CrisisDrillReadiness;
+  persisted: boolean;
+};
+
+type CrisisDrillSummary = {
+  drill_id: string;
+  tenant_id: string;
+  actor: string;
+  title: string;
+  scenario_id: string;
+  ready: boolean;
+  status: string;
+  score: number;
+  passed: number;
+  warnings: number;
+  failed: number;
+  created_at: string;
+};
+
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const token = localStorage.getItem("janus_token");
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
@@ -191,6 +238,23 @@ function statusClass(status: string) {
   }
 }
 
+function drillStatusClass(status: string) {
+  return status === "ready"
+    ? "bg-[#dff3e9] text-[#0f6847] dark:bg-[#0f2a1a] dark:text-[#4ade80]"
+    : "bg-[#fff0d6] text-[#7a3e00] dark:bg-[#2d1f0f] dark:text-[#fbbf24]";
+}
+
+function checkStatusClass(status: string) {
+  switch (status) {
+    case "pass":
+      return "bg-[#dff3e9] text-[#0f6847] dark:bg-[#0f2a1a] dark:text-[#4ade80]";
+    case "warn":
+      return "bg-[#fff0d6] text-[#7a3e00] dark:bg-[#2d1f0f] dark:text-[#fbbf24]";
+    default:
+      return "bg-[#ffe3dc] text-[#8b2d16] dark:bg-[#2d1518] dark:text-[#f87171]";
+  }
+}
+
 function formatTime(value?: string): string {
   if (!value) return "-";
   const d = new Date(value);
@@ -217,6 +281,8 @@ export function CrisisResponsePanel() {
   const [notice, setNotice] = useState("");
   const [executeResult, setExecuteResult] = useState<ExecuteResponse | null>(null);
   const [casesResult, setCasesResult] = useState<CasesResponse | null>(null);
+  const [drillResult, setDrillResult] = useState<CrisisDrillResponse | null>(null);
+  const [drills, setDrills] = useState<CrisisDrillSummary[]>([]);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [stepUpBusy, setStepUpBusy] = useState(false);
   const [stepUpError, setStepUpError] = useState("");
@@ -228,6 +294,13 @@ export function CrisisResponsePanel() {
     const list = Array.isArray(data.scenarios) ? data.scenarios : [];
     setScenarios(list);
     setSelectedScenarioId(prev => prev || list[0]?.id || "");
+  }, []);
+
+  const loadDrills = useCallback(async () => {
+    const res = await fetch("/api/crisis/drills?limit=10", { headers: authHeaders() });
+    if (!res.ok) throw new Error(await errorMessage(res));
+    const data = (await res.json()) as { drills?: CrisisDrillSummary[] };
+    setDrills(Array.isArray(data.drills) ? data.drills : []);
   }, []);
 
   const loadPlans = useCallback(async () => {
@@ -254,7 +327,7 @@ export function CrisisResponsePanel() {
     let cancelled = false;
     (async () => {
       try {
-        await Promise.all([loadScenarios(), loadPlans()]);
+        await Promise.all([loadScenarios(), loadPlans(), loadDrills()]);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Could not load crisis response data");
       }
@@ -262,7 +335,7 @@ export function CrisisResponsePanel() {
     return () => {
       cancelled = true;
     };
-  }, [loadScenarios, loadPlans]);
+  }, [loadScenarios, loadPlans, loadDrills]);
 
   const scenarioBody = () => {
     const ticket = changeTicket.trim();
@@ -304,6 +377,73 @@ export function CrisisResponsePanel() {
       setNotice(`Exposure assessed for ${data.scenario.name}: ${data.summary.open_findings} action(s) across ${data.summary.business_services_affected} business service(s).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Crisis assessment failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const runDrill = async () => {
+    setError("");
+    setNotice("");
+    setDrillResult(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/crisis/drills", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(scenarioBody()),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as CrisisDrillResponse;
+      setDrillResult(data);
+      setNotice(
+        `Tabletop drill for ${data.scenario.name}: ${data.readiness.status} ` +
+          `(${data.readiness.score}% ready, ${data.readiness.gaps.length} gap(s)).`,
+      );
+      await loadDrills();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Crisis tabletop drill failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const viewDrill = async (drillId: string) => {
+    setError("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/drills/${encodeURIComponent(drillId)}`, { headers: authHeaders() });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as CrisisDrillResponse;
+      setDrillResult(data);
+      setNotice(`Loaded tabletop drill ${data.title} (${data.readiness.status}, score ${data.readiness.score}%).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Loading crisis tabletop drill failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const exportDrill = async (drillId: string) => {
+    setError("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/drills/${encodeURIComponent(drillId)}/export`, { headers: authHeaders() });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const blob = await res.blob();
+      if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `crisis-drill-${drillId}.json`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      }
+      setNotice(`Exported tabletop drill ${drillId}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Exporting crisis tabletop drill failed");
     } finally {
       setLoading(false);
     }
@@ -656,6 +796,14 @@ export function CrisisResponsePanel() {
               <button
                 type="button"
                 disabled={loading}
+                onClick={() => void runDrill()}
+                className="rounded border border-[#f0d8a8] bg-[#fff8e8] px-3 py-1.5 font-medium text-[#6b4e0a] disabled:opacity-50 dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]"
+              >
+                Run tabletop drill
+              </button>
+              <button
+                type="button"
+                disabled={loading}
                 onClick={() => void savePlan()}
                 className="rounded border border-[#17211c] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#60a5fa] dark:text-[#60a5fa]"
               >
@@ -701,6 +849,155 @@ export function CrisisResponsePanel() {
           </div>
         )}
       </section>
+
+      {(drillResult || drills.length > 0) && (
+        <section
+          aria-labelledby="crisis-drill-heading"
+          data-testid="crisis-drill-section"
+          className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 id="crisis-drill-heading" className="text-base font-semibold dark:text-[#e8ede9]">
+                Pre-crisis tabletop drills
+              </h2>
+              <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#8fa991]">
+                Readiness checks cover assets, exposure, ownership, action automation, containment policy and responder
+                routing. Drills never create plans, queue commands, send notifications or change policy.
+              </p>
+            </div>
+          </div>
+
+          {drillResult && (
+            <div className="mt-3 rounded border border-[#dfe5dc] p-3 text-xs dark:border-[#2a3a30]" data-testid="crisis-drill-result">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold dark:text-[#e8ede9]">{drillResult.title}</h3>
+                  <p className="mt-0.5 text-[#4d594f] dark:text-[#8fa991]">
+                    Drill {drillResult.drill_id} · scenario {drillResult.scenario.id} · run by {drillResult.run_by || "-"} at{" "}
+                    {formatTime(drillResult.run_at)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    data-testid="crisis-drill-status"
+                    className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${drillStatusClass(drillResult.readiness.status)}`}
+                  >
+                    {drillResult.readiness.status}
+                  </span>
+                  <span className="font-semibold dark:text-[#e8ede9]" data-testid="crisis-drill-score">
+                    Score {drillResult.readiness.score}%
+                  </span>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void exportDrill(drillResult.drill_id)}
+                    className="rounded border border-[#dfe5dc] px-2.5 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                  >
+                    Download JSON
+                  </button>
+                </div>
+              </div>
+              <p className="mt-2 text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-drill-counts">
+                {drillResult.readiness.passed} passed · {drillResult.readiness.warnings} warnings ·{" "}
+                {drillResult.readiness.failed} failed · {drillResult.actions.length} planned action(s) across{" "}
+                {drillResult.business_services.length} business service(s) · stored for history
+              </p>
+              <ul className="mt-2 space-y-1" aria-label="Crisis drill readiness checks">
+                {drillResult.readiness.checks.map(check => (
+                  <li
+                    key={check.name}
+                    data-testid={`crisis-drill-check-${check.name}`}
+                    className="flex flex-wrap items-start gap-2 rounded border border-[#edf1ea] p-2 dark:border-[#22302a]"
+                  >
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${checkStatusClass(check.status)}`}>
+                      {check.status}
+                    </span>
+                    <span className="font-mono font-medium dark:text-[#e8ede9]">{check.name}</span>
+                    <span className="text-[#4d594f] dark:text-[#8fa991]">{check.detail}</span>
+                  </li>
+                ))}
+              </ul>
+              {drillResult.readiness.gaps.length > 0 && (
+                <div
+                  data-testid="crisis-drill-gaps"
+                  className="mt-2 rounded border border-[#f0d8a8] bg-[#fff8e8] p-2 text-[#6b4e0a] dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]"
+                >
+                  <p className="font-semibold">Readiness gaps</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                    {drillResult.readiness.gaps.map(gap => (
+                      <li key={gap}>{gap}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {drills.length > 0 && (
+            <div className="mt-3 overflow-x-auto">
+              <h3 className="text-xs font-semibold dark:text-[#e8ede9]">Recent drills</h3>
+              <table aria-label="Crisis tabletop drill history" className="mt-1 w-full min-w-[760px] text-left text-xs">
+                <thead className="text-[#4d594f] dark:text-[#8fa991]">
+                  <tr>
+                    <th scope="col" className="p-2">Run</th>
+                    <th scope="col" className="p-2">Title</th>
+                    <th scope="col" className="p-2">Scenario</th>
+                    <th scope="col" className="p-2">Readiness</th>
+                    <th scope="col" className="p-2">Score</th>
+                    <th scope="col" className="p-2">Checks</th>
+                    <th scope="col" className="p-2">Actor</th>
+                    <th scope="col" className="p-2">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {drills.map(drill => (
+                    <tr
+                      key={drill.drill_id}
+                      data-testid={`crisis-drill-history-${drill.drill_id}`}
+                      className="border-t border-[#edf1ea] dark:border-[#22302a]"
+                    >
+                      <td className="p-2">{formatTime(drill.created_at)}</td>
+                      <td className="p-2 font-medium dark:text-[#e8ede9]">{drill.title}</td>
+                      <td className="p-2 font-mono">{drill.scenario_id}</td>
+                      <td className="p-2">
+                        <span className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${drillStatusClass(drill.status)}`}>
+                          {drill.status}
+                        </span>
+                      </td>
+                      <td className="p-2">{drill.score}%</td>
+                      <td className="p-2">
+                        {drill.passed} passed / {drill.warnings} warn / {drill.failed} fail
+                      </td>
+                      <td className="p-2">{drill.actor}</td>
+                      <td className="p-2">
+                        <div className="flex flex-wrap gap-1">
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => void viewDrill(drill.drill_id)}
+                            className="rounded border border-[#dfe5dc] px-2 py-0.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => void exportDrill(drill.drill_id)}
+                            className="rounded border border-[#dfe5dc] px-2 py-0.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                          >
+                            Export
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       {currentScenario && currentSummary && (
         <section

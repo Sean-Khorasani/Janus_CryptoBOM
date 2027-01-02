@@ -113,7 +113,12 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     containment: [] as string[],
     verify: [] as Array<Record<string, unknown>>,
     notify: [] as Array<Record<string, unknown>>,
+    drills: [] as Array<Record<string, unknown>>,
+    drillDetails: [] as string[],
+    drillExports: [] as string[],
   };
+  const drillHistory: Array<Record<string, unknown>> = [];
+  const drillReports = new Map<string, Record<string, unknown>>();
 
   const currentPlan = () => {
     const actions = baseActions.map(action => {
@@ -183,6 +188,75 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     if (path === "/api/migrations") return route.fulfill({ status: 200, json: [] });
     if (path === "/api/crisis/scenarios" && method === "GET") {
       return route.fulfill({ status: 200, json: { schema_version: "janus-crisis-plan-v1", scenarios: [qdayScenario] } });
+    }
+    if (path === "/api/crisis/drills" && method === "GET") {
+      return route.fulfill({ status: 200, json: { schema_version: "janus-crisis-drill-v1", drills: drillHistory } });
+    }
+    if (path === "/api/crisis/drills" && method === "POST") {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      captured.drills.push(body);
+      const drillId = `drill-${drillReports.size + 1}`;
+      const report = {
+        schema_version: "janus-crisis-drill-v1",
+        drill_id: drillId,
+        run_at: "2027-07-01T08:55:00Z",
+        tenant_id: "default",
+        run_by: "admin-crisis",
+        title: String(body.title || "Quarterly tabletop drill"),
+        scenario: qdayScenario,
+        summary,
+        business_services: businessServices,
+        actions: baseActions,
+        readiness: {
+          ready: false,
+          status: "gaps",
+          score: 71,
+          passed: 5,
+          warnings: 1,
+          failed: 1,
+          checks: [
+            { name: "active_assets", status: "pass", detail: "3 active asset(s) in tenant" },
+            { name: "affected_exposure", status: "pass", detail: "3 open finding(s) match scenario qday_public_key across 2 service(s)" },
+            { name: "ownership", status: "pass", detail: "all 2 affected business service(s) have owner metadata" },
+            { name: "action_plan", status: "pass", detail: "3 action(s) generated (auto=1 assisted=1 manual=1)" },
+            { name: "automation_paths", status: "pass", detail: "1 deterministic recipe action(s), 1 reviewed suggestion action(s), 1 auto total" },
+            { name: "active_policy", status: "warn", detail: "active policy t has no containment deny list configured" },
+            { name: "notification_routes", status: "fail", detail: "no enabled notification routes; responders cannot be paged during a crisis" },
+          ],
+          gaps: [
+            "active_policy: active policy t has no containment deny list configured",
+            "notification_routes: no enabled notification routes; responders cannot be paged during a crisis",
+          ],
+        },
+        persisted: true,
+      };
+      drillReports.set(drillId, report);
+      drillHistory.unshift({
+        drill_id: drillId, tenant_id: "default", actor: "admin-crisis", title: report.title,
+        scenario_id: String(body.scenario_id || "custom"), ready: false, status: "gaps", score: 71,
+        passed: 5, warnings: 1, failed: 1, created_at: "2027-07-01T08:55:00Z",
+      });
+      return route.fulfill({ status: 200, json: report });
+    }
+    if (path.startsWith("/api/crisis/drills/") && method === "GET") {
+      const rest = path.slice("/api/crisis/drills/".length);
+      const [drillId, sub] = rest.split("/");
+      const report = drillReports.get(drillId);
+      if (!report) return route.fulfill({ status: 404, json: { error: "crisis drill not found" } });
+      if (!sub) {
+        captured.drillDetails.push(drillId);
+        return route.fulfill({ status: 200, json: report });
+      }
+      if (sub === "export") {
+        captured.drillExports.push(drillId);
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: { "Content-Disposition": `attachment; filename="crisis-drill-${drillId}.json"` },
+          body: JSON.stringify(report),
+        });
+      }
+      return route.fulfill({ status: 404, json: { error: "crisis drill route not found" } });
     }
     if (path === "/api/crisis/assess" && method === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
@@ -308,6 +382,38 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(panel).toBeVisible();
   await expect(panel.getByRole("heading", { name: "Crypto Crisis Response" })).toBeVisible();
   await expect(page.getByLabel("Crisis scenario")).toHaveValue("qday_public_key");
+  await expect(page.getByTestId("crisis-drill-section")).toHaveCount(0);
+
+  // Run a tabletop drill, review readiness/gaps, view history and export the report.
+  await page.getByRole("button", { name: "Run tabletop drill" }).click();
+  await expect(page.getByTestId("crisis-drill-section")).toBeVisible();
+  await expect(page.getByTestId("crisis-drill-result")).toContainText("Quarterly tabletop drill");
+  await expect(page.getByTestId("crisis-drill-status")).toHaveText("gaps");
+  await expect(page.getByTestId("crisis-drill-score")).toHaveText("Score 71%");
+  await expect(page.getByTestId("crisis-drill-check-active_assets")).toContainText("pass");
+  await expect(page.getByTestId("crisis-drill-check-active_assets")).toContainText("3 active asset(s) in tenant");
+  await expect(page.getByTestId("crisis-drill-check-notification_routes")).toContainText("fail");
+  await expect(page.getByTestId("crisis-drill-gaps")).toContainText("notification_routes:");
+  await expect(page.getByTestId("crisis-drill-counts")).toContainText(
+    "5 passed · 1 warnings · 1 failed · 3 planned action(s) across 2 business service(s) · stored for history",
+  );
+  expect(captured.drills).toEqual([{ scenario_id: "qday_public_key" }]);
+  const drillRow = page.getByTestId("crisis-drill-history-drill-1");
+  await expect(drillRow).toContainText("Quarterly tabletop drill");
+  await expect(drillRow).toContainText("gaps");
+  await expect(drillRow).toContainText("5 passed / 1 warn / 1 fail");
+  await expect(drillRow).toContainText("admin-crisis");
+  await drillRow.getByRole("button", { name: "View" }).click();
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
+    "Loaded tabletop drill Quarterly tabletop drill (gaps, score 71%).",
+  );
+  expect(captured.drillDetails).toEqual(["drill-1"]);
+  const drillDownloadPromise = page.waitForEvent("download");
+  await drillRow.getByRole("button", { name: "Export" }).click();
+  const drillDownload = await drillDownloadPromise;
+  expect(drillDownload.suggestedFilename()).toBe("crisis-drill-drill-1.json");
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText("Exported tabletop drill drill-1.");
+  expect(captured.drillExports).toEqual(["drill-1"]);
 
   // Assess exposure: read-only draft with prioritized services/actions and containment steps.
   await page.getByRole("button", { name: "Assess exposure" }).click();

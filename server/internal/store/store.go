@@ -57,6 +57,9 @@ type Store interface {
 	UpdateCrisisAction(ctx context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error)
 	UpdateCrisisActionVerification(ctx context.Context, tenantID, planID, actionID, status, lastError, note, actor string, now time.Time) (*crisis.Action, error)
 	ListCrisisPlansDueVerification(ctx context.Context, cutoff time.Time) ([]CrisisPlanRef, error)
+	CreateCrisisDrill(ctx context.Context, d *CrisisDrill) error
+	ListCrisisDrills(ctx context.Context, tenantID string, limit int) ([]CrisisDrill, error)
+	GetCrisisDrill(ctx context.Context, tenantID, drillID string) (*CrisisDrill, error)
 	CrisisResponseMetrics(ctx context.Context) ([]CrisisTenantMetrics, error)
 	GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
@@ -3314,6 +3317,25 @@ CREATE INDEX IF NOT EXISTS idx_oauth_clients_tenant ON oauth_clients(tenant_id, 
 	{133, "Tenant-level API request rate quota", `
 ALTER TABLE tenant_settings
   ADD COLUMN IF NOT EXISTS api_rate_limit_per_minute INTEGER NOT NULL DEFAULT 0;
+`},
+	{134, "Crisis tabletop drill history", `
+CREATE TABLE IF NOT EXISTS crisis_drills (
+  drill_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  actor TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  scenario_id TEXT NOT NULL DEFAULT '',
+  ready BOOLEAN NOT NULL DEFAULT FALSE,
+  status TEXT NOT NULL DEFAULT 'gaps',
+  score INTEGER NOT NULL DEFAULT 0,
+  passed INTEGER NOT NULL DEFAULT 0,
+  warnings INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  report JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_crisis_drills_tenant
+  ON crisis_drills(tenant_id, created_at DESC);
 `},
 }
 
@@ -8215,6 +8237,7 @@ type TenantDataExport struct {
 	ReportSchedules           json.RawMessage `json:"report_schedules"`
 	CrisisPlans               json.RawMessage `json:"crisis_plans"`
 	CrisisActions             json.RawMessage `json:"crisis_actions"`
+	CrisisDrills              json.RawMessage `json:"crisis_drills"`
 	Notes                     string          `json:"notes,omitempty"`
 }
 
@@ -8348,6 +8371,7 @@ ORDER BY username, tenant_id`, nil},
 		{&out.ReportSchedules, `SELECT * FROM report_schedules WHERE tenant_id=$1 ORDER BY created_at DESC`, []string{"secret_token"}},
 		{&out.CrisisPlans, `SELECT * FROM crisis_plans WHERE tenant_id=$1 ORDER BY created_at, plan_id`, nil},
 		{&out.CrisisActions, `SELECT * FROM crisis_actions WHERE tenant_id=$1 ORDER BY plan_id, priority_rank, action_id`, nil},
+		{&out.CrisisDrills, `SELECT * FROM crisis_drills WHERE tenant_id=$1 ORDER BY created_at DESC, drill_id`, nil},
 	}
 	for _, sec := range sections {
 		raw, err := p.exportJSON(ctx, sec.sql, sec.strip, tenantID)
@@ -8471,6 +8495,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"soc_cases", `DELETE FROM soc_cases WHERE tenant_id=$1`},
 		{"crisis_actions", `DELETE FROM crisis_actions WHERE tenant_id=$1`},
 		{"crisis_plans", `DELETE FROM crisis_plans WHERE tenant_id=$1`},
+		{"crisis_drills", `DELETE FROM crisis_drills WHERE tenant_id=$1`},
 		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},
 		{"departments", `DELETE FROM departments WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},

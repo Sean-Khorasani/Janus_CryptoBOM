@@ -379,6 +379,106 @@ RETURNING `+crisisActionColumns, tenantID, planID, actionID, status, commandID, 
 	return &a, nil
 }
 
+// CrisisDrill stores one tenant-scoped tabletop drill snapshot. Report is
+// populated on Get and omitted from list responses.
+type CrisisDrill struct {
+	DrillID    string          `json:"drill_id"`
+	TenantID   string          `json:"tenant_id"`
+	Actor      string          `json:"actor"`
+	Title      string          `json:"title"`
+	ScenarioID string          `json:"scenario_id"`
+	Ready      bool            `json:"ready"`
+	Status     string          `json:"status"`
+	Score      int             `json:"score"`
+	Passed     int             `json:"passed"`
+	Warnings   int             `json:"warnings"`
+	Failed     int             `json:"failed"`
+	Report     json.RawMessage `json:"report,omitempty"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
+
+// CreateCrisisDrill persists a tabletop drill report for history/export.
+func (p *Postgres) CreateCrisisDrill(ctx context.Context, d *CrisisDrill) error {
+	if d == nil {
+		return errors.New("nil crisis drill")
+	}
+	if d.DrillID == "" {
+		d.DrillID = uuid.NewString()
+	}
+	if d.TenantID == "" {
+		d.TenantID = "default"
+	}
+	if d.Status == "" {
+		d.Status = "gaps"
+	}
+	if d.CreatedAt.IsZero() {
+		d.CreatedAt = time.Now().UTC()
+	}
+	if len(d.Report) == 0 {
+		d.Report = json.RawMessage(`{}`)
+	}
+	_, err := p.pool.Exec(ctx, `INSERT INTO crisis_drills
+(drill_id, tenant_id, actor, title, scenario_id, ready, status, score, passed, warnings, failed, report, created_at)
+VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)`,
+		d.DrillID, d.TenantID, d.Actor, d.Title, d.ScenarioID, d.Ready, d.Status,
+		d.Score, d.Passed, d.Warnings, d.Failed, string(d.Report), d.CreatedAt)
+	if err != nil {
+		return err
+	}
+	d.Report = json.RawMessage(`{}`)
+	return nil
+}
+
+// ListCrisisDrills returns tenant drill summaries newest first (bounded).
+func (p *Postgres) ListCrisisDrills(ctx context.Context, tenantID string, limit int) ([]CrisisDrill, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	rows, err := p.pool.Query(ctx, `SELECT drill_id::text, tenant_id, actor, title, scenario_id,
+  ready, status, score, passed, warnings, failed, created_at
+FROM crisis_drills WHERE tenant_id=$1
+ORDER BY created_at DESC, drill_id ASC LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CrisisDrill{}
+	for rows.Next() {
+		var d CrisisDrill
+		if err := rows.Scan(&d.DrillID, &d.TenantID, &d.Actor, &d.Title, &d.ScenarioID,
+			&d.Ready, &d.Status, &d.Score, &d.Passed, &d.Warnings, &d.Failed, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// GetCrisisDrill returns one tenant-scoped stored drill report.
+func (p *Postgres) GetCrisisDrill(ctx context.Context, tenantID, drillID string) (*CrisisDrill, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var d CrisisDrill
+	var report string
+	err := p.pool.QueryRow(ctx, `SELECT drill_id::text, tenant_id, actor, title, scenario_id,
+  ready, status, score, passed, warnings, failed, report::text, created_at
+FROM crisis_drills WHERE tenant_id=$1 AND drill_id::text=$2`, tenantID, drillID).Scan(
+		&d.DrillID, &d.TenantID, &d.Actor, &d.Title, &d.ScenarioID,
+		&d.Ready, &d.Status, &d.Score, &d.Passed, &d.Warnings, &d.Failed, &report, &d.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	d.Report = json.RawMessage(report)
+	return &d, nil
+}
+
 // CrisisPlanRef identifies one tenant crisis plan for background verification.
 type CrisisPlanRef struct {
 	TenantID string `json:"tenant_id"`

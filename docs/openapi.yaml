@@ -1076,9 +1076,24 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Unknown built-in scenario }
   /api/crisis/drills:
+    get:
+      tags: [Crisis response]
+      summary: List tenant tabletop drill history newest first (operator/admin; bounded 1-100, default 20)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Drill summaries (report body omitted) newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisDrillListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [Crisis response]
-      summary: Run a read-only pre-crisis tabletop drill with readiness checks (operator/admin; nothing persisted, audit CRISIS_DRILL_RUN)
+      summary: Run and store a pre-crisis tabletop drill with readiness checks (operator/admin; audit CRISIS_DRILL_RUN)
       requestBody:
         required: true
         content:
@@ -1086,13 +1101,47 @@ paths:
             schema: { $ref: '#/components/schemas/CrisisRequest' }
       responses:
         '200':
-          description: Drill assessment plus readiness checks/gaps (no plan, command or notification side effects)
+          description: Drill assessment plus readiness checks/gaps, stored for history/export (no plan, command, notification or policy side effects)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CrisisDrillResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Unknown built-in scenario }
+  /api/crisis/drills/{drill_id}:
+    get:
+      tags: [Crisis response]
+      summary: Read a stored tabletop drill report (operator/admin, tenant-scoped)
+      parameters:
+        - name: drill_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Stored janus-crisis-drill-v1 report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisDrillResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Drill not found in caller tenant }
+  /api/crisis/drills/{drill_id}/export:
+    get:
+      tags: [Crisis response]
+      summary: Download a stored tabletop drill report as JSON attachment (operator/admin, tenant-scoped; audit CRISIS_DRILL_EXPORT)
+      parameters:
+        - name: drill_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Stored report with Content-Disposition attachment filename
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisDrillResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Drill not found in caller tenant }
   /api/crisis/plans:
     get:
       tags: [Crisis response]
@@ -6314,13 +6363,36 @@ components:
         drill_id: { type: string, format: uuid }
         run_at: { type: string, format: date-time }
         tenant_id: { type: string }
+        run_by: { type: string }
         title: { type: string }
         scenario: { $ref: '#/components/schemas/CrisisScenario' }
         summary: { type: object }
         business_services: { type: array, items: { type: object } }
         actions: { type: array, items: { type: object } }
         readiness: { $ref: '#/components/schemas/CrisisDrillReadiness' }
-        persisted: { type: boolean, enum: [false] }
+        persisted: { type: boolean, description: True when the drill report was stored in tenant drill history }
+    CrisisDrillSummary:
+      type: object
+      properties:
+        drill_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        actor: { type: string }
+        title: { type: string }
+        scenario_id: { type: string }
+        ready: { type: boolean }
+        status: { type: string, enum: [ready, gaps] }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        passed: { type: integer }
+        warnings: { type: integer }
+        failed: { type: integer }
+        created_at: { type: string, format: date-time }
+    CrisisDrillListResponse:
+      type: object
+      properties:
+        schema_version: { type: string, example: janus-crisis-drill-v1 }
+        drills:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisDrillSummary' }
     AgentGroupRequest:
       type: object
       properties:

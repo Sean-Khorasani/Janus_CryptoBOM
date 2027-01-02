@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/janus-cbom/janus/server/internal/crisis"
@@ -26,6 +27,7 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_actions WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_plans WHERE tenant_id IN ($1,$2)`, tenant, other)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_drills WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_suggestions WHERE finding_id LIKE $1 OR finding_id LIKE $2`, tenant+"%", other+"%")
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_analysis_jobs WHERE finding_id LIKE $1 OR finding_id LIKE $2`, tenant+"%", other+"%")
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM telemetry_payloads WHERE host_uuid IN ($1,$2)`, host, otherHost)
@@ -329,7 +331,42 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 		t.Fatalf("stale plan not due: %+v", stale)
 	}
 
-	// DSAR export includes crisis plans/actions; purge removes them.
+	// Tabletop drill snapshot history round-trip and tenant isolation.
+	drillID := uuid.NewString()
+	drillReport := json.RawMessage(`{"schema_version":"janus-crisis-drill-v1","drill_id":"` + drillID + `","persisted":true,"readiness":{"ready":false,"status":"gaps"}}`)
+	drill := &CrisisDrill{
+		DrillID: drillID, TenantID: tenant, Actor: "op-drill", Title: "Quarterly tabletop",
+		ScenarioID: "qday_public_key", Ready: false, Status: "gaps", Score: 71,
+		Passed: 5, Warnings: 2, Failed: 0, Report: drillReport, CreatedAt: now.Add(6 * time.Minute),
+	}
+	if err := pg.CreateCrisisDrill(ctx, drill); err != nil {
+		t.Fatalf("create drill: %v", err)
+	}
+	drills, err := pg.ListCrisisDrills(ctx, tenant, 10)
+	if err != nil || len(drills) != 1 || drills[0].DrillID != drillID || drills[0].Actor != "op-drill" ||
+		drills[0].Title != "Quarterly tabletop" || drills[0].ScenarioID != "qday_public_key" ||
+		drills[0].Ready || drills[0].Status != "gaps" || drills[0].Score != 71 || drills[0].Passed != 5 ||
+		drills[0].Warnings != 2 || drills[0].Failed != 0 || len(drills[0].Report) != 0 || drills[0].CreatedAt.IsZero() {
+		t.Fatalf("list drills = %+v err=%v", drills, err)
+	}
+	loadedDrill, err := pg.GetCrisisDrill(ctx, tenant, drillID)
+	if err != nil || loadedDrill.DrillID != drillID || loadedDrill.TenantID != tenant ||
+		string(loadedDrill.Report) == "" || !json.Valid(loadedDrill.Report) {
+		t.Fatalf("loaded drill = %+v err=%v", loadedDrill, err)
+	}
+	var loadedReport map[string]any
+	if err := json.Unmarshal(loadedDrill.Report, &loadedReport); err != nil || loadedReport["drill_id"] != drillID {
+		t.Fatalf("loaded drill report = %s err=%v", string(loadedDrill.Report), err)
+	}
+	if _, err := pg.GetCrisisDrill(ctx, other, drillID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant drill err = %v, want ErrNoRows", err)
+	}
+	otherDrills, err := pg.ListCrisisDrills(ctx, other, 10)
+	if err != nil || len(otherDrills) != 0 {
+		t.Fatalf("other tenant drills = %+v err=%v", otherDrills, err)
+	}
+
+	// DSAR export includes crisis plans/actions/drills; purge removes them.
 	exp, err := pg.ExportTenantData(ctx, tenant)
 	if err != nil {
 		t.Fatalf("export tenant data: %v", err)
@@ -341,14 +378,21 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	if err := json.Unmarshal(exp.CrisisActions, &exportedActions); err != nil || len(exportedActions) != 2 {
 		t.Fatalf("exported crisis actions = %s err=%v", string(exp.CrisisActions), err)
 	}
+	var exportedDrills []map[string]any
+	if err := json.Unmarshal(exp.CrisisDrills, &exportedDrills); err != nil || len(exportedDrills) != 1 || exportedDrills[0]["drill_id"] != drillID {
+		t.Fatalf("exported crisis drills = %s err=%v", string(exp.CrisisDrills), err)
+	}
 	counts, err := pg.PurgeTenantData(ctx, tenant)
 	if err != nil {
 		t.Fatalf("purge tenant data: %v", err)
 	}
-	if counts["crisis_actions"] != 2 || counts["crisis_plans"] != 1 {
+	if counts["crisis_actions"] != 2 || counts["crisis_plans"] != 1 || counts["crisis_drills"] != 1 {
 		t.Fatalf("purge crisis counts = %+v", counts)
 	}
 	if _, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("plan after purge err = %v, want ErrNoRows", err)
+	}
+	if _, err := pg.GetCrisisDrill(ctx, tenant, drillID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("drill after purge err = %v, want ErrNoRows", err)
 	}
 }
