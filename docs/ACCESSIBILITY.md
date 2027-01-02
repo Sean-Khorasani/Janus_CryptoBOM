@@ -24,9 +24,10 @@ workflows.
   Inventory table/filters/bulk-selection/detail drawer, Fleet Command Tenant
   Settings panel (branding, support, quotas, consents, maintenance/change-ticket
   and legal-hold controls), Settings & Admin tenant feature flags/demo sample
-  data/security health panels, guided setup checklist and tenant
-  data-encryption-key panel and crypto-exposure graph labels/legend/aria and
-  severity badges have component-level translations
+  data/security health panels, OIDC single sign-on configuration, tenant
+  memberships management, guided setup checklist and tenant data-encryption-key
+  panel and crypto-exposure graph labels/legend/aria and severity badges have
+  component-level translations
   (server-provided check/flag/guide/onboarding step content remains as
   returned by the API).
   Dates, times, relative times, numbers, percentages, currency and short dates
@@ -69,7 +70,9 @@ workflows.
   rotation confirmation/status/error paths and non-admin notice with Persian
   axe checks; `ui/tests/i18n-tenant-settings.spec.ts` covers localized Tenant
   Settings branding/quota/consent/legal-hold controls, save/error statuses and
-  non-admin notice with Persian axe checks.
+  non-admin notice with Persian axe checks; `ui/tests/i18n-memberships-oidc.spec.ts`
+  covers localized tenant memberships management and OIDC SSO configuration
+  panels, status messages and non-admin notice with Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live

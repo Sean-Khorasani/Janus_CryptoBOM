@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant memberships and OIDC SSO panel localization (JT-058): translated
+  `TenantMembershipsPanel` heading/description, admin-required notice, grant
+  form labels/aria/button/loading state, memberships table aria/headers,
+  loading/empty states, per-row role/revoke aria labels, revoke/revoking
+  button and granted/updated/revoked/validation/failure status and error
+  messages; translated `AdminOIDCPanel` heading/description, configured/not
+  configured status and updated-by, loading state, form/checkbox/field labels
+  and aria, client-secret configured suffix, save/remove buttons and
+  saved/failed/removed error messages with 66 new keys across
+  `en`/`fa`/`zh`/`es` plus typed union. Tests:
+  `ui/tests/i18n-memberships-oidc.spec.ts` covers en/fa/es/zh controls, grant/
+  revoke/save/remove status messages, localized non-admin notice and Persian
+  axe serious/critical zero; existing tenant-memberships/admin-oidc specs
+  pass; build entry 247,179 B gzip / all JS 288,694 B within budgets. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Fleet Tenant Settings panel localization (JT-058): translated
   `TenantSettingsPanel` heading/description, updated-by, loading state,
   branding/support/quota/data-region labels and placeholders, consent
