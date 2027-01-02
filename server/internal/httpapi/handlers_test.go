@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/janus-cbom/janus/server/internal/config"
+	"github.com/janus-cbom/janus/server/internal/crisis"
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
@@ -34,6 +35,10 @@ type handlerMockStore struct {
 
 func (m *handlerMockStore) ActiveAgentQuarantine(_ context.Context, _ string) (bool, string, error) {
 	return false, "", nil
+}
+
+func (m *handlerMockStore) ListActiveCrisisTrafficBlocks(_ context.Context, _ string) ([]crisis.TrafficBlock, error) {
+	return []crisis.TrafficBlock{}, nil
 }
 
 func (m *handlerMockStore) Findings(_ context.Context, _ int, _ string) ([]store.Finding, error) {

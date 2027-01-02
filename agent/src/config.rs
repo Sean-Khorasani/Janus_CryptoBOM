@@ -145,6 +145,14 @@ pub struct AgentConfig {
     /// Human-readable reason for the active runtime quarantine state.
     #[serde(default)]
     pub quarantine_reason: String,
+    /// Version of the active crisis traffic-blocking policy pushed via
+    /// `/api/agent/config`. Empty means no server policy has been received.
+    #[serde(default)]
+    pub traffic_policy_version: String,
+    /// Firewall block rules applied while the crisis traffic-blocking policy is
+    /// active (pushed via `/api/agent/config`, validated before use).
+    #[serde(default)]
+    pub traffic_blocks: Vec<crate::firewall::TrafficBlockRule>,
     /// Version of the signed remote plugin registry applied from
     /// `/api/agent/config` (empty = local `plugin_commands` are authoritative).
     #[serde(default)]
@@ -327,6 +335,8 @@ impl Default for AgentConfig {
             containment_policy_version: String::new(),
             quarantined: false,
             quarantine_reason: String::new(),
+            traffic_policy_version: String::new(),
+            traffic_blocks: vec![],
             plugin_registry_version: String::new(),
             plugin_dirs: vec![],
             plugin_commands: vec![],

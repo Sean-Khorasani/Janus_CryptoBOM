@@ -54,6 +54,8 @@ type Store interface {
 	ListCrisisPlans(ctx context.Context, tenantID string) ([]crisis.Plan, error)
 	UpdateCrisisPlanStatus(ctx context.Context, tenantID, planID, status string, now time.Time) (*crisis.Plan, error)
 	SetCrisisPlanContainment(ctx context.Context, tenantID, planID, policyVersion, previousVersion, actor string, now time.Time) (*crisis.Plan, error)
+	SetCrisisPlanTrafficBlocks(ctx context.Context, tenantID, planID string, blocks []crisis.TrafficBlock) (*crisis.Plan, error)
+	ListActiveCrisisTrafficBlocks(ctx context.Context, tenantID string) ([]crisis.TrafficBlock, error)
 	UpdateCrisisAction(ctx context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error)
 	UpdateCrisisActionVerification(ctx context.Context, tenantID, planID, actionID, status, lastError, note, actor string, now time.Time) (*crisis.Action, error)
 	ListCrisisPlansDueVerification(ctx context.Context, cutoff time.Time) ([]CrisisPlanRef, error)
@@ -974,32 +976,34 @@ type AgentRemotePlugin struct {
 }
 
 type AgentScanConfig struct {
-	HostUUID                    string              `json:"host_uuid"`
-	Configured                  bool                `json:"configured"`
-	Version                     int64               `json:"version"`
-	AppliedVersion              int64               `json:"applied_version"`
-	AppliedAt                   *time.Time          `json:"applied_at,omitempty"`
-	LastError                   string              `json:"last_error,omitempty"`
-	UpdatedAt                   *time.Time          `json:"updated_at,omitempty"`
-	UpdatedBy                   string              `json:"updated_by,omitempty"`
-	PolicyVersion               string              `json:"policy_version"`
-	DeniedAlgorithms            []string            `json:"denied_algorithms,omitempty"`
-	Quarantined                 bool                `json:"quarantined"`
-	QuarantineReason            string              `json:"quarantine_reason,omitempty"`
-	PluginRegistryVersion       string              `json:"plugin_registry_version,omitempty"`
-	Plugins                     []AgentRemotePlugin `json:"plugins,omitempty"`
-	ScanRoots                   []string            `json:"scan_roots"`
-	ExcludeDirs                 []string            `json:"exclude_dirs"`
-	IncludeExtensions           []string            `json:"include_extensions"`
-	ScanIntervalSeconds         uint64              `json:"scan_interval_seconds"`
-	MaxFileBytes                uint64              `json:"max_file_bytes"`
-	MaxBinaryBytes              uint64              `json:"max_binary_bytes"`
-	NetworkTargets              []string            `json:"network_targets"`
-	EnableBinaryAnalysis        bool                `json:"enable_binary_analysis"`
-	EnableRuntimeDiscovery      bool                `json:"enable_runtime_discovery"`
-	EnableProcessMemoryScraping bool                `json:"enable_process_memory_scraping"`
-	EnablePluginDiscovery       bool                `json:"enable_plugin_discovery"`
-	EnableActiveTLSProbing      bool                `json:"enable_active_tls_probing"`
+	HostUUID                    string                `json:"host_uuid"`
+	Configured                  bool                  `json:"configured"`
+	Version                     int64                 `json:"version"`
+	AppliedVersion              int64                 `json:"applied_version"`
+	AppliedAt                   *time.Time            `json:"applied_at,omitempty"`
+	LastError                   string                `json:"last_error,omitempty"`
+	UpdatedAt                   *time.Time            `json:"updated_at,omitempty"`
+	UpdatedBy                   string                `json:"updated_by,omitempty"`
+	PolicyVersion               string                `json:"policy_version"`
+	DeniedAlgorithms            []string              `json:"denied_algorithms,omitempty"`
+	Quarantined                 bool                  `json:"quarantined"`
+	QuarantineReason            string                `json:"quarantine_reason,omitempty"`
+	TrafficPolicyVersion        string                `json:"traffic_policy_version"`
+	TrafficBlocks               []crisis.TrafficBlock `json:"traffic_blocks,omitempty"`
+	PluginRegistryVersion       string                `json:"plugin_registry_version,omitempty"`
+	Plugins                     []AgentRemotePlugin   `json:"plugins,omitempty"`
+	ScanRoots                   []string              `json:"scan_roots"`
+	ExcludeDirs                 []string              `json:"exclude_dirs"`
+	IncludeExtensions           []string              `json:"include_extensions"`
+	ScanIntervalSeconds         uint64                `json:"scan_interval_seconds"`
+	MaxFileBytes                uint64                `json:"max_file_bytes"`
+	MaxBinaryBytes              uint64                `json:"max_binary_bytes"`
+	NetworkTargets              []string              `json:"network_targets"`
+	EnableBinaryAnalysis        bool                  `json:"enable_binary_analysis"`
+	EnableRuntimeDiscovery      bool                  `json:"enable_runtime_discovery"`
+	EnableProcessMemoryScraping bool                  `json:"enable_process_memory_scraping"`
+	EnablePluginDiscovery       bool                  `json:"enable_plugin_discovery"`
+	EnableActiveTLSProbing      bool                  `json:"enable_active_tls_probing"`
 }
 
 type Component struct {
@@ -3415,6 +3419,10 @@ CREATE TABLE IF NOT EXISTS crisis_narrative_revisions (
 );
 CREATE INDEX IF NOT EXISTS idx_crisis_narrative_revisions_narrative
   ON crisis_narrative_revisions(tenant_id, narrative_id, revision_number DESC);
+`},
+	{138, "Crisis active traffic blocking firewall rules", `
+ALTER TABLE crisis_plans
+  ADD COLUMN IF NOT EXISTS traffic_blocks JSONB NOT NULL DEFAULT '[]'::jsonb;
 `},
 }
 

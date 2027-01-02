@@ -270,15 +270,23 @@ Alert: `JanusCrisisContainmentActive`.
 1. Identify the tenant and plan with `janus_crisis_containment_active{tenant} > 0`;
    inspect the Crisis Response tab or `GET /api/crisis/plans` for the plan's
    `containment_policy_version`, `previous_policy_version`, actor and time.
-2. Confirm the emergency policy profile (`crisis-<plan_id>`) denies the intended
+2. Inspect `GET /api/crisis/plans/{id}/traffic-blocks` when active traffic
+   blocking is intended: `effective:true` confirms rules are merged into the
+   agent policy (`traffic_policy_version`); verify agents can apply them
+   (`nft` + root/CAP_NET_ADMIN on Linux, elevated PowerShell on Windows) and
+   check agent logs for `active traffic blocking update failed`. Clearing rules
+   or reverting/resolving the plan removes the firewall table/group on the next
+   config poll; a stuck marker next to the agent cache can be removed after
+   manually confirming the `inet janus_crisis` table / firewall group is gone.
+3. Confirm the emergency policy profile (`crisis-<plan_id>`) denies the intended
    algorithms/parameters and that agents are enforcing it (local containment
    findings, command target/diff refusals). Check notification deliveries for
    the containment event.
-3. Remove or remediate the triggering exposure, verify actions, then revert
+4. Remove or remediate the triggering exposure, verify actions, then revert
    containment explicitly (`POST /api/crisis/plans/{id}/containment/revert`).
    Revert refuses if the active policy changed externally; coordinate before
    overriding a newer policy decision.
-4. Confirm `janus_crisis_containment_active` returns to 0 and audit records show
+5. Confirm `janus_crisis_containment_active` returns to 0 and audit records show
    `CRISIS_CONTAINMENT_ACTIVATE`/`CRISIS_CONTAINMENT_REVERT`.
 
 ## Crisis auto actions pending

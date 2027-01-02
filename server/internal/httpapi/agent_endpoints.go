@@ -133,6 +133,13 @@ func (a *API) agentRemoteConfig(w http.ResponseWriter, r *http.Request) {
 	if quarantined {
 		cfg.QuarantineReason = quarantineReason
 	}
+	trafficVersion, trafficBlocks, terr := a.activeCrisisTrafficPolicyForTenant(r.Context(), hostTenant)
+	if terr != nil {
+		writeError(w, terr)
+		return
+	}
+	cfg.TrafficPolicyVersion = trafficVersion
+	cfg.TrafficBlocks = trafficBlocks
 	if len(a.cfg.CommandSigningKey) > 0 {
 		if entries, perr := a.store.ListPluginRegistryForTenant(r.Context(), hostTenant); perr == nil {
 			cfg.PluginRegistryVersion, cfg.Plugins = buildRemotePluginManifests(entries, a.cfg.CommandSigningKey)

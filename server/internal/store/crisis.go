@@ -17,7 +17,7 @@ import (
 const crisisPlanColumns = `plan_id::text, tenant_id, title, scenario_id, severity, status,
   change_ticket, created_by, created_at, updated_at, resolved_at, schema_version,
   containment_policy_version, previous_policy_version, containment_activated_at, containment_activated_by,
-  scenario::text, summary::text, business_services::text`
+  scenario::text, summary::text, business_services::text, traffic_blocks::text`
 
 const crisisActionColumns = `action_id::text, finding_id, host_uuid, hostname, business_service,
   owner, criticality, title, algorithm, target_algorithm, severity, asset_ref, config_path,
@@ -28,21 +28,23 @@ const crisisActionColumns = `action_id::text, finding_id, host_uuid, hostname, b
 
 func scanCrisisPlan(row interface{ Scan(...any) error }) (*crisis.Plan, error) {
 	var p crisis.Plan
-	var scenarioRaw, summaryRaw, servicesRaw string
+	var scenarioRaw, summaryRaw, servicesRaw, trafficRaw string
 	if err := row.Scan(
 		&p.PlanID, &p.TenantID, &p.Title, &p.ScenarioID, &p.Severity, &p.Status,
 		&p.ChangeTicket, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.ResolvedAt, &p.SchemaVersion,
 		&p.ContainmentPolicyVersion, &p.PreviousPolicyVersion, &p.ContainmentActivatedAt, &p.ContainmentActivatedBy,
-		&scenarioRaw, &summaryRaw, &servicesRaw,
+		&scenarioRaw, &summaryRaw, &servicesRaw, &trafficRaw,
 	); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(scenarioRaw), &p.Scenario)
 	_ = json.Unmarshal([]byte(summaryRaw), &p.Summary)
 	_ = json.Unmarshal([]byte(servicesRaw), &p.BusinessServices)
+	_ = json.Unmarshal([]byte(trafficRaw), &p.TrafficBlocks)
 	if p.BusinessServices == nil {
 		p.BusinessServices = []crisis.BusinessService{}
 	}
+	p.RefreshTrafficState()
 	if p.Summary.PriorityCounts == nil {
 		p.Summary.PriorityCounts = map[string]int{"P0": 0, "P1": 0, "P2": 0, "P3": 0}
 	}
@@ -195,6 +197,7 @@ VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$
 		return err
 	}
 	plan.Progress = crisisProgress(plan.Actions)
+	plan.RefreshTrafficState()
 	return nil
 }
 
@@ -336,6 +339,66 @@ WHERE tenant_id=$1 AND plan_id::text=$2`, tenantID, planID, policyVersion, previ
 		return nil, pgx.ErrNoRows
 	}
 	return p.GetCrisisPlan(ctx, tenantID, planID)
+}
+
+// SetCrisisPlanTrafficBlocks replaces the tenant plan's operator-defined
+// traffic block rules and returns the refreshed plan with effective state.
+func (p *Postgres) SetCrisisPlanTrafficBlocks(ctx context.Context, tenantID, planID string, blocks []crisis.TrafficBlock) (*crisis.Plan, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if blocks == nil {
+		blocks = []crisis.TrafficBlock{}
+	}
+	raw, err := json.Marshal(blocks)
+	if err != nil {
+		return nil, err
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE crisis_plans
+SET traffic_blocks=$3::jsonb, updated_at=now()
+WHERE tenant_id=$1 AND plan_id::text=$2`, tenantID, planID, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, pgx.ErrNoRows
+	}
+	return p.GetCrisisPlan(ctx, tenantID, planID)
+}
+
+// ListActiveCrisisTrafficBlocks returns traffic block rules from the tenant's
+// unresolved plans that currently have active crisis containment. Agents
+// enforce the merged rule set while these plans remain contained.
+func (p *Postgres) ListActiveCrisisTrafficBlocks(ctx context.Context, tenantID string) ([]crisis.TrafficBlock, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT traffic_blocks::text FROM crisis_plans
+WHERE tenant_id=$1
+  AND status <> 'resolved'
+  AND COALESCE(containment_policy_version, '') <> ''
+  AND jsonb_array_length(traffic_blocks) > 0
+ORDER BY plan_id ASC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []crisis.TrafficBlock{}
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var blocks []crisis.TrafficBlock
+		if err := json.Unmarshal([]byte(raw), &blocks); err != nil {
+			return nil, err
+		}
+		out = append(out, blocks...)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // UpdateCrisisActionVerification records verification outcome metadata on a

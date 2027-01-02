@@ -7,6 +7,28 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis active traffic-blocking firewall enforcement (JT-083): crisis plans
+  gain operator-defined traffic block rules via migration 138
+  (`crisis_plans.traffic_blocks`) and `GET/PUT
+  /api/crisis/plans/{plan_id}/traffic-blocks` (max 64 validated/canonicalized
+  IPv4/IPv6 CIDR rules with optional direction inbound/outbound/both, protocol
+  any/tcp/udp and port 0-65535; rejects over-broad, unspecified, loopback,
+  link-local, multicast and IPv4-mapped IPv6 ranges; audit
+  `CRISIS_TRAFFIC_BLOCKS_UPDATE`). Rules remain staged until the plan's
+  containment policy is active and unresolved; active tenant rules are merged
+  deterministically into `traffic_policy_version` (`crisis-traffic-<16 hex>`
+  or `crisis-traffic-none`) + `traffic_blocks[]` on `GET /api/agent/config`.
+  Agent validates/normalizes rules, preserves the active policy on invalid
+  updates, and reconciles host firewall rules only when the effective version
+  changes: Linux atomic `nft` table `inet janus_crisis` or Windows PowerShell
+  firewall rules in the `JanusCryptoBOM Crisis Traffic Block` group, with a
+  marker file next to the cache (restart skip, failure throttling) and cleanup
+  after containment revert/resolve or rules cleared. Tests: Go validation
+  matrix/version determinism, handler lifecycle/staging/merge/resolve/revert
+  and agent-config push tests, live Postgres round-trip/active gating/tenant
+  isolation, Rust normalization/plan rendering/reconcile state-machine tests
+  (166 Rust tests passed, clippy -D warnings, fmt); OpenAPI/API_REFERENCE/
+  GUIDE/CRISIS_RESPONSE/RUNBOOKS/CHANGELOG updated.
 - CI workflow crypto discovery import (JT-051): added operator/admin
   `POST /api/imports/ci` accepting a single GitHub Actions workflow or GitLab
   CI pipeline YAML/JSON (max 1 MiB / 500 jobs) with tenant-safe `host_uuid` /

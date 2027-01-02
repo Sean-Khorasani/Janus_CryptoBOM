@@ -325,9 +325,49 @@ optional auto-containment policy switch and background evaluation worker), and
 server-driven agent quarantine: active quarantine state/reason is pushed via
 `/api/agent/config`, causing the agent to skip scans, ignore scan requests,
 skip update/rollback actions and refuse active mutations while still
-heartbeating/config-polling so release is picked up promptly. Active traffic
-blocking/firewall enforcement, broader direct containment commands, and
-event-driven triggers tied to live monitoring alerts remain roadmap work.
+heartbeating/config-polling so release is picked up promptly.
+
+### Active traffic blocking / firewall enforcement
+
+Plans can carry operator-defined firewall block rules through `GET/PUT
+/api/crisis/plans/{plan_id}/traffic-blocks`. Rules are validated on the server
+(`cidr`, optional `direction` inbound/outbound/both default both, optional
+`protocol` any/tcp/udp default any, optional `port` 0 = all, non-zero requires
+tcp/udp; at most 64 rules). CIDRs are canonicalized, deduplicated and sorted;
+over-broad ranges below /8 IPv4 or /16 IPv6, and unspecified, loopback,
+link-local, multicast and IPv4-mapped IPv6 ranges are rejected to prevent
+accidental self-lockout. Rules stay staged (`effective:false`) until the plan's
+crisis containment is active and the plan is unresolved; resolving the plan or
+reverting containment removes them from the effective policy while preserving
+the staged rules. `PUT` audits `CRISIS_TRAFFIC_BLOCKS_UPDATE`.
+
+The agent-facing policy is the deterministic merge of all unresolved contained
+plans for the host tenant, delivered on every `GET /api/agent/config` as
+`traffic_policy_version` (`crisis-traffic-<16 hex>`, or `crisis-traffic-none`
+when empty) plus `traffic_blocks[]`. Agents validate and normalize the rules
+again, reject invalid updates while keeping the active policy, and reconcile
+the host firewall only when the effective version changes:
+
+- **Linux:** an atomic `nft -f -` table replacement for `inet janus_crisis`
+  with `input`/`output` filter chains containing `counter drop` rules
+  (source address for inbound, destination address for outbound, optional
+  tcp/udp dport or protocol match). Cleanup deletes the table. Requires the
+  `nft` binary and root/`CAP_NET_ADMIN`.
+- **Windows:** PowerShell removes rules in the dedicated
+  `JanusCryptoBOM Crisis Traffic Block` firewall group and recreates
+  `New-NetFirewallRule` block rules (`-RemoteAddress`, `-Protocol`,
+  `-LocalPort` inbound / `-RemotePort` outbound, `-Profile Any`). Cleanup
+  removes the group's rules. Requires an elevated agent.
+- **Other platforms:** unsupported; reconciliation logs a clear error.
+
+The applied policy version is recorded in a marker file next to the agent
+SQLite cache so restarts skip re-applying identical rules, failed versions are
+not retried on every config poll (retried after a config version change or
+agent restart), and an empty effective policy removes previously installed
+rules. Failures are logged and do not block heartbeat/config polling.
+
+Broader direct containment commands and event-driven triggers tied to live
+monitoring alerts remain roadmap work.
 
 ### Signed recipe catalog manifest
 
@@ -672,7 +712,13 @@ Implemented in this slice:
   quarantine state/reason is also pushed through `/api/agent/config` for local
   runtime containment: the daemon skips scans/scan requests, blocks signed
   update/rollback actions and refuses mutation commands while still
-  heartbeating/config-polling so release takes effect promptly.
+  heartbeating/config-polling so release takes effect promptly. Active traffic
+  blocking attaches validated firewall rules to plans via
+  `/api/crisis/plans/{id}/traffic-blocks`, pushes the merged active rule set
+  and deterministic `traffic_policy_version` to agents through
+  `/api/agent/config`, applies it with Linux nftables or Windows firewall rules
+  (with a local state marker and no-op/cleanup handling), and clears rules
+  when containment is reverted, the plan is resolved or rules are cleared.
 - **Verification and auto-close loop**: explicit and scheduled background
   verification re-checks findings and linked migration states, closes
   remediated actions, blocks failed/rolling-back commands, tracks in-progress
@@ -726,8 +772,11 @@ Next phases (not yet automated):
    denied-pattern refusal, tenant automatic trigger rules/worker with live
    telemetry evaluation, and server-pushed agent quarantine runtime containment
    (scan/update/rollback/mutation blocking with heartbeat/config polling) are
-   implemented; remaining work is active traffic-blocking/firewall enforcement
-   and broader direct containment commands.
+   implemented, and active traffic-blocking/firewall enforcement is implemented
+   for Linux nftables and Windows firewall rules pushed from contained crisis
+   plans (with cleanup when containment reverts/resolves); remaining work is
+   broader direct containment commands, macOS firewall support and additional
+   OS backends.
 2. **Additional deterministic recipe classes:** Windows trust-store
    certificate import/rotation is implemented via the signed
    `windows.trust_store_certificate` recipe (single PEM validation, allowed

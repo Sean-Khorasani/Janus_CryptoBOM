@@ -207,6 +207,26 @@ type Plan struct {
 	PreviousPolicyVersion    string     `json:"previous_policy_version,omitempty"`
 	ContainmentActivatedAt   *time.Time `json:"containment_activated_at,omitempty"`
 	ContainmentActivatedBy   string     `json:"containment_activated_by,omitempty"`
+	// Active traffic blocking rules attached to the plan. They are pushed to
+	// tenant agents as a firewall blocklist only while containment is active
+	// and the plan is not resolved.
+	TrafficBlocks         []TrafficBlock `json:"traffic_blocks"`
+	TrafficPolicyVersion  string         `json:"traffic_policy_version,omitempty"`
+	TrafficBlockingActive bool           `json:"traffic_blocking_active"`
+}
+
+// RefreshTrafficState derives the plan's traffic policy version and effective
+// blocking flag from its rule set, containment state and status.
+func (p *Plan) RefreshTrafficState() {
+	if p == nil {
+		return
+	}
+	if p.TrafficBlocks == nil {
+		p.TrafficBlocks = []TrafficBlock{}
+	}
+	p.TrafficPolicyVersion = TrafficPolicyVersion(p.TrafficBlocks)
+	p.TrafficBlockingActive = len(p.TrafficBlocks) > 0 &&
+		p.ContainmentPolicyVersion != "" && p.Status != PlanStatusResolved
 }
 
 // PriorityLevelForScore maps a 0-100 priority score to P0-P3.

@@ -1424,6 +1424,46 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Plan not found in caller tenant }
         '409': { description: No active containment policy for the plan, previous profile unavailable, or active policy changed externally }
+  /api/crisis/plans/{plan_id}/traffic-blocks:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Crisis response]
+      summary: Inspect staged/effective crisis traffic block rules for a plan
+      responses:
+        '200':
+          description: Current rules, policy version, containment status and effective blocking state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisTrafficBlocksView' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+    put:
+      tags: [Crisis response]
+      summary: Replace crisis plan traffic block rules (operator/admin; audit CRISIS_TRAFFIC_BLOCKS_UPDATE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rules]
+              additionalProperties: false
+              properties:
+                rules:
+                  type: array
+                  maxItems: 64
+                  items: { $ref: '#/components/schemas/CrisisTrafficBlockRule' }
+      responses:
+        '200':
+          description: Normalized rules, policy version, containment status and effective blocking state (effective only while containment is active and the plan is unresolved); pushed to tenant agents via /api/agent/config
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisTrafficBlocksView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plan not found in caller tenant }
+        '409': { description: Plan is resolved; reopen it before changing traffic blocks }
   /api/crisis/plans/{plan_id}/verify:
     parameters:
       - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -5208,12 +5248,12 @@ paths:
   /api/agent/config:
     get:
       tags: [Agent ingest]
-      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML; always includes active policy_version/denied_algorithms containment and quarantine state plus signed tenant plugin manifests when a command signing key is configured
+      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML; always includes active policy_version/denied_algorithms containment, quarantine state, crisis traffic-block rules and signed tenant plugin manifests when a command signing key is configured
       security: [ { agentAuth: [] } ]
       parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
       responses:
         '200':
-          description: Config with version/applied_version/updated_at plus active tenant containment policy_version and normalized denied_algorithms (independent of configured; empty deny list clears prior local containment), quarantine state quarantined/quarantine_reason for local runtime containment, and enabled tenant plugin registry entries as plugin_registry_version + signed plugins[] (manifest_toml, sha256, HMAC-SHA256 signature) that agents verify before applying
+          description: Config with version/applied_version/updated_at plus active tenant containment policy_version and normalized denied_algorithms (independent of configured; empty deny list clears prior local containment), quarantine state quarantined/quarantine_reason for local runtime containment, active crisis traffic-block policy version (crisis-traffic-<16 hex> or crisis-traffic-none) with normalized traffic_blocks rules for host firewall enforcement, and enabled tenant plugin registry entries as plugin_registry_version + signed plugins[] (manifest_toml, sha256, HMAC-SHA256 signature) that agents verify before applying
           content:
             application/json:
               schema:
@@ -5229,6 +5269,11 @@ paths:
                     description: Normalized containment deny patterns (max 64, <=128 chars each)
                   quarantined: { type: boolean, description: Active server quarantine state; true makes the agent skip scans/updates/rollbacks and refuse active mutations }
                   quarantine_reason: { type: string, description: Optional active quarantine reason (max 512 chars, no control characters) }
+                  traffic_policy_version: { type: string, description: Deterministic version of the merged active crisis traffic-block policy (crisis-traffic-<16 hex> or crisis-traffic-none) }
+                  traffic_blocks:
+                    type: array
+                    description: Normalized active traffic block rules from tenant plans with active containment (max 64)
+                    items: { $ref: '#/components/schemas/CrisisTrafficBlockRule' }
                   plugin_registry_version:
                     type: string
                     description: Deterministic digest of enabled tenant plugin registry entries (plugins-<16 hex>); omitted when no signing key or no enabled plugins
@@ -6779,6 +6824,24 @@ components:
         auto_with_command: { type: integer }
         with_case: { type: integer }
         sla_breached: { type: integer, description: Count of non-done/non-dismissed actions past SLA due time }
+    CrisisTrafficBlockRule:
+      type: object
+      required: [cidr]
+      properties:
+        cidr: { type: string, description: IPv4/IPv6 address or CIDR prefix (canonicalized; minimum /8 IPv4 or /16 IPv6; loopback/link-local/multicast/unspecified rejected) }
+        direction: { type: string, enum: [inbound, outbound, both], default: both }
+        protocol: { type: string, enum: [any, tcp, udp], default: any }
+        port: { type: integer, minimum: 0, maximum: 65535, description: '0 = all ports; non-zero requires tcp or udp' }
+    CrisisTrafficBlocksView:
+      type: object
+      properties:
+        plan_id: { type: string, format: uuid }
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisTrafficBlockRule' }
+        policy_version: { type: string }
+        containment_active: { type: boolean }
+        effective: { type: boolean, description: True when containment is active, plan unresolved and rules non-empty }
     CrisisPlan:
       type: object
       properties:
@@ -6807,6 +6870,11 @@ components:
         previous_policy_version: { type: string, description: Active tenant policy version snapshotted before containment activation }
         containment_activated_at: { type: string, format: date-time }
         containment_activated_by: { type: string }
+        traffic_blocks:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisTrafficBlockRule' }
+        traffic_policy_version: { type: string, description: Deterministic policy version (crisis-traffic-<16 hex> or crisis-traffic-none) }
+        traffic_blocking_active: { type: boolean, description: True when rules exist and containment is active on an unresolved plan }
     CrisisVerifyResult:
       type: object
       properties:

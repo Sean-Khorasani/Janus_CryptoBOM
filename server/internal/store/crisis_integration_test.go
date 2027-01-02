@@ -187,6 +187,32 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	if _, err := pg.GetCrisisPlan(ctx, other, plan.PlanID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("cross-tenant get err = %v, want ErrNoRows", err)
 	}
+	// Traffic block rules round-trip but stay inactive until containment is active.
+	trafficRules, err := crisis.NormalizeTrafficBlocks([]crisis.TrafficBlock{
+		{CIDR: "203.0.113.9", Direction: "inbound", Protocol: "tcp", Port: 443},
+		{CIDR: "198.51.100.0/24"},
+	})
+	if err != nil {
+		t.Fatalf("normalize traffic rules: %v", err)
+	}
+	staged, err := pg.SetCrisisPlanTrafficBlocks(ctx, tenant, plan.PlanID, trafficRules)
+	if err != nil {
+		t.Fatalf("set traffic blocks: %v", err)
+	}
+	if len(staged.TrafficBlocks) != 2 || staged.TrafficBlocks[0].CIDR != "198.51.100.0/24" ||
+		staged.TrafficBlocks[1].CIDR != "203.0.113.9/32" ||
+		staged.TrafficPolicyVersion != crisis.TrafficPolicyVersion(trafficRules) || staged.TrafficBlockingActive {
+		t.Fatalf("staged traffic plan = %+v", staged)
+	}
+	if _, err := pg.SetCrisisPlanTrafficBlocks(ctx, other, plan.PlanID, trafficRules); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant set traffic blocks err = %v, want ErrNoRows", err)
+	}
+	if _, err := pg.SetCrisisPlanTrafficBlocks(ctx, tenant, "missing-plan", trafficRules); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("missing plan set traffic blocks err = %v, want ErrNoRows", err)
+	}
+	if activeBlocks, err := pg.ListActiveCrisisTrafficBlocks(ctx, tenant); err != nil || len(activeBlocks) != 0 {
+		t.Fatalf("staged active traffic blocks = %+v err=%v", activeBlocks, err)
+	}
 	listed, err := pg.ListCrisisPlans(ctx, tenant)
 	if err != nil || len(listed) != 1 || listed[0].PlanID != plan.PlanID || listed[0].Progress.Open != 2 || len(listed[0].Actions) != 0 {
 		t.Fatalf("list plans = %+v err=%v", listed, err)
@@ -253,6 +279,18 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	if _, err := pg.SetCrisisPlanContainment(ctx, other, plan.PlanID, "x", "y", "op-b", activatedAt); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("cross-tenant set containment err = %v, want ErrNoRows", err)
 	}
+	activeTraffic, err := pg.ListActiveCrisisTrafficBlocks(ctx, tenant)
+	if err != nil || len(activeTraffic) != 2 || activeTraffic[0].CIDR != "198.51.100.0/24" || activeTraffic[1].CIDR != "203.0.113.9/32" {
+		t.Fatalf("active traffic blocks = %+v err=%v", activeTraffic, err)
+	}
+	if otherTraffic, err := pg.ListActiveCrisisTrafficBlocks(ctx, other); err != nil || len(otherTraffic) != 0 {
+		t.Fatalf("cross-tenant active traffic blocks = %+v err=%v", otherTraffic, err)
+	}
+	activePlan, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID)
+	if err != nil || !activePlan.TrafficBlockingActive || len(activePlan.TrafficBlocks) != 2 ||
+		activePlan.TrafficPolicyVersion != crisis.TrafficPolicyVersion(trafficRules) {
+		t.Fatalf("active contained traffic plan = %+v err=%v", activePlan, err)
+	}
 	// Crisis portfolio SQL aggregation: tenant-scoped plan/action/service rollup
 	// including SLA breaches computed from plan age and priority defaults.
 	portfolioAt := plan.CreatedAt.Add(5 * time.Hour)
@@ -287,8 +325,12 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	}
 	cleared, err := pg.SetCrisisPlanContainment(ctx, tenant, plan.PlanID, "", "", "", activatedAt.Add(time.Minute))
 	if err != nil || cleared.ContainmentPolicyVersion != "" || cleared.PreviousPolicyVersion != "" ||
-		cleared.ContainmentActivatedAt != nil || cleared.ContainmentActivatedBy != "" {
+		cleared.ContainmentActivatedAt != nil || cleared.ContainmentActivatedBy != "" ||
+		cleared.TrafficBlockingActive || len(cleared.TrafficBlocks) != 2 {
 		t.Fatalf("cleared containment plan = %+v err=%v", cleared, err)
+	}
+	if activeTraffic, err := pg.ListActiveCrisisTrafficBlocks(ctx, tenant); err != nil || len(activeTraffic) != 0 {
+		t.Fatalf("cleared active traffic blocks = %+v err=%v", activeTraffic, err)
 	}
 
 	// Migration lookup by command ID is tenant-scoped.

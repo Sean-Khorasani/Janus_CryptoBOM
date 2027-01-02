@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/janus-cbom/janus/server/internal/crisis"
 	pb "github.com/janus-cbom/janus/server/internal/pb"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
@@ -37,6 +38,11 @@ type agentEndpointsMockStore struct {
 	enqueuedCommands []*pb.MigrationCommand
 	quarantined      bool
 	quarantineReason string
+	trafficBlocks    []crisis.TrafficBlock
+}
+
+func (m *agentEndpointsMockStore) ListActiveCrisisTrafficBlocks(_ context.Context, _ string) ([]crisis.TrafficBlock, error) {
+	return append([]crisis.TrafficBlock(nil), m.trafficBlocks...), nil
 }
 
 func (m *agentEndpointsMockStore) ActiveAgentQuarantine(_ context.Context, _ string) (bool, string, error) {
@@ -156,9 +162,17 @@ func TestAgentRemoteConfigReturnsPerAgentConfig(t *testing.T) {
 
 type agentPolicyMockStore struct {
 	*agentEndpointsMockStore
-	hostTenants map[string]string
-	states      map[string]string
-	profiles    map[string]string
+	hostTenants     map[string]string
+	states          map[string]string
+	profiles        map[string]string
+	trafficByTenant map[string][]crisis.TrafficBlock
+}
+
+func (m *agentPolicyMockStore) ListActiveCrisisTrafficBlocks(_ context.Context, tenantID string) ([]crisis.TrafficBlock, error) {
+	if m.trafficByTenant != nil {
+		return append([]crisis.TrafficBlock(nil), m.trafficByTenant[tenantID]...), nil
+	}
+	return m.agentEndpointsMockStore.ListActiveCrisisTrafficBlocks(context.Background(), tenantID)
 }
 
 func (m *agentPolicyMockStore) AssetTenant(_ context.Context, hostUUID string) (string, error) {
@@ -218,6 +232,50 @@ func TestAgentRemoteConfigIncludesActiveContainmentPolicy(t *testing.T) {
 	cleared := fetch("host-1")
 	if cleared.PolicyVersion != "baseline-1" || len(cleared.DeniedAlgorithms) != 0 {
 		t.Fatalf("cleared containment config = %+v", cleared)
+	}
+}
+
+func TestAgentRemoteConfigPushesActiveTrafficBlocks(t *testing.T) {
+	rules := []crisis.TrafficBlock{
+		{CIDR: "203.0.113.9", Direction: "inbound", Protocol: "tcp", Port: 443},
+	}
+	st := &agentPolicyMockStore{
+		agentEndpointsMockStore: &agentEndpointsMockStore{},
+		hostTenants:             map[string]string{"host-1": "tenant-a", "host-2": "tenant-b"},
+		states:                  map[string]string{},
+		profiles:                map[string]string{},
+		trafficByTenant:         map[string][]crisis.TrafficBlock{"tenant-a": rules},
+	}
+	api := &API{store: st}
+	fetch := func(hostUUID string) store.AgentScanConfig {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/agent/config?host_uuid="+hostUUID, nil)
+		rr := httptest.NewRecorder()
+		api.agentRemoteConfig(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", hostUUID, rr.Code, rr.Body.String())
+		}
+		var cfg store.AgentScanConfig
+		if err := json.NewDecoder(rr.Body).Decode(&cfg); err != nil {
+			t.Fatalf("decode %s: %v", hostUUID, err)
+		}
+		return cfg
+	}
+	cfg := fetch("host-1")
+	wantVersion := crisis.TrafficPolicyVersion(rules)
+	if cfg.TrafficPolicyVersion != wantVersion || len(cfg.TrafficBlocks) != 1 ||
+		cfg.TrafficBlocks[0].CIDR != "203.0.113.9/32" || cfg.TrafficBlocks[0].Direction != "inbound" ||
+		cfg.TrafficBlocks[0].Protocol != "tcp" || cfg.TrafficBlocks[0].Port != 443 {
+		t.Fatalf("traffic policy config = %+v, want version %s", cfg, wantVersion)
+	}
+	other := fetch("host-2")
+	if other.TrafficPolicyVersion != crisis.TrafficPolicyNone || len(other.TrafficBlocks) != 0 {
+		t.Fatalf("other tenant traffic policy leaked: %+v", other)
+	}
+	st.trafficByTenant["tenant-a"] = nil
+	cleared := fetch("host-1")
+	if cleared.TrafficPolicyVersion != crisis.TrafficPolicyNone || len(cleared.TrafficBlocks) != 0 {
+		t.Fatalf("cleared traffic policy = %+v", cleared)
 	}
 }
 

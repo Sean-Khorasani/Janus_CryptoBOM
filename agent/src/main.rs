@@ -6,6 +6,7 @@ mod comms;
 mod config;
 mod discovery;
 pub mod evidence;
+mod firewall;
 mod host;
 mod logging;
 mod mutation;
@@ -410,6 +411,7 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
     .await;
 
     let mut last_update_check_unix: i64 = 0;
+    let mut traffic_state = firewall::TrafficRuntimeState::default();
     loop {
         if service::shutdown_requested() {
             logging::info("shutdown requested; stopping agent loop");
@@ -424,7 +426,14 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
             agent_key: cfg.agent_key.clone(),
             ca_cert: cfg.tls_ca_cert.clone(),
         };
-        refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
+        refresh_remote_config(
+            &mut cfg,
+            &local_cfg,
+            &mut remote_config_version,
+            &ctx,
+            &mut traffic_state,
+        )
+        .await;
         let mut scan_requested = false;
         if cfg.quarantined {
             logging::warn(format!(
@@ -570,7 +579,14 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
                 ca_cert: cfg.tls_ca_cert.clone(),
             };
             let was_quarantined = cfg.quarantined;
-            refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
+            refresh_remote_config(
+                &mut cfg,
+                &local_cfg,
+                &mut remote_config_version,
+                &ctx,
+                &mut traffic_state,
+            )
+            .await;
             if was_quarantined && !cfg.quarantined {
                 break;
             }
@@ -815,6 +831,40 @@ fn apply_remote_quarantine_state(cfg: &mut AgentConfig, remote: &comms::RemoteSc
     }
 }
 
+fn apply_remote_non_scan_state(
+    cfg: &mut AgentConfig,
+    local_cfg: &AgentConfig,
+    remote: &comms::RemoteScanConfig,
+) {
+    if let Err(err) = comms::apply_remote_containment(cfg, remote) {
+        logging::warn(format!("remote containment policy rejected: {err}"));
+    }
+    apply_remote_quarantine_state(cfg, remote);
+    if let Err(err) = comms::apply_remote_traffic_blocks(cfg, remote) {
+        logging::warn(format!("remote traffic blocking policy rejected: {err}"));
+    }
+    if let Err(err) = comms::apply_remote_plugins(cfg, &local_cfg.plugin_commands, remote) {
+        logging::warn(format!("remote plugin registry rejected: {err}"));
+    }
+}
+
+fn reconcile_traffic_firewall(cfg: &AgentConfig, state: &mut firewall::TrafficRuntimeState) {
+    match firewall::reconcile(cfg, state) {
+        Ok(firewall::ReconcileOutcome::Skipped) => {}
+        Ok(firewall::ReconcileOutcome::Applied { rule_count }) => {
+            logging::warn(format!(
+                "active traffic blocking applied: {rule_count} firewall rule(s)"
+            ));
+        }
+        Ok(firewall::ReconcileOutcome::Cleaned) => {
+            logging::info("active traffic blocking cleared");
+        }
+        Err(err) => {
+            logging::warn(format!("active traffic blocking update failed: {err}"));
+        }
+    }
+}
+
 /// Fetch the server-side scan configuration, validate it against a clone of
 /// the local config, apply it on success, and acknowledge the version/error
 /// back to the controller. If the server config is cleared, restore the local
@@ -824,6 +874,7 @@ async fn refresh_remote_config(
     local_cfg: &AgentConfig,
     applied_version: &mut i64,
     ctx: &RemoteConfigContext,
+    traffic_state: &mut firewall::TrafficRuntimeState,
 ) {
     let remote = match comms::fetch_agent_config(
         &ctx.http_endpoint,
@@ -850,32 +901,26 @@ async fn refresh_remote_config(
             let containment_version = cfg.containment_policy_version.clone();
             let quarantined = cfg.quarantined;
             let quarantine_reason = cfg.quarantine_reason.clone();
+            let traffic_policy_version = cfg.traffic_policy_version.clone();
+            let traffic_blocks = cfg.traffic_blocks.clone();
             *cfg = local_cfg.clone();
             cfg.denied_algorithms = denied;
             cfg.containment_policy_version = containment_version;
             cfg.quarantined = quarantined;
             cfg.quarantine_reason = quarantine_reason;
+            cfg.traffic_policy_version = traffic_policy_version;
+            cfg.traffic_blocks = traffic_blocks;
             discovery::status::set_exclusions(cfg.exclude_dirs.clone());
             *applied_version = 0;
             logging::info("remote scan config cleared; restored local configuration");
         }
-        if let Err(err) = comms::apply_remote_containment(cfg, &remote) {
-            logging::warn(format!("remote containment policy rejected: {err}"));
-        }
-        apply_remote_quarantine_state(cfg, &remote);
-        if let Err(err) = comms::apply_remote_plugins(cfg, &local_cfg.plugin_commands, &remote) {
-            logging::warn(format!("remote plugin registry rejected: {err}"));
-        }
+        apply_remote_non_scan_state(cfg, local_cfg, &remote);
+        reconcile_traffic_firewall(cfg, traffic_state);
         return;
     }
     if remote.version > 0 && remote.version == *applied_version {
-        if let Err(err) = comms::apply_remote_containment(cfg, &remote) {
-            logging::warn(format!("remote containment policy rejected: {err}"));
-        }
-        apply_remote_quarantine_state(cfg, &remote);
-        if let Err(err) = comms::apply_remote_plugins(cfg, &local_cfg.plugin_commands, &remote) {
-            logging::warn(format!("remote plugin registry rejected: {err}"));
-        }
+        apply_remote_non_scan_state(cfg, local_cfg, &remote);
+        reconcile_traffic_firewall(cfg, traffic_state);
         return;
     }
 
@@ -888,18 +933,13 @@ async fn refresh_remote_config(
             candidate.containment_policy_version = cfg.containment_policy_version.clone();
             candidate.quarantined = cfg.quarantined;
             candidate.quarantine_reason = cfg.quarantine_reason.clone();
-            if let Err(err) = comms::apply_remote_containment(&mut candidate, &remote) {
-                logging::warn(format!("remote containment policy rejected: {err}"));
-            }
-            apply_remote_quarantine_state(&mut candidate, &remote);
             candidate.plugin_commands = cfg.plugin_commands.clone();
             candidate.plugin_registry_version = cfg.plugin_registry_version.clone();
-            if let Err(err) =
-                comms::apply_remote_plugins(&mut candidate, &local_cfg.plugin_commands, &remote)
-            {
-                logging::warn(format!("remote plugin registry rejected: {err}"));
-            }
+            candidate.traffic_policy_version = cfg.traffic_policy_version.clone();
+            candidate.traffic_blocks = cfg.traffic_blocks.clone();
+            apply_remote_non_scan_state(&mut candidate, local_cfg, &remote);
             *cfg = candidate;
+            reconcile_traffic_firewall(cfg, traffic_state);
             discovery::status::set_exclusions(cfg.exclude_dirs.clone());
             *applied_version = remote.version;
             if !cfg.containment_policy_version.is_empty() {

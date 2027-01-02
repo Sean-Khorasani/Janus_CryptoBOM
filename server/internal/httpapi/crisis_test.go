@@ -206,6 +206,7 @@ func cloneCrisisPlan(p *crisis.Plan) *crisis.Plan {
 	cp := *p
 	cp.Actions = append([]crisis.Action(nil), p.Actions...)
 	cp.BusinessServices = append([]crisis.BusinessService(nil), p.BusinessServices...)
+	cp.TrafficBlocks = append([]crisis.TrafficBlock(nil), p.TrafficBlocks...)
 	return &cp
 }
 
@@ -251,6 +252,7 @@ func (m *crisisMockStore) CreateCrisisPlan(_ context.Context, plan *crisis.Plan)
 		plan.Actions[i].UpdatedAt = plan.CreatedAt
 	}
 	plan.Progress = crisisMockProgress(plan.Actions)
+	plan.RefreshTrafficState()
 	m.plans[plan.PlanID] = cloneCrisisPlan(plan)
 	m.planOrder = append(m.planOrder, plan.PlanID)
 	return nil
@@ -262,6 +264,7 @@ func (m *crisisMockStore) GetCrisisPlan(_ context.Context, tenantID, planID stri
 	}
 	cp := cloneCrisisPlan(p)
 	cp.Progress = crisisMockProgress(cp.Actions)
+	cp.RefreshTrafficState()
 	return cp, nil
 }
 func (m *crisisMockStore) ListCrisisPlans(_ context.Context, tenantID string) ([]crisis.Plan, error) {
@@ -721,6 +724,29 @@ func (m *crisisMockStore) SetCrisisPlanContainment(_ context.Context, tenantID, 
 	}
 	p.UpdatedAt = now.UTC()
 	return m.GetCrisisPlan(context.Background(), tenantID, planID)
+}
+func (m *crisisMockStore) SetCrisisPlanTrafficBlocks(_ context.Context, tenantID, planID string, blocks []crisis.TrafficBlock) (*crisis.Plan, error) {
+	p, ok := m.plans[planID]
+	if !ok || (tenantID != "" && p.TenantID != tenantID) {
+		return nil, pgx.ErrNoRows
+	}
+	p.TrafficBlocks = append([]crisis.TrafficBlock(nil), blocks...)
+	p.UpdatedAt = time.Now().UTC()
+	return m.GetCrisisPlan(context.Background(), tenantID, planID)
+}
+func (m *crisisMockStore) ListActiveCrisisTrafficBlocks(_ context.Context, tenantID string) ([]crisis.TrafficBlock, error) {
+	out := []crisis.TrafficBlock{}
+	for _, id := range m.planOrder {
+		p := m.plans[id]
+		if p == nil || (tenantID != "" && p.TenantID != tenantID) {
+			continue
+		}
+		if p.Status == crisis.PlanStatusResolved || p.ContainmentPolicyVersion == "" || len(p.TrafficBlocks) == 0 {
+			continue
+		}
+		out = append(out, p.TrafficBlocks...)
+	}
+	return out, nil
 }
 func (m *crisisMockStore) UpdateCrisisAction(_ context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error) {
 	p, ok := m.plans[planID]

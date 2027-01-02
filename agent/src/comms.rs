@@ -51,6 +51,10 @@ pub struct RemoteScanConfig {
     #[serde(default)]
     pub quarantine_reason: String,
     #[serde(default)]
+    pub traffic_policy_version: String,
+    #[serde(default)]
+    pub traffic_blocks: Vec<crate::firewall::TrafficBlockRule>,
+    #[serde(default)]
     pub plugin_registry_version: String,
     #[serde(default)]
     pub plugins: Vec<RemotePluginManifest>,
@@ -273,6 +277,40 @@ pub fn apply_remote_quarantine(
     } else {
         String::new()
     };
+    Ok(())
+}
+
+/// Apply the server-pushed crisis traffic-blocking policy. An empty policy
+/// version is treated as not-authoritative (backward compatible) and leaves
+/// the candidate unchanged. Rules are validated and normalized before mutation
+/// so invalid updates preserve the previously active firewall policy.
+pub fn apply_remote_traffic_blocks(
+    candidate: &mut AgentConfig,
+    remote: &RemoteScanConfig,
+) -> std::result::Result<(), String> {
+    let version = remote.traffic_policy_version.trim();
+    if version.is_empty() {
+        return Ok(());
+    }
+    if version.chars().count() > crate::firewall::MAX_TRAFFIC_POLICY_VERSION_LEN {
+        return Err(format!(
+            "traffic policy version exceeds {} characters",
+            crate::firewall::MAX_TRAFFIC_POLICY_VERSION_LEN
+        ));
+    }
+    if version.chars().any(|c| c.is_control())
+        || !version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    {
+        return Err("traffic policy version is invalid".to_string());
+    }
+    let blocks = crate::firewall::normalize_traffic_blocks(&remote.traffic_blocks)?;
+    if version == crate::firewall::TRAFFIC_POLICY_NONE && !blocks.is_empty() {
+        return Err("traffic policy version none cannot carry rules".to_string());
+    }
+    candidate.traffic_policy_version = version.to_string();
+    candidate.traffic_blocks = blocks;
     Ok(())
 }
 
@@ -1248,6 +1286,8 @@ mod remote_config_tests {
             denied_algorithms: vec![],
             quarantined: false,
             quarantine_reason: String::new(),
+            traffic_policy_version: String::new(),
+            traffic_blocks: vec![],
             plugin_registry_version: String::new(),
             plugins: vec![],
         };
@@ -1298,6 +1338,8 @@ mod remote_config_tests {
             ],
             quarantined: false,
             quarantine_reason: String::new(),
+            traffic_policy_version: String::new(),
+            traffic_blocks: vec![],
             plugin_registry_version: String::new(),
             plugins: vec![],
         };
@@ -1336,6 +1378,90 @@ mod remote_config_tests {
         apply_remote_containment(&mut cfg, &remote).expect("clear containment");
         assert_eq!(cfg.containment_policy_version, "baseline-1");
         assert!(cfg.denied_algorithms.is_empty());
+    }
+
+    #[test]
+    fn remote_traffic_blocks_normalize_clear_and_preserve_on_invalid() {
+        use crate::firewall::{TrafficBlockRule, TRAFFIC_POLICY_NONE};
+        let mut cfg = AgentConfig::default();
+        let mut remote = RemoteScanConfig {
+            configured: false,
+            version: 0,
+            scan_roots: vec![],
+            exclude_dirs: vec![],
+            include_extensions: vec![],
+            scan_interval_seconds: None,
+            max_file_bytes: None,
+            max_binary_bytes: None,
+            network_targets: vec![],
+            enable_binary_analysis: None,
+            enable_runtime_discovery: None,
+            enable_process_memory_scraping: None,
+            enable_plugin_discovery: None,
+            enable_active_tls_probing: None,
+            policy_version: String::new(),
+            denied_algorithms: vec![],
+            quarantined: false,
+            quarantine_reason: String::new(),
+            traffic_policy_version: " crisis-traffic-v1 ".to_string(),
+            traffic_blocks: vec![TrafficBlockRule {
+                cidr: " 203.0.113.9 ".to_string(),
+                direction: String::new(),
+                protocol: String::new(),
+                port: 0,
+            }],
+            plugin_registry_version: String::new(),
+            plugins: vec![],
+        };
+        apply_remote_traffic_blocks(&mut cfg, &remote).expect("apply traffic policy");
+        assert_eq!(cfg.traffic_policy_version, "crisis-traffic-v1");
+        assert_eq!(
+            cfg.traffic_blocks,
+            vec![TrafficBlockRule {
+                cidr: "203.0.113.9/32".to_string(),
+                direction: "both".to_string(),
+                protocol: "any".to_string(),
+                port: 0,
+            }]
+        );
+
+        let mut legacy = remote.clone();
+        legacy.traffic_policy_version.clear();
+        legacy.traffic_blocks = vec![TrafficBlockRule {
+            cidr: "bad".to_string(),
+            ..TrafficBlockRule::default()
+        }];
+        apply_remote_traffic_blocks(&mut cfg, &legacy).expect("legacy no-op");
+        assert_eq!(cfg.traffic_policy_version, "crisis-traffic-v1");
+        assert_eq!(cfg.traffic_blocks.len(), 1);
+
+        let mut bad = remote.clone();
+        bad.traffic_policy_version = "crisis-traffic-v2".to_string();
+        bad.traffic_blocks = vec![TrafficBlockRule {
+            cidr: "0.0.0.0/0".to_string(),
+            ..TrafficBlockRule::default()
+        }];
+        assert!(apply_remote_traffic_blocks(&mut cfg, &bad).is_err());
+        assert_eq!(cfg.traffic_policy_version, "crisis-traffic-v1");
+        assert_eq!(cfg.traffic_blocks.len(), 1);
+
+        let mut bad_version = remote.clone();
+        bad_version.traffic_policy_version = "bad version\n".to_string();
+        assert!(apply_remote_traffic_blocks(&mut cfg, &bad_version).is_err());
+        let mut long_version = remote.clone();
+        long_version.traffic_policy_version = "x".repeat(129);
+        assert!(apply_remote_traffic_blocks(&mut cfg, &long_version).is_err());
+        let mut contradictory = remote.clone();
+        contradictory.traffic_policy_version = TRAFFIC_POLICY_NONE.to_string();
+        assert!(apply_remote_traffic_blocks(&mut cfg, &contradictory).is_err());
+        assert_eq!(cfg.traffic_policy_version, "crisis-traffic-v1");
+
+        // A valid empty policy clears previously applied rules.
+        remote.traffic_policy_version = TRAFFIC_POLICY_NONE.to_string();
+        remote.traffic_blocks.clear();
+        apply_remote_traffic_blocks(&mut cfg, &remote).expect("clear traffic policy");
+        assert_eq!(cfg.traffic_policy_version, TRAFFIC_POLICY_NONE);
+        assert!(cfg.traffic_blocks.is_empty());
     }
 
     fn sign_plugin_manifest(key: &[u8], manifest: &str) -> String {
@@ -1379,6 +1505,8 @@ mod remote_config_tests {
             denied_algorithms: vec![],
             quarantined: false,
             quarantine_reason: String::new(),
+            traffic_policy_version: String::new(),
+            traffic_blocks: vec![],
             plugin_registry_version: String::new(),
             plugins: vec![],
         };
