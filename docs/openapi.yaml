@@ -3148,6 +3148,47 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: host_uuid belongs to another tenant }
         '413': { description: Too many CI jobs (max 500) or body too large }
+  /api/imports/kms:
+    post:
+      tags: [Fleet & inventory]
+      summary: Import a cloud KMS/HSM key inventory JSON into a tenant synthetic asset with PQC and key-lifecycle findings (operator/admin)
+      parameters:
+        - { name: host_uuid, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: source, in: query, schema: { type: string, maxLength: 128 } }
+        - { name: hostname, in: query, schema: { type: string, maxLength: 120 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [keys]
+              properties:
+                provider: { type: string, description: Default provider label (1-32 lowercase alphanumeric, underscore or hyphen; default generic) }
+                keys:
+                  type: array
+                  maxItems: 1000
+                  items:
+                    type: object
+                    description: Normalized or provider-style KMS/HSM key entry (id/key_id/KeyId/name/arn; provider/cloud; key_spec/KeySpec/algorithm/kty or versionTemplate.algorithm; key_size/bits/rsa_bits; curve/crv; rotation_enabled/rotationEnabled/rotation.enabled/rotationPeriod; deletion_protection/deletionProtection; state/KeyState/enabled; hsm/protection_level/protectionLevel/origin)
+                    properties:
+                      id: { type: string }
+                      provider: { type: string }
+                      key_spec: { type: string }
+                      key_algorithm: { type: string }
+                      key_size: { type: integer }
+                      curve: { type: string }
+                      rotation_enabled: { type: boolean }
+                      deletion_protection: { type: boolean }
+                      state: { type: string }
+                      hsm: { type: boolean }
+      responses:
+        '201':
+          description: Imported; returns format, provider, providers, host_uuid, keys, components, weak_settings, quantum_vulnerable and findings counts; audits KMS_IMPORT
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: host_uuid belongs to another tenant }
+        '413': { description: Too many KMS inventory keys (max 1000) or body too large }
   /api/oauth2/token:
     post:
       tags: [Auth]

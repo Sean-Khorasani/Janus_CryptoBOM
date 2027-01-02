@@ -7,6 +7,27 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Cloud KMS/HSM key inventory discovery import (JT-051): added
+  operator/admin `POST /api/imports/kms` accepting a JSON key inventory
+  (`{provider?, keys:[...]}` or `Keys`/`items`; max 4 MiB / 1000 keys) with
+  tenant-safe `host_uuid` / deterministic `source` (`kms-<hash>`) identity.
+  Accepts normalized and provider-style records (AWS `KeySpec`/`KeyState`/
+  `rotationEnabled`/`KeyMetadata`, Azure `kty`/`crv`/`key_size`, GCP
+  `versionTemplate.algorithm`/`protectionLevel`/`rotationPeriod`, HSM and
+  protection-level signals; duplicate refs deduped) and creates `kms-key` /
+  `hsm-key` components with normalized algorithm metadata (RSA, ECDSA curves,
+  EdDSA, X25519/X448, DSA, SM2, AES, HMAC, ML-DSA, ML-KEM, SLH-DSA, Falcon).
+  Emits deterministic `KMS-QUANTUM-VULNERABLE-KEY`, `KMS-WEAK-KEY-SIZE`,
+  `KMS-LEGACY-ALGORITHM`, `KMS-WEAK-SIGNATURE-HASH` (severity 4,
+  `pqc-certificate-migration`) and `KMS-ROTATION-DISABLED` /
+  `KMS-DELETION-PROTECTION-DISABLED` (severity 3, `kms-key-lifecycle`)
+  findings for active keys, runs active policy assessment, inserts telemetry
+  and audits `KMS_IMPORT`; returns format/provider/providers/keys/components/
+  weak_settings/quantum_vulnerable/findings counts. Tests cover mixed-provider
+  inventory mapping, classification matrix, alias/nested metadata handling,
+  dedupe, inactive lifecycle skipping, validation matrix, role guard, tenant
+  isolation and key cap; OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE/CHANGELOG
+  updated.
 - Crisis Response traffic-blocking UI (JT-083): plan view adds an Active
   traffic blocking (firewall) panel showing deterministic
   `traffic_policy_version`, containment/effective status, staged/effective
