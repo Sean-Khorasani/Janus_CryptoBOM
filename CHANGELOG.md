@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- macOS pf firewall backend for crisis traffic blocking (JT-083): added
+  `plan_macos_pf` rendering deterministic inbound/outbound `block drop ...
+  quick` rules (`inet`/`inet6`, optional `proto tcp|udp`, source/destination
+  CIDR with optional port) loaded via `pfctl -a com.apple/janus_crisis -f -`
+  and flushed via `pfctl -a com.apple/janus_crisis -F rules`; wired into
+  `plan_for_current_os` for macOS. Requires root, PF enabled and an evaluated
+  anchor reference (default macOS `anchor "com.apple/*"` wildcard); docs note
+  existing PF states may need `pfctl -k`. Added Rust unit test covering rule
+  rendering, IPv4/IPv6, ports, directions and cleanup; Rust suite 167 passed,
+  clippy -D warnings and fmt clean. Docs API_REFERENCE/CRISIS_RESPONSE/GUIDE/
+  RUNBOOKS/CHANGELOG updated.
 - High-contrast accessibility mode and color-independent severity cues
   (JT-058): added a persisted header **Contrast** toggle
   (`data-contrast="high"` on the document element) that honors

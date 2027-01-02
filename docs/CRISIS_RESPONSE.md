@@ -364,6 +364,16 @@ the host firewall only when the effective version changes:
   `New-NetFirewallRule` block rules (`-RemoteAddress`, `-Protocol`,
   `-LocalPort` inbound / `-RemotePort` outbound, `-Profile Any`). Cleanup
   removes the group's rules. Requires an elevated agent.
+- **macOS:** `pfctl -a com.apple/janus_crisis -f -` atomically replaces rules
+  in the dedicated `com.apple/janus_crisis` pf anchor with inbound/outbound
+  `block drop ... quick` rules (`inet`/`inet6`, optional `proto tcp|udp`,
+  inbound `from <cidr> to any [port]`, outbound `from any to <cidr> [port]`);
+  cleanup flushes the anchor with `pfctl -a com.apple/janus_crisis -F rules`
+  without touching unrelated pf rules. Requires root and PF enabled
+  (`pfctl -e`); the default macOS `/etc/pf.conf` `anchor "com.apple/*"`
+  wildcard evaluates the anchor, while custom `pf.conf` must reference an
+  equivalent anchor explicitly. Existing PF states for blocked peers may need
+  `pfctl -k <cidr>` for immediate enforcement.
 - **Other platforms:** unsupported; reconciliation logs a clear error.
 
 The applied policy version is recorded in a marker file next to the agent
@@ -377,8 +387,8 @@ the current policy version, staged/effective badge and rule table, and lets
 operators/admins add or remove rules and save them; resolved plans show a
 reopen note instead of the editor.
 
-Broader direct containment commands and event-driven triggers tied to live
-monitoring alerts remain roadmap work.
+Additional OS firewall backends, broader direct containment commands and
+event-driven triggers tied to live monitoring alerts remain roadmap work.
 
 ### Signed recipe catalog manifest
 
@@ -727,8 +737,8 @@ Implemented in this slice:
   blocking attaches validated firewall rules to plans via
   `/api/crisis/plans/{id}/traffic-blocks`, pushes the merged active rule set
   and deterministic `traffic_policy_version` to agents through
-  `/api/agent/config`, applies it with Linux nftables or Windows firewall rules
-  (with a local state marker and no-op/cleanup handling), and clears rules
+  `/api/agent/config`, applies it with Linux nftables, Windows firewall rules or macOS pf
+  anchor rules (with a local state marker and no-op/cleanup handling), and clears rules
   when containment is reverted, the plan is resolved or rules are cleared; the
   Crisis Response UI Active traffic blocking panel displays status and edits
   staged rules.
@@ -786,10 +796,10 @@ Next phases (not yet automated):
    telemetry evaluation, and server-pushed agent quarantine runtime containment
    (scan/update/rollback/mutation blocking with heartbeat/config polling) are
    implemented, and active traffic-blocking/firewall enforcement is implemented
-   for Linux nftables and Windows firewall rules pushed from contained crisis
-   plans (with cleanup when containment reverts/resolves); remaining work is
-   broader direct containment commands, macOS firewall support and additional
-   OS backends.
+   for Linux nftables, Windows firewall rules and macOS pf anchor rules pushed
+   from contained crisis plans (with cleanup when containment reverts/resolves);
+   remaining work is broader direct containment commands and additional OS
+   backends.
 2. **Additional deterministic recipe classes:** Windows trust-store
    certificate import/rotation is implemented via the signed
    `windows.trust_store_certificate` recipe (single PEM validation, allowed

@@ -273,7 +273,7 @@ Alert: `JanusCrisisContainmentActive`.
 2. Inspect `GET /api/crisis/plans/{id}/traffic-blocks` when active traffic
    blocking is intended: `effective:true` confirms rules are merged into the
    agent policy (`traffic_policy_version`); verify agents can apply them
-   (`nft` + root/CAP_NET_ADMIN on Linux, elevated PowerShell on Windows) and
+   (`nft` + root/CAP_NET_ADMIN on Linux, elevated PowerShell on Windows, root + PF enabled/anchor reference on macOS) and
    check agent logs for `active traffic blocking update failed`. Clearing rules
    or reverting/resolving the plan removes the firewall table/group on the next
    config poll; a stuck marker next to the agent cache can be removed after

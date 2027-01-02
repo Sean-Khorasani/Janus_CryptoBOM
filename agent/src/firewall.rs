@@ -12,6 +12,8 @@ pub const MAX_TRAFFIC_POLICY_VERSION_LEN: usize = 128;
 pub const TRAFFIC_POLICY_NONE: &str = "crisis-traffic-none";
 #[cfg_attr(all(not(target_os = "windows"), not(test)), allow(dead_code))]
 const WINDOWS_RULE_GROUP: &str = "JanusCryptoBOM Crisis Traffic Block";
+#[cfg_attr(all(not(target_os = "macos"), not(test)), allow(dead_code))]
+const MACOS_PF_ANCHOR: &str = "com.apple/janus_crisis";
 
 /// One server-defined firewall block rule for active crisis containment.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -311,6 +313,73 @@ pub fn plan_windows_powershell(rules: &[TrafficBlockRule]) -> FirewallPlan {
     }
 }
 
+/// Build a macOS pf plan that replaces rules in the dedicated
+/// `com.apple/janus_crisis` anchor. The default macOS `/etc/pf.conf` wildcard
+/// `anchor "com.apple/*"` evaluates anchors under this namespace. An empty
+/// rule set flushes the anchor without touching unrelated pf rules.
+#[cfg_attr(all(not(target_os = "macos"), not(test)), allow(dead_code))]
+pub fn plan_macos_pf(rules: &[TrafficBlockRule]) -> FirewallPlan {
+    if rules.is_empty() {
+        return FirewallPlan {
+            program: "pfctl".to_string(),
+            args: vec![
+                "-a".to_string(),
+                MACOS_PF_ANCHOR.to_string(),
+                "-F".to_string(),
+                "rules".to_string(),
+            ],
+            stdin: None,
+        };
+    }
+    let mut script = String::from("# Managed by Janus CryptoBOM crisis traffic blocking.\n");
+    for rule in rules {
+        let family = if rule.cidr.contains(':') {
+            "inet6"
+        } else {
+            "inet"
+        };
+        let directions: &[&str] = match rule.direction.as_str() {
+            "inbound" => &["in"],
+            "outbound" => &["out"],
+            _ => &["in", "out"],
+        };
+        for direction in directions {
+            let mut line = format!("block drop {direction} quick {family}");
+            match rule.protocol.as_str() {
+                "tcp" | "udp" => line.push_str(&format!(" proto {}", rule.protocol)),
+                _ => {}
+            }
+            if *direction == "in" {
+                line.push_str(&format!(" from {}", rule.cidr));
+                if rule.port > 0 {
+                    line.push_str(&format!(" to any port {}", rule.port));
+                } else {
+                    line.push_str(" to any");
+                }
+            } else {
+                line.push_str(" from any");
+                if rule.port > 0 {
+                    line.push_str(&format!(" to {} port {}", rule.cidr, rule.port));
+                } else {
+                    line.push_str(&format!(" to {}", rule.cidr));
+                }
+            }
+            script.push_str(&line);
+            script.push('\n');
+        }
+    }
+    FirewallPlan {
+        program: "pfctl".to_string(),
+        args: vec![
+            "-a".to_string(),
+            MACOS_PF_ANCHOR.to_string(),
+            "-f".to_string(),
+            "-".to_string(),
+        ],
+        stdin: Some(script),
+    }
+}
+
 pub fn plan_for_current_os(rules: &[TrafficBlockRule]) -> Result<FirewallPlan, String> {
     #[cfg(target_os = "linux")]
     {
@@ -319,6 +388,10 @@ pub fn plan_for_current_os(rules: &[TrafficBlockRule]) -> Result<FirewallPlan, S
     #[cfg(target_os = "windows")]
     {
         return Ok(plan_windows_powershell(rules));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(plan_macos_pf(rules));
     }
     #[allow(unreachable_code)]
     Err(format!(
@@ -606,6 +679,39 @@ mod tests {
         let cleanup_script = &cleanup.args[4];
         assert!(cleanup_script.contains("Remove-NetFirewallRule"));
         assert!(!cleanup_script.contains("New-NetFirewallRule"));
+    }
+
+    #[test]
+    fn macos_pf_plan_renders_anchor_replace_and_cleanup() {
+        let rules = normalize_traffic_blocks(&[
+            rule("203.0.113.9", "inbound", "tcp", 443),
+            rule("2001:db8::1", "outbound", "udp", 53),
+            rule("198.51.100.0/24", "both", "", 0),
+        ])
+        .expect("normalize");
+        let plan = plan_macos_pf(&rules);
+        assert_eq!(plan.program, "pfctl");
+        assert_eq!(plan.args, vec!["-a", "com.apple/janus_crisis", "-f", "-"]);
+        let script = plan.stdin.expect("pf rules");
+        assert!(script.starts_with("# Managed by Janus CryptoBOM crisis traffic blocking.\n"));
+        assert!(script
+            .contains("block drop in quick inet proto tcp from 203.0.113.9/32 to any port 443\n"));
+        assert!(!script.contains("block drop out quick inet proto tcp from any to 203.0.113.9/32"));
+        assert!(script.contains(
+            "block drop out quick inet6 proto udp from any to 2001:db8::1/128 port 53\n"
+        ));
+        assert!(script.contains("block drop in quick inet from 198.51.100.0/24 to any\n"));
+        assert!(script.contains("block drop out quick inet from any to 198.51.100.0/24\n"));
+        assert_eq!(script.matches("block drop").count(), 4);
+        assert!(!script.contains("tcp from 203.0.113.9/32 to any port 53"));
+
+        let cleanup = plan_macos_pf(&[]);
+        assert_eq!(cleanup.program, "pfctl");
+        assert_eq!(
+            cleanup.args,
+            vec!["-a", "com.apple/janus_crisis", "-F", "rules"]
+        );
+        assert!(cleanup.stdin.is_none());
     }
 
     #[test]
