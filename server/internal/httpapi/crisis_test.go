@@ -1975,3 +1975,123 @@ func TestCrisisVerifyTLSCorrelation(t *testing.T) {
 		t.Fatalf("cleartext result = %+v", result)
 	}
 }
+
+func TestCrisisDrillReadinessAndGuards(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	handler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisDrill))
+	do := func(method, body, role, tenant string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/crisis/drills", strings.NewReader(body))
+		req = req.WithContext(context.WithValue(context.WithValue(context.WithValue(req.Context(), UserContextKey, "op-a"), RoleContextKey, role), TenantContextKey, tenant))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+
+	// Configure a ready tenant: routed notification channel and active policy with deny list.
+	st.routes = []store.NotificationRoute{
+		{RouteID: "r-slack", TenantID: "tenant-a", Name: "SOC Slack", Channel: "slack", Enabled: true},
+		{RouteID: "r-email-off", TenantID: "tenant-a", Name: "Disabled mail", Channel: "email", Enabled: false},
+	}
+	profileJSON, err := json.Marshal(policy.Profile{Version: "drill-policy", DeniedAlgorithms: []string{"RSA", "TLSv1.0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.policyState["tenant-a"] = "drill-policy"
+	st.policyProfiles["tenant-a"] = map[string]string{"drill-policy": string(profileJSON)}
+
+	w := do(http.MethodGet, "", "operator", "tenant-a")
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET drill = %d", w.Code)
+	}
+	if w := do(http.MethodPost, `{"scenario_id":"qday_public_key"}`, "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer drill = %d", w.Code)
+	}
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{bad`, http.StatusBadRequest},
+		{`{"scenario_id":"missing_scenario"}`, http.StatusNotFound},
+		{`{}`, http.StatusBadRequest},
+		{`{"affected_algorithms":["X-CUSTOM"],"title":"` + strings.Repeat("a", 161) + `"}`, http.StatusBadRequest},
+	} {
+		if w := do(http.MethodPost, tc.body, "operator", "tenant-a"); w.Code != tc.code {
+			t.Fatalf("drill validation %s = %d %s, want %d", tc.body, w.Code, w.Body.String(), tc.code)
+		}
+	}
+
+	w = do(http.MethodPost, `{"scenario_id":"qday_public_key","title":"Quarterly Q-Day drill"}`, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("ready drill = %d %s", w.Code, w.Body.String())
+	}
+	var ready crisisDrillResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &ready); err != nil {
+		t.Fatal(err)
+	}
+	if ready.SchemaVersion != crisisDrillSchemaVersion || ready.DrillID == "" || ready.TenantID != "tenant-a" ||
+		ready.Title != "Quarterly Q-Day drill" || ready.Scenario.ID != "qday_public_key" ||
+		ready.Persisted || len(ready.Actions) == 0 || len(ready.BusinessServices) == 0 {
+		t.Fatalf("ready drill response = %+v", ready)
+	}
+	if !ready.Readiness.Ready || ready.Readiness.Status != "ready" || ready.Readiness.Score != 100 ||
+		ready.Readiness.Failed != 0 || ready.Readiness.Warnings != 0 || len(ready.Readiness.Gaps) != 0 ||
+		ready.Readiness.Passed != len(ready.Readiness.Checks) || len(ready.Readiness.Checks) != 7 {
+		t.Fatalf("ready readiness = %+v", ready.Readiness)
+	}
+	checkByName := map[string]crisisDrillCheck{}
+	for _, check := range ready.Readiness.Checks {
+		checkByName[check.Name] = check
+	}
+	if checkByName["active_policy"].Status != "pass" || !strings.Contains(checkByName["active_policy"].Detail, "drill-policy") ||
+		!strings.Contains(checkByName["active_policy"].Detail, "2 algorithm") ||
+		checkByName["notification_routes"].Status != "pass" || !strings.Contains(checkByName["notification_routes"].Detail, "1 enabled route(s) across slack") ||
+		checkByName["automation_paths"].Status != "pass" {
+		t.Fatalf("ready checks = %+v", checkByName)
+	}
+	if len(st.planOrder) != 0 || len(st.commands) != 0 {
+		t.Fatalf("drill must not persist plans/commands: plans=%d commands=%d", len(st.planOrder), len(st.commands))
+	}
+	last := st.audits[len(st.audits)-1]
+	if last.Action != "CRISIS_DRILL_RUN" || !strings.Contains(last.Details, "ready=true") ||
+		!strings.Contains(last.Details, "plan_id=none") || !strings.Contains(last.Details, "scenario=qday_public_key") ||
+		!strings.Contains(last.Details, "drill_id="+ready.DrillID) {
+		t.Fatalf("drill audit = %+v", last)
+	}
+
+	// Tenant with stale/none matching exposure and no routing/policy deny list has gaps.
+	st.routes = nil
+	st.policyState["tenant-a"] = ""
+	st.policyProfiles["tenant-a"] = map[string]string{}
+	w = do(http.MethodPost, `{"affected_algorithms":["X-CUSTOM-CRYPTO","Y-UNKNOWN"],"title":"Custom tabletop"}`, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("gap drill = %d %s", w.Code, w.Body.String())
+	}
+	var gaps crisisDrillResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &gaps); err != nil {
+		t.Fatal(err)
+	}
+	if gaps.Readiness.Ready || gaps.Readiness.Status != "gaps" || gaps.Readiness.Failed == 0 ||
+		gaps.Readiness.Warnings == 0 || gaps.Readiness.Score >= 100 || len(gaps.Readiness.Gaps) != gaps.Readiness.Failed+gaps.Readiness.Warnings {
+		t.Fatalf("gap readiness = %+v", gaps.Readiness)
+	}
+	gapChecks := map[string]crisisDrillCheck{}
+	for _, check := range gaps.Readiness.Checks {
+		gapChecks[check.Name] = check
+	}
+	if gapChecks["affected_exposure"].Status != "warn" || gapChecks["action_plan"].Status != "warn" ||
+		gapChecks["automation_paths"].Status != "warn" || gapChecks["notification_routes"].Status != "fail" ||
+		gapChecks["active_policy"].Status != "warn" || gapChecks["active_assets"].Status != "pass" ||
+		gapChecks["ownership"].Status != "warn" || len(gaps.Actions) != 0 {
+		t.Fatalf("gap checks = %+v actions=%d", gapChecks, len(gaps.Actions))
+	}
+	joinedGaps := strings.Join(gaps.Readiness.Gaps, "\n")
+	for _, want := range []string{"affected_exposure:", "action_plan:", "notification_routes:", "active_policy:"} {
+		if !strings.Contains(joinedGaps, want) {
+			t.Fatalf("gaps missing %q: %s", want, joinedGaps)
+		}
+	}
+	if last := st.audits[len(st.audits)-1]; !strings.Contains(last.Details, "ready=false") {
+		t.Fatalf("gap audit = %+v", last)
+	}
+}

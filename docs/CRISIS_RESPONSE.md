@@ -306,6 +306,31 @@ and diff-change refusal. Active traffic blocking/firewall enforcement, broader
 direct containment commands, and automatic containment triggers tied to
 monitoring signals remain roadmap work.
 
+### Pre-crisis drills
+
+`POST /api/crisis/drills` runs a read-only tabletop drill for a built-in or
+custom scenario using the same request body as `/api/crisis/assess`. It runs
+the assessment without persisting a plan, queueing commands, sending
+notifications or changing policy, and returns a `janus-crisis-drill-v1` report
+with the assessment and readiness checks:
+
+- `active_assets` — tenant has active assets (fail when none).
+- `affected_exposure` — open findings match the scenario (warn when none).
+- `ownership` — every affected business service has owner metadata (warn when
+  services lack owners).
+- `action_plan` — prioritized actions were generated (warn when empty).
+- `automation_paths` — deterministic recipe or reviewed suggestion actions are
+  available (warn otherwise).
+- `active_policy` — active tenant policy resolves (fail if missing) and has
+  containment deny patterns (warn when empty).
+- `notification_routes` — at least one enabled notification route exists
+  (fail when none; reports enabled route count and channels).
+
+`readiness.ready` is true only when all checks pass; `status` is `ready` or
+`gaps`, `score` is the percentage of passing checks, and `gaps` lists non-pass
+check details. Each drill is audited as `CRISIS_DRILL_RUN` with
+`drill_id`/`plan_id=none` and outcome counts.
+
 ### Verification and auto-close loop
 
 `POST /api/crisis/plans/{plan_id}/verify` re-evaluates every action against
@@ -430,6 +455,9 @@ Implemented in this slice:
   remediated actions, blocks failed/rolling-back commands, tracks in-progress
   commands, reopens regressions and auto-resolves completed plans with
   persisted verification notes/actor/time.
+- **Pre-crisis drills**: read-only tabletop assessments with readiness
+  checks for assets, exposure, ownership, action/automation paths, active
+  containment policy and notification routing, audited without side effects.
 - **Responder notifications/ITSM/SIEM/chat dispatch**: structured crisis
   summary/containment/verification alerts delivered through tenant
   notification routes with dedup, severity gate, quiet-hours queueing,

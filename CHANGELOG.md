@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Pre-crisis tabletop drills (JT-083): added operator/admin `POST
+  /api/crisis/drills` running a read-only assessment for built-in/custom
+  scenarios without persisting plans/commands or sending notifications,
+  returning `janus-crisis-drill-v1` with assessment data and readiness checks
+  (`active_assets`, `affected_exposure`, `ownership`, `action_plan`,
+  `automation_paths`, `active_policy`, `notification_routes`) plus
+  `ready`/`status`/`score`/counts/`gaps`, and audit `CRISIS_DRILL_RUN`. Added
+  `TestCrisisDrillReadinessAndGuards` (ready/gap checks, audit, no side
+  effects, validation/role guards); OpenAPI/API_REFERENCE/GUIDE/CRISIS_RESPONSE
+  updated.
 - Tenant-level API request quotas (JT-054): migration 133 adds
   `tenant_settings.api_rate_limit_per_minute` (0 = global per-IP limit only,
   0–100000). `PUT /api/tenant/settings` validates it, preserves it on partial
