@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Settings & Admin feature-flag, demo-data and security-health panel
+  localization (JT-058): translated `AdminFeatureFlagsPanel`,
+  `AdminDemoDataPanel` and `AdminSecurityHealthPanel` headings/descriptions,
+  refresh/save/seed actions, loading/checking states, updated-by
+  timestamps, seeded-sample/error status messages, health status badges,
+  warnings/table captions/headers, rotation guide labels and check status
+  labels with 40 new keys across `en`/`fa`/`zh`/`es` plus typed union
+  (server-provided flag/check/guide content remains API-defined). Tests:
+  `ui/tests/i18n-admin-panels.spec.ts` covers en/fa/es/zh panel chrome,
+  statuses, localized seeded sample status and Persian axe serious/critical
+  zero; existing admin feature-flag/demo/security specs pass; build entry
+  245.8 KB gzip / all JS 280.7 KB within budgets. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Fleet Command Agent Inventory localization (JT-058): translated
   `AgentFleetInventory` title/description, search/filter state/severity/date
   controls and options, bulk selection region/count/export/clear actions,

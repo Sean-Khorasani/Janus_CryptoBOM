@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Database, Sparkles } from "lucide-react";
 import { errorMessage } from "../apiError";
+import { useFormat, useI18n } from "../i18n";
 
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const token = localStorage.getItem("janus_token");
@@ -8,6 +9,8 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
 }
 
 export function AdminDemoDataPanel() {
+  const { formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -20,9 +23,9 @@ export function AdminDemoDataPanel() {
       const response = await fetch("/api/admin/demo-data", { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: "{}" });
       if (!response.ok) throw new Error(await errorMessage(response));
       const data = (await response.json()) as { host_uuid?: string; findings?: number; components?: number };
-      setStatus(`Seeded sample data: ${data.findings ?? 0} findings, ${data.components ?? 0} components on ${data.host_uuid || "sample host"}. Open Fleet Command or CBOM to explore.`);
+      setStatus(tf("admin_demo.seeded", { findings: formatNumber(data.findings ?? 0), components: formatNumber(data.components ?? 0), host: data.host_uuid || t("findings.unknown") }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not seed sample data");
+      setError(err instanceof Error ? err.message : t("admin_demo.seed_failed"));
     } finally {
       setBusy(false);
     }
@@ -34,10 +37,10 @@ export function AdminDemoDataPanel() {
         <div>
           <h3 id="admin-demo-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
             <Database size={15} aria-hidden="true" />
-            Demo and sample data
+            {t("admin_demo.title")}
           </h3>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-            Create or refresh one labelled sample asset with representative cryptographic findings, components and a TLS observation in this tenant. Existing finding state is preserved.
+            {t("admin_demo.description")}
           </p>
         </div>
         <button
@@ -47,7 +50,7 @@ export function AdminDemoDataPanel() {
           className="inline-flex h-8 items-center gap-1.5 rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]"
         >
           <Sparkles size={13} aria-hidden="true" />
-          {busy ? "Seeding..." : "Seed sample data"}
+          {busy ? t("admin_demo.seeding") : t("admin_demo.seed")}
         </button>
       </div>
       {error && (

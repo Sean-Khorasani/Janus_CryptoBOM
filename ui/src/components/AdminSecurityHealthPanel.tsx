@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { KeyRound, RefreshCw, ShieldAlert } from "lucide-react";
 import { errorMessage } from "../apiError";
+import { useI18n } from "../i18n";
 
 type SecurityCheck = {
   key: string;
@@ -42,6 +43,7 @@ function statusPill(status: string): string {
 }
 
 export function AdminSecurityHealthPanel() {
+  const { t, tf } = useI18n();
   const [health, setHealth] = useState<SecurityHealth | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -53,7 +55,7 @@ export function AdminSecurityHealthPanel() {
       const response = await fetch("/api/admin/security-health", { headers: authHeaders() });
       if (!response.ok) throw new Error(await errorMessage(response));
       const data = (await response.json()) as SecurityHealth;
-      if (!data || !Array.isArray(data.checks)) throw new Error("Unexpected security health response");
+      if (!data || !Array.isArray(data.checks)) throw new Error(t("admin_security.unexpected"));
       setHealth({
         status: data.status || "ok",
         checks: data.checks,
@@ -61,7 +63,7 @@ export function AdminSecurityHealthPanel() {
         rotation_guide: Array.isArray(data.rotation_guide) ? data.rotation_guide : [],
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load security health");
+      setError(err instanceof Error ? err.message : t("admin_security.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -77,16 +79,16 @@ export function AdminSecurityHealthPanel() {
         <div>
           <h3 id="admin-security-health-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
             <KeyRound size={15} aria-hidden="true" />
-            Security &amp; secret rotation health
+            {t("admin_security.title")}
           </h3>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-            Secret configuration status, transport hardening warnings and rotation guidance. Secret values are never returned.
+            {t("admin_security.description")}
           </p>
         </div>
         <div className="flex items-center gap-2">
           {health && (
             <span className={`rounded px-2 py-0.5 text-[11px] font-semibold ${statusPill(health.status === "ok" ? "ok" : "warning")}`}>
-              {health.status === "ok" ? "Configuration healthy" : "Attention required"}
+              {health.status === "ok" ? t("admin_security.healthy") : t("admin_security.attention")}
             </span>
           )}
           <button
@@ -96,21 +98,21 @@ export function AdminSecurityHealthPanel() {
             disabled={loading}
           >
             <RefreshCw size={13} aria-hidden="true" />
-            Refresh security health
+            {t("admin_security.refresh")}
           </button>
         </div>
       </div>
 
       {error && <div role="alert" className="mt-2 rounded border border-[#efd2c8] bg-[#fff4ee] px-3 py-2 text-xs text-[#8b2d16] dark:border-[#5a2a22] dark:bg-[#2a1512] dark:text-[#f87171]">{error}</div>}
       {loading && !health ? (
-        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Checking secret configuration...</p>
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("admin_security.checking")}</p>
       ) : health ? (
         <div className="mt-3 space-y-4 text-xs">
           {health.warnings.length > 0 && (
             <div className="rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-[#725600] dark:border-[#5a4720] dark:bg-[#2b2413] dark:text-[#fbbf24]">
               <p className="flex items-center gap-1.5 font-semibold">
                 <ShieldAlert size={14} aria-hidden="true" />
-                Configuration warnings
+                {t("admin_security.warnings")}
               </p>
               <ul className="mt-1 list-disc space-y-1 pl-5">
                 {health.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
@@ -119,17 +121,17 @@ export function AdminSecurityHealthPanel() {
           )}
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs" aria-label="Security configuration checks">
-              <caption className="sr-only">Security configuration checks</caption>
+            <table className="w-full text-left text-xs" aria-label={t("admin_security.checks_table")}>
+              <caption className="sr-only">{t("admin_security.checks_table")}</caption>
               <thead className="text-[#4d594f] dark:text-[#a8bbab]">
-                <tr><th scope="col" className="py-1 pr-3">Check</th><th scope="col" className="py-1 pr-3">Status</th><th scope="col" className="py-1 pr-3">Detail</th></tr>
+                <tr><th scope="col" className="py-1 pr-3">{t("admin_security.col_check")}</th><th scope="col" className="py-1 pr-3">{t("admin_security.col_status")}</th><th scope="col" className="py-1 pr-3">{t("admin_security.col_detail")}</th></tr>
               </thead>
               <tbody className="text-[#17211c] dark:text-[#e8ede9]">
                 {health.checks.map(check => (
                   <tr key={check.key} className="border-t border-[#edf1ea] dark:border-[#2a3a30]">
                     <td className="py-1.5 pr-3 font-medium">{check.label}</td>
                     <td className="py-1.5 pr-3">
-                      <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${statusPill(check.status)}`}>{check.status}</span>
+                      <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${statusPill(check.status)}`}>{t(`admin_security.check_${check.status}`, check.status)}</span>
                     </td>
                     <td className="py-1.5 pr-3 text-[#4d594f] dark:text-[#a8bbab]">{check.detail}</td>
                   </tr>
@@ -139,12 +141,12 @@ export function AdminSecurityHealthPanel() {
           </div>
 
           <div>
-            <p className="font-semibold text-[#17211c] dark:text-[#e8ede9]">Rotation procedure reference</p>
+            <p className="font-semibold text-[#17211c] dark:text-[#e8ede9]">{t("admin_security.rotation_heading")}</p>
             <div className="mt-2 overflow-x-auto">
-              <table className="w-full text-left text-xs" aria-label="Secret rotation guide">
-                <caption className="sr-only">Secret rotation guide</caption>
+              <table className="w-full text-left text-xs" aria-label={t("admin_security.rotation_table")}>
+                <caption className="sr-only">{t("admin_security.rotation_table")}</caption>
                 <thead className="text-[#4d594f] dark:text-[#a8bbab]">
-                  <tr><th scope="col" className="py-1 pr-3">Secret</th><th scope="col" className="py-1 pr-3">Environment / file</th><th scope="col" className="py-1 pr-3">Notes</th></tr>
+                  <tr><th scope="col" className="py-1 pr-3">{t("admin_security.col_secret")}</th><th scope="col" className="py-1 pr-3">{t("admin_security.col_environment")}</th><th scope="col" className="py-1 pr-3">{t("admin_security.col_notes")}</th></tr>
                 </thead>
                 <tbody className="text-[#17211c] dark:text-[#e8ede9]">
                   {health.rotation_guide.map(item => (

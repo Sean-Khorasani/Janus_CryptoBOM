@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Flag, RefreshCw } from "lucide-react";
 import { errorMessage } from "../apiError";
-import { useFormat } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 
 type FeatureFlagDefinition = {
   key: string;
@@ -24,6 +24,7 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
 
 export function AdminFeatureFlagsPanel() {
   const { formatDateTime } = useFormat();
+  const { t, tf } = useI18n();
   const formatUpdated = (value?: string) => (value ? formatDateTime(value, "") : "");
   const [tenantId, setTenantId] = useState("");
   const [available, setAvailable] = useState<FeatureFlagDefinition[]>([]);
@@ -51,11 +52,11 @@ export function AdminFeatureFlagsPanel() {
       if (!response.ok) throw new Error(await errorMessage(response));
       const data = (await response.json()) as FeatureFlagsResponse;
       if (!data || !Array.isArray(data.available) || typeof data.flags !== "object") {
-        throw new Error("Unexpected feature flags response");
+        throw new Error(t("admin_flags.unexpected"));
       }
       apply(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load feature flags");
+      setError(err instanceof Error ? err.message : t("admin_flags.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -78,9 +79,9 @@ export function AdminFeatureFlagsPanel() {
       if (!response.ok) throw new Error(await errorMessage(response));
       const data = (await response.json()) as FeatureFlagsResponse;
       apply(data);
-      setStatus("Feature flags saved");
+      setStatus(t("admin_flags.saved"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Feature flags save failed");
+      setError(err instanceof Error ? err.message : t("admin_flags.save_failed"));
     } finally {
       setSaving(false);
     }
@@ -92,10 +93,10 @@ export function AdminFeatureFlagsPanel() {
         <div>
           <h3 id="admin-feature-flags-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
             <Flag size={15} aria-hidden="true" />
-            Tenant feature flags
+            {t("admin_flags.title")}
           </h3>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-            Enable or disable optional capabilities for tenant <span className="font-mono">{tenantId || "default"}</span>. Changes are audited and enforced by the server.
+            {t("admin_flags.description_before")}<span className="font-mono">{tenantId || "default"}</span>{t("admin_flags.description_after")}
           </p>
         </div>
         <button
@@ -105,12 +106,12 @@ export function AdminFeatureFlagsPanel() {
           disabled={loading || saving}
         >
           <RefreshCw size={13} aria-hidden="true" />
-          Refresh feature flags
+          {t("admin_flags.refresh")}
         </button>
       </div>
 
       {loading && available.length === 0 ? (
-        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading feature flags...</p>
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("admin_flags.loading")}</p>
       ) : (
         <div className="mt-3 space-y-2">
           {available.map(definition => (
@@ -138,11 +139,11 @@ export function AdminFeatureFlagsPanel() {
               disabled={saving || available.length === 0}
               className="inline-flex h-8 items-center rounded bg-[#17211c] px-3 text-xs font-medium text-white hover:bg-[#25342c] disabled:opacity-50 dark:bg-[#2a3a32]"
             >
-              {saving ? "Saving..." : "Save feature flags"}
+              {saving ? t("admin_flags.saving") : t("admin_flags.save")}
             </button>
             {updatedBy && (
               <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">
-                Last updated by {updatedBy}{updatedAt ? ` at ${formatUpdated(updatedAt)}` : ""}
+                {tf("admin_flags.updated_by", { user: updatedBy })}{updatedAt ? tf("admin_flags.updated_at", { date: formatUpdated(updatedAt) }) : ""}
               </span>
             )}
           </div>
