@@ -301,10 +301,12 @@ Enforcement points:
   server-authored signed transformations that stay subject to target checks but
   are not line-scanned.
 
-Runtime containment now covers local detection findings, command-target refusal
-and diff-change refusal. Active traffic blocking/firewall enforcement, broader
-direct containment commands, and automatic containment triggers tied to
-monitoring signals remain roadmap work.
+Runtime containment now covers local detection findings, command-target refusal,
+diff-change refusal and tenant-configured automatic trigger rules (with an
+optional auto-containment policy switch and background evaluation worker).
+Active traffic blocking/firewall enforcement, broader direct containment
+commands, and event-driven triggers tied to live monitoring alerts remain
+roadmap work.
 
 ### Pre-crisis drills
 
@@ -338,6 +340,42 @@ tenant drill summaries newest first (`limit` 1-100, default 20);
 included in tenant DSAR export and removed by tenant purge. The Crisis
 Response UI adds a **Run tabletop drill** action, readiness check/gap display,
 recent-drill history with View/Export and a Download JSON action.
+
+### Automatic containment triggers
+
+Operator/admin tenant rules under `/api/crisis/triggers` evaluate open tenant
+findings with the same scenario matching and assessment engine used by crisis
+plans. Each rule targets either a built-in `scenario_id` or custom
+`affected_algorithms` (not both), plus:
+
+- `min_severity` (1-5, default 5) and `min_findings` (1-1000, default 1):
+  number of matched open actions at or above the severity threshold needed to
+  trigger.
+- `auto_contain` (default false): activate a containment policy profile for
+  the created plan using the standard snapshot/merge/audit/policy-switch path.
+- `cooldown_minutes` (0-10080, default 60): minimum time between triggers after
+  `last_triggered_at`.
+- `enabled` (default true) and optional `title` override for the plan.
+
+`GET/POST /api/crisis/triggers` and `GET/PUT/DELETE
+/api/crisis/triggers/{rule_id}` manage rules (unique name per tenant; partial
+PUT updates preserve omitted fields; audits `CRISIS_TRIGGER_SAVE`/`DELETE`).
+`POST /api/crisis/triggers/{rule_id}/evaluate` runs one rule immediately and
+returns a `janus-crisis-trigger-v1` outcome (`status` `triggered`/`skipped`,
+matched/threshold counts, `plan_id`, containment policy or error). Skip reasons
+are `disabled`, `cooldown_active`, `active_plan_exists` (any non-resolved plan
+for the same scenario) and `threshold_not_met`.
+
+When triggered, the rule creates a crisis plan from the current assessment
+(with its prioritized actions and business-service rollups), optionally
+activates containment, records `last_triggered_at`/`last_plan_id`, audits
+`CRISIS_TRIGGER_FIRE`, and broadcasts `crisis_triggered`. The background worker
+(`JANUS_CRISIS_TRIGGER_INTERVAL`, default `1m`, `<=0` disables) evaluates due
+enabled rules (bounded to 200 per pass) as actor `crisis-trigger`. Rules are
+included in tenant DSAR export and purge. The Crisis Response UI adds a
+**Crisis containment triggers** section to create/edit/toggle/delete rules,
+choose built-in or custom scenarios, set thresholds/cooldown/auto-containment,
+evaluate rules now and inspect the outcome and last-triggered plan.
 
 ### Verification and auto-close loop
 
@@ -468,6 +506,11 @@ Implemented in this slice:
   policy and notification routing, persisted drill history, tenant-scoped
   view/JSON export and UI pass/gap review, audited with no plan, command,
   notification or policy side effects.
+- **Automatic containment triggers**: tenant rules over built-in/custom
+  scenarios with severity/count thresholds, cooldown, optional auto-containment
+  activation, active-plan dedupe, manual evaluate endpoint, background worker
+  (`JANUS_CRISIS_TRIGGER_INTERVAL`), audit and Crisis Response UI rule
+  management/outcomes.
 - **Responder notifications/ITSM/SIEM/chat dispatch**: structured crisis
   summary/containment/verification alerts delivered through tenant
   notification routes with dedup, severity gate, quiet-hours queueing,
@@ -489,10 +532,11 @@ Implemented in this slice:
 Next phases (not yet automated):
 
 1. **Runtime containment enforcement expansion:** agent-side local policy
-   sync, containment findings, command-target refusal and diff-introduced
-   denied-pattern refusal are implemented; remaining work is active
-   traffic-blocking/firewall enforcement, broader direct containment commands
-   and automatic containment triggers tied to monitoring signals.
+   sync, containment findings, command-target refusal, diff-introduced
+   denied-pattern refusal and tenant automatic trigger rules/worker are
+   implemented; remaining work is active traffic-blocking/firewall enforcement,
+   broader direct containment commands and event-driven triggers tied to live
+   monitoring alerts.
 2. **Additional deterministic recipe classes:** Java security properties,
    OpenSSL config, Windows trust store and certificate rotation, broader SSH
    PQC signature support, and separately signed/distributed recipe catalog

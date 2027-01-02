@@ -60,6 +60,12 @@ type Store interface {
 	CreateCrisisDrill(ctx context.Context, d *CrisisDrill) error
 	ListCrisisDrills(ctx context.Context, tenantID string, limit int) ([]CrisisDrill, error)
 	GetCrisisDrill(ctx context.Context, tenantID, drillID string) (*CrisisDrill, error)
+	ListCrisisTriggerRules(ctx context.Context, tenantID string) ([]CrisisTriggerRule, error)
+	GetCrisisTriggerRule(ctx context.Context, tenantID, ruleID string) (*CrisisTriggerRule, error)
+	UpsertCrisisTriggerRuleForTenant(ctx context.Context, tenantID string, r *CrisisTriggerRule) error
+	DeleteCrisisTriggerRule(ctx context.Context, tenantID, ruleID string) (bool, error)
+	ListDueCrisisTriggerRules(ctx context.Context, now time.Time) ([]CrisisTriggerRule, error)
+	MarkCrisisTriggerFired(ctx context.Context, tenantID, ruleID, planID string, now time.Time) error
 	CrisisResponseMetrics(ctx context.Context) ([]CrisisTenantMetrics, error)
 	GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
@@ -3336,6 +3342,29 @@ CREATE TABLE IF NOT EXISTS crisis_drills (
 );
 CREATE INDEX IF NOT EXISTS idx_crisis_drills_tenant
   ON crisis_drills(tenant_id, created_at DESC);
+`},
+	{135, "Automatic crisis containment trigger rules", `
+CREATE TABLE IF NOT EXISTS crisis_trigger_rules (
+  rule_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  scenario_id TEXT NOT NULL DEFAULT '',
+  affected_algorithms TEXT[] NOT NULL DEFAULT '{}',
+  title TEXT NOT NULL DEFAULT '',
+  min_severity INTEGER NOT NULL DEFAULT 5,
+  min_findings INTEGER NOT NULL DEFAULT 1,
+  auto_contain BOOLEAN NOT NULL DEFAULT FALSE,
+  cooldown_minutes INTEGER NOT NULL DEFAULT 60,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_triggered_at TIMESTAMPTZ,
+  last_plan_id TEXT NOT NULL DEFAULT '',
+  UNIQUE (tenant_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_crisis_trigger_rules_tenant
+  ON crisis_trigger_rules(tenant_id, enabled);
 `},
 }
 
@@ -8238,6 +8267,7 @@ type TenantDataExport struct {
 	CrisisPlans               json.RawMessage `json:"crisis_plans"`
 	CrisisActions             json.RawMessage `json:"crisis_actions"`
 	CrisisDrills              json.RawMessage `json:"crisis_drills"`
+	CrisisTriggerRules        json.RawMessage `json:"crisis_trigger_rules"`
 	Notes                     string          `json:"notes,omitempty"`
 }
 
@@ -8372,6 +8402,7 @@ ORDER BY username, tenant_id`, nil},
 		{&out.CrisisPlans, `SELECT * FROM crisis_plans WHERE tenant_id=$1 ORDER BY created_at, plan_id`, nil},
 		{&out.CrisisActions, `SELECT * FROM crisis_actions WHERE tenant_id=$1 ORDER BY plan_id, priority_rank, action_id`, nil},
 		{&out.CrisisDrills, `SELECT * FROM crisis_drills WHERE tenant_id=$1 ORDER BY created_at DESC, drill_id`, nil},
+		{&out.CrisisTriggerRules, `SELECT * FROM crisis_trigger_rules WHERE tenant_id=$1 ORDER BY created_at, rule_id`, nil},
 	}
 	for _, sec := range sections {
 		raw, err := p.exportJSON(ctx, sec.sql, sec.strip, tenantID)
@@ -8496,6 +8527,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"crisis_actions", `DELETE FROM crisis_actions WHERE tenant_id=$1`},
 		{"crisis_plans", `DELETE FROM crisis_plans WHERE tenant_id=$1`},
 		{"crisis_drills", `DELETE FROM crisis_drills WHERE tenant_id=$1`},
+		{"crisis_trigger_rules", `DELETE FROM crisis_trigger_rules WHERE tenant_id=$1`},
 		{"permission_groups", `DELETE FROM permission_groups WHERE tenant_id=$1`},
 		{"departments", `DELETE FROM departments WHERE tenant_id=$1`},
 		{"tenant_policy_state", `DELETE FROM tenant_policy_state WHERE tenant_id=$1`},

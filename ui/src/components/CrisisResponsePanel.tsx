@@ -198,6 +198,39 @@ type CrisisDrillSummary = {
   created_at: string;
 };
 
+type CrisisTriggerRule = {
+  rule_id: string;
+  tenant_id?: string;
+  name: string;
+  enabled: boolean;
+  scenario_id?: string;
+  affected_algorithms: string[];
+  title?: string;
+  min_severity: number;
+  min_findings: number;
+  auto_contain: boolean;
+  cooldown_minutes: number;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+  last_triggered_at?: string;
+  last_plan_id?: string;
+};
+
+type CrisisTriggerOutcome = {
+  rule_id: string;
+  rule_name?: string;
+  tenant_id?: string;
+  status: string;
+  reason?: string;
+  matched_findings: number;
+  min_findings: number;
+  min_severity: number;
+  plan_id?: string;
+  containment_policy_version?: string;
+  containment_error?: string;
+};
+
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const token = localStorage.getItem("janus_token");
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
@@ -283,6 +316,18 @@ export function CrisisResponsePanel() {
   const [casesResult, setCasesResult] = useState<CasesResponse | null>(null);
   const [drillResult, setDrillResult] = useState<CrisisDrillResponse | null>(null);
   const [drills, setDrills] = useState<CrisisDrillSummary[]>([]);
+  const [triggers, setTriggers] = useState<CrisisTriggerRule[]>([]);
+  const [triggerName, setTriggerName] = useState("");
+  const [triggerScenarioId, setTriggerScenarioId] = useState("qday_public_key");
+  const [triggerAlgorithms, setTriggerAlgorithms] = useState("");
+  const [triggerTitle, setTriggerTitle] = useState("");
+  const [triggerMinSeverity, setTriggerMinSeverity] = useState(5);
+  const [triggerMinFindings, setTriggerMinFindings] = useState(1);
+  const [triggerAutoContain, setTriggerAutoContain] = useState(false);
+  const [triggerCooldown, setTriggerCooldown] = useState(60);
+  const [triggerEnabled, setTriggerEnabled] = useState(true);
+  const [editingTriggerId, setEditingTriggerId] = useState("");
+  const [triggerOutcome, setTriggerOutcome] = useState<CrisisTriggerOutcome | null>(null);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [stepUpBusy, setStepUpBusy] = useState(false);
   const [stepUpError, setStepUpError] = useState("");
@@ -301,6 +346,13 @@ export function CrisisResponsePanel() {
     if (!res.ok) throw new Error(await errorMessage(res));
     const data = (await res.json()) as { drills?: CrisisDrillSummary[] };
     setDrills(Array.isArray(data.drills) ? data.drills : []);
+  }, []);
+
+  const loadTriggers = useCallback(async () => {
+    const res = await fetch("/api/crisis/triggers", { headers: authHeaders() });
+    if (!res.ok) throw new Error(await errorMessage(res));
+    const data = (await res.json()) as { triggers?: CrisisTriggerRule[] } | CrisisTriggerRule[];
+    setTriggers(Array.isArray(data) ? data : Array.isArray(data.triggers) ? data.triggers : []);
   }, []);
 
   const loadPlans = useCallback(async () => {
@@ -327,7 +379,7 @@ export function CrisisResponsePanel() {
     let cancelled = false;
     (async () => {
       try {
-        await Promise.all([loadScenarios(), loadPlans(), loadDrills()]);
+        await Promise.all([loadScenarios(), loadPlans(), loadDrills(), loadTriggers()]);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Could not load crisis response data");
       }
@@ -335,7 +387,7 @@ export function CrisisResponsePanel() {
     return () => {
       cancelled = true;
     };
-  }, [loadScenarios, loadPlans, loadDrills]);
+  }, [loadScenarios, loadPlans, loadDrills, loadTriggers]);
 
   const scenarioBody = () => {
     const ticket = changeTicket.trim();
@@ -444,6 +496,151 @@ export function CrisisResponsePanel() {
       setNotice(`Exported tabletop drill ${drillId}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Exporting crisis tabletop drill failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetTriggerForm = () => {
+    setEditingTriggerId("");
+    setTriggerName("");
+    setTriggerScenarioId(scenarios[0]?.id || "qday_public_key");
+    setTriggerAlgorithms("");
+    setTriggerTitle("");
+    setTriggerMinSeverity(5);
+    setTriggerMinFindings(1);
+    setTriggerAutoContain(false);
+    setTriggerCooldown(60);
+    setTriggerEnabled(true);
+  };
+
+  const editTrigger = (rule: CrisisTriggerRule) => {
+    setError("");
+    setEditingTriggerId(rule.rule_id);
+    setTriggerName(rule.name);
+    setTriggerScenarioId(rule.scenario_id || "custom");
+    setTriggerAlgorithms((rule.affected_algorithms || []).join(", "));
+    setTriggerTitle(rule.title || "");
+    setTriggerMinSeverity(rule.min_severity);
+    setTriggerMinFindings(rule.min_findings);
+    setTriggerAutoContain(rule.auto_contain);
+    setTriggerCooldown(rule.cooldown_minutes);
+    setTriggerEnabled(rule.enabled);
+  };
+
+  const triggerPayload = () => {
+    const base = {
+      name: triggerName.trim(),
+      enabled: triggerEnabled,
+      title: triggerTitle.trim(),
+      min_severity: Number(triggerMinSeverity),
+      min_findings: Number(triggerMinFindings),
+      auto_contain: triggerAutoContain,
+      cooldown_minutes: Number(triggerCooldown),
+    };
+    if (triggerScenarioId === "custom") {
+      return {
+        ...base,
+        affected_algorithms: triggerAlgorithms
+          .split(/[\s,]+/)
+          .map(v => v.trim())
+          .filter(Boolean),
+      };
+    }
+    return { ...base, scenario_id: triggerScenarioId };
+  };
+
+  const saveTrigger = async () => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const editing = editingTriggerId !== "";
+      const res = await fetch(editing ? `/api/crisis/triggers/${encodeURIComponent(editingTriggerId)}` : "/api/crisis/triggers", {
+        method: editing ? "PUT" : "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(triggerPayload()),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const saved = (await res.json()) as CrisisTriggerRule;
+      setNotice(
+        `${editing ? "Updated" : "Created"} automatic trigger rule ${saved.name} ` +
+          `(>=${saved.min_severity} severity, ${saved.min_findings}+ finding(s)${saved.auto_contain ? ", auto-contain" : ""}).`,
+      );
+      resetTriggerForm();
+      await loadTriggers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Saving crisis trigger rule failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const toggleTrigger = async (rule: CrisisTriggerRule) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/triggers/${encodeURIComponent(rule.rule_id)}`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ enabled: !rule.enabled }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const saved = (await res.json()) as CrisisTriggerRule;
+      setNotice(`Automatic trigger rule ${saved.name} ${saved.enabled ? "enabled" : "disabled"}.`);
+      await loadTriggers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Updating crisis trigger rule failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const deleteTrigger = async (rule: CrisisTriggerRule) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/triggers/${encodeURIComponent(rule.rule_id)}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      setNotice(`Deleted automatic trigger rule ${rule.name}.`);
+      if (editingTriggerId === rule.rule_id) resetTriggerForm();
+      await loadTriggers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Deleting crisis trigger rule failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const evaluateTrigger = async (rule: CrisisTriggerRule) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/triggers/${encodeURIComponent(rule.rule_id)}/evaluate`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const outcome = (await res.json()) as CrisisTriggerOutcome;
+      setTriggerOutcome(outcome);
+      setNotice(
+        `Trigger evaluation ${outcome.status}${outcome.reason ? ` (${outcome.reason})` : ""}: ` +
+          `${outcome.matched_findings} matching finding(s)` +
+          (outcome.plan_id ? `, plan ${outcome.plan_id}` : "") +
+          (outcome.containment_policy_version ? `, containment ${outcome.containment_policy_version}` : "") +
+          (outcome.containment_error ? `, containment error: ${outcome.containment_error}` : "") +
+          ".",
+      );
+      await loadTriggers();
+      if (outcome.status === "triggered") await loadPlans();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Evaluating crisis trigger rule failed");
     } finally {
       setLoading(false);
     }
@@ -987,6 +1184,274 @@ export function CrisisResponsePanel() {
                             className="rounded border border-[#dfe5dc] px-2 py-0.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
                           >
                             Export
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {canManage && (
+        <section
+          aria-labelledby="crisis-trigger-heading"
+          data-testid="crisis-trigger-section"
+          className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]"
+        >
+          <div>
+            <h2 id="crisis-trigger-heading" className="text-base font-semibold dark:text-[#e8ede9]">
+              Crisis containment triggers
+            </h2>
+            <p className="mt-0.5 text-xs text-[#4d594f] dark:text-[#8fa991]">
+              Automatically evaluate tenant findings on a schedule. When a rule&apos;s severity and count thresholds are
+              met, Janus creates a crisis action plan and can activate a containment policy. Rules respect cooldown and
+              skip while an active plan already exists for the scenario.
+            </p>
+          </div>
+
+          <form
+            className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4"
+            aria-label="Crisis trigger rule form"
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              void saveTrigger();
+            }}
+          >
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Trigger name</span>
+              <input
+                aria-label="Trigger name"
+                value={triggerName}
+                onChange={event => setTriggerName(event.target.value)}
+                placeholder="e.g. Q-Day auto response"
+                className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Trigger scenario</span>
+              <select
+                aria-label="Trigger scenario"
+                value={triggerScenarioId}
+                onChange={event => setTriggerScenarioId(event.target.value)}
+                className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+              >
+                {scenarios.map(scenario => (
+                  <option key={scenario.id} value={scenario.id}>
+                    {scenario.name} ({scenario.severity})
+                  </option>
+                ))}
+                <option value="custom">Custom affected algorithms</option>
+              </select>
+            </label>
+            {triggerScenarioId === "custom" && (
+              <label className="flex flex-col gap-1">
+                <span className="font-medium">Trigger affected algorithms</span>
+                <input
+                  aria-label="Trigger affected algorithms"
+                  value={triggerAlgorithms}
+                  onChange={event => setTriggerAlgorithms(event.target.value)}
+                  placeholder="Comma separated, e.g. RSA, X-CUSTOM"
+                  className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                />
+              </label>
+            )}
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Trigger plan title</span>
+              <input
+                aria-label="Trigger plan title"
+                value={triggerTitle}
+                onChange={event => setTriggerTitle(event.target.value)}
+                placeholder="Optional title override"
+                className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Trigger min severity (1-5)</span>
+              <input
+                aria-label="Trigger min severity"
+                type="number"
+                min={1}
+                max={5}
+                value={triggerMinSeverity}
+                onChange={event => setTriggerMinSeverity(Number(event.target.value))}
+                className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Trigger min findings</span>
+              <input
+                aria-label="Trigger min findings"
+                type="number"
+                min={1}
+                max={1000}
+                value={triggerMinFindings}
+                onChange={event => setTriggerMinFindings(Number(event.target.value))}
+                className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Trigger cooldown minutes</span>
+              <input
+                aria-label="Trigger cooldown minutes"
+                type="number"
+                min={0}
+                max={10080}
+                value={triggerCooldown}
+                onChange={event => setTriggerCooldown(Number(event.target.value))}
+                className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+              />
+            </label>
+            <div className="flex flex-wrap items-end gap-4 sm:col-span-2 lg:col-span-4">
+              <label className="flex items-center gap-2">
+                <input
+                  aria-label="Trigger auto contain"
+                  type="checkbox"
+                  checked={triggerAutoContain}
+                  onChange={event => setTriggerAutoContain(event.target.checked)}
+                />
+                <span className="font-medium">Auto-activate containment policy</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  aria-label="Trigger enabled"
+                  type="checkbox"
+                  checked={triggerEnabled}
+                  onChange={event => setTriggerEnabled(event.target.checked)}
+                />
+                <span className="font-medium">Enabled</span>
+              </label>
+              <button
+                type="submit"
+                disabled={loading}
+                className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]"
+              >
+                {editingTriggerId ? "Save trigger rule" : "Create trigger rule"}
+              </button>
+              {editingTriggerId && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={resetTriggerForm}
+                  className="rounded border border-[#dfe5dc] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                >
+                  Cancel edit
+                </button>
+              )}
+            </div>
+          </form>
+
+          {triggerOutcome && (
+            <div
+              data-testid="crisis-trigger-outcome"
+              className="mt-3 rounded border border-[#dfe5dc] bg-[#f7f8f5] p-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]"
+            >
+              <p className="font-medium dark:text-[#e8ede9]">
+                Trigger result for {triggerOutcome.rule_name || triggerOutcome.rule_id}: {triggerOutcome.status}
+                {triggerOutcome.reason ? ` (${triggerOutcome.reason})` : ""}
+              </p>
+              <p className="mt-1 text-[#4d594f] dark:text-[#8fa991]">
+                {triggerOutcome.matched_findings} matching finding(s) at severity &gt;={triggerOutcome.min_severity} ·
+                threshold {triggerOutcome.min_findings}
+                {triggerOutcome.plan_id ? ` · plan ${triggerOutcome.plan_id}` : ""}
+                {triggerOutcome.containment_policy_version ? ` · containment ${triggerOutcome.containment_policy_version}` : ""}
+                {triggerOutcome.containment_error ? ` · containment error: ${triggerOutcome.containment_error}` : ""}
+              </p>
+            </div>
+          )}
+
+          {triggers.length > 0 && (
+            <div className="mt-3 overflow-x-auto">
+              <h3 className="text-xs font-semibold dark:text-[#e8ede9]">Automatic trigger rules</h3>
+              <table aria-label="Crisis automatic trigger rules" className="mt-1 w-full min-w-[900px] text-left text-xs">
+                <thead className="text-[#4d594f] dark:text-[#8fa991]">
+                  <tr>
+                    <th scope="col" className="p-2">Name</th>
+                    <th scope="col" className="p-2">Scenario</th>
+                    <th scope="col" className="p-2">Threshold</th>
+                    <th scope="col" className="p-2">Containment</th>
+                    <th scope="col" className="p-2">Cooldown</th>
+                    <th scope="col" className="p-2">Status</th>
+                    <th scope="col" className="p-2">Last triggered</th>
+                    <th scope="col" className="p-2">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {triggers.map(rule => (
+                    <tr
+                      key={rule.rule_id}
+                      data-testid={`crisis-trigger-row-${rule.rule_id}`}
+                      className="border-t border-[#edf1ea] align-top dark:border-[#22302a]"
+                    >
+                      <td className="p-2">
+                        <span className="font-medium dark:text-[#e8ede9]">{rule.name}</span>
+                        {rule.title && <span className="block text-[#697469] dark:text-[#8fa991]">{rule.title}</span>}
+                      </td>
+                      <td className="p-2 font-mono">
+                        {rule.scenario_id || `custom: ${(rule.affected_algorithms || []).join(", ")}`}
+                      </td>
+                      <td className="p-2">
+                        severity &gt;= {rule.min_severity}, {rule.min_findings}+ finding(s)
+                      </td>
+                      <td className="p-2">{rule.auto_contain ? "auto-contain" : "plan only"}</td>
+                      <td className="p-2">{rule.cooldown_minutes}m</td>
+                      <td className="p-2">
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            rule.enabled
+                              ? "bg-[#dff3e9] text-[#0f6847] dark:bg-[#0f2a1a] dark:text-[#4ade80]"
+                              : "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]"
+                          }`}
+                        >
+                          {rule.enabled ? "enabled" : "disabled"}
+                        </span>
+                      </td>
+                      <td className="p-2">
+                        {rule.last_triggered_at ? (
+                          <>
+                            {formatTime(rule.last_triggered_at)}
+                            {rule.last_plan_id && <span className="block font-mono">plan {rule.last_plan_id}</span>}
+                          </>
+                        ) : (
+                          "never"
+                        )}
+                      </td>
+                      <td className="p-2">
+                        <div className="flex flex-wrap gap-1">
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => editTrigger(rule)}
+                            className="rounded border border-[#dfe5dc] px-2 py-0.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => void toggleTrigger(rule)}
+                            className="rounded border border-[#dfe5dc] px-2 py-0.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                          >
+                            {rule.enabled ? "Disable" : "Enable"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => void evaluateTrigger(rule)}
+                            className="rounded border border-[#dfe5dc] px-2 py-0.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                          >
+                            Evaluate now
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => void deleteTrigger(rule)}
+                            className="rounded border border-[#efb7a5] px-2 py-0.5 font-medium text-[#8b2d16] disabled:opacity-50 dark:border-[#f87171] dark:text-[#f87171]"
+                          >
+                            Delete
                           </button>
                         </div>
                       </td>

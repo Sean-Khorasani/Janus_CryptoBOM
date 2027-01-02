@@ -361,6 +361,10 @@ func main() {
 		go httpapi.RunCrisisVerifyWorker(ctx, api, cfg.CrisisVerifyInterval)
 		slog.Info("crisis verification worker enabled", "interval", cfg.CrisisVerifyInterval.String())
 	}
+	if cfg.CrisisTriggerInterval > 0 {
+		go httpapi.RunCrisisTriggerWorker(ctx, api, cfg.CrisisTriggerInterval)
+		slog.Info("crisis trigger worker enabled", "interval", cfg.CrisisTriggerInterval.String())
+	}
 	if cfg.CaseTicketSyncInterval > 0 {
 		go httpapi.RunCaseTicketSyncWorker(ctx, api, cfg.CaseTicketSyncInterval)
 		slog.Info("case ticket sync worker enabled", "interval", cfg.CaseTicketSyncInterval.String())

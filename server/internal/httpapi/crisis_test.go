@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/janus-cbom/janus/server/internal/crisis"
 	"github.com/janus-cbom/janus/server/internal/orchestrator"
@@ -32,6 +33,9 @@ type crisisMockStore struct {
 	planOrder        []string
 	drills           map[string]*store.CrisisDrill
 	drillOrder       []string
+	rules            map[string]*store.CrisisTriggerRule
+	ruleOrder        []string
+	ruleSeq          int
 	audits           []store.AuditLog
 	cases            []store.SOCCase
 	commands         []*pb.MigrationCommand
@@ -56,6 +60,7 @@ func newCrisisMockStore() *crisisMockStore {
 	return &crisisMockStore{
 		plans:          map[string]*crisis.Plan{},
 		drills:         map[string]*store.CrisisDrill{},
+		rules:          map[string]*store.CrisisTriggerRule{},
 		policyState:    map[string]string{},
 		policyProfiles: map[string]map[string]string{},
 		assets: []store.Asset{
@@ -521,6 +526,141 @@ func (m *crisisMockStore) GetCrisisDrill(_ context.Context, tenant, drillID stri
 	c := *d
 	c.Report = append(json.RawMessage(nil), d.Report...)
 	return &c, nil
+}
+
+func cloneCrisisTriggerRule(r *store.CrisisTriggerRule) store.CrisisTriggerRule {
+	c := *r
+	c.AffectedAlgorithms = append([]string{}, r.AffectedAlgorithms...)
+	if c.AffectedAlgorithms == nil {
+		c.AffectedAlgorithms = []string{}
+	}
+	if r.LastTriggeredAt != nil {
+		t := *r.LastTriggeredAt
+		c.LastTriggeredAt = &t
+	}
+	return c
+}
+
+func (m *crisisMockStore) ListCrisisTriggerRules(_ context.Context, tenant string) ([]store.CrisisTriggerRule, error) {
+	if tenant == "" {
+		tenant = "default"
+	}
+	out := []store.CrisisTriggerRule{}
+	for _, id := range m.ruleOrder {
+		r := m.rules[id]
+		if r == nil || r.TenantID != tenant {
+			continue
+		}
+		out = append(out, cloneCrisisTriggerRule(r))
+	}
+	return out, nil
+}
+
+func (m *crisisMockStore) GetCrisisTriggerRule(_ context.Context, tenant, ruleID string) (*store.CrisisTriggerRule, error) {
+	if tenant == "" {
+		tenant = "default"
+	}
+	r, ok := m.rules[ruleID]
+	if !ok || r.TenantID != tenant {
+		return nil, pgx.ErrNoRows
+	}
+	c := cloneCrisisTriggerRule(r)
+	return &c, nil
+}
+
+func (m *crisisMockStore) UpsertCrisisTriggerRuleForTenant(_ context.Context, tenant string, r *store.CrisisTriggerRule) error {
+	if r == nil {
+		return fmt.Errorf("nil trigger rule")
+	}
+	if tenant == "" {
+		tenant = "default"
+	}
+	if r.RuleID == "" {
+		m.ruleSeq++
+		r.RuleID = fmt.Sprintf("rule-%d", m.ruleSeq)
+	}
+	existing, exists := m.rules[r.RuleID]
+	if exists && existing.TenantID != tenant {
+		return pgx.ErrNoRows
+	}
+	for id, other := range m.rules {
+		if id != r.RuleID && other.TenantID == tenant && other.Name == r.Name {
+			return &pgconn.PgError{Code: "23505"}
+		}
+	}
+	now := time.Now().UTC()
+	c := cloneCrisisTriggerRule(r)
+	c.TenantID = tenant
+	if exists {
+		c.CreatedAt = existing.CreatedAt
+		c.CreatedBy = existing.CreatedBy
+		c.LastTriggeredAt = existing.LastTriggeredAt
+		c.LastPlanID = existing.LastPlanID
+	} else if c.CreatedAt.IsZero() {
+		c.CreatedAt = now
+	}
+	c.UpdatedAt = now
+	m.rules[c.RuleID] = &c
+	if !exists {
+		m.ruleOrder = append([]string{c.RuleID}, m.ruleOrder...)
+	}
+	*r = cloneCrisisTriggerRule(&c)
+	return nil
+}
+
+func (m *crisisMockStore) DeleteCrisisTriggerRule(_ context.Context, tenant, ruleID string) (bool, error) {
+	if tenant == "" {
+		tenant = "default"
+	}
+	r, ok := m.rules[ruleID]
+	if !ok || r.TenantID != tenant {
+		return false, nil
+	}
+	delete(m.rules, ruleID)
+	next := m.ruleOrder[:0]
+	for _, id := range m.ruleOrder {
+		if id != ruleID {
+			next = append(next, id)
+		}
+	}
+	m.ruleOrder = next
+	return true, nil
+}
+
+func (m *crisisMockStore) ListDueCrisisTriggerRules(_ context.Context, now time.Time) ([]store.CrisisTriggerRule, error) {
+	out := []store.CrisisTriggerRule{}
+	for _, id := range m.ruleOrder {
+		r := m.rules[id]
+		if r == nil || !r.Enabled {
+			continue
+		}
+		if r.LastTriggeredAt != nil && r.CooldownMinutes > 0 {
+			next := r.LastTriggeredAt.Add(time.Duration(r.CooldownMinutes) * time.Minute)
+			if now.Before(next) {
+				continue
+			}
+		}
+		out = append(out, cloneCrisisTriggerRule(r))
+		if len(out) >= 200 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (m *crisisMockStore) MarkCrisisTriggerFired(_ context.Context, tenant, ruleID, planID string, now time.Time) error {
+	if tenant == "" {
+		tenant = "default"
+	}
+	r, ok := m.rules[ruleID]
+	if !ok || r.TenantID != tenant {
+		return pgx.ErrNoRows
+	}
+	t := now.UTC()
+	r.LastTriggeredAt = &t
+	r.LastPlanID = planID
+	r.UpdatedAt = t
+	return nil
 }
 
 func newCrisisTestAPI(st *crisisMockStore) *API {
@@ -2279,5 +2419,313 @@ func TestCrisisDrillReadinessAndGuards(t *testing.T) {
 	}
 	if gapsFromList, err := st.ListCrisisDrills(context.Background(), "tenant-a", 1); err != nil || len(gapsFromList) != 1 || gapsFromList[0].DrillID != gaps.DrillID {
 		t.Fatalf("limited history = %+v err=%v", gapsFromList, err)
+	}
+}
+
+func TestCrisisTriggerRulesAndAutomaticTrigger(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	triggersHandler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisTriggers))
+	byIDHandler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisTriggerByID))
+	request := func(handler http.Handler, method, path, body, role, tenant string) *httptest.ResponseRecorder {
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req = req.WithContext(context.WithValue(context.WithValue(context.WithValue(req.Context(), UserContextKey, "op-a"), RoleContextKey, role), TenantContextKey, tenant))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	do := func(method, body, role, tenant string) *httptest.ResponseRecorder {
+		return request(triggersHandler, method, "/api/crisis/triggers", body, role, tenant)
+	}
+	byID := func(method, path, body, role, tenant string) *httptest.ResponseRecorder {
+		return request(byIDHandler, method, path, body, role, tenant)
+	}
+
+	w := do(http.MethodGet, "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty trigger list = %d %s", w.Code, w.Body.String())
+	}
+	var empty struct {
+		SchemaVersion string                    `json:"schema_version"`
+		Triggers      []store.CrisisTriggerRule `json:"triggers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &empty); err != nil {
+		t.Fatal(err)
+	}
+	if empty.SchemaVersion != crisisTriggerSchemaVersion || empty.Triggers == nil || len(empty.Triggers) != 0 {
+		t.Fatalf("empty triggers = %+v", empty)
+	}
+	if w := do(http.MethodGet, "", "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer GET triggers = %d", w.Code)
+	}
+	if w := do(http.MethodPost, `{"name":"x","scenario_id":"qday_public_key"}`, "viewer", "tenant-a"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer POST triggers = %d", w.Code)
+	}
+	if w := do(http.MethodPut, `{}`, "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT triggers = %d", w.Code)
+	}
+
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{bad`, http.StatusBadRequest},
+		{`{}`, http.StatusBadRequest},
+		{`{"scenario_id":"qday_public_key"}`, http.StatusBadRequest},
+		{`{"name":"` + strings.Repeat("a", 129) + `","scenario_id":"qday_public_key"}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"missing"}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"qday_public_key","min_severity":0}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"qday_public_key","min_severity":6}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"qday_public_key","min_findings":0}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"qday_public_key","min_findings":1001}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"qday_public_key","cooldown_minutes":-1}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"qday_public_key","cooldown_minutes":10081}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"qday_public_key","affected_algorithms":["RSA"]}`, http.StatusBadRequest},
+		{`{"name":"x","scenario_id":"qday_public_key","title":"` + strings.Repeat("t", 161) + `"}`, http.StatusBadRequest},
+		{`{"name":"x","affected_algorithms":[""]}`, http.StatusBadRequest},
+	} {
+		if w := do(http.MethodPost, tc.body, "operator", "tenant-a"); w.Code != tc.code {
+			t.Fatalf("trigger validation %s = %d %s, want %d", tc.body, w.Code, w.Body.String(), tc.code)
+		}
+	}
+
+	w = do(http.MethodPost, `{"name":"Q-Day auto","scenario_id":"qday_public_key","title":"Auto Q-Day response","min_severity":4,"min_findings":3,"auto_contain":true,"cooldown_minutes":30}`, "operator", "tenant-a")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create auto rule = %d %s", w.Code, w.Body.String())
+	}
+	var autoRule store.CrisisTriggerRule
+	if err := json.Unmarshal(w.Body.Bytes(), &autoRule); err != nil {
+		t.Fatal(err)
+	}
+	if autoRule.RuleID == "" || autoRule.TenantID != "tenant-a" || autoRule.Name != "Q-Day auto" ||
+		autoRule.Enabled != true || autoRule.ScenarioID != "qday_public_key" || len(autoRule.AffectedAlgorithms) != 0 ||
+		autoRule.Title != "Auto Q-Day response" || autoRule.MinSeverity != 4 || autoRule.MinFindings != 3 ||
+		autoRule.AutoContain != true || autoRule.CooldownMinutes != 30 || autoRule.CreatedBy != "op-a" ||
+		autoRule.CreatedAt.IsZero() || autoRule.UpdatedAt.IsZero() || autoRule.LastTriggeredAt != nil || autoRule.LastPlanID != "" {
+		t.Fatalf("created auto rule = %+v", autoRule)
+	}
+	last := st.audits[len(st.audits)-1]
+	if last.Action != "CRISIS_TRIGGER_SAVE" || !strings.Contains(last.Details, "rule_id="+autoRule.RuleID) ||
+		!strings.Contains(last.Details, "scenario=qday_public_key") || !strings.Contains(last.Details, "auto_contain=true") ||
+		!strings.Contains(last.Details, "cooldown_minutes=30") || !strings.Contains(last.Details, "tenant=tenant-a") {
+		t.Fatalf("trigger save audit = %+v", last)
+	}
+	if w := do(http.MethodPost, `{"name":"Q-Day auto","scenario_id":"rsa_broken"}`, "operator", "tenant-a"); w.Code != http.StatusConflict {
+		t.Fatalf("duplicate trigger name = %d %s", w.Code, w.Body.String())
+	}
+
+	w = do(http.MethodPost, `{"name":"Vendor custom","affected_algorithms":["X-CUSTOM"],"min_severity":5,"min_findings":1,"auto_contain":false,"cooldown_minutes":0}`, "operator", "tenant-a")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create custom rule = %d %s", w.Code, w.Body.String())
+	}
+	var customRule store.CrisisTriggerRule
+	if err := json.Unmarshal(w.Body.Bytes(), &customRule); err != nil {
+		t.Fatal(err)
+	}
+	if customRule.ScenarioID != "" || len(customRule.AffectedAlgorithms) != 1 || customRule.AffectedAlgorithms[0] != "X-CUSTOM" ||
+		customRule.AutoContain || customRule.CooldownMinutes != 0 || !customRule.Enabled {
+		t.Fatalf("created custom rule = %+v", customRule)
+	}
+
+	// Create with defaults, then partially disable preserving other fields.
+	w = do(http.MethodPost, `{"name":"Defaults","scenario_id":"rsa_broken"}`, "operator", "tenant-a")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create defaults rule = %d %s", w.Code, w.Body.String())
+	}
+	var defaultsRule store.CrisisTriggerRule
+	if err := json.Unmarshal(w.Body.Bytes(), &defaultsRule); err != nil {
+		t.Fatal(err)
+	}
+	if !defaultsRule.Enabled || defaultsRule.MinSeverity != 5 || defaultsRule.MinFindings != 1 ||
+		defaultsRule.AutoContain || defaultsRule.CooldownMinutes != 60 {
+		t.Fatalf("default trigger rule = %+v", defaultsRule)
+	}
+	defaultsPath := "/api/crisis/triggers/" + defaultsRule.RuleID
+	w = byID(http.MethodPut, defaultsPath, `{"enabled":false}`, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("disable defaults rule = %d %s", w.Code, w.Body.String())
+	}
+	var disabled store.CrisisTriggerRule
+	if err := json.Unmarshal(w.Body.Bytes(), &disabled); err != nil {
+		t.Fatal(err)
+	}
+	if disabled.Enabled || disabled.Name != "Defaults" || disabled.ScenarioID != "rsa_broken" ||
+		disabled.MinSeverity != 5 || disabled.MinFindings != 1 || disabled.CooldownMinutes != 60 || disabled.Title != "" {
+		t.Fatalf("partially updated rule = %+v", disabled)
+	}
+	w = byID(http.MethodGet, defaultsPath, "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET trigger = %d %s", w.Code, w.Body.String())
+	}
+	w = byID(http.MethodPost, defaultsPath+"/evaluate", "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("evaluate disabled trigger = %d %s", w.Code, w.Body.String())
+	}
+	var disabledOutcome crisisTriggerOutcome
+	if err := json.Unmarshal(w.Body.Bytes(), &disabledOutcome); err != nil {
+		t.Fatal(err)
+	}
+	if disabledOutcome.Status != "skipped" || disabledOutcome.Reason != "disabled" || disabledOutcome.MatchedFindings != 0 {
+		t.Fatalf("disabled outcome = %+v", disabledOutcome)
+	}
+
+	// List and update guards.
+	w = do(http.MethodGet, "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list triggers = %d %s", w.Code, w.Body.String())
+	}
+	var listed struct {
+		Triggers []store.CrisisTriggerRule `json:"triggers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Triggers) != 3 {
+		t.Fatalf("listed triggers = %+v", listed.Triggers)
+	}
+	if w := byID(http.MethodPut, "/api/crisis/triggers/"+customRule.RuleID, `{"name":"Q-Day auto"}`, "operator", "tenant-a"); w.Code != http.StatusConflict {
+		t.Fatalf("rename duplicate = %d %s", w.Code, w.Body.String())
+	}
+	if w := byID(http.MethodPut, "/api/crisis/triggers/missing", `{"enabled":false}`, "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("update missing = %d", w.Code)
+	}
+	if w := byID(http.MethodGet, "/api/crisis/triggers/"+autoRule.RuleID, "", "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant GET = %d", w.Code)
+	}
+	if w := byID(http.MethodPut, "/api/crisis/triggers/"+autoRule.RuleID, `{"enabled":false}`, "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant PUT = %d", w.Code)
+	}
+	if w := byID(http.MethodDelete, "/api/crisis/triggers/"+autoRule.RuleID, "", "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant DELETE = %d", w.Code)
+	}
+	if w := byID(http.MethodPost, "/api/crisis/triggers/"+autoRule.RuleID+"/evaluate", "", "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant evaluate = %d", w.Code)
+	}
+	if w := byID(http.MethodGet, "/api/crisis/triggers/"+autoRule.RuleID+"/evaluate", "", "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET evaluate = %d", w.Code)
+	}
+	if w := byID(http.MethodPatch, "/api/crisis/triggers/"+autoRule.RuleID, `{}`, "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PATCH trigger = %d", w.Code)
+	}
+	if w := byID(http.MethodGet, "/api/crisis/triggers/"+autoRule.RuleID+"/nope", "", "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown trigger route = %d", w.Code)
+	}
+	if w := byID(http.MethodGet, "/api/crisis/triggers/", "", "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("empty trigger id = %d", w.Code)
+	}
+
+	// Custom rule matches no findings: threshold skipped, no plan.
+	w = byID(http.MethodPost, "/api/crisis/triggers/"+customRule.RuleID+"/evaluate", "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("evaluate custom = %d %s", w.Code, w.Body.String())
+	}
+	var customOutcome crisisTriggerOutcome
+	if err := json.Unmarshal(w.Body.Bytes(), &customOutcome); err != nil {
+		t.Fatal(err)
+	}
+	if customOutcome.Status != "skipped" || customOutcome.Reason != "threshold_not_met" ||
+		customOutcome.MatchedFindings != 0 || customOutcome.MinFindings != 1 || customOutcome.PlanID != "" || len(st.plans) != 0 {
+		t.Fatalf("custom outcome = %+v plans=%d", customOutcome, len(st.plans))
+	}
+
+	// Auto rule meets threshold: creates plan, activates containment and audits.
+	w = byID(http.MethodPost, "/api/crisis/triggers/"+autoRule.RuleID+"/evaluate", "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("evaluate auto = %d %s", w.Code, w.Body.String())
+	}
+	var outcome crisisTriggerOutcome
+	if err := json.Unmarshal(w.Body.Bytes(), &outcome); err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Status != "triggered" || outcome.Reason != "" || outcome.RuleID != autoRule.RuleID ||
+		outcome.RuleName != "Q-Day auto" || outcome.TenantID != "tenant-a" || outcome.MatchedFindings != 3 ||
+		outcome.MinFindings != 3 || outcome.MinSeverity != 4 || outcome.PlanID == "" ||
+		outcome.ContainmentPolicyVersion != "crisis-"+outcome.PlanID || outcome.ContainmentError != "" {
+		t.Fatalf("auto outcome = %+v", outcome)
+	}
+	plan := st.plans[outcome.PlanID]
+	if plan == nil || plan.TenantID != "tenant-a" || plan.Title != "Auto Q-Day response" ||
+		plan.ScenarioID != "qday_public_key" || plan.Status != crisis.PlanStatusActive ||
+		plan.CreatedBy != "op-a" || len(plan.Actions) != 3 ||
+		plan.ContainmentPolicyVersion != outcome.ContainmentPolicyVersion ||
+		plan.PreviousPolicyVersion != "t" || plan.ContainmentActivatedBy != "op-a" || plan.ContainmentActivatedAt == nil {
+		t.Fatalf("auto trigger plan = %+v", plan)
+	}
+	if st.policyState["tenant-a"] != plan.ContainmentPolicyVersion || st.policyRevisions != 1 {
+		t.Fatalf("auto containment state = %q revisions=%d", st.policyState["tenant-a"], st.policyRevisions)
+	}
+	var savedProfile policy.Profile
+	if err := json.Unmarshal([]byte(st.policyProfiles["tenant-a"][plan.ContainmentPolicyVersion]), &savedProfile); err != nil {
+		t.Fatal(err)
+	}
+	if savedProfile.Version != plan.ContainmentPolicyVersion || len(savedProfile.DeniedAlgorithms) < 2 ||
+		savedProfile.DeniedAlgorithms[0] != "RSA" || savedProfile.DeniedAlgorithms[1] != "ECDSA" {
+		t.Fatalf("auto containment profile = %+v", savedProfile)
+	}
+	foundFire, foundContain := false, false
+	for _, al := range st.audits {
+		if al.Action == "CRISIS_TRIGGER_FIRE" && al.Username == "op-a" && al.TenantID == "tenant-a" &&
+			strings.Contains(al.Details, "rule_id="+autoRule.RuleID) && strings.Contains(al.Details, "plan_id="+plan.PlanID) &&
+			strings.Contains(al.Details, "matched_findings=3") && strings.Contains(al.Details, "auto_contain=true") &&
+			strings.Contains(al.Details, "containment_policy="+plan.ContainmentPolicyVersion) {
+			foundFire = true
+		}
+		if al.Action == "CRISIS_CONTAINMENT_ACTIVATE" && strings.Contains(al.Details, "plan_id="+plan.PlanID) {
+			foundContain = true
+		}
+	}
+	if !foundFire || !foundContain {
+		t.Fatalf("missing trigger/containment audits fire=%t contain=%t audits=%+v", foundFire, foundContain, st.audits)
+	}
+	storedRule := st.rules[autoRule.RuleID]
+	if storedRule == nil || storedRule.LastTriggeredAt == nil || storedRule.LastPlanID != plan.PlanID {
+		t.Fatalf("fired rule state = %+v", storedRule)
+	}
+	// Immediate re-evaluation respects cooldown.
+	w = byID(http.MethodPost, "/api/crisis/triggers/"+autoRule.RuleID+"/evaluate", "", "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("re-evaluate auto = %d %s", w.Code, w.Body.String())
+	}
+	var cooldownOutcome crisisTriggerOutcome
+	if err := json.Unmarshal(w.Body.Bytes(), &cooldownOutcome); err != nil {
+		t.Fatal(err)
+	}
+	if cooldownOutcome.Status != "skipped" || cooldownOutcome.Reason != "cooldown_active" || len(st.plans) != 1 {
+		t.Fatalf("cooldown outcome = %+v plans=%d", cooldownOutcome, len(st.plans))
+	}
+	// After cooldown the worker sees an active plan for the scenario and skips.
+	workerOutcomes, err := api.EvaluateDueCrisisTriggers(context.Background(), time.Now().UTC().Add(31*time.Minute))
+	if err != nil {
+		t.Fatalf("EvaluateDueCrisisTriggers: %v", err)
+	}
+	foundActiveSkip := false
+	for _, o := range workerOutcomes {
+		if o.RuleID == autoRule.RuleID {
+			if o.Status != "skipped" || o.Reason != "active_plan_exists" || o.PlanID != plan.PlanID {
+				t.Fatalf("worker auto outcome = %+v", o)
+			}
+			foundActiveSkip = true
+		}
+	}
+	if !foundActiveSkip || len(st.plans) != 1 {
+		t.Fatalf("worker outcomes = %+v plans=%d", workerOutcomes, len(st.plans))
+	}
+	// Delete disabled rule and verify audit/404.
+	w = byID(http.MethodDelete, defaultsPath, "", "operator", "tenant-a")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) {
+		t.Fatalf("delete defaults = %d %s", w.Code, w.Body.String())
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_TRIGGER_DELETE" || !strings.Contains(last.Details, "rule_id="+defaultsRule.RuleID) {
+		t.Fatalf("delete audit = %+v", last)
+	}
+	if w := byID(http.MethodDelete, defaultsPath, "", "operator", "tenant-a"); w.Code != http.StatusNotFound {
+		t.Fatalf("delete missing = %d", w.Code)
+	}
+	if len(st.rules) != 2 {
+		t.Fatalf("remaining rules = %d", len(st.rules))
 	}
 }

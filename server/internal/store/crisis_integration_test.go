@@ -28,6 +28,7 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_actions WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_plans WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_drills WHERE tenant_id IN ($1,$2)`, tenant, other)
+		_, _ = pg.pool.Exec(ctx, `DELETE FROM crisis_trigger_rules WHERE tenant_id IN ($1,$2)`, tenant, other)
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_suggestions WHERE finding_id LIKE $1 OR finding_id LIKE $2`, tenant+"%", other+"%")
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM llm_analysis_jobs WHERE finding_id LIKE $1 OR finding_id LIKE $2`, tenant+"%", other+"%")
 		_, _ = pg.pool.Exec(ctx, `DELETE FROM telemetry_payloads WHERE host_uuid IN ($1,$2)`, host, otherHost)
@@ -366,7 +367,129 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 		t.Fatalf("other tenant drills = %+v err=%v", otherDrills, err)
 	}
 
-	// DSAR export includes crisis plans/actions/drills; purge removes them.
+	// Automatic crisis trigger rules: CRUD, uniqueness, tenant isolation,
+	// due-cooldown filtering and fired state round-trip.
+	rule := &CrisisTriggerRule{
+		TenantID: tenant, Name: "Q-Day auto", Enabled: true, ScenarioID: "qday_public_key",
+		Title: "Auto Q-Day response", MinSeverity: 4, MinFindings: 2, AutoContain: true,
+		CooldownMinutes: 30, CreatedBy: "op-rule",
+	}
+	if err := pg.UpsertCrisisTriggerRuleForTenant(ctx, tenant, rule); err != nil {
+		t.Fatalf("create trigger rule: %v", err)
+	}
+	if rule.RuleID == "" || rule.CreatedAt.IsZero() || rule.UpdatedAt.IsZero() {
+		t.Fatalf("created trigger rule = %+v", rule)
+	}
+	loadedRule, err := pg.GetCrisisTriggerRule(ctx, tenant, rule.RuleID)
+	if err != nil || loadedRule.Name != "Q-Day auto" || !loadedRule.Enabled || loadedRule.ScenarioID != "qday_public_key" ||
+		loadedRule.AffectedAlgorithms == nil || len(loadedRule.AffectedAlgorithms) != 0 || loadedRule.Title != "Auto Q-Day response" ||
+		loadedRule.MinSeverity != 4 || loadedRule.MinFindings != 2 || !loadedRule.AutoContain ||
+		loadedRule.CooldownMinutes != 30 || loadedRule.CreatedBy != "op-rule" ||
+		loadedRule.LastTriggeredAt != nil || loadedRule.LastPlanID != "" {
+		t.Fatalf("loaded trigger rule = %+v err=%v", loadedRule, err)
+	}
+	if _, err := pg.GetCrisisTriggerRule(ctx, other, rule.RuleID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant trigger get err = %v, want ErrNoRows", err)
+	}
+	crossCopy := *rule
+	crossCopy.TenantID = other
+	if err := pg.UpsertCrisisTriggerRuleForTenant(ctx, other, &crossCopy); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant trigger update err = %v, want ErrNoRows", err)
+	}
+	customRule := &CrisisTriggerRule{
+		TenantID: tenant, Name: "Vendor custom", Enabled: true,
+		AffectedAlgorithms: []string{"X-CUSTOM", "Y-VENDOR"}, MinSeverity: 5, MinFindings: 1,
+		AutoContain: false, CooldownMinutes: 0, CreatedBy: "op-rule",
+	}
+	if err := pg.UpsertCrisisTriggerRuleForTenant(ctx, tenant, customRule); err != nil {
+		t.Fatalf("create custom trigger rule: %v", err)
+	}
+	customLoaded, err := pg.GetCrisisTriggerRule(ctx, tenant, customRule.RuleID)
+	if err != nil || customLoaded.ScenarioID != "" || len(customLoaded.AffectedAlgorithms) != 2 ||
+		customLoaded.AffectedAlgorithms[0] != "X-CUSTOM" || customLoaded.AffectedAlgorithms[1] != "Y-VENDOR" {
+		t.Fatalf("custom trigger rule = %+v err=%v", customLoaded, err)
+	}
+	dupRule := &CrisisTriggerRule{
+		TenantID: tenant, Name: "Q-Day auto", Enabled: true, ScenarioID: "rsa_broken",
+		MinSeverity: 5, MinFindings: 1, CooldownMinutes: 60, CreatedBy: "op-rule",
+	}
+	if err := pg.UpsertCrisisTriggerRuleForTenant(ctx, tenant, dupRule); err == nil {
+		t.Fatal("duplicate trigger rule name should fail")
+	}
+	rules, err := pg.ListCrisisTriggerRules(ctx, tenant)
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("list trigger rules = %+v err=%v", rules, err)
+	}
+	otherRules, err := pg.ListCrisisTriggerRules(ctx, other)
+	if err != nil || len(otherRules) != 0 {
+		t.Fatalf("other tenant trigger rules = %+v err=%v", otherRules, err)
+	}
+	dueRules, err := pg.ListDueCrisisTriggerRules(ctx, now.Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("list due trigger rules: %v", err)
+	}
+	foundDueRule, foundDueCustom := false, false
+	for _, r := range dueRules {
+		if r.RuleID == rule.RuleID && r.TenantID == tenant {
+			foundDueRule = true
+		}
+		if r.RuleID == customRule.RuleID && r.TenantID == tenant {
+			foundDueCustom = true
+		}
+	}
+	if !foundDueRule || !foundDueCustom {
+		t.Fatalf("never-fired rules should be due: %+v", dueRules)
+	}
+	if err := pg.MarkCrisisTriggerFired(ctx, tenant, rule.RuleID, plan.PlanID, now); err != nil {
+		t.Fatalf("mark trigger fired: %v", err)
+	}
+	firedRule, err := pg.GetCrisisTriggerRule(ctx, tenant, rule.RuleID)
+	if err != nil || firedRule.LastTriggeredAt == nil || !firedRule.LastTriggeredAt.Equal(now) || firedRule.LastPlanID != plan.PlanID {
+		t.Fatalf("fired trigger rule = %+v err=%v", firedRule, err)
+	}
+	if err := pg.MarkCrisisTriggerFired(ctx, other, rule.RuleID, plan.PlanID, now); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant mark fired err = %v, want ErrNoRows", err)
+	}
+	dueAfter, err := pg.ListDueCrisisTriggerRules(ctx, now.Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("list due trigger rules after fire: %v", err)
+	}
+	foundCustomAfter := false
+	for _, r := range dueAfter {
+		if r.RuleID == rule.RuleID {
+			t.Fatalf("fired rule should respect cooldown: %+v", r)
+		}
+		if r.RuleID == customRule.RuleID {
+			foundCustomAfter = true
+		}
+	}
+	if !foundCustomAfter {
+		t.Fatalf("zero-cooldown rule should remain due after another rule fires: %+v", dueAfter)
+	}
+	dueLater, err := pg.ListDueCrisisTriggerRules(ctx, now.Add(31*time.Minute))
+	if err != nil {
+		t.Fatalf("list due trigger rules later: %v", err)
+	}
+	foundLater := false
+	for _, r := range dueLater {
+		if r.RuleID == rule.RuleID {
+			foundLater = true
+		}
+	}
+	if !foundLater {
+		t.Fatalf("rule with elapsed cooldown not due: %+v", dueLater)
+	}
+	if deleted, err := pg.DeleteCrisisTriggerRule(ctx, other, customRule.RuleID); err != nil || deleted {
+		t.Fatalf("cross-tenant delete = %v err=%v", deleted, err)
+	}
+	if deleted, err := pg.DeleteCrisisTriggerRule(ctx, tenant, customRule.RuleID); err != nil || !deleted {
+		t.Fatalf("delete custom rule = %v err=%v", deleted, err)
+	}
+	if deleted, err := pg.DeleteCrisisTriggerRule(ctx, tenant, customRule.RuleID); err != nil || deleted {
+		t.Fatalf("second delete custom rule = %v err=%v", deleted, err)
+	}
+
+	// DSAR export includes crisis plans/actions/drills/trigger rules; purge removes them.
 	exp, err := pg.ExportTenantData(ctx, tenant)
 	if err != nil {
 		t.Fatalf("export tenant data: %v", err)
@@ -382,11 +505,15 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	if err := json.Unmarshal(exp.CrisisDrills, &exportedDrills); err != nil || len(exportedDrills) != 1 || exportedDrills[0]["drill_id"] != drillID {
 		t.Fatalf("exported crisis drills = %s err=%v", string(exp.CrisisDrills), err)
 	}
+	var exportedRules []map[string]any
+	if err := json.Unmarshal(exp.CrisisTriggerRules, &exportedRules); err != nil || len(exportedRules) != 1 || exportedRules[0]["rule_id"] != rule.RuleID {
+		t.Fatalf("exported crisis trigger rules = %s err=%v", string(exp.CrisisTriggerRules), err)
+	}
 	counts, err := pg.PurgeTenantData(ctx, tenant)
 	if err != nil {
 		t.Fatalf("purge tenant data: %v", err)
 	}
-	if counts["crisis_actions"] != 2 || counts["crisis_plans"] != 1 || counts["crisis_drills"] != 1 {
+	if counts["crisis_actions"] != 2 || counts["crisis_plans"] != 1 || counts["crisis_drills"] != 1 || counts["crisis_trigger_rules"] != 1 {
 		t.Fatalf("purge crisis counts = %+v", counts)
 	}
 	if _, err := pg.GetCrisisPlan(ctx, tenant, plan.PlanID); !errors.Is(err, pgx.ErrNoRows) {
@@ -394,5 +521,8 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 	}
 	if _, err := pg.GetCrisisDrill(ctx, tenant, drillID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("drill after purge err = %v, want ErrNoRows", err)
+	}
+	if _, err := pg.GetCrisisTriggerRule(ctx, tenant, rule.RuleID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("trigger rule after purge err = %v, want ErrNoRows", err)
 	}
 }

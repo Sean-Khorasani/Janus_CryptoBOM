@@ -1142,6 +1142,111 @@ paths:
               schema: { $ref: '#/components/schemas/CrisisDrillResponse' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Drill not found in caller tenant }
+  /api/crisis/triggers:
+    get:
+      tags: [Crisis response]
+      summary: List tenant automatic crisis containment trigger rules (operator/admin)
+      responses:
+        '200':
+          description: Trigger rules newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisTriggerListResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Crisis response]
+      summary: Create an automatic crisis containment trigger rule (operator/admin; audit CRISIS_TRIGGER_SAVE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CrisisTriggerRuleRequest' }
+      responses:
+        '201':
+          description: Created trigger rule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisTriggerRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: A trigger rule with this name already exists in the tenant }
+  /api/crisis/triggers/{rule_id}:
+    get:
+      tags: [Crisis response]
+      summary: Read one tenant trigger rule (operator/admin)
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Trigger rule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisTriggerRule' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Trigger rule not found in caller tenant }
+    put:
+      tags: [Crisis response]
+      summary: Partially update a tenant trigger rule (operator/admin; audit CRISIS_TRIGGER_SAVE)
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CrisisTriggerRuleRequest' }
+      responses:
+        '200':
+          description: Updated trigger rule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisTriggerRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Trigger rule not found in caller tenant }
+        '409': { description: A trigger rule with this name already exists in the tenant }
+    delete:
+      tags: [Crisis response]
+      summary: Delete a tenant trigger rule (operator/admin; audit CRISIS_TRIGGER_DELETE)
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Rule deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  rule_id: { type: string, format: uuid }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Trigger rule not found in caller tenant }
+  /api/crisis/triggers/{rule_id}/evaluate:
+    post:
+      tags: [Crisis response]
+      summary: Evaluate a trigger rule immediately against current tenant exposure (operator/admin; respects enabled, cooldown and active-plan guards)
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Evaluation outcome (triggered plan and optional containment policy, or skipped reason)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisTriggerOutcome' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Trigger rule not found in caller tenant }
   /api/crisis/plans:
     get:
       tags: [Crisis response]
@@ -6335,6 +6440,59 @@ components:
           type: array
           items: { $ref: '#/components/schemas/CrisisVerifyResult' }
         plan: { $ref: '#/components/schemas/CrisisPlan' }
+    CrisisTriggerRuleRequest:
+      type: object
+      description: Fields are optional on update; creation defaults to enabled=true, min_severity=5, min_findings=1, auto_contain=false, cooldown_minutes=60. Provide either scenario_id or affected_algorithms.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        enabled: { type: boolean }
+        scenario_id: { type: string, description: Built-in scenario id (qday_public_key, rsa_broken, sha1_broken, tls_downgrade) }
+        affected_algorithms: { type: array, maxItems: 20, items: { type: string, maxLength: 64 }, description: Custom scenario affected algorithm patterns }
+        title: { type: string, maxLength: 160, description: Optional crisis plan title override }
+        min_severity: { type: integer, minimum: 1, maximum: 5 }
+        min_findings: { type: integer, minimum: 1, maximum: 1000 }
+        auto_contain: { type: boolean, description: Automatically activate a containment policy for the created plan }
+        cooldown_minutes: { type: integer, minimum: 0, maximum: 10080 }
+    CrisisTriggerRule:
+      type: object
+      properties:
+        rule_id: { type: string, format: uuid }
+        tenant_id: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        scenario_id: { type: string }
+        affected_algorithms: { type: array, items: { type: string } }
+        title: { type: string }
+        min_severity: { type: integer }
+        min_findings: { type: integer }
+        auto_contain: { type: boolean }
+        cooldown_minutes: { type: integer }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_triggered_at: { type: string, format: date-time }
+        last_plan_id: { type: string }
+    CrisisTriggerListResponse:
+      type: object
+      properties:
+        schema_version: { type: string, example: janus-crisis-trigger-v1 }
+        triggers:
+          type: array
+          items: { $ref: '#/components/schemas/CrisisTriggerRule' }
+    CrisisTriggerOutcome:
+      type: object
+      properties:
+        rule_id: { type: string, format: uuid }
+        rule_name: { type: string }
+        tenant_id: { type: string }
+        status: { type: string, enum: [triggered, skipped, error] }
+        reason: { type: string, description: 'Skip reasons: disabled, cooldown_active, active_plan_exists, threshold_not_met' }
+        matched_findings: { type: integer }
+        min_findings: { type: integer }
+        min_severity: { type: integer }
+        plan_id: { type: string, format: uuid }
+        containment_policy_version: { type: string }
+        containment_error: { type: string }
     CrisisDrillCheck:
       type: object
       properties:

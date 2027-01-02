@@ -7,6 +7,22 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Automatic crisis containment trigger rules (JT-083): migration 135 adds
+  tenant-scoped `crisis_trigger_rules` (included in DSAR export/purge) with
+  built-in/custom scenario targeting, min severity/count thresholds, cooldown,
+  optional auto-containment and last-triggered plan tracking. Operator/admin
+  `/api/crisis/triggers` CRUD, tenant-scoped `/api/crisis/triggers/{id}`
+  read/partial-update/delete and `/evaluate`; validation guards, duplicate-name
+  409, audits `CRISIS_TRIGGER_SAVE`/`DELETE`/`FIRE`. Trigger evaluation creates
+  a crisis plan from the current assessment, reuses the shared containment
+  activation path when `auto_contain` is set, skips disabled/cooldown/active
+  scenario plan/threshold-not-met cases and is evaluated by the background
+  worker (`JANUS_CRISIS_TRIGGER_INTERVAL`, default 1m). Crisis Response UI adds
+  a trigger rules section with create/edit/toggle/delete, custom scenarios,
+  Evaluate now and outcome display. Tests cover handler validation/CRUD/guards/
+  evaluate/containment/cooldown/worker, live Postgres CRUD/due filtering/
+  isolation/DSAR/purge and Playwright UI/accessibility; OpenAPI/API_REFERENCE/
+  GUIDE/CRISIS_RESPONSE updated.
 - Pre-crisis tabletop drills with history and export (JT-083): migration 134
   adds tenant-scoped `crisis_drills` snapshots (included in DSAR export/purge).
   Operator/admin `POST /api/crisis/drills` runs the assessment for

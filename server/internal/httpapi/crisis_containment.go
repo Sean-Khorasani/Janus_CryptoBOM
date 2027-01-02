@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +13,75 @@ import (
 	"github.com/janus-cbom/janus/server/internal/policy"
 	"github.com/janus-cbom/janus/server/internal/store"
 )
+
+type crisisContainmentError struct {
+	status  int
+	message string
+}
+
+func (e *crisisContainmentError) Error() string { return e.message }
+
+// activateCrisisContainment snapshots the tenant's active policy profile,
+// installs and activates a deterministic containment profile denying the
+// scenario's affected algorithms, records the plan state, audits the switch
+// and broadcasts it. It is shared by the manual handler and automatic
+// triggers.
+func (a *API) activateCrisisContainment(ctx context.Context, tenant string, plan *crisis.Plan, actor string, now time.Time) (*crisis.Plan, error) {
+	tenant = normalizeTenant(tenant)
+	if plan == nil {
+		return nil, &crisisContainmentError{status: http.StatusNotFound, message: "crisis plan not found"}
+	}
+	if plan.Status == crisis.PlanStatusResolved {
+		return nil, &crisisContainmentError{status: http.StatusConflict, message: "crisis plan is resolved; reopen it before activating containment"}
+	}
+	if plan.ContainmentPolicyVersion != "" {
+		return nil, &crisisContainmentError{status: http.StatusConflict, message: "containment policy already active for this plan: " + plan.ContainmentPolicyVersion}
+	}
+	base := a.activeProfileForTenantID(ctx, tenant)
+	if base.Version == "" {
+		base = policy.NIST2026Profile()
+	}
+	previousVersion := a.policyProfileActiveVersion(ctx, tenant)
+	if previousVersion == "" {
+		previousVersion = base.Version
+	}
+	if _, exists := a.tenantPolicyProfile(ctx, tenant, previousVersion); !exists {
+		previousVersion = base.Version
+	}
+	containment := base
+	containment.Version = crisisContainmentPolicyVersion(plan.PlanID)
+	containment.DeniedAlgorithms = mergeDeniedAlgorithms(plan.Scenario.AffectedAlgorithms, base.DeniedAlgorithms)
+	profileJSON, err := json.Marshal(containment)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.store.SaveTenantPolicyProfileRevision(ctx, tenant, containment.Version, string(profileJSON), actor, "crisis_containment"); err != nil {
+		return nil, err
+	}
+	if err := a.store.SetTenantPolicyState(ctx, tenant, containment.Version, actor); err != nil {
+		return nil, err
+	}
+	updated, err := a.store.SetCrisisPlanContainment(ctx, tenant, plan.PlanID, containment.Version, previousVersion, actor, now)
+	if err != nil {
+		return nil, err
+	}
+	insertAuditFor(ctx, a.store, &store.AuditLog{
+		TenantID: tenant,
+		Username: actor,
+		Action:   "CRISIS_CONTAINMENT_ACTIVATE",
+		Details: fmt.Sprintf("plan_id=%s policy_version=%s previous_version=%s denied_algorithms=%s",
+			plan.PlanID, containment.Version, previousVersion, strings.Join(containment.DeniedAlgorithms, ",")),
+	})
+	if a.wsHub != nil {
+		a.wsHub.BroadcastTenant(tenant, "policy_switched", map[string]string{
+			"active":   containment.Version,
+			"action":   "crisis_containment",
+			"plan_id":  plan.PlanID,
+			"previous": previousVersion,
+		})
+	}
+	return updated, nil
+}
 
 // crisisContainmentPolicyVersion builds a deterministic, policy-version-safe
 // version identifier for a crisis plan's emergency containment profile.
@@ -68,59 +139,15 @@ func (a *API) crisisPlanContainment(w http.ResponseWriter, r *http.Request, tena
 	now := time.Now().UTC()
 	switch action {
 	case "activate":
-		if plan.Status == crisis.PlanStatusResolved {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "crisis plan is resolved; reopen it before activating containment"})
-			return
-		}
-		if plan.ContainmentPolicyVersion != "" {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "containment policy already active for this plan: " + plan.ContainmentPolicyVersion})
-			return
-		}
-		base := a.activeProfileForTenant(r.Context())
-		if base.Version == "" {
-			base = policy.NIST2026Profile()
-		}
-		previousVersion := a.policyProfileActiveVersion(r.Context(), tenant)
-		if previousVersion == "" {
-			previousVersion = base.Version
-		}
-		if _, exists := a.tenantPolicyProfile(r.Context(), tenant, previousVersion); !exists {
-			previousVersion = base.Version
-		}
-		containment := base
-		containment.Version = crisisContainmentPolicyVersion(planID)
-		containment.DeniedAlgorithms = mergeDeniedAlgorithms(plan.Scenario.AffectedAlgorithms, base.DeniedAlgorithms)
-		profileJSON, err := json.Marshal(containment)
+		updated, err := a.activateCrisisContainment(r.Context(), tenant, plan, actor, now)
 		if err != nil {
+			var ce *crisisContainmentError
+			if errors.As(err, &ce) {
+				writeJSON(w, ce.status, map[string]string{"error": ce.message})
+				return
+			}
 			writeError(w, err)
 			return
-		}
-		if err := a.store.SaveTenantPolicyProfileRevision(r.Context(), tenant, containment.Version, string(profileJSON), actor, "crisis_containment"); err != nil {
-			writeError(w, err)
-			return
-		}
-		if err := a.store.SetTenantPolicyState(r.Context(), tenant, containment.Version, actor); err != nil {
-			writeError(w, err)
-			return
-		}
-		updated, err := a.store.SetCrisisPlanContainment(r.Context(), tenant, planID, containment.Version, previousVersion, actor, now)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		a.insertAudit(r, &store.AuditLog{
-			Username: actor,
-			Action:   "CRISIS_CONTAINMENT_ACTIVATE",
-			Details: fmt.Sprintf("plan_id=%s policy_version=%s previous_version=%s denied_algorithms=%s",
-				planID, containment.Version, previousVersion, strings.Join(containment.DeniedAlgorithms, ",")),
-		})
-		if a.wsHub != nil {
-			a.wsHub.BroadcastTenant(tenant, "policy_switched", map[string]string{
-				"active":   containment.Version,
-				"action":   "crisis_containment",
-				"plan_id":  planID,
-				"previous": previousVersion,
-			})
 		}
 		writeJSON(w, http.StatusOK, updated)
 	case "revert":

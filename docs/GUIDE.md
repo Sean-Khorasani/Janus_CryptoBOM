@@ -348,6 +348,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_POLICY_SCHEDULE_WORKER_INTERVAL` | `15s` | Poll interval for the scheduled tenant policy activation worker (`<=0` disables automatic activation) |
 | `JANUS_AGENTLESS_WORKER_INTERVAL` | `5s` | Poll interval for the agentless scan worker: enqueues jobs for due scan schedules and executes queued jobs over SSH (`<=0` disables) |
 | `JANUS_CRISIS_VERIFY_INTERVAL` | `5m` | Background interval for re-verifying open crisis plans whose non-dismissed actions have never been verified or were last verified longer ago than this interval (actor `crisis-verifier`, audit `CRISIS_PLAN_VERIFY`; `<=0` disables) |
+| `JANUS_CRISIS_TRIGGER_INTERVAL` | `1m` | Background interval for evaluating enabled automatic crisis containment trigger rules against open tenant findings (cooldown and active-plan guards apply; actor `crisis-trigger`; creates plans and optionally activates containment; `<=0` disables) |
 | `JANUS_CASE_SLA_INTERVAL` | `5m` | Poll interval for the SOC case SLA escalation worker, which atomically claims overdue open cases (4h per-case cooldown), dispatches priority-mapped alerts through tenant notification routes and audits `CASE_SLA_ESCALATE` (`<=0` disables) |
 | `JANUS_CASE_TICKET_SYNC_INTERVAL` | `5m` | Poll interval for the background ITSM ticket sync worker, which leases due case ticket links (`FOR UPDATE SKIP LOCKED`) and refreshes external status/case mapping (`<=0` disables) |
 
@@ -1165,7 +1166,13 @@ paths, active policy deny list and enabled notification routing) without
 creating plans/commands, sending alerts or changing policy. `GET
 /api/crisis/drills` lists recent drills and `GET
 /api/crisis/drills/{drill_id}` or `/export` reads/downloads a stored report
-(tenant-scoped, export audited). The response is the machine-readable
+(tenant-scoped, export audited). Automatic containment triggers (`/api/crisis/triggers`,
+`/{rule_id}`, `/{rule_id}/evaluate`) let operators define tenant rules by
+built-in scenario or custom affected algorithms with minimum severity/count
+thresholds, cooldown, and optional automatic containment activation. A
+background worker evaluates due enabled rules each interval, creates a crisis
+plan when thresholds are met, and skips while an active plan already exists for
+the scenario. The response is the machine-readable
 `janus-crisis-plan-v1` assessment: business services ranked by priority with
 owners/criticality/finding/automation counts, and prioritized actions
 (`P0` immediate ≥75, `P1` high ≥55, `P2` medium ≥35, `P3` low) scored from

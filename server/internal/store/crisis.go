@@ -479,6 +479,178 @@ FROM crisis_drills WHERE tenant_id=$1 AND drill_id::text=$2`, tenantID, drillID)
 	return &d, nil
 }
 
+// CrisisTriggerRule is a tenant-scoped automatic crisis containment trigger.
+// Enabled rules are evaluated by the background worker against open matching
+// findings; when thresholds are met a crisis plan is created and optionally
+// activates a containment policy.
+type CrisisTriggerRule struct {
+	RuleID             string     `json:"rule_id"`
+	TenantID           string     `json:"tenant_id"`
+	Name               string     `json:"name"`
+	Enabled            bool       `json:"enabled"`
+	ScenarioID         string     `json:"scenario_id,omitempty"`
+	AffectedAlgorithms []string   `json:"affected_algorithms"`
+	Title              string     `json:"title,omitempty"`
+	MinSeverity        int        `json:"min_severity"`
+	MinFindings        int        `json:"min_findings"`
+	AutoContain        bool       `json:"auto_contain"`
+	CooldownMinutes    int        `json:"cooldown_minutes"`
+	CreatedBy          string     `json:"created_by,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	LastTriggeredAt    *time.Time `json:"last_triggered_at,omitempty"`
+	LastPlanID         string     `json:"last_plan_id,omitempty"`
+}
+
+const crisisTriggerRuleColumns = `rule_id::text, tenant_id, name, enabled, scenario_id,
+  affected_algorithms, title, min_severity, min_findings, auto_contain, cooldown_minutes,
+  created_by, created_at, updated_at, last_triggered_at, last_plan_id`
+
+func scanCrisisTriggerRule(row interface{ Scan(...any) error }) (*CrisisTriggerRule, error) {
+	var r CrisisTriggerRule
+	if err := row.Scan(&r.RuleID, &r.TenantID, &r.Name, &r.Enabled, &r.ScenarioID,
+		&r.AffectedAlgorithms, &r.Title, &r.MinSeverity, &r.MinFindings, &r.AutoContain,
+		&r.CooldownMinutes, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.LastTriggeredAt, &r.LastPlanID); err != nil {
+		return nil, err
+	}
+	if r.AffectedAlgorithms == nil {
+		r.AffectedAlgorithms = []string{}
+	}
+	return &r, nil
+}
+
+// ListCrisisTriggerRules returns tenant trigger rules newest first.
+func (p *Postgres) ListCrisisTriggerRules(ctx context.Context, tenantID string) ([]CrisisTriggerRule, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT `+crisisTriggerRuleColumns+`
+FROM crisis_trigger_rules WHERE tenant_id=$1 ORDER BY created_at DESC, rule_id ASC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CrisisTriggerRule{}
+	for rows.Next() {
+		r, err := scanCrisisTriggerRule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
+// GetCrisisTriggerRule returns one tenant-scoped trigger rule.
+func (p *Postgres) GetCrisisTriggerRule(ctx context.Context, tenantID, ruleID string) (*CrisisTriggerRule, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	return scanCrisisTriggerRule(p.pool.QueryRow(ctx, `SELECT `+crisisTriggerRuleColumns+`
+FROM crisis_trigger_rules WHERE tenant_id=$1 AND rule_id::text=$2`, tenantID, ruleID))
+}
+
+// UpsertCrisisTriggerRuleForTenant creates or updates a tenant trigger rule.
+func (p *Postgres) UpsertCrisisTriggerRuleForTenant(ctx context.Context, tenantID string, r *CrisisTriggerRule) error {
+	if r == nil {
+		return errors.New("nil crisis trigger rule")
+	}
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if r.RuleID == "" {
+		r.RuleID = uuid.NewString()
+	}
+	if r.AffectedAlgorithms == nil {
+		r.AffectedAlgorithms = []string{}
+	}
+	now := time.Now().UTC()
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = now
+	}
+	if r.UpdatedAt.IsZero() {
+		r.UpdatedAt = now
+	}
+	err := p.pool.QueryRow(ctx, `INSERT INTO crisis_trigger_rules
+(rule_id, tenant_id, name, enabled, scenario_id, affected_algorithms, title,
+ min_severity, min_findings, auto_contain, cooldown_minutes, created_by, created_at, updated_at)
+VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+ON CONFLICT (rule_id) DO UPDATE SET
+  name=EXCLUDED.name,
+  enabled=EXCLUDED.enabled,
+  scenario_id=EXCLUDED.scenario_id,
+  affected_algorithms=EXCLUDED.affected_algorithms,
+  title=EXCLUDED.title,
+  min_severity=EXCLUDED.min_severity,
+  min_findings=EXCLUDED.min_findings,
+  auto_contain=EXCLUDED.auto_contain,
+  cooldown_minutes=EXCLUDED.cooldown_minutes,
+  updated_at=EXCLUDED.updated_at
+WHERE crisis_trigger_rules.tenant_id = EXCLUDED.tenant_id
+RETURNING created_at, updated_at`,
+		r.RuleID, tenantID, r.Name, r.Enabled, r.ScenarioID, r.AffectedAlgorithms, r.Title,
+		r.MinSeverity, r.MinFindings, r.AutoContain, r.CooldownMinutes, r.CreatedBy, r.CreatedAt, r.UpdatedAt).Scan(&r.CreatedAt, &r.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	r.TenantID = tenantID
+	return nil
+}
+
+// DeleteCrisisTriggerRule removes one tenant-scoped trigger rule.
+func (p *Postgres) DeleteCrisisTriggerRule(ctx context.Context, tenantID, ruleID string) (bool, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `DELETE FROM crisis_trigger_rules WHERE tenant_id=$1 AND rule_id::text=$2`, tenantID, ruleID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ListDueCrisisTriggerRules returns enabled rules whose cooldown has elapsed,
+// oldest-triggered first, bounded to 200 rules per worker pass.
+func (p *Postgres) ListDueCrisisTriggerRules(ctx context.Context, now time.Time) ([]CrisisTriggerRule, error) {
+	rows, err := p.pool.Query(ctx, `SELECT `+crisisTriggerRuleColumns+`
+FROM crisis_trigger_rules
+WHERE enabled = TRUE
+  AND (last_triggered_at IS NULL
+       OR last_triggered_at <= $1::timestamptz - (cooldown_minutes * INTERVAL '1 minute'))
+ORDER BY COALESCE(last_triggered_at, '1970-01-01'::timestamptz) ASC, rule_id ASC
+LIMIT 200`, now.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CrisisTriggerRule{}
+	for rows.Next() {
+		r, err := scanCrisisTriggerRule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
+// MarkCrisisTriggerFired records the last trigger time and created plan.
+func (p *Postgres) MarkCrisisTriggerFired(ctx context.Context, tenantID, ruleID, planID string, now time.Time) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE crisis_trigger_rules
+SET last_triggered_at=$4, last_plan_id=$3, updated_at=$4
+WHERE tenant_id=$1 AND rule_id::text=$2`, tenantID, ruleID, planID, now.UTC())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
 // CrisisPlanRef identifies one tenant crisis plan for background verification.
 type CrisisPlanRef struct {
 	TenantID string `json:"tenant_id"`

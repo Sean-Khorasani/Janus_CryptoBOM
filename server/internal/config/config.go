@@ -42,6 +42,7 @@ const (
 	DefaultPolicyScheduleInterval   = 15 * time.Second
 	DefaultAgentlessWorkerInterval  = 5 * time.Second
 	DefaultCrisisVerifyInterval     = 5 * time.Minute
+	DefaultCrisisTriggerInterval    = 1 * time.Minute
 	DefaultCaseSLAInterval          = 5 * time.Minute
 	DefaultCaseTicketSyncInterval   = 5 * time.Minute
 	DefaultGRPCMaxRecvBytes         = 32 * 1024 * 1024
@@ -233,6 +234,10 @@ type Config struct {
 	// plans whose actions have not been verified within the interval
 	// (JANUS_CRISIS_VERIFY_INTERVAL; <=0 disables).
 	CrisisVerifyInterval time.Duration
+	// CrisisTriggerInterval controls how often automatic crisis containment
+	// trigger rules are evaluated against tenant exposure
+	// (JANUS_CRISIS_TRIGGER_INTERVAL; <=0 disables).
+	CrisisTriggerInterval time.Duration
 	// CaseSLAInterval controls how often overdue open SOC cases are claimed
 	// and escalated through tenant notification routes
 	// (JANUS_CASE_SLA_INTERVAL; <=0 disables).
@@ -495,6 +500,7 @@ func FromEnv() Config {
 		PolicyScheduleWorkerInterval: durationEnv("JANUS_POLICY_SCHEDULE_WORKER_INTERVAL", DefaultPolicyScheduleInterval),
 		AgentlessWorkerInterval:      durationEnv("JANUS_AGENTLESS_WORKER_INTERVAL", DefaultAgentlessWorkerInterval),
 		CrisisVerifyInterval:         durationEnv("JANUS_CRISIS_VERIFY_INTERVAL", DefaultCrisisVerifyInterval),
+		CrisisTriggerInterval:        durationEnv("JANUS_CRISIS_TRIGGER_INTERVAL", DefaultCrisisTriggerInterval),
 		CaseSLAInterval:              durationEnv("JANUS_CASE_SLA_INTERVAL", DefaultCaseSLAInterval),
 		CaseTicketSyncInterval:       durationEnv("JANUS_CASE_TICKET_SYNC_INTERVAL", DefaultCaseTicketSyncInterval),
 		AgentUpdateDir:               getStr("JANUS_AGENT_UPDATE_DIR"),
