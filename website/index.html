@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Janus CryptoBOM — Cryptographic posture management &amp; safe PQC migration</title>
+  <meta name="description" content="Open-source cryptographic posture management: discover cryptographic exposure, build a CycloneDX CBOM, assess post-quantum readiness and orchestrate signed, reversible migration with human approval." />
+  <meta name="theme-color" content="#07130f" />
+  <link rel="canonical" href="https://sean-khorasani.github.io/Janus_CryptoBOM/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Janus CryptoBOM" />
+  <meta property="og:title" content="Janus CryptoBOM — See your cryptographic exposure. Migrate it with proof." />
+  <meta property="og:description" content="Open-source cryptographic posture management and safe post-quantum migration control plane: discovery, CBOM, policy readiness, evidence and signed remediation." />
+  <meta property="og:url" content="https://sean-khorasani.github.io/Janus_CryptoBOM/" />
+  <meta property="og:image" content="https://sean-khorasani.github.io/Janus_CryptoBOM/assets/img/social-preview.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta property="og:image:alt" content="Janus CryptoBOM — discover where cryptography lives and migrate to post-quantum with signed, reversible proof." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Janus CryptoBOM — Cryptographic posture management &amp; safe PQC migration" />
+  <meta name="twitter:description" content="Discover cryptographic exposure, build a CBOM, assess post-quantum readiness and migrate safely with approval gates, signed commands and rollback." />
+  <meta name="twitter:image" content="https://sean-khorasani.github.io/Janus_CryptoBOM/assets/img/social-preview.png" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <link rel="manifest" href="site.webmanifest" />
+  <link rel="stylesheet" href="assets/site.css" />
+  <script>try{var t=localStorage.getItem("janus-site-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <div class="container nav-shell">
+      <a class="brand" href="index.html" aria-label="Janus CryptoBOM home">
+        <img src="assets/img/logo-mark.svg" width="36" height="36" alt="" />
+        <span class="brand-name">Janus <span class="brand-sub">CryptoBOM</span></span>
+      </a>
+      <nav id="site-nav" class="nav-links" aria-label="Primary">
+        <a href="index.html" aria-current="page">Overview</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="scenarios.html">Scenarios</a>
+        <a href="docs.html">Docs</a>
+        <a href="press.html">Press kit</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="nav-github" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM" aria-label="Janus CryptoBOM on GitHub">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          <span class="github-label">GitHub</span>
+        </a>
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme"><span aria-hidden="true">◐</span></button>
+        <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open navigation"><span aria-hidden="true">☰</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow">Open source · Cryptographic posture · Safe migration</p>
+          <h1 id="hero-title">See your cryptographic exposure. <span class="grad-text">Migrate it with proof.</span></h1>
+          <p class="lead">Janus CryptoBOM turns scattered keys, certificates, protocols and dependencies into a standards-based CBOM — then orchestrates post-quantum migration through signed, reversible commands with human approval at every mutation.</p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="architecture.html">Explore the architecture</a>
+            <a class="btn btn-ghost" href="docs.html#quickstart">Quick start</a>
+            <a class="btn btn-ghost" href="scenarios.html">View reference scenarios</a>
+          </div>
+          <div class="hero-meta chip-row" aria-label="Project characteristics">
+            <span class="chip green">CycloneDX 1.6 CBOM</span>
+            <span class="chip cyan">Human-approved change</span>
+            <span class="chip amber">Passive by default</span>
+            <span class="chip">Apache-2.0</span>
+          </div>
+          <div class="hero-stats">
+            <div class="hero-stat"><strong>Rust + Go + React</strong><span>Agent · control plane · dashboard</span></div>
+            <div class="hero-stat"><strong>Signed &amp; reversible</strong><span>HMAC · optional ML-DSA / HSM</span></div>
+            <div class="hero-stat"><strong>Evidence-first</strong><span>Audit chain · reports · SBOM/CBOM</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="lifecycle-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">One control plane</p>
+          <h2 id="lifecycle-title">From unknown cryptography to verified change</h2>
+          <p class="lead">A single platform connects discovery, compliance posture, migration planning and auditable execution — without pretending that every change can be automated.</p>
+        </div>
+        <div class="grid grid-3">
+          <article class="card" data-reveal>
+            <div class="card-icon" aria-hidden="true">01</div>
+            <h3>Discover with provenance</h3>
+            <p>Scan source, binaries, dependencies, configuration and TLS endpoints. Read Windows/macOS trust stores, run agentless SSH checks, or ingest SBOM, CI, cloud, container, PKI and KMS inventory.</p>
+            <ul>
+              <li>Confidence and evidence attached to findings</li>
+              <li>Passive/read-only defaults; invasive modes are explicit opt-ins</li>
+              <li>Rust agent with offline encrypted queue</li>
+            </ul>
+          </article>
+          <article class="card" aria-labelledby="assess-card-title" data-reveal>
+            <div class="card-icon" aria-hidden="true">02</div>
+            <h3 id="assess-card-title">Assess readiness &amp; risk</h3>
+            <p>Normalize cryptographic assets into a tenant-scoped CBOM, apply policy profiles and framework packs, and turn findings into an explainable readiness score, trends, exceptions and wave plans.</p>
+            <ul>
+              <li>NIST PQC, CNSA 2.0, SP 800-57, ISO 27001 &amp; SOC 2 mapping</li>
+              <li>Server-authoritative scoring and SLA/remediation analytics</li>
+              <li>CycloneDX, SARIF, CSV and SIEM exports</li>
+            </ul>
+          </article>
+          <article class="card" aria-labelledby="remediate-card-title" data-reveal>
+            <div class="card-icon" aria-hidden="true">03</div>
+            <h3 id="remediate-card-title">Migrate under guardrails</h3>
+            <p>Simulate impact, use deterministic recipes where supported, require m-of-n approvals and step-up verification, then deliver signed commands that verify, apply, probe and roll back on failure.</p>
+            <ul>
+              <li>Backup → patch → validate → reload → TLS probe → rollback</li>
+              <li>Staged rollout rings with promotion gates</li>
+              <li>Crisis exposure plans, traffic blocks, quarantine &amp; SOC cases</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-tight" aria-labelledby="flow-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Data flow</p>
+          <h2 id="flow-title">Discovery to verified outcome, with evidence at every step</h2>
+          <p class="lead">Every stage produces tenant-scoped evidence. Verified outcomes loop back into inventory, risk and the next migration wave.</p>
+        </div>
+        <figure class="diagram-frame" data-reveal>
+          <img src="assets/diagrams/data-flow.svg" width="1240" height="800" loading="lazy" alt="Six-stage Janus CryptoBOM data flow: discover, normalize and CBOM, assess, plan and simulate, approve and execute, verify and prove, with an evidence and audit rail." />
+          <figcaption>Data flow across discovery, CBOM normalization, assessment, planning, governed execution and verification. <a href="architecture.html#data-flow">Explore the architecture ↗</a></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section aria-labelledby="workspace-title">
+      <div class="container">
+        <div class="split">
+          <div data-reveal>
+            <p class="eyebrow">Operator workspace</p>
+            <h2 id="workspace-title">A dashboard for operators, auditors and responders</h2>
+            <p class="lead" style="margin-top:14px">Fourteen views share one tenant-scoped data model: real-time fleet posture, cryptographic exposure graph, CBOM explorer, compliance evidence, migration control, crisis response and SOC workflows.</p>
+            <ul class="check-list">
+              <li><strong>Overview:</strong> readiness, finding distribution, certificate health and agent status.</li>
+              <li><strong>CBOM &amp; Findings:</strong> server-paginated tables, saved views, triage, timeline and remediation guidance.</li>
+              <li><strong>Fleet &amp; Migrations:</strong> agent inventory and health, groups, rollout rings, approvals, waves and dry-run previews.</li>
+              <li><strong>Crisis Response:</strong> scenario assessment, business-service exposure, prioritized action plans and reversible firewall containment.</li>
+              <li><strong>Compliance, Cases &amp; Analytics:</strong> framework matrices, exception approvals, SLA-tracked cases, trends and reports.</li>
+              <li><strong>Accessibility:</strong> keyboard navigation, high-contrast mode, shape-assisted severity cues, RTL and four locale catalogs.</li>
+            </ul>
+            <div class="btn-row">
+              <a class="btn btn-primary" href="architecture.html">How it fits together</a>
+              <a class="btn btn-ghost" href="docs.html#dashboard">Dashboard &amp; API docs</a>
+            </div>
+          </div>
+          <figure data-reveal>
+            <div class="browser-frame">
+              <div class="browser-bar" aria-hidden="true">
+                <span class="browser-dots"><span></span><span></span><span></span></span>
+                <span class="browser-url">janus.local / overview</span>
+              </div>
+              <img src="assets/img/screenshots/dashboard-overview-dark.png" width="1600" height="1000" loading="lazy" alt="Janus CryptoBOM Overview dashboard in dark mode showing readiness score, finding metrics, posture chart and certificate health." />
+            </div>
+            <figcaption>Reference dashboard view. Screenshots use local demonstration data.</figcaption>
+          </figure>
+        </div>
+        <div class="grid grid-2" style="margin-top:24px">
+          <figure data-reveal>
+            <div class="browser-frame">
+              <div class="browser-bar" aria-hidden="true"><span class="browser-dots"><span></span><span></span><span></span></span><span class="browser-url">janus.local / cbom</span></div>
+              <img src="assets/img/screenshots/dashboard-cbom-dark.png" width="1600" height="1000" loading="lazy" alt="Janus CBOM view showing asset inventory and cryptographic component details." />
+            </div>
+            <figcaption>Inventory and CBOM explorer with evidence-grade components.</figcaption>
+          </figure>
+          <figure data-reveal>
+            <div class="browser-frame">
+              <div class="browser-bar" aria-hidden="true"><span class="browser-dots"><span></span><span></span><span></span></span><span class="browser-url">janus.local / llm-analysis</span></div>
+              <img src="assets/img/screenshots/dashboard-llm-dark.png" width="1600" height="1000" loading="lazy" alt="Janus LLM Analysis view showing policy-bound AI assistance with provenance and review controls." />
+            </div>
+            <figcaption>Optional LLM assistance with tenant budgets, redaction and human review.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="quote-band" aria-labelledby="enterprise-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Enterprise realities</p>
+          <h2 id="enterprise-title">Built for multi-tenant operations, not just a scanner</h2>
+          <p class="lead">Guardrails, tenancy and evidence are first-class. Capabilities are documented with honest maturity labels.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature" data-reveal><h3>Multi-tenant isolation</h3><p>Tenant-scoped data, department hierarchy, delegated administration, per-tenant policy, LLM, retention and notification settings with envelope-encrypted secrets.</p></article>
+          <article class="feature" data-reveal><h3>Identity &amp; access</h3><p>JWT sessions, TOTP MFA, step-up verification, OIDC/SAML SSO, LDAP directory sync, SCIM provisioning, local users, RBAC and scoped API tokens or OAuth2 clients.</p></article>
+          <article class="feature" data-reveal><h3>Policy &amp; evidence</h3><p>Versioned policy profiles with maker-checker proposals, framework packs, finding lifecycle, baselines, compliance exceptions with separation of duties and audit packs.</p></article>
+          <article class="feature" data-reveal><h3>Safe remediation</h3><p>Deterministic recipes for supported config platforms, patch simulation, change windows/tickets, m-of-n approvals, signed commands, backup and rollback.</p></article>
+          <article class="feature" data-reveal><h3>Fleet operations</h3><p>Agent groups, config inheritance, health alerts, quarantine, bulk scan/profile/upgrade actions, staged rollout rings, promotion gates, signed updates and agentless SSH scans.</p></article>
+          <article class="feature" data-reveal><h3>Integrations &amp; imports</h3><p>CycloneDX/SPDX, Kubernetes, Dockerfiles, container images, CloudFormation, Terraform, CI workflows, KMS/HSM, PKI, CMDB, Git policy sync, webhooks, SIEM and SDKs.</p></article>
+          <article class="feature" data-reveal><h3>Governance &amp; privacy</h3><p>Audit hash chain, tenant legal hold and retention, DSAR export/purge, ROPA, consent controls, data-region matching, encrypted secrets and DLP-sanitized LLM evidence.</p></article>
+          <article class="feature" data-reveal><h3>Observability</h3><p>Structured logs, Prometheus metrics with trace exemplars, OTLP tracing, Grafana dashboards, alert rules, SLOs and incident runbooks.</p></article>
+          <article class="feature" data-reveal><h3>Automation surface</h3><p>OpenAPI 3 contract, keyset pagination, ETags/idempotency, Go/Python/TypeScript SDKs, CLI, Terraform provider, Ansible collection and GitHub Action CI gate.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="guardrails-title">
+      <div class="container">
+        <div class="split">
+          <figure class="diagram-frame" data-reveal>
+            <img src="assets/diagrams/trust-boundaries.svg" width="1240" height="860" loading="lazy" alt="Trust boundaries diagram showing external actors, optional Arremon edge, Go control plane, data at rest and managed endpoints with boundary controls." />
+            <figcaption>Defence in depth across external, edge, control-plane, data and endpoint zones.</figcaption>
+          </figure>
+          <div data-reveal>
+            <p class="eyebrow">Safety architecture</p>
+            <h2 id="guardrails-title">No blind patches. No default secrets. No silent changes.</h2>
+            <p class="lead" style="margin-top:14px">Janus treats remediation as a governed workflow with evidence, not a remote shell. Active mutation is off by default and all credentials are supplied explicitly.</p>
+            <ul class="check-list">
+              <li><strong>Passive by default:</strong> active TLS probing, memory scraping, plugins and mutation are opt-in.</li>
+              <li><strong>Signed commands:</strong> HMAC baseline with optional ML-DSA signatures, pinned trust and HSM-backed keys.</li>
+              <li><strong>Agent-side verification:</strong> host binding, command replay protection, allowlisted config paths, denied-algorithm checks and backup before change.</li>
+              <li><strong>Reversible by design:</strong> validation and post-change probes trigger automatic rollback on failure; unsupported changes stay human-reviewed.</li>
+              <li><strong>Secrets stay hidden:</strong> encrypted at rest, never returned by APIs, redacted in diagnostics and DLP-sanitized before LLM calls.</li>
+              <li><strong>Audit integrity:</strong> append-only hash-chained audit logs with tamper verification and audit-pack export.</li>
+            </ul>
+            <div class="btn-row">
+              <a class="btn btn-primary" href="docs.html#security">Security documentation</a>
+              <a class="btn btn-ghost" href="architecture.html#trust">Trust boundaries</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-tight" aria-labelledby="scenarios-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Reference workflows</p>
+          <h2 id="scenarios-title">See how the pieces compose</h2>
+          <p class="lead">Illustrative sequence diagrams for common operating patterns. They describe capability composition — not customer claims or measured outcomes.</p>
+        </div>
+        <div class="grid grid-3">
+          <a class="card doc-card" href="scenarios.html#fleet-migration" data-reveal>
+            <span class="doc-tag">Case study · 01</span>
+            <h3>Regulated fleet PQC migration</h3>
+            <p>Baseline readiness, canary ring, promotion gates, signed broad rollout and evidence for security and GRC.</p>
+            <span class="accent-text small">Open sequence diagram →</span>
+          </a>
+          <a class="card doc-card" href="scenarios.html#crisis-response" data-reveal>
+            <span class="doc-tag">Case study · 02</span>
+            <h3>Cryptographic crisis containment</h3>
+            <p>Assess business-service exposure, authorize containment, enforce reversible firewall blocks and materialize a SOC case.</p>
+            <span class="accent-text small">Open sequence diagram →</span>
+          </a>
+          <a class="card doc-card" href="scenarios.html#ci-gate" data-reveal>
+            <span class="doc-tag">Case study · 03</span>
+            <h3>CI / pull-request guardrails</h3>
+            <p>Review crypto changes in diffs, attach deterministic findings and checks to PRs, and preserve decisions for audit.</p>
+            <span class="accent-text small">Open sequence diagram →</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="quickstart-title">
+      <div class="container">
+        <div class="split">
+          <div data-reveal>
+            <p class="eyebrow">Quick start</p>
+            <h2 id="quickstart-title">Evaluate locally in minutes</h2>
+            <p class="lead" style="margin-top:14px">The compose stack starts PostgreSQL, the server/dashboard and a passive sample agent. There are no default credentials; supply your own secrets explicitly.</p>
+            <ul class="check-list">
+              <li><strong>Explicit secrets:</strong> export a signing key and admin password before <code>docker compose up</code>.</li>
+              <li><strong>Human in the loop:</strong> login is disabled until credentials are configured.</li>
+              <li><strong>Production path:</strong> follow the guide, Helm chart or optional Arremon TLS/HSM edge example.</li>
+            </ul>
+            <div class="btn-row">
+              <a class="btn btn-primary" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/QUICKSTART.md">Full quickstart</a>
+              <a class="btn btn-ghost" href="docs.html#quickstart">All documentation</a>
+            </div>
+          </div>
+          <div class="code-card" data-reveal>
+            <div class="code-head"><span>docker-compose · local evaluation</span><button class="copy-btn" type="button" data-copy="quickstart-code">Copy</button></div>
+            <pre id="quickstart-code"><span class="prompt">$</span> export JANUS_COMMAND_SIGNING_KEY=$(openssl rand -hex 32)
+<span class="prompt">$</span> export JANUS_ADMIN_PASSWORD='choose-a-strong-password'
+<span class="prompt">$</span> docker compose up -d --build
+<span class="prompt">$</span> open http://localhost:8080</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-tight" aria-labelledby="cta-title">
+      <div class="container">
+        <div class="cta-band" data-reveal>
+          <div>
+            <h2 id="cta-title">Read the blueprint. Inspect the evidence. Shape the roadmap.</h2>
+            <p>Janus CryptoBOM is active open source under Apache-2.0. Start with the architecture and docs, then open an issue or discussion on GitHub.</p>
+          </div>
+          <div class="btn-row" style="margin-top:0">
+            <a class="btn btn-primary" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM">View on GitHub</a>
+            <a class="btn btn-ghost" href="architecture.html">Architecture</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html">
+            <img src="assets/img/logo-mark.svg" width="32" height="32" alt="" />
+            <span class="brand-name">Janus <span class="brand-sub">CryptoBOM</span></span>
+          </a>
+          <p>Open-source cryptographic posture management and safe post-quantum migration control plane. Decision support with human review — experimental maturity, documented honestly.</p>
+          <div class="chip-row" style="margin-top:14px">
+            <span class="chip green">Apache-2.0</span>
+            <span class="chip">Go · Rust · React</span>
+            <span class="chip amber">Experimental</span>
+          </div>
+        </div>
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <a href="architecture.html">Architecture</a>
+          <a href="scenarios.html">Reference scenarios</a>
+          <a href="docs.html">Documentation hub</a>
+          <a href="press.html">Brand &amp; press kit</a>
+          <a href="docs.html#quickstart">Quick start</a>
+        </div>
+        <div class="footer-col">
+          <h3>Documentation</h3>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/GUIDE.md">Operator guide</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/ARCHITECTURE.md">Technical reference</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/API_REFERENCE.md">API reference</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/SDKS.md">SDKs</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/CASE_STUDIES.md">Case studies</a>
+        </div>
+        <div class="footer-col">
+          <h3>Project</h3>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM">GitHub repository</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/SECURITY.md">Security policy</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/CONTRIBUTING.md">Contributing</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/ROADMAP.md">Roadmap</a>
+          <a href="https://github.com/Sean-Khorasani/Arremon">Arremon edge project</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© Janus CryptoBOM contributors · Apache-2.0 · No warranty; see LICENSE and SECURITY.md.</span>
+        <span><a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/tree/main/website">Website source</a></span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

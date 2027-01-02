@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reference scenarios — Janus CryptoBOM</title>
+  <meta name="description" content="Illustrative business and operating scenarios with sequence diagrams: regulated fleet PQC migration, cryptographic crisis containment and CI pull-request guardrails." />
+  <meta name="theme-color" content="#07130f" />
+  <link rel="canonical" href="https://sean-khorasani.github.io/Janus_CryptoBOM/scenarios.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Janus CryptoBOM" />
+  <meta property="og:title" content="Reference scenarios &amp; sequence diagrams — Janus CryptoBOM" />
+  <meta property="og:description" content="See how discovery, CBOM, policy readiness, approvals, signed migration, crisis containment and CI guardrails compose in real operating patterns." />
+  <meta property="og:url" content="https://sean-khorasani.github.io/Janus_CryptoBOM/scenarios.html" />
+  <meta property="og:image" content="https://sean-khorasani.github.io/Janus_CryptoBOM/assets/img/social-preview.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Reference scenarios — Janus CryptoBOM" />
+  <meta name="twitter:description" content="Illustrative sequence diagrams for fleet PQC migration, crisis containment and CI pull-request crypto guardrails." />
+  <meta name="twitter:image" content="https://sean-khorasani.github.io/Janus_CryptoBOM/assets/img/social-preview.png" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <link rel="manifest" href="site.webmanifest" />
+  <link rel="stylesheet" href="assets/site.css" />
+  <script>try{var t=localStorage.getItem("janus-site-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <div class="container nav-shell">
+      <a class="brand" href="index.html" aria-label="Janus CryptoBOM home">
+        <img src="assets/img/logo-mark.svg" width="36" height="36" alt="" />
+        <span class="brand-name">Janus <span class="brand-sub">CryptoBOM</span></span>
+      </a>
+      <nav id="site-nav" class="nav-links" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="scenarios.html" aria-current="page">Scenarios</a>
+        <a href="docs.html">Docs</a>
+        <a href="press.html">Press kit</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="nav-github" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM" aria-label="Janus CryptoBOM on GitHub">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          <span class="github-label">GitHub</span>
+        </a>
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme"><span aria-hidden="true">◐</span></button>
+        <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open navigation"><span aria-hidden="true">☰</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="container">
+        <p class="eyebrow">Reference scenarios &amp; sequence diagrams</p>
+        <h1>How teams move from exposure to verified change.</h1>
+        <p class="lead">These illustrative workflows show how Janus capabilities compose for common operating patterns. They are reference scenarios — not customer testimonials, contractual commitments or measured outcomes.</p>
+      </div>
+    </section>
+
+    <section>
+      <div class="container">
+        <p class="callout"><strong>How to read these diagrams:</strong> actors are on the top row, numbered messages flow downward, solid arrows are requests/actions and dashed arrows are responses or evidence. See the <a href="docs.html">documentation hub</a> and <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/CASE_STUDIES.md">CASE_STUDIES.md</a> for assumptions and detailed walkthroughs.</p>
+
+        <article class="scenario" id="fleet-migration" aria-labelledby="fleet-title">
+          <p class="eyebrow">Case study 01 · Regulated enterprise</p>
+          <h2 id="fleet-title">Fleet PQC migration with canary rings and evidence</h2>
+          <p class="lead" style="margin-top:12px">A platform team modernizes legacy TLS and key exchange across a mixed fleet while security and GRC need to see readiness, exceptions and proof without stopping delivery.</p>
+          <div class="scenario-meta">
+            <span class="chip green">Inventory &amp; CBOM</span>
+            <span class="chip green">Policy readiness</span>
+            <span class="chip amber">Wave planning</span>
+            <span class="chip cyan">Canary &amp; rollout rings</span>
+            <span class="chip">Audit evidence</span>
+          </div>
+          <figure class="diagram-frame">
+            <img src="assets/diagrams/case-study-fleet-migration.svg" width="1240" height="900" loading="lazy" alt="Sequence diagram for regulated fleet PQC migration between platform engineering, security and GRC, Janus control plane, canary ring, broad fleet and SIEM/audit." />
+            <figcaption>Reference workflow: baseline → approved policy → canary ring → promotion gate → broad rollout → evidence and readiness review.</figcaption>
+          </figure>
+          <div class="scenario-cols">
+            <div>
+              <h3>What it demonstrates</h3>
+              <ul class="check-list">
+                <li><strong>Shared truth:</strong> assets, services, owners, findings and readiness come from the same tenant-scoped inventory.</li>
+                <li><strong>Policy before action:</strong> security approves the profile, exceptions and approval threshold before a wave can run.</li>
+                <li><strong>Progressive rollout:</strong> canary rings and promotion gates (coverage plus command-failure thresholds) reduce blast radius.</li>
+                <li><strong>Proof over assertion:</strong> post-change TLS/hybrid verification, audit chain and reports become the evidence trail.</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Relevant capabilities</h3>
+              <div class="grid grid-2">
+                <article class="card"><h3>Waves &amp; approvals</h3><p>Wave plans, dependency gating, m-of-n approvals, maintenance/blackout windows and change-ticket gates.</p></article>
+                <article class="card"><h3>Agents &amp; recipes</h3><p>Deterministic config recipes, atomic backup/apply/reload/probe/rollback and signed command delivery.</p></article>
+                <article class="card"><h3>Readiness &amp; compliance</h3><p>Explainable readiness scoring, framework packs, exceptions with separation of duties and evidence bundles.</p></article>
+                <article class="card"><h3>Rollout controls</h3><p>Agent groups, config inheritance, rollout rings, promotion gates, update rollback and fleet health alerts.</p></article>
+              </div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <a class="btn btn-ghost" href="architecture.html#migration">Safe migration sequence</a>
+            <a class="btn btn-ghost" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/GUIDE.md">Operator guide</a>
+          </div>
+        </article>
+
+        <article class="scenario" id="crisis-response" aria-labelledby="crisis-title">
+          <p class="eyebrow">Case study 02 · Crisis response</p>
+          <h2 id="crisis-title">Cryptographic crisis containment with reversible controls</h2>
+          <p class="lead" style="margin-top:12px">A suspected algorithm weakness or key-compromise event requires fast exposure assessment, coordinated decisions and containment that can be released safely when the situation changes.</p>
+          <div class="scenario-meta">
+            <span class="chip amber">Scenario catalog</span>
+            <span class="chip amber">Exposure &amp; action plan</span>
+            <span class="chip green">Step-up &amp; approvals</span>
+            <span class="chip cyan">Policy-versioned blocks</span>
+            <span class="chip">SOC case</span>
+          </div>
+          <figure class="diagram-frame">
+            <img src="assets/diagrams/case-study-crisis-response.svg" width="1240" height="900" loading="lazy" alt="Sequence diagram for cryptographic crisis containment between crisis lead, SOC analysts, Janus crisis planner, governance gates, endpoint agents and cases/audit." />
+            <figcaption>Reference workflow: assess exposure, authorize actions, push reversible traffic-block policy and recipes, open a case and preserve decisions.</figcaption>
+          </figure>
+          <div class="scenario-cols">
+            <div>
+              <h3>What it demonstrates</h3>
+              <ul class="check-list">
+                <li><strong>Faster triage:</strong> map affected business services, asset exposure and blast radius into a prioritized action plan.</li>
+                <li><strong>Controlled execution:</strong> role, MFA step-up, change window and approval gates apply before active actions.</li>
+                <li><strong>Reversible containment:</strong> Linux nftables, Windows firewall or macOS pf rules are versioned and removed when resolved.</li>
+                <li><strong>Case continuity:</strong> SOC cases, SLA/escalation, comments and audit timeline keep responders aligned.</li>
+              </ul>
+            </div>
+            <div class="callout">
+              <strong>Truthful scope:</strong> crisis automation is decision support plus guarded, reversible containment and supported deterministic recipes. It does not promise autonomous or certified remediation; unsupported changes remain human-reviewed.
+            </div>
+          </div>
+          <div class="btn-row">
+            <a class="btn btn-ghost" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/CRISIS_RESPONSE.md">Crisis response guide</a>
+            <a class="btn btn-ghost" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/RUNBOOKS.md">Runbooks</a>
+          </div>
+        </article>
+
+        <article class="scenario" id="ci-gate" aria-labelledby="ci-title">
+          <p class="eyebrow">Case study 03 · Developer workflow</p>
+          <h2 id="ci-title">CI / pull-request crypto guardrails</h2>
+          <p class="lead" style="margin-top:12px">Developers and reviewers need early, deterministic feedback when a change weakens TLS, introduces legacy ciphers or adds key material — before it reaches production.</p>
+          <div class="scenario-meta">
+            <span class="chip green">GitHub Action</span>
+            <span class="chip cyan">Diff import</span>
+            <span class="chip amber">Readiness threshold</span>
+            <span class="chip">PR comment &amp; commit status</span>
+          </div>
+          <figure class="diagram-frame">
+            <img src="assets/diagrams/case-study-ci-gate.svg" width="1240" height="900" loading="lazy" alt="Sequence diagram for CI and pull-request crypto guardrails between developer, Git provider/CI, Janus CI gate, policy/API, reviewer and audit/evidence." />
+            <figcaption>Reference workflow: developer pushes a PR, CI reviews crypto-relevant changes, checks report deterministically and evidence is retained.</figcaption>
+          </figure>
+          <div class="scenario-cols">
+            <div>
+              <h3>What it demonstrates</h3>
+              <ul class="check-list">
+                <li><strong>Shift-left feedback:</strong> the CI gate action or unified diff review import surfaces weak protocols, ciphers, keys, disabled verification and private-key material in added lines.</li>
+                <li><strong>Actionable checks:</strong> SARIF/CBOM artifacts and policy status make results visible where developers already work.</li>
+                <li><strong>No silent bypass:</strong> exceptions and exceptions approval stay explicit and auditable; gate failures are fail-closed on service/input errors.</li>
+                <li><strong>Evidence continuity:</strong> PR decisions and policy results are retained for audit and trend reporting.</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Relevant capabilities</h3>
+              <div class="grid grid-2">
+                <article class="card"><h3>Git diff import</h3><p>Unified diffs become source-file components with deterministic GIT-* findings and a PR-ready comment body.</p></article>
+                <article class="card"><h3>GitHub Action</h3><p>Composite action supports local scan mode and API gate mode with fail thresholds, outputs and summaries.</p></article>
+                <article class="card"><h3>SDKs &amp; API</h3><p>Go, Python and TypeScript clients, OpenAPI contract, idempotency and keyset pagination for automation.</p></article>
+                <article class="card"><h3>Approvals &amp; accepted risk</h3><p>Compliance exceptions, finding baselines and approvals leave explicit, auditable decisions.</p></article>
+              </div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <a class="btn btn-ghost" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/tree/main/actions/janus-ci-gate">GitHub Action</a>
+            <a class="btn btn-ghost" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/SDKS.md">SDK guide</a>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section-tight">
+      <div class="container">
+        <div class="cta-band">
+          <div>
+            <h2>Map these workflows to your environment</h2>
+            <p>Start with the quickstart, review the architecture, then plan a narrow pilot around one service and one measurable readiness goal.</p>
+          </div>
+          <div class="btn-row" style="margin-top:0">
+            <a class="btn btn-primary" href="docs.html#quickstart">Quick start</a>
+            <a class="btn btn-ghost" href="architecture.html">Architecture</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html">
+            <img src="assets/img/logo-mark.svg" width="32" height="32" alt="" />
+            <span class="brand-name">Janus <span class="brand-sub">CryptoBOM</span></span>
+          </a>
+          <p>Open-source cryptographic posture management and safe post-quantum migration control plane. Decision support with human review — experimental maturity, documented honestly.</p>
+          <div class="chip-row" style="margin-top:14px">
+            <span class="chip green">Apache-2.0</span>
+            <span class="chip">Go · Rust · React</span>
+            <span class="chip amber">Experimental</span>
+          </div>
+        </div>
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <a href="architecture.html">Architecture</a>
+          <a href="scenarios.html">Reference scenarios</a>
+          <a href="docs.html">Documentation hub</a>
+          <a href="press.html">Brand &amp; press kit</a>
+          <a href="docs.html#quickstart">Quick start</a>
+        </div>
+        <div class="footer-col">
+          <h3>Documentation</h3>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/GUIDE.md">Operator guide</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/ARCHITECTURE.md">Technical reference</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/API_REFERENCE.md">API reference</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/SDKS.md">SDKs</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/CASE_STUDIES.md">Case studies</a>
+        </div>
+        <div class="footer-col">
+          <h3>Project</h3>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM">GitHub repository</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/SECURITY.md">Security policy</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/CONTRIBUTING.md">Contributing</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/ROADMAP.md">Roadmap</a>
+          <a href="https://github.com/Sean-Khorasani/Arremon">Arremon edge project</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© Janus CryptoBOM contributors · Apache-2.0 · No warranty; see LICENSE and SECURITY.md.</span>
+        <span><a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/tree/main/website">Website source</a></span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

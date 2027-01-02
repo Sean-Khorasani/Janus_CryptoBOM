@@ -8,7 +8,33 @@ CNSA 2.0; and orchestrates safe, HMAC-signed, atomic migrations to PQC.
 
 This document is the authoritative reference for *how the system is built and why*.
 For installing and operating it, see **[GUIDE.md](GUIDE.md)**; for a fast start,
-see **[QUICKSTART.md](QUICKSTART.md)**.
+see **[QUICKSTART.md](QUICKSTART.md)**. For visual reference workflows and
+illustrative operating scenarios, see **[CASE_STUDIES.md](CASE_STUDIES.md)** and
+the [project website](../website/architecture.html).
+
+## Visual overview
+
+![Janus CryptoBOM system architecture](images/diagrams/system-architecture.svg)
+
+*System overview: operators and automation connect through an optional Arremon
+edge to the Go control plane, which uses PostgreSQL and guarded integrations and
+manages Rust agents, agentless scans and importers.*
+
+![Janus CryptoBOM data flow](images/diagrams/data-flow.svg)
+
+*Data flow from discovery through CBOM normalization, assessment, planning,
+governed execution and verification, with an evidence and audit rail.*
+
+![Janus CryptoBOM trust boundaries](images/diagrams/trust-boundaries.svg)
+
+*Trust zones and boundary controls: external actors, optional edge, control
+plane, data at rest and managed endpoints. See
+[`../SECURITY.md`](../SECURITY.md) for the threat model.*
+
+The full diagram set (including discovery coverage, safe migration sequence and
+reference scenario sequence diagrams) is committed under
+[`images/diagrams/`](images/diagrams/) and rendered on the
+[project website](../website/index.html).
 
 ## Contents
 

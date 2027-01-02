@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Architecture — Janus CryptoBOM</title>
+  <meta name="description" content="Architecture diagrams and trust boundaries for Janus CryptoBOM: discover cryptographic exposure, build a CBOM, assess PQC readiness and execute signed, reversible migration." />
+  <meta name="theme-color" content="#07130f" />
+  <link rel="canonical" href="https://sean-khorasani.github.io/Janus_CryptoBOM/architecture.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Janus CryptoBOM" />
+  <meta property="og:title" content="Architecture — Janus CryptoBOM" />
+  <meta property="og:description" content="System architecture, data flow, trust boundaries, discovery coverage and safe migration sequence diagrams." />
+  <meta property="og:url" content="https://sean-khorasani.github.io/Janus_CryptoBOM/architecture.html" />
+  <meta property="og:image" content="https://sean-khorasani.github.io/Janus_CryptoBOM/assets/img/social-preview.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Architecture — Janus CryptoBOM" />
+  <meta name="twitter:description" content="System architecture, data flow, trust boundaries, discovery coverage and safe migration sequence diagrams." />
+  <meta name="twitter:image" content="https://sean-khorasani.github.io/Janus_CryptoBOM/assets/img/social-preview.png" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <link rel="manifest" href="site.webmanifest" />
+  <link rel="stylesheet" href="assets/site.css" />
+  <script>try{var t=localStorage.getItem("janus-site-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <div class="container nav-shell">
+      <a class="brand" href="index.html" aria-label="Janus CryptoBOM home">
+        <img src="assets/img/logo-mark.svg" width="36" height="36" alt="" />
+        <span class="brand-name">Janus <span class="brand-sub">CryptoBOM</span></span>
+      </a>
+      <nav id="site-nav" class="nav-links" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="architecture.html" aria-current="page">Architecture</a>
+        <a href="scenarios.html">Scenarios</a>
+        <a href="docs.html">Docs</a>
+        <a href="press.html">Press kit</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="nav-github" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM" aria-label="Janus CryptoBOM on GitHub">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          <span class="github-label">GitHub</span>
+        </a>
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme"><span aria-hidden="true">◐</span></button>
+        <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open navigation"><span aria-hidden="true">☰</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="container">
+        <p class="eyebrow">Architecture &amp; trust model</p>
+        <h1>Built to discover broadly, decide carefully and change reversibly.</h1>
+        <p class="lead">A compact architecture: Rust endpoint agents, a Go control plane, a React dashboard and PostgreSQL — connected by explicit trust boundaries, versioned contracts and auditable workflows.</p>
+        <div class="btn-row">
+          <a class="btn btn-primary" href="scenarios.html">Reference scenarios</a>
+          <a class="btn btn-ghost" href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/ARCHITECTURE.md">Full technical reference</a>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="system-arch-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">System architecture</p>
+          <h2 id="system-arch-title">One control plane, multiple evidence paths</h2>
+          <p class="lead">Use the dashboard, API, SDKs, CLI or CI actions. Agents and importers feed the same normalized inventory and policy pipeline; optional Arremon edge capabilities sit in front when required.</p>
+        </div>
+        <figure class="diagram-frame" data-reveal>
+          <img src="assets/diagrams/system-architecture.svg" width="1240" height="820" alt="System architecture diagram: operators and automation connect to the Go control plane through an optional Arremon edge; the control plane uses PostgreSQL, guarded integrations, secrets/HSM and manages Rust agents, agentless SSH and importers." />
+          <figcaption>System overview. See <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/ARCHITECTURE.md">docs/ARCHITECTURE.md</a> for module layout, protocol and data model.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="data-flow" class="section-tight" aria-labelledby="data-flow-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Data flow</p>
+          <h2 id="data-flow-title">Evidence moves with the change</h2>
+          <p class="lead">Every stage is tenant-scoped and attributable. Findings carry provenance and confidence; remediation carries approval context and verification results.</p>
+        </div>
+        <figure class="diagram-frame" data-reveal>
+          <img src="assets/diagrams/data-flow.svg" width="1240" height="800" loading="lazy" alt="Data flow diagram with six stages: discover, normalize and CBOM, assess, plan and simulate, approve and execute, verify and prove, plus an evidence and audit rail." />
+          <figcaption>Six-stage data flow with a continuous posture feedback loop and an evidence/audit rail.</figcaption>
+        </figure>
+        <div class="grid grid-3" style="margin-top:24px">
+          <article class="card" data-reveal><h3>Normalize once</h3><p>Source, binary, network, OS and import evidence all become assets, components and findings in the same tenant-scoped model — exportable as CycloneDX 1.6, SARIF, CSV or SIEM formats.</p></article>
+          <article class="card" data-reveal><h3>Assess consistently</h3><p>Policy profiles and framework packs evaluate normalized algorithm roles, key sizes, protocols and lifecycle state, producing explainable readiness scores rather than opaque labels.</p></article>
+          <article class="card" data-reveal><h3>Verify outcomes</h3><p>Post-migration TLS/hybrid probes, command outcomes and rollback status update evidence and audit records so the next scan reflects what actually changed.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="trust" class="quote-band" aria-labelledby="trust-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Trust boundaries</p>
+          <h2 id="trust-title">Defence in depth, without implicit trust</h2>
+          <p class="lead">From external callers to managed endpoints, each boundary has explicit controls. Secrets are encrypted at rest, commands are signed and active mutation remains off unless operators enable it.</p>
+        </div>
+        <figure class="diagram-frame" data-reveal>
+          <img src="assets/diagrams/trust-boundaries.svg" width="1240" height="860" loading="lazy" alt="Trust boundary diagram with external zone, optional Arremon edge, Go control plane, data at rest and managed endpoints, plus boundary controls." />
+          <figcaption>Trust zones and boundary controls. Details and threat model are maintained in <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/SECURITY.md">SECURITY.md</a>.</figcaption>
+        </figure>
+        <div class="grid grid-2" style="margin-top:24px">
+          <article class="card" data-reveal>
+            <h3>Control-plane guarantees</h3>
+            <ul>
+              <li>Tenant scoping on API reads and writes; RBAC and scoped API tokens; OIDC/SAML/LDAP/SCIM identity options.</li>
+              <li>Maker-checker policy proposals, m-of-n migration approvals, MFA step-up and maintenance/change-ticket gates.</li>
+              <li>Append-only hash-chained audit logs with verification and export; per-tenant envelope encryption for stored secrets.</li>
+              <li>SSRF-safe outbound clients pin resolved addresses, reject redirects where required and ignore ambient proxy settings.</li>
+            </ul>
+          </article>
+          <article class="card" data-reveal>
+            <h3>Agent-side guarantees</h3>
+            <ul>
+              <li>Host-bound identity with mTLS/per-agent keys; command signature and replay verification.</li>
+              <li>Optional ML-DSA command signatures verified against a pinned fingerprint or certificate chain.</li>
+              <li>Allowlisted config paths, directive-aware patching, pre-change backup and automatic rollback on failed validation or TLS probe.</li>
+              <li>Quarantine pauses command delivery; crisis firewall rules are versioned, reversible and cleaned up.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="discovery" aria-labelledby="discovery-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Discovery honesty</p>
+          <h2 id="discovery-title">Broad coverage, labelled clearly</h2>
+          <p class="lead">Where coverage is lexical, read-only, opt-in or import-based, the product says so. Roadmap gaps are called out rather than hidden behind marketing language.</p>
+        </div>
+        <figure class="diagram-frame" data-reveal>
+          <img src="assets/diagrams/discovery-coverage.svg" width="1240" height="820" loading="lazy" alt="Discovery coverage matrix with twelve modalities: source, binaries, dependencies, config, network/TLS, OS stores, runtime/plugins, agentless SSH, SBOM/CBOM imports, cloud/containers, PKI/trust inventory and Git/PR review." />
+          <figcaption>Current discovery modalities and default modes. Curated accuracy results and limitations are documented in <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/BENCHMARKS.md">BENCHMARKS.md</a> and <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/GUIDE.md">GUIDE.md</a>.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="migration" class="section-tight" aria-labelledby="migration-seq-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Safe migration</p>
+          <h2 id="migration-seq-title">The mutation path is intentionally narrow</h2>
+          <p class="lead">Planning, approvals and signing happen before anything reaches a target. The agent verifies, backs up, applies atomically and proves the result — or rolls back.</p>
+        </div>
+        <figure class="diagram-frame" data-reveal>
+          <img src="assets/diagrams/migration-sequence.svg" width="1240" height="940" loading="lazy" alt="Sequence diagram showing operator, dashboard/API, policy and approvals, orchestrator/signer, Rust agent, target service and audit/evidence across dry run, approval, signed command, verification and rollback." />
+          <figcaption>Reference safe migration sequence. Unsupported transformations remain human-reviewed; deterministic recipes cover supported config platforms.</figcaption>
+        </figure>
+        <div class="cta-band" style="margin-top:30px">
+          <div>
+            <h2>Keep reading</h2>
+            <p>Deep-dive technical reference, API contract, SDKs, security program and reference workflows.</p>
+          </div>
+          <div class="btn-row" style="margin-top:0">
+            <a class="btn btn-primary" href="docs.html">Documentation hub</a>
+            <a class="btn btn-ghost" href="scenarios.html">Reference scenarios</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html">
+            <img src="assets/img/logo-mark.svg" width="32" height="32" alt="" />
+            <span class="brand-name">Janus <span class="brand-sub">CryptoBOM</span></span>
+          </a>
+          <p>Open-source cryptographic posture management and safe post-quantum migration control plane. Decision support with human review — experimental maturity, documented honestly.</p>
+          <div class="chip-row" style="margin-top:14px">
+            <span class="chip green">Apache-2.0</span>
+            <span class="chip">Go · Rust · React</span>
+            <span class="chip amber">Experimental</span>
+          </div>
+        </div>
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <a href="architecture.html">Architecture</a>
+          <a href="scenarios.html">Reference scenarios</a>
+          <a href="docs.html">Documentation hub</a>
+          <a href="press.html">Brand &amp; press kit</a>
+          <a href="docs.html#quickstart">Quick start</a>
+        </div>
+        <div class="footer-col">
+          <h3>Documentation</h3>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/GUIDE.md">Operator guide</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/ARCHITECTURE.md">Technical reference</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/API_REFERENCE.md">API reference</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/SDKS.md">SDKs</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/docs/CASE_STUDIES.md">Case studies</a>
+        </div>
+        <div class="footer-col">
+          <h3>Project</h3>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM">GitHub repository</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/SECURITY.md">Security policy</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/CONTRIBUTING.md">Contributing</a>
+          <a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/blob/main/ROADMAP.md">Roadmap</a>
+          <a href="https://github.com/Sean-Khorasani/Arremon">Arremon edge project</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© Janus CryptoBOM contributors · Apache-2.0 · No warranty; see LICENSE and SECURITY.md.</span>
+        <span><a href="https://github.com/Sean-Khorasani/Janus_CryptoBOM/tree/main/website">Website source</a></span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

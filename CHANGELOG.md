@@ -7,6 +7,28 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Public project website, brand system and visual documentation: added a
+  dependency-free static GitHub Pages site (`website/`: overview, architecture,
+  reference scenarios, searchable docs hub, press kit, 404, responsive
+  dark/light CSS, progressive enhancement JS, Open Graph/Twitter metadata,
+  sitemap/robots/manifest) deployed by `.github/workflows/pages.yml` with
+  `scripts/verify_site.py` validating links, anchors, assets, metadata, feeds
+  and public-content guards (also wired into CI and `make site-check`). Added
+  deterministic brand assets (`scripts/build_brand_assets.py`:
+  `docs/images/brand/` + `website/assets/img/` — hex-lattice/gateway logo mark,
+  light/dark wordmarks, app icons/favicon, hero artwork, 1280×640 social
+  preview card, README banner) and eight accessible SVG diagrams
+  (`scripts/build_diagrams.py`: system architecture, data flow, trust
+  boundaries, discovery coverage, safe migration sequence, and illustrative
+  fleet-migration/crisis-containment/CI-gate workflows). Added
+  `docs/BRAND.md`, `docs/CASE_STUDIES.md`, and `website/README.md`; refreshed
+  README with banner, website links, architecture/data-flow diagrams, corrected
+  fourteen-view dashboard count, reference workflows and documentation index;
+  added visual overview/diagram links to ARCHITECTURE/GUIDE, website link to
+  ROADMAP, and website URL to CITATION.cff. Repository metadata updated via
+  GitHub API (homepage, description, 19 topics, Pages enabled with workflow
+  build type); social preview asset is committed for manual GitHub Settings
+  upload because GitHub has no API for that setting.
 - Migration m-of-n approvals panel localization (JT-058): translated
   `MigrationApprovalsPanel` heading/description, active policy/off status with
   localized required count, policy form label/aria/save/remove actions,

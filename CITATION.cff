@@ -4,7 +4,7 @@ title: "Janus CryptoBOM: Enterprise Post-Quantum Cryptographic Posture Managemen
 type: software
 license: Apache-2.0
 repository-code: "https://github.com/Sean-Khorasani/Janus_CryptoBOM"
-url: "https://github.com/Sean-Khorasani/Janus_CryptoBOM"
+url: "https://sean-khorasani.github.io/Janus_CryptoBOM/"
 version: 0.14.0
 date-released: "2026-12-31"
 authors:

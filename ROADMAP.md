@@ -3,6 +3,10 @@
 This is a direction-setting product roadmap, not a commitment to dates. Detailed
 work is tracked in issues and the repository's internal planning records.
 
+Project site: <https://sean-khorasani.github.io/Janus_CryptoBOM/> ·
+Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
+Reference scenarios: [docs/CASE_STUDIES.md](docs/CASE_STUDIES.md)
+
 ## Current focus — production readiness
 
 - **Identity and access**: SSO (OIDC/SAML), LDAP/SCIM, MFA, real user/group/role

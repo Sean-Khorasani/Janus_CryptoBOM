@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://sean-khorasani.github.io/Janus_CryptoBOM/sitemap.xml
