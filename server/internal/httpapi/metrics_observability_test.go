@@ -47,6 +47,18 @@ func (m *metricsObservabilityMock) GetCertHealth(_ context.Context) (*store.Cert
 	return &store.CertHealth{Expired: 1, Expiring30: 2, Expiring90: 4, TotalTracked: 9}, nil
 }
 
+func (m *metricsObservabilityMock) CrisisResponseMetrics(_ context.Context) ([]store.CrisisTenantMetrics, error) {
+	return []store.CrisisTenantMetrics{
+		{
+			TenantID:          "acme",
+			PlansByStatus:     map[string]int64{"active": 1},
+			ActionsByStatus:   map[string]int64{"open": 2, "in_progress": 1, "blocked": 1, "done": 1},
+			ContainmentActive: 1, AutoActionsPendingCommand: 2, CriticalBusinessServicesAffected: 3,
+			PendingLinkedCases: 2, OldestOpenPlanAgeSeconds: 3600,
+		},
+	}, nil
+}
+
 func TestMetricsExposeTenantQueuesLagAndCertificates(t *testing.T) {
 	api := newTestAPI(&handlerMockStore{})
 	api.store = &metricsObservabilityMock{}
@@ -70,6 +82,18 @@ func TestMetricsExposeTenantQueuesLagAndCertificates(t *testing.T) {
 		`janus_certificates_tracked{state="expired"} 1`,
 		`janus_certificates_tracked{state="expiring_30d"} 2`,
 		`janus_certificates_tracked{state="total"} 9`,
+		`janus_crisis_plans{tenant="acme",status="active"} 1`,
+		`janus_crisis_plans{tenant="acme",status="resolved"} 0`,
+		`janus_crisis_actions{tenant="acme",status="open"} 2`,
+		`janus_crisis_actions{tenant="acme",status="in_progress"} 1`,
+		`janus_crisis_actions{tenant="acme",status="blocked"} 1`,
+		`janus_crisis_actions{tenant="acme",status="done"} 1`,
+		`janus_crisis_actions{tenant="acme",status="dismissed"} 0`,
+		`janus_crisis_containment_active{tenant="acme"} 1`,
+		`janus_crisis_auto_actions_pending_command{tenant="acme"} 2`,
+		`janus_crisis_critical_business_services{tenant="acme"} 3`,
+		`janus_crisis_pending_linked_cases{tenant="acme"} 2`,
+		`janus_crisis_oldest_open_plan_age_seconds{tenant="acme"} 3600`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("metrics missing %q\n%s", want, out)

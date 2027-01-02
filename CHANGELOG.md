@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis-response Prometheus metrics (JT-083): store `CrisisResponseMetrics`
+  aggregates per-tenant crisis plans by status, actions by status, active
+  containment plans, open/in-progress/blocked auto actions without a queued
+  command, critical business services affected by non-resolved plans,
+  non-terminal crisis actions linked to SOC cases, and oldest active/mitigating
+  plan age in seconds. `/metrics` exposes `janus_crisis_plans{tenant,status}`,
+  `janus_crisis_actions{tenant,status}`,
+  `janus_crisis_containment_active{tenant}`,
+  `janus_crisis_auto_actions_pending_command{tenant}`,
+  `janus_crisis_critical_business_services{tenant}`,
+  `janus_crisis_pending_linked_cases{tenant}` and
+  `janus_crisis_oldest_open_plan_age_seconds{tenant}`. Added handler metrics
+  test, live Postgres aggregation test, and GUIDE/CRISIS_RESPONSE updates.
 - Staged rollout rings UI editor (JT-050): Agent Update Rollout panel now
   loads, edits, reorders, adds and removes ordered rollout rings (name,
   percent, per-group target checkboxes with catch-all indication) and saves

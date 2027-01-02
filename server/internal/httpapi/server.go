@@ -1746,6 +1746,45 @@ func (a *API) metrics(w http.ResponseWriter, r *http.Request) {
 		gauge(w, "janus_ingest_lag_seconds", "Maximum age in seconds of the most recent 100 telemetry uploads", int64(om.IngestLagSeconds))
 		gauge(w, "janus_progress_events_estimate", "Approximate rows in agent_progress_events (pg_class reltuples)", om.ProgressEventsEstimate)
 	}
+	if crisisMetrics, err := a.store.CrisisResponseMetrics(r.Context()); err == nil && len(crisisMetrics) > 0 {
+		fmt.Fprint(w, "# HELP janus_crisis_plans Crisis response plans by tenant and status.\n# TYPE janus_crisis_plans gauge\n")
+		planStatuses := []string{"active", "mitigating", "resolved"}
+		for _, tm := range crisisMetrics {
+			for _, status := range planStatuses {
+				fmt.Fprintf(w, "janus_crisis_plans{tenant=\"%s\",status=\"%s\"} %d\n",
+					promLabel(tm.TenantID), status, tm.PlansByStatus[status])
+			}
+		}
+		fmt.Fprint(w, "\n# HELP janus_crisis_actions Crisis response actions by tenant and status.\n# TYPE janus_crisis_actions gauge\n")
+		actionStatuses := []string{"open", "in_progress", "blocked", "done", "dismissed"}
+		for _, tm := range crisisMetrics {
+			for _, status := range actionStatuses {
+				fmt.Fprintf(w, "janus_crisis_actions{tenant=\"%s\",status=\"%s\"} %d\n",
+					promLabel(tm.TenantID), status, tm.ActionsByStatus[status])
+			}
+		}
+		fmt.Fprint(w, "\n# HELP janus_crisis_containment_active Crisis plans with an active containment policy by tenant.\n# TYPE janus_crisis_containment_active gauge\n")
+		for _, tm := range crisisMetrics {
+			fmt.Fprintf(w, "janus_crisis_containment_active{tenant=\"%s\"} %d\n", promLabel(tm.TenantID), tm.ContainmentActive)
+		}
+		fmt.Fprint(w, "\n# HELP janus_crisis_auto_actions_pending_command Open/in-progress/blocked auto crisis actions without a queued command by tenant.\n# TYPE janus_crisis_auto_actions_pending_command gauge\n")
+		for _, tm := range crisisMetrics {
+			fmt.Fprintf(w, "janus_crisis_auto_actions_pending_command{tenant=\"%s\"} %d\n", promLabel(tm.TenantID), tm.AutoActionsPendingCommand)
+		}
+		fmt.Fprint(w, "\n# HELP janus_crisis_critical_business_services Critical business services affected by non-resolved crisis plans by tenant.\n# TYPE janus_crisis_critical_business_services gauge\n")
+		for _, tm := range crisisMetrics {
+			fmt.Fprintf(w, "janus_crisis_critical_business_services{tenant=\"%s\"} %d\n", promLabel(tm.TenantID), tm.CriticalBusinessServicesAffected)
+		}
+		fmt.Fprint(w, "\n# HELP janus_crisis_pending_linked_cases Non-terminal crisis actions linked to a SOC case by tenant.\n# TYPE janus_crisis_pending_linked_cases gauge\n")
+		for _, tm := range crisisMetrics {
+			fmt.Fprintf(w, "janus_crisis_pending_linked_cases{tenant=\"%s\"} %d\n", promLabel(tm.TenantID), tm.PendingLinkedCases)
+		}
+		fmt.Fprint(w, "\n# HELP janus_crisis_oldest_open_plan_age_seconds Age in seconds of the oldest active/mitigating crisis plan by tenant.\n# TYPE janus_crisis_oldest_open_plan_age_seconds gauge\n")
+		for _, tm := range crisisMetrics {
+			fmt.Fprintf(w, "janus_crisis_oldest_open_plan_age_seconds{tenant=\"%s\"} %d\n", promLabel(tm.TenantID), tm.OldestOpenPlanAgeSeconds)
+		}
+		fmt.Fprint(w, "\n")
+	}
 	if certHealth, err := a.store.GetCertHealth(r.Context()); err == nil && certHealth != nil {
 		fmt.Fprint(w, "# HELP janus_certificates_tracked Tracked TLS certificates by expiry state.\n# TYPE janus_certificates_tracked gauge\n")
 		fmt.Fprintf(w, "janus_certificates_tracked{state=\"expired\"} %d\n", certHealth.Expired)

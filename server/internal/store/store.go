@@ -56,6 +56,7 @@ type Store interface {
 	SetCrisisPlanContainment(ctx context.Context, tenantID, planID, policyVersion, previousVersion, actor string, now time.Time) (*crisis.Plan, error)
 	UpdateCrisisAction(ctx context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error)
 	UpdateCrisisActionVerification(ctx context.Context, tenantID, planID, actionID, status, lastError, note, actor string, now time.Time) (*crisis.Action, error)
+	CrisisResponseMetrics(ctx context.Context) ([]CrisisTenantMetrics, error)
 	GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)
 	DrainMigrationCommands(context.Context, string) ([]*pb.MigrationCommand, error)
@@ -709,6 +710,18 @@ type QueueMetric struct {
 // OperationalMetrics aggregates scrape-time metrics not derivable from
 // in-process counters: per-tenant posture, queue depths, ingest lag and large
 // table estimates.
+// CrisisTenantMetrics holds per-tenant crisis-response operational metrics.
+type CrisisTenantMetrics struct {
+	TenantID                         string
+	PlansByStatus                    map[string]int64
+	ActionsByStatus                  map[string]int64
+	ContainmentActive                int64
+	AutoActionsPendingCommand        int64
+	CriticalBusinessServicesAffected int64
+	PendingLinkedCases               int64
+	OldestOpenPlanAgeSeconds         int64
+}
+
 type OperationalMetrics struct {
 	Tenants                []TenantMetric
 	Queues                 []QueueMetric
@@ -10937,6 +10950,163 @@ ORDER BY a.tenant_id, c.not_after, c.cert_id`, withinDays)
 		out = append(out, tc)
 	}
 	return out, rows.Err()
+}
+
+// CrisisResponseMetrics aggregates tenant crisis plans/actions into metrics
+// suitable for Prometheus gauges: status counts, active containment, auto
+// actions without a command, critical affected services, pending linked cases
+// and the oldest open plan age.
+func (p *Postgres) CrisisResponseMetrics(ctx context.Context) ([]CrisisTenantMetrics, error) {
+	byTenant := map[string]*CrisisTenantMetrics{}
+	ensure := func(id string) *CrisisTenantMetrics {
+		if id == "" {
+			id = "default"
+		}
+		if m, ok := byTenant[id]; ok {
+			return m
+		}
+		m := &CrisisTenantMetrics{
+			TenantID: id, PlansByStatus: map[string]int64{}, ActionsByStatus: map[string]int64{},
+		}
+		byTenant[id] = m
+		return m
+	}
+
+	rows, err := p.pool.Query(ctx, `SELECT COALESCE(NULLIF(tenant_id,''),'default'), status, count(*)
+FROM crisis_plans GROUP BY 1,2`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var tenant, status string
+		var count int64
+		if err := rows.Scan(&tenant, &status, &count); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ensure(tenant).PlansByStatus[status] = count
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	actionRows, err := p.pool.Query(ctx, `SELECT COALESCE(NULLIF(tenant_id,''),'default'), status, count(*)
+FROM crisis_actions GROUP BY 1,2`)
+	if err != nil {
+		return nil, err
+	}
+	for actionRows.Next() {
+		var tenant, status string
+		var count int64
+		if err := actionRows.Scan(&tenant, &status, &count); err != nil {
+			actionRows.Close()
+			return nil, err
+		}
+		ensure(tenant).ActionsByStatus[status] = count
+	}
+	actionRows.Close()
+	if err := actionRows.Err(); err != nil {
+		return nil, err
+	}
+
+	aggRows, err := p.pool.Query(ctx, `SELECT COALESCE(NULLIF(tenant_id,''),'default'),
+  count(*) FILTER (WHERE COALESCE(containment_policy_version,'') <> ''),
+  COALESCE(MAX(EXTRACT(EPOCH FROM now() - created_at)) FILTER (WHERE status IN ('active','mitigating'))::bigint, 0)
+FROM crisis_plans GROUP BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	for aggRows.Next() {
+		var tenant string
+		var active int64
+		var oldest int64
+		if err := aggRows.Scan(&tenant, &active, &oldest); err != nil {
+			aggRows.Close()
+			return nil, err
+		}
+		m := ensure(tenant)
+		m.ContainmentActive = active
+		m.OldestOpenPlanAgeSeconds = oldest
+	}
+	aggRows.Close()
+	if err := aggRows.Err(); err != nil {
+		return nil, err
+	}
+
+	autoRows, err := p.pool.Query(ctx, `SELECT COALESCE(NULLIF(tenant_id,''),'default'), count(*)
+FROM crisis_actions
+WHERE automation='auto' AND COALESCE(command_id,'')='' AND status NOT IN ('done','dismissed')
+GROUP BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	for autoRows.Next() {
+		var tenant string
+		var count int64
+		if err := autoRows.Scan(&tenant, &count); err != nil {
+			autoRows.Close()
+			return nil, err
+		}
+		ensure(tenant).AutoActionsPendingCommand = count
+	}
+	autoRows.Close()
+	if err := autoRows.Err(); err != nil {
+		return nil, err
+	}
+
+	caseRows, err := p.pool.Query(ctx, `SELECT COALESCE(NULLIF(tenant_id,''),'default'), count(*)
+FROM crisis_actions
+WHERE COALESCE(case_id,'') <> '' AND status NOT IN ('done','dismissed')
+GROUP BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	for caseRows.Next() {
+		var tenant string
+		var count int64
+		if err := caseRows.Scan(&tenant, &count); err != nil {
+			caseRows.Close()
+			return nil, err
+		}
+		ensure(tenant).PendingLinkedCases = count
+	}
+	caseRows.Close()
+	if err := caseRows.Err(); err != nil {
+		return nil, err
+	}
+
+	serviceRows, err := p.pool.Query(ctx, `SELECT COALESCE(NULLIF(p.tenant_id,''),'default'), count(*)
+FROM crisis_plans p, jsonb_array_elements(p.business_services) svc
+WHERE p.status <> 'resolved' AND lower(COALESCE(svc->>'criticality','')) = 'critical'
+GROUP BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	for serviceRows.Next() {
+		var tenant string
+		var count int64
+		if err := serviceRows.Scan(&tenant, &count); err != nil {
+			serviceRows.Close()
+			return nil, err
+		}
+		ensure(tenant).CriticalBusinessServicesAffected = count
+	}
+	serviceRows.Close()
+	if err := serviceRows.Err(); err != nil {
+		return nil, err
+	}
+
+	ids := make([]string, 0, len(byTenant))
+	for id := range byTenant {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]CrisisTenantMetrics, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, *byTenant[id])
+	}
+	return out, nil
 }
 
 func (p *Postgres) OperationalMetrics(ctx context.Context) (*OperationalMetrics, error) {
