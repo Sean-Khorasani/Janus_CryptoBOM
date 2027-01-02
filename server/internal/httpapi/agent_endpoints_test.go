@@ -33,6 +33,14 @@ type agentEndpointsMockStore struct {
 	redeemedHost     string
 	redeemedAgentID  string
 	redeemedLabel    string
+	pluginRegistry   map[string][]store.PluginRegistryEntry
+}
+
+func (m *agentEndpointsMockStore) ListPluginRegistryForTenant(_ context.Context, tenantID string) ([]store.PluginRegistryEntry, error) {
+	if m.pluginRegistry == nil {
+		return nil, nil
+	}
+	return append([]store.PluginRegistryEntry(nil), m.pluginRegistry[tenantID]...), nil
 }
 
 func (m *agentEndpointsMockStore) UpdateAgentScanConfig(_ context.Context, cfg *store.AgentScanConfig) error {

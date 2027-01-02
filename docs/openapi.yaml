@@ -4590,12 +4590,12 @@ paths:
   /api/agent/config:
     get:
       tags: [Agent ingest]
-      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML; always includes active policy_version and denied_algorithms containment list
+      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML; always includes active policy_version and denied_algorithms containment list and signed tenant plugin manifests when a command signing key is configured
       security: [ { agentAuth: [] } ]
       parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
       responses:
         '200':
-          description: Config with version/applied_version/updated_at plus active tenant containment policy_version and normalized denied_algorithms (independent of configured; empty deny list clears prior local containment)
+          description: Config with version/applied_version/updated_at plus active tenant containment policy_version and normalized denied_algorithms (independent of configured; empty deny list clears prior local containment), and enabled tenant plugin registry entries as plugin_registry_version + signed plugins[] (manifest_toml, sha256, HMAC-SHA256 signature) that agents verify before applying
           content:
             application/json:
               schema:
@@ -4609,6 +4609,21 @@ paths:
                     type: array
                     items: { type: string }
                     description: Normalized containment deny patterns (max 64, <=128 chars each)
+                  plugin_registry_version:
+                    type: string
+                    description: Deterministic digest of enabled tenant plugin registry entries (plugins-<16 hex>); omitted when no signing key or no enabled plugins
+                  plugins:
+                    type: array
+                    description: Signed agent-compatible plugin manifests, ordered by plugin name (max 64)
+                    items:
+                      type: object
+                      required: [name, version, manifest_toml, sha256, signature]
+                      properties:
+                        name: { type: string }
+                        version: { type: string }
+                        manifest_toml: { type: string, description: Deterministic plugin.toml content }
+                        sha256: { type: string, description: Hex SHA-256 of manifest_toml bytes }
+                        signature: { type: string, description: Hex HMAC-SHA256 of manifest_toml under the server command signing key }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /api/agent/config-ack:
     post:

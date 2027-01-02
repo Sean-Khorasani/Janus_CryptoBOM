@@ -123,6 +123,11 @@ func (a *API) agentRemoteConfig(w http.ResponseWriter, r *http.Request) {
 	profile := a.activeProfileForTenantID(r.Context(), hostTenant)
 	cfg.PolicyVersion = profile.Version
 	cfg.DeniedAlgorithms = mergeDeniedAlgorithms(profile.DeniedAlgorithms)
+	if len(a.cfg.CommandSigningKey) > 0 {
+		if entries, perr := a.store.ListPluginRegistryForTenant(r.Context(), hostTenant); perr == nil {
+			cfg.PluginRegistryVersion, cfg.Plugins = buildRemotePluginManifests(entries, a.cfg.CommandSigningKey)
+		}
+	}
 	writeJSON(w, http.StatusOK, cfg)
 }
 

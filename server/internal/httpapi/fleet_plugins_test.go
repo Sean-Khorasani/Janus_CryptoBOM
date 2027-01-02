@@ -283,3 +283,69 @@ func TestFleetPluginRegistryCRUDHealthManifestAndGates(t *testing.T) {
 }
 
 func pluginTimePtr(t time.Time) *time.Time { return &t }
+
+func TestAgentRemoteConfigPushesSignedPlugins(t *testing.T) {
+	key := []byte("agent-plugin-signing-key-0123456789")
+	st := &agentEndpointsMockStore{
+		handlerMockStore: handlerMockStore{hostTenants: map[string]string{"host-1": "tenant-a", "host-2": "tenant-b"}},
+		pluginRegistry: map[string][]store.PluginRegistryEntry{
+			"tenant-a": {
+				{PluginID: "p1", TenantID: "tenant-a", Name: "cng-probe", Version: "1.2.0",
+					Description: "Windows probe", Command: "/usr/bin/certutil", Args: []string{"-csplist", "-v"},
+					TimeoutSeconds: 45, MaxMemoryMB: 1024, MaxCPUPercent: 75, Enabled: true},
+				{PluginID: "p2", TenantID: "tenant-a", Name: "disabled-plugin", Version: "1",
+					Command: "/bin/disabled", Enabled: false},
+			},
+			"tenant-b": {
+				{PluginID: "p3", TenantID: "tenant-b", Name: "other-plugin", Version: "2.0.0",
+					Command: "/bin/other", TimeoutSeconds: 30, MaxMemoryMB: 512, MaxCPUPercent: 50, Enabled: true},
+			},
+		},
+	}
+	api := &API{store: st, cfg: config.Config{CommandSigningKey: key}}
+	fetch := func(host string) store.AgentScanConfig {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.agentRemoteConfig(rec, httptest.NewRequest(http.MethodGet, "/api/agent/config?host_uuid="+host, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("agent config %s = %d %s", host, rec.Code, rec.Body.String())
+		}
+		var cfg store.AgentScanConfig
+		if err := json.Unmarshal(rec.Body.Bytes(), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	cfg := fetch("host-1")
+	if !strings.HasPrefix(cfg.PluginRegistryVersion, "plugins-") || len(cfg.PluginRegistryVersion) != len("plugins-")+16 ||
+		len(cfg.Plugins) != 1 {
+		t.Fatalf("tenant-a plugin config = version=%q plugins=%+v", cfg.PluginRegistryVersion, cfg.Plugins)
+	}
+	remote := cfg.Plugins[0]
+	wantTOML := "name = \"cng-probe\"\ncommand = \"/usr/bin/certutil\"\nargs = [\"-csplist\", \"-v\"]\ntimeout_seconds = 45\nmax_memory_mb = 1024\nmax_cpu_percent = 75\n"
+	if remote.Name != "cng-probe" || remote.Version != "1.2.0" || remote.ManifestTOML != wantTOML {
+		t.Fatalf("remote plugin = %+v", remote)
+	}
+	sum := sha256.Sum256([]byte(wantTOML))
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(wantTOML))
+	if remote.SHA256 != hex.EncodeToString(sum[:]) || remote.Signature != hex.EncodeToString(mac.Sum(nil)) {
+		t.Fatalf("remote plugin digest/signature mismatch: %+v", remote)
+	}
+	other := fetch("host-2")
+	if other.PluginRegistryVersion == cfg.PluginRegistryVersion || len(other.Plugins) != 1 ||
+		other.Plugins[0].Name != "other-plugin" || other.Plugins[0].Version != "2.0.0" {
+		t.Fatalf("tenant-b plugin config = %+v", other)
+	}
+	// Without a configured signing key remote plugins are omitted.
+	noKey := &API{store: st}
+	rec := httptest.NewRecorder()
+	noKey.agentRemoteConfig(rec, httptest.NewRequest(http.MethodGet, "/api/agent/config?host_uuid=host-1", nil))
+	var unsigned store.AgentScanConfig
+	if err := json.Unmarshal(rec.Body.Bytes(), &unsigned); err != nil {
+		t.Fatal(err)
+	}
+	if unsigned.PluginRegistryVersion != "" || len(unsigned.Plugins) != 0 {
+		t.Fatalf("unsigned plugin push = %+v", unsigned)
+	}
+}

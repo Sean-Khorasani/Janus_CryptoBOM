@@ -918,29 +918,42 @@ type AgentCommand struct {
 	Output      string     `json:"output,omitempty"`
 }
 
+// AgentRemotePlugin is a signed plugin manifest pushed to agents through
+// /api/agent/config. Agents verify the SHA-256 and HMAC-SHA256 signature over
+// ManifestTOML with their command signing key before loading plugin commands.
+type AgentRemotePlugin struct {
+	Name         string `json:"name"`
+	Version      string `json:"version"`
+	ManifestTOML string `json:"manifest_toml"`
+	SHA256       string `json:"sha256"`
+	Signature    string `json:"signature"`
+}
+
 type AgentScanConfig struct {
-	HostUUID                    string     `json:"host_uuid"`
-	Configured                  bool       `json:"configured"`
-	Version                     int64      `json:"version"`
-	AppliedVersion              int64      `json:"applied_version"`
-	AppliedAt                   *time.Time `json:"applied_at,omitempty"`
-	LastError                   string     `json:"last_error,omitempty"`
-	UpdatedAt                   *time.Time `json:"updated_at,omitempty"`
-	UpdatedBy                   string     `json:"updated_by,omitempty"`
-	PolicyVersion               string     `json:"policy_version"`
-	DeniedAlgorithms            []string   `json:"denied_algorithms,omitempty"`
-	ScanRoots                   []string   `json:"scan_roots"`
-	ExcludeDirs                 []string   `json:"exclude_dirs"`
-	IncludeExtensions           []string   `json:"include_extensions"`
-	ScanIntervalSeconds         uint64     `json:"scan_interval_seconds"`
-	MaxFileBytes                uint64     `json:"max_file_bytes"`
-	MaxBinaryBytes              uint64     `json:"max_binary_bytes"`
-	NetworkTargets              []string   `json:"network_targets"`
-	EnableBinaryAnalysis        bool       `json:"enable_binary_analysis"`
-	EnableRuntimeDiscovery      bool       `json:"enable_runtime_discovery"`
-	EnableProcessMemoryScraping bool       `json:"enable_process_memory_scraping"`
-	EnablePluginDiscovery       bool       `json:"enable_plugin_discovery"`
-	EnableActiveTLSProbing      bool       `json:"enable_active_tls_probing"`
+	HostUUID                    string              `json:"host_uuid"`
+	Configured                  bool                `json:"configured"`
+	Version                     int64               `json:"version"`
+	AppliedVersion              int64               `json:"applied_version"`
+	AppliedAt                   *time.Time          `json:"applied_at,omitempty"`
+	LastError                   string              `json:"last_error,omitempty"`
+	UpdatedAt                   *time.Time          `json:"updated_at,omitempty"`
+	UpdatedBy                   string              `json:"updated_by,omitempty"`
+	PolicyVersion               string              `json:"policy_version"`
+	DeniedAlgorithms            []string            `json:"denied_algorithms,omitempty"`
+	PluginRegistryVersion       string              `json:"plugin_registry_version,omitempty"`
+	Plugins                     []AgentRemotePlugin `json:"plugins,omitempty"`
+	ScanRoots                   []string            `json:"scan_roots"`
+	ExcludeDirs                 []string            `json:"exclude_dirs"`
+	IncludeExtensions           []string            `json:"include_extensions"`
+	ScanIntervalSeconds         uint64              `json:"scan_interval_seconds"`
+	MaxFileBytes                uint64              `json:"max_file_bytes"`
+	MaxBinaryBytes              uint64              `json:"max_binary_bytes"`
+	NetworkTargets              []string            `json:"network_targets"`
+	EnableBinaryAnalysis        bool                `json:"enable_binary_analysis"`
+	EnableRuntimeDiscovery      bool                `json:"enable_runtime_discovery"`
+	EnableProcessMemoryScraping bool                `json:"enable_process_memory_scraping"`
+	EnablePluginDiscovery       bool                `json:"enable_plugin_discovery"`
+	EnableActiveTLSProbing      bool                `json:"enable_active_tls_probing"`
 }
 
 type Component struct {

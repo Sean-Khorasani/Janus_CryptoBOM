@@ -1,5 +1,5 @@
 use crate::{
-    config::AgentConfig,
+    config::{AgentConfig, PluginCommandConfig},
     mutation::MutationEngine,
     proto::{
         janus_telemetry_client::JanusTelemetryClient, AgentRegistration, MigrationStatusReport,
@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context, Result};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use tokio_stream::iter;
 
@@ -46,6 +46,24 @@ pub struct RemoteScanConfig {
     pub policy_version: String,
     #[serde(default)]
     pub denied_algorithms: Vec<String>,
+    #[serde(default)]
+    pub plugin_registry_version: String,
+    #[serde(default)]
+    pub plugins: Vec<RemotePluginManifest>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RemotePluginManifest {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub manifest_toml: String,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub signature: String,
 }
 
 /// A scan-control command as returned by GET /api/agent/scan-command.
@@ -213,6 +231,104 @@ pub fn apply_remote_containment(
     let patterns = normalize_denied_algorithms(&remote.denied_algorithms)?;
     candidate.denied_algorithms = patterns;
     candidate.containment_policy_version = version.to_string();
+    Ok(())
+}
+
+pub const MAX_REMOTE_PLUGINS: usize = 64;
+
+/// Apply signed remote plugin manifests from the server config response.
+///
+/// Empty `plugin_registry_version` means local `plugin_commands` are
+/// authoritative; if remote plugins were previously applied they are reverted
+/// to `local_plugins`. A non-empty version requires every manifest to match its
+/// SHA-256, pass HMAC-SHA256 verification with the agent command signing key,
+/// parse as a valid `PluginCommandConfig` TOML document, and match the advertised
+/// name and resource bounds. Validation happens before mutation so an invalid
+/// update preserves the previously applied plugin set.
+pub fn apply_remote_plugins(
+    candidate: &mut AgentConfig,
+    local_plugins: &[PluginCommandConfig],
+    remote: &RemoteScanConfig,
+) -> std::result::Result<(), String> {
+    let version = remote.plugin_registry_version.trim();
+    if version.is_empty() {
+        if !candidate.plugin_registry_version.is_empty() {
+            candidate.plugin_commands = local_plugins.to_vec();
+            candidate.plugin_registry_version.clear();
+        }
+        return Ok(());
+    }
+    if version.chars().count() > 128 || version.chars().any(|c| c.is_control()) {
+        return Err("plugin registry version is invalid".to_string());
+    }
+    if candidate.plugin_registry_version == version {
+        return Ok(());
+    }
+    if remote.plugins.len() > MAX_REMOTE_PLUGINS {
+        return Err(format!(
+            "remote plugin registry exceeds {MAX_REMOTE_PLUGINS} entries"
+        ));
+    }
+    if candidate.command_signing_key.trim().is_empty() {
+        return Err("agent has no command signing key to verify remote plugins".to_string());
+    }
+    let mut parsed_plugins = Vec::with_capacity(remote.plugins.len());
+    let mut seen_names = HashSet::new();
+    for plugin in &remote.plugins {
+        let name = plugin.name.trim();
+        if name.is_empty() || name.chars().count() > 64 || name.chars().any(|c| c.is_control()) {
+            return Err("remote plugin name is invalid".to_string());
+        }
+        if !seen_names.insert(name.to_string()) {
+            return Err(format!("duplicate remote plugin name {name}"));
+        }
+        let plugin_version = plugin.version.trim();
+        if plugin_version.is_empty()
+            || plugin_version.chars().count() > 32
+            || plugin_version.chars().any(|c| c.is_control())
+        {
+            return Err(format!("remote plugin {name} version is invalid"));
+        }
+        if plugin.manifest_toml.trim().is_empty() {
+            return Err(format!("remote plugin {name} manifest is empty"));
+        }
+        let digest = Sha256::digest(plugin.manifest_toml.as_bytes());
+        if format!("{digest:x}") != plugin.sha256.trim().to_ascii_lowercase() {
+            return Err(format!("remote plugin {name} manifest checksum mismatch"));
+        }
+        if !crate::command_sig::verify_blob_hmac(
+            candidate.command_signing_key.as_bytes(),
+            plugin.manifest_toml.as_bytes(),
+            &plugin.signature,
+        ) {
+            return Err(format!(
+                "remote plugin {name} manifest signature verification failed"
+            ));
+        }
+        let parsed: PluginCommandConfig = toml::from_str(&plugin.manifest_toml)
+            .map_err(|err| format!("remote plugin {name} manifest parse failed: {err}"))?;
+        if parsed.name.trim().is_empty() || parsed.name != name {
+            return Err(format!("remote plugin {name} manifest name mismatch"));
+        }
+        if parsed.command.trim().is_empty() {
+            return Err(format!("remote plugin {name} manifest command is empty"));
+        }
+        if parsed.timeout_seconds == 0
+            || parsed.timeout_seconds > 3600
+            || parsed.max_memory_mb < 64
+            || parsed.max_memory_mb > 65536
+            || parsed.max_cpu_percent < 1
+            || parsed.max_cpu_percent > 100
+        {
+            return Err(format!("remote plugin {name} manifest limits out of range"));
+        }
+        parsed_plugins.push(parsed);
+    }
+    if parsed_plugins.is_empty() {
+        return Err("remote plugin registry has no manifests".to_string());
+    }
+    candidate.plugin_commands = parsed_plugins;
+    candidate.plugin_registry_version = version.to_string();
     Ok(())
 }
 
@@ -1088,6 +1204,8 @@ mod remote_config_tests {
             enable_active_tls_probing: Some(false),
             policy_version: String::new(),
             denied_algorithms: vec![],
+            plugin_registry_version: String::new(),
+            plugins: vec![],
         };
         apply_remote_scan_config(&mut candidate, &base).expect("valid config");
         assert_eq!(candidate.scan_roots, vec!["/srv/app".to_string()]);
@@ -1134,6 +1252,8 @@ mod remote_config_tests {
                 "".to_string(),
                 "RSA".to_string(),
             ],
+            plugin_registry_version: String::new(),
+            plugins: vec![],
         };
         apply_remote_containment(&mut cfg, &remote).expect("apply containment");
         assert_eq!(cfg.containment_policy_version, "crisis-plan-1");
@@ -1170,6 +1290,200 @@ mod remote_config_tests {
         apply_remote_containment(&mut cfg, &remote).expect("clear containment");
         assert_eq!(cfg.containment_policy_version, "baseline-1");
         assert!(cfg.denied_algorithms.is_empty());
+    }
+
+    fn sign_plugin_manifest(key: &[u8], manifest: &str) -> String {
+        let mut mac = <Hmac<Sha256> as hmac::Mac>::new_from_slice(key).expect("hmac key");
+        mac.update(manifest.as_bytes());
+        hex::encode(mac.finalize().into_bytes())
+    }
+
+    fn signed_plugin(
+        key: &[u8],
+        name: &str,
+        version: &str,
+        manifest: &str,
+    ) -> RemotePluginManifest {
+        RemotePluginManifest {
+            name: name.to_string(),
+            version: version.to_string(),
+            manifest_toml: manifest.to_string(),
+            sha256: hex::encode(Sha256::digest(manifest.as_bytes())),
+            signature: sign_plugin_manifest(key, manifest),
+        }
+    }
+
+    fn plugin_remote(version: &str, plugins: Vec<RemotePluginManifest>) -> RemoteScanConfig {
+        let mut remote = RemoteScanConfig {
+            configured: false,
+            version: 0,
+            scan_roots: vec![],
+            exclude_dirs: vec![],
+            include_extensions: vec![],
+            scan_interval_seconds: None,
+            max_file_bytes: None,
+            max_binary_bytes: None,
+            network_targets: vec![],
+            enable_binary_analysis: None,
+            enable_runtime_discovery: None,
+            enable_process_memory_scraping: None,
+            enable_plugin_discovery: None,
+            enable_active_tls_probing: None,
+            policy_version: String::new(),
+            denied_algorithms: vec![],
+            plugin_registry_version: String::new(),
+            plugins: vec![],
+        };
+        remote.plugin_registry_version = version.to_string();
+        remote.plugins = plugins;
+        remote
+    }
+
+    #[test]
+    fn remote_plugins_verify_signature_and_revert_to_local() {
+        let key = b"agent-plugin-signing-key-0123456789";
+        let manifest = "name = \"cng-probe\"\ncommand = \"/usr/bin/certutil\"\nargs = [\"-csplist\", \"-v\"]\ntimeout_seconds = 45\nmax_memory_mb = 1024\nmax_cpu_percent = 75\n";
+        let local = vec![PluginCommandConfig {
+            name: "local-probe".to_string(),
+            command: "/usr/local/bin/local-probe".to_string(),
+            args: vec![],
+            timeout_seconds: 30,
+            max_memory_mb: 256,
+            max_cpu_percent: 25,
+        }];
+        let mut cfg = AgentConfig {
+            command_signing_key: String::from_utf8(key.to_vec()).expect("utf8 key"),
+            plugin_commands: local.clone(),
+            ..AgentConfig::default()
+        };
+
+        let remote = plugin_remote(
+            "plugins-abc",
+            vec![signed_plugin(key, "cng-probe", "1.2.0", manifest)],
+        );
+        apply_remote_plugins(&mut cfg, &local, &remote).expect("valid remote plugins");
+        assert_eq!(cfg.plugin_registry_version, "plugins-abc");
+        assert_eq!(cfg.plugin_commands.len(), 1);
+        assert_eq!(cfg.plugin_commands[0].name, "cng-probe");
+        assert_eq!(cfg.plugin_commands[0].args, vec!["-csplist", "-v"]);
+        assert_eq!(cfg.plugin_commands[0].timeout_seconds, 45);
+        assert_eq!(cfg.plugin_commands[0].max_memory_mb, 1024);
+
+        // Same version is idempotent even if the payload is omitted on a re-poll.
+        let same = plugin_remote("plugins-abc", vec![]);
+        apply_remote_plugins(&mut cfg, &local, &same).expect("same version skipped");
+        assert_eq!(cfg.plugin_commands[0].name, "cng-probe");
+
+        // Empty registry version clears remote plugins and restores local ones.
+        let cleared = plugin_remote("", vec![]);
+        apply_remote_plugins(&mut cfg, &local, &cleared).expect("clear remote plugins");
+        assert!(cfg.plugin_registry_version.is_empty());
+        assert_eq!(cfg.plugin_commands.len(), 1);
+        assert_eq!(cfg.plugin_commands[0].name, "local-probe");
+    }
+
+    #[test]
+    fn remote_plugins_reject_tampering_and_preserve_applied_set() {
+        let key = b"agent-plugin-signing-key-0123456789";
+        let manifest = "name = \"good\"\ncommand = \"/bin/good\"\ntimeout_seconds = 30\nmax_memory_mb = 256\nmax_cpu_percent = 25\n";
+        let local: Vec<PluginCommandConfig> = vec![];
+        let mut cfg = AgentConfig {
+            command_signing_key: String::from_utf8(key.to_vec()).expect("utf8 key"),
+            ..AgentConfig::default()
+        };
+        let good = plugin_remote(
+            "plugins-1",
+            vec![signed_plugin(key, "good", "1.0.0", manifest)],
+        );
+        apply_remote_plugins(&mut cfg, &local, &good).expect("initial apply");
+
+        let mut tampered = good.plugins[0].clone();
+        tampered.manifest_toml = manifest.replace("/bin/good", "/bin/evil");
+        let err = apply_remote_plugins(
+            &mut cfg,
+            &local,
+            &plugin_remote("plugins-2", vec![tampered]),
+        )
+        .expect_err("tampered manifest");
+        assert!(err.contains("checksum mismatch"), "{err}");
+
+        let mut bad_sig = good.plugins[0].clone();
+        bad_sig.signature = "00".repeat(32);
+        let err =
+            apply_remote_plugins(&mut cfg, &local, &plugin_remote("plugins-2", vec![bad_sig]))
+                .expect_err("bad signature");
+        assert!(err.contains("signature verification failed"), "{err}");
+
+        // Invalid limits, duplicate names, empty registry and too many entries all fail closed.
+        let bad_limits = "name = \"limit\"\ncommand = \"/bin/x\"\ntimeout_seconds = 0\nmax_memory_mb = 256\nmax_cpu_percent = 25\n";
+        let err = apply_remote_plugins(
+            &mut cfg,
+            &local,
+            &plugin_remote(
+                "plugins-2",
+                vec![signed_plugin(key, "limit", "1.0.0", bad_limits)],
+            ),
+        )
+        .expect_err("out of range limits");
+        assert!(err.contains("limits out of range"), "{err}");
+
+        let bad_toml = "not = [valid";
+        let err = apply_remote_plugins(
+            &mut cfg,
+            &local,
+            &plugin_remote(
+                "plugins-2",
+                vec![signed_plugin(key, "not-valid", "1.0.0", bad_toml)],
+            ),
+        )
+        .expect_err("invalid toml");
+        assert!(err.contains("manifest parse failed"), "{err}");
+
+        let name_mismatch = manifest.replace("good", "spoofed");
+        let err = apply_remote_plugins(
+            &mut cfg,
+            &local,
+            &plugin_remote(
+                "plugins-2",
+                vec![signed_plugin(key, "good", "1.0.0", &name_mismatch)],
+            ),
+        )
+        .expect_err("name mismatch");
+        assert!(err.contains("name mismatch"), "{err}");
+
+        let entry = signed_plugin(key, "good", "1.0.0", manifest);
+        let err = apply_remote_plugins(
+            &mut cfg,
+            &local,
+            &plugin_remote("plugins-2", vec![entry.clone(), entry]),
+        )
+        .expect_err("duplicate plugin");
+        assert!(err.contains("duplicate remote plugin"), "{err}");
+
+        let err = apply_remote_plugins(&mut cfg, &local, &plugin_remote("plugins-2", vec![]))
+            .expect_err("empty registry");
+        assert!(err.contains("no manifests"), "{err}");
+
+        let many: Vec<RemotePluginManifest> = (0..=MAX_REMOTE_PLUGINS)
+            .map(|i| {
+                let m = manifest.replace("good", &format!("plugin-{i}"));
+                signed_plugin(key, &format!("plugin-{i}"), "1.0.0", &m)
+            })
+            .collect();
+        let err = apply_remote_plugins(&mut cfg, &local, &plugin_remote("plugins-2", many))
+            .expect_err("too many");
+        assert!(err.contains("exceeds"), "{err}");
+
+        // Every rejection above preserved the previously applied plugin set.
+        assert_eq!(cfg.plugin_registry_version, "plugins-1");
+        assert_eq!(cfg.plugin_commands.len(), 1);
+        assert_eq!(cfg.plugin_commands[0].name, "good");
+
+        // Missing signing key rejects remote plugins.
+        let mut unsigned = AgentConfig::default();
+        let err =
+            apply_remote_plugins(&mut unsigned, &local, &good).expect_err("missing signing key");
+        assert!(err.contains("no command signing key"), "{err}");
     }
 
     #[test]

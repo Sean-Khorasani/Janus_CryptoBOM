@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Remote signed agent plugin distribution (JT-050): enabled tenant plugin
+  registry entries are rendered and HMAC-SHA256 signed with the server command
+  signing key and pushed to matching tenant agents through `GET
+  /api/agent/config` as `plugin_registry_version` + `plugins[]` (`manifest_toml`,
+  `sha256`, `signature`). Agents verify SHA-256, HMAC-SHA256 and TOML/manifest
+  name/resource limits with `command_signing_key` before atomically replacing
+  `plugin_commands`, reject invalid/tampered updates while preserving the active
+  set, cap the registry at 64 plugins with unique names, and revert to local
+  `plugin_commands` when the remote version is empty. Added server
+  (`TestAgentRemoteConfigPushesSignedPlugins`) and agent
+  (`remote_plugins_verify_signature_and_revert_to_local`,
+  `remote_plugins_reject_tampering_and_preserve_applied_set`) tests; Rust suite
+  151 passed. Updated API_REFERENCE, GUIDE, PLUGIN_GUIDE, ARCHITECTURE and
+  CHANGELOG.
 - Official TypeScript/JavaScript API SDK (JT-054): added dependency-free ES
   module `sdk/typescript/janus_sdk.mjs` with typed declarations
   `janus_sdk.d.ts`. Supports JWT login (+ optional TOTP), MFA step-up,

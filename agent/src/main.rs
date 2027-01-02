@@ -717,11 +717,17 @@ async fn refresh_remote_config(
         if let Err(err) = comms::apply_remote_containment(cfg, &remote) {
             logging::warn(format!("remote containment policy rejected: {err}"));
         }
+        if let Err(err) = comms::apply_remote_plugins(cfg, &local_cfg.plugin_commands, &remote) {
+            logging::warn(format!("remote plugin registry rejected: {err}"));
+        }
         return;
     }
     if remote.version > 0 && remote.version == *applied_version {
         if let Err(err) = comms::apply_remote_containment(cfg, &remote) {
             logging::warn(format!("remote containment policy rejected: {err}"));
+        }
+        if let Err(err) = comms::apply_remote_plugins(cfg, &local_cfg.plugin_commands, &remote) {
+            logging::warn(format!("remote plugin registry rejected: {err}"));
         }
         return;
     }
@@ -735,6 +741,13 @@ async fn refresh_remote_config(
             candidate.containment_policy_version = cfg.containment_policy_version.clone();
             if let Err(err) = comms::apply_remote_containment(&mut candidate, &remote) {
                 logging::warn(format!("remote containment policy rejected: {err}"));
+            }
+            candidate.plugin_commands = cfg.plugin_commands.clone();
+            candidate.plugin_registry_version = cfg.plugin_registry_version.clone();
+            if let Err(err) =
+                comms::apply_remote_plugins(&mut candidate, &local_cfg.plugin_commands, &remote)
+            {
+                logging::warn(format!("remote plugin registry rejected: {err}"));
             }
             *cfg = candidate;
             discovery::status::set_exclusions(cfg.exclude_dirs.clone());

@@ -243,6 +243,35 @@ func (a *API) fleetPlugins(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// buildRemotePluginManifests renders and signs enabled tenant plugin registry
+// entries for agent distribution through /api/agent/config. It returns an empty
+// version/list when no key is configured or no enabled plugins exist.
+func buildRemotePluginManifests(entries []store.PluginRegistryEntry, key []byte) (string, []store.AgentRemotePlugin) {
+	if len(key) == 0 {
+		return "", nil
+	}
+	digest := sha256.New()
+	out := []store.AgentRemotePlugin{}
+	for _, entry := range entries {
+		if !entry.Enabled {
+			continue
+		}
+		manifest := pluginManifestTOML(entry)
+		sum := sha256.Sum256([]byte(manifest))
+		_, _ = fmt.Fprintf(digest, "%s\x00%s\x00%x\n", entry.Name, entry.Version, sum)
+		mac := hmac.New(sha256.New, key)
+		_, _ = mac.Write([]byte(manifest))
+		out = append(out, store.AgentRemotePlugin{
+			Name: entry.Name, Version: entry.Version, ManifestTOML: manifest,
+			SHA256: hex.EncodeToString(sum[:]), Signature: hex.EncodeToString(mac.Sum(nil)),
+		})
+	}
+	if len(out) == 0 {
+		return "", nil
+	}
+	return "plugins-" + hex.EncodeToString(digest.Sum(nil))[:16], out
+}
+
 type pluginManifestResponse struct {
 	PluginID           string    `json:"plugin_id"`
 	Name               string    `json:"name"`

@@ -137,6 +137,10 @@ pub struct AgentConfig {
     /// Version of the containment policy currently applied to this agent.
     #[serde(default)]
     pub containment_policy_version: String,
+    /// Version of the signed remote plugin registry applied from
+    /// `/api/agent/config` (empty = local `plugin_commands` are authoritative).
+    #[serde(default)]
+    pub plugin_registry_version: String,
     #[serde(default)]
     pub plugin_dirs: Vec<String>,
     #[serde(default)]
@@ -313,6 +317,7 @@ impl Default for AgentConfig {
             enable_active_tls_probing: false,
             denied_algorithms: vec![],
             containment_policy_version: String::new(),
+            plugin_registry_version: String::new(),
             plugin_dirs: vec![],
             plugin_commands: vec![],
             plugin_signing_key: None,

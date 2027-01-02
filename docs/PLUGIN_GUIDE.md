@@ -85,6 +85,23 @@ Leaving `plugin_signing_key` unset keeps the default behaviour (no signature req
 `[[plugin_commands]]` are not signature-checked — they are already part of the
 operator-controlled agent config.
 
+### Remote signed plugin distribution
+
+Tenant admins can catalog plugin versions in the server plugin registry
+(`/api/fleet/plugins`). Each enabled entry is rendered as a deterministic
+`plugin.toml` manifest and signed with HMAC-SHA256 under the server command
+signing key (`GET /api/fleet/plugins/{id}/manifest`). On every config poll
+(`GET /api/agent/config`) the server pushes the host tenant's enabled entries as
+`plugin_registry_version` + `plugins[]` (`name`, `version`, `manifest_toml`,
+`sha256`, `signature`). The agent verifies each manifest's SHA-256 checksum and
+HMAC-SHA256 signature with its `command_signing_key`, parses the TOML, checks the
+name and resource bounds (1–3600s timeout, 64–65536 MB memory, 1–100% CPU,
+max 64 plugins, unique names), and only then replaces `plugin_commands`.
+Invalid or tampered updates are rejected without disturbing the previously
+applied plugin set; when `plugin_registry_version` is empty the agent restores
+its local `plugin_commands`. The registry requires `plugin_registry_version` to
+change to trigger a reload, so multiple enabled plugins are applied atomically.
+
 ## Error handling
 
 - A **non-zero exit** is tolerated — whatever the plugin wrote to stdout/stderr before
