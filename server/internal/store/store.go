@@ -130,6 +130,10 @@ type Store interface {
 	QuarantineAgent(ctx context.Context, tenantID, hostUUID, reason, actor string, now time.Time) error
 	ReleaseAgentQuarantine(ctx context.Context, tenantID, hostUUID, actor string, now time.Time) (bool, error)
 	ListAgentHealthForTenant(ctx context.Context, tenantID string, since time.Time) ([]AgentHealthSnapshot, error)
+	ListPluginRegistryForTenant(ctx context.Context, tenantID string) ([]PluginRegistryEntry, error)
+	GetPluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (*PluginRegistryEntry, error)
+	UpsertPluginRegistryEntryForTenant(ctx context.Context, tenantID string, e *PluginRegistryEntry) error
+	DeletePluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (bool, error)
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error)
 	InsertAuditLog(ctx context.Context, al *AuditLog) error
@@ -3135,6 +3139,27 @@ CREATE TABLE IF NOT EXISTS agent_quarantines (
 CREATE INDEX IF NOT EXISTS idx_agent_quarantines_tenant
   ON agent_quarantines(tenant_id, released_at);
 `},
+	{126, "Tenant plugin registry with versioned manifests and usage health", `
+CREATE TABLE IF NOT EXISTS plugin_registry (
+  plugin_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  command TEXT NOT NULL,
+  args TEXT[] NOT NULL DEFAULT '{}',
+  timeout_seconds INTEGER NOT NULL DEFAULT 30,
+  max_memory_mb INTEGER NOT NULL DEFAULT 512,
+  max_cpu_percent INTEGER NOT NULL DEFAULT 50,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, name, version)
+);
+CREATE INDEX IF NOT EXISTS idx_plugin_registry_tenant
+  ON plugin_registry(tenant_id, name, version DESC);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4947,6 +4972,30 @@ type AgentHealthSnapshot struct {
 	QuarantinedAt    *time.Time `json:"quarantined_at,omitempty"`
 	CommandTotal     int        `json:"command_total_24h"`
 	CommandFailed    int        `json:"command_failed_24h"`
+}
+
+// PluginRegistryEntry is one tenant-scoped plugin manifest version. Manifest
+// signing happens in the API layer using the server command signing key so the
+// key never leaves configuration. AgentsReporting/LastReportedAt are derived
+// from latest-scan plugin components.
+type PluginRegistryEntry struct {
+	PluginID        string     `json:"plugin_id"`
+	TenantID        string     `json:"tenant_id,omitempty"`
+	Name            string     `json:"name"`
+	Version         string     `json:"version"`
+	Description     string     `json:"description,omitempty"`
+	Command         string     `json:"command"`
+	Args            []string   `json:"args"`
+	TimeoutSeconds  int        `json:"timeout_seconds"`
+	MaxMemoryMB     int        `json:"max_memory_mb"`
+	MaxCPUPercent   int        `json:"max_cpu_percent"`
+	Enabled         bool       `json:"enabled"`
+	CreatedBy       string     `json:"created_by,omitempty"`
+	CreatedAt       time.Time  `json:"created_at,omitempty"`
+	UpdatedAt       time.Time  `json:"updated_at,omitempty"`
+	AgentsReporting int        `json:"agents_reporting"`
+	LastReportedAt  *time.Time `json:"last_reported_at,omitempty"`
+	Health          string     `json:"health,omitempty"`
 }
 
 // AgentBulkOperationItem tracks one agent's participation in a bulk operation.
@@ -7924,6 +7973,7 @@ type TenantDataExport struct {
 	AgentBulkOperations       json.RawMessage `json:"agent_bulk_operations"`
 	AgentBulkOperationItems   json.RawMessage `json:"agent_bulk_operation_items"`
 	AgentQuarantines          json.RawMessage `json:"agent_quarantines"`
+	PluginRegistry            json.RawMessage `json:"plugin_registry"`
 	RetentionPolicies         json.RawMessage `json:"fleet_retention_policies"`
 	ComplianceExceptions      json.RawMessage `json:"compliance_exceptions"`
 	WavePlans                 json.RawMessage `json:"wave_plans"`
@@ -8051,6 +8101,7 @@ ORDER BY username, tenant_id`, nil},
 		{&out.AgentBulkOperations, `SELECT * FROM agent_bulk_operations WHERE tenant_id=$1 ORDER BY created_at DESC, operation_id`, nil},
 		{&out.AgentBulkOperationItems, `SELECT * FROM agent_bulk_operation_items WHERE tenant_id=$1 ORDER BY operation_id, item_id`, nil},
 		{&out.AgentQuarantines, `SELECT * FROM agent_quarantines WHERE tenant_id=$1 ORDER BY quarantined_at DESC, host_uuid`, nil},
+		{&out.PluginRegistry, `SELECT * FROM plugin_registry WHERE tenant_id=$1 ORDER BY name, version DESC`, nil},
 		{&out.RetentionPolicies, `SELECT * FROM fleet_retention_policies WHERE tenant_id=$1`, nil},
 		{&out.ComplianceExceptions, `SELECT * FROM compliance_exceptions WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.WavePlans, `SELECT * FROM wave_plans WHERE tenant_id=$1 ORDER BY created_at`, nil},
@@ -8149,6 +8200,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"compliance_exceptions", `DELETE FROM compliance_exceptions WHERE tenant_id=$1`},
 		{"wave_plans", `DELETE FROM wave_plans WHERE tenant_id=$1`},
 		{"agent_quarantines", `DELETE FROM agent_quarantines WHERE tenant_id=$1`},
+		{"plugin_registry", `DELETE FROM plugin_registry WHERE tenant_id=$1`},
 		{"agent_bulk_operation_items", `DELETE FROM agent_bulk_operation_items WHERE tenant_id=$1`},
 		{"agent_bulk_operations", `DELETE FROM agent_bulk_operations WHERE tenant_id=$1`},
 		{"agent_groups", `DELETE FROM agent_groups WHERE tenant_id=$1`},
@@ -10101,6 +10153,106 @@ ORDER BY a.hostname, a.host_uuid`, p.stallSeconds), tenantID, since)
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+const pluginRegistryColumns = `plugin_id, tenant_id, name, version, description, command, args,
+timeout_seconds, max_memory_mb, max_cpu_percent, enabled, created_by, created_at, updated_at,
+COALESCE((SELECT count(DISTINCT sc.host_uuid) FROM scan_components sc
+  JOIN assets a ON a.host_uuid = sc.host_uuid
+  WHERE a.tenant_id = plugin_registry.tenant_id
+    AND sc.component_type = 'agent-plugin-output'
+    AND sc.name = plugin_registry.name), 0),
+(SELECT max(sc.scan_finished) FROM scan_components sc
+  JOIN assets a ON a.host_uuid = sc.host_uuid
+  WHERE a.tenant_id = plugin_registry.tenant_id
+    AND sc.component_type = 'agent-plugin-output'
+    AND sc.name = plugin_registry.name)`
+
+func scanPluginRegistryEntry(row agentBulkRowScanner) (*PluginRegistryEntry, error) {
+	var e PluginRegistryEntry
+	var reporting int64
+	if err := row.Scan(&e.PluginID, &e.TenantID, &e.Name, &e.Version, &e.Description, &e.Command, &e.Args,
+		&e.TimeoutSeconds, &e.MaxMemoryMB, &e.MaxCPUPercent, &e.Enabled, &e.CreatedBy, &e.CreatedAt, &e.UpdatedAt,
+		&reporting, &e.LastReportedAt); err != nil {
+		return nil, err
+	}
+	e.AgentsReporting = int(reporting)
+	if e.Args == nil {
+		e.Args = []string{}
+	}
+	return &e, nil
+}
+
+func (p *Postgres) ListPluginRegistryForTenant(ctx context.Context, tenantID string) ([]PluginRegistryEntry, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT `+pluginRegistryColumns+`
+FROM plugin_registry WHERE tenant_id=$1 ORDER BY name ASC, version DESC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PluginRegistryEntry{}
+	for rows.Next() {
+		e, err := scanPluginRegistryEntry(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *e)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) GetPluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (*PluginRegistryEntry, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	row := p.pool.QueryRow(ctx, `SELECT `+pluginRegistryColumns+`
+FROM plugin_registry WHERE tenant_id=$1 AND plugin_id=$2`, tenantID, pluginID)
+	return scanPluginRegistryEntry(row)
+}
+
+func (p *Postgres) UpsertPluginRegistryEntryForTenant(ctx context.Context, tenantID string, e *PluginRegistryEntry) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if e.PluginID == "" {
+		e.PluginID = uuid.NewString()
+	}
+	if e.Args == nil {
+		e.Args = []string{}
+	}
+	row := p.pool.QueryRow(ctx, `INSERT INTO plugin_registry
+(plugin_id, tenant_id, name, version, description, command, args, timeout_seconds, max_memory_mb, max_cpu_percent, enabled, created_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+ON CONFLICT (plugin_id) DO UPDATE SET
+  name=EXCLUDED.name,
+  version=EXCLUDED.version,
+  description=EXCLUDED.description,
+  command=EXCLUDED.command,
+  args=EXCLUDED.args,
+  timeout_seconds=EXCLUDED.timeout_seconds,
+  max_memory_mb=EXCLUDED.max_memory_mb,
+  max_cpu_percent=EXCLUDED.max_cpu_percent,
+  enabled=EXCLUDED.enabled,
+  updated_at=now()
+WHERE plugin_registry.tenant_id = EXCLUDED.tenant_id
+RETURNING tenant_id, created_by, created_at, updated_at`,
+		e.PluginID, tenantID, e.Name, e.Version, e.Description, e.Command, e.Args,
+		e.TimeoutSeconds, e.MaxMemoryMB, e.MaxCPUPercent, e.Enabled, e.CreatedBy)
+	return row.Scan(&e.TenantID, &e.CreatedBy, &e.CreatedAt, &e.UpdatedAt)
+}
+
+func (p *Postgres) DeletePluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (bool, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `DELETE FROM plugin_registry WHERE tenant_id=$1 AND plugin_id=$2`, tenantID, pluginID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // ---------------------------------------------------------------------------

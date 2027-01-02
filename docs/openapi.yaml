@@ -4944,6 +4944,72 @@ paths:
                               severity: { type: string, enum: [critical, high, medium, low] }
                               message: { type: string }
                               details: { type: object }
+  /api/fleet/plugins:
+    get:
+      tags: [Fleet & inventory]
+      summary: List tenant plugin registry entries with version, limits and usage-derived health
+      responses:
+        '200':
+          description: Registry entries (X-Total-Count) with agents_reporting, last_reported_at and health (healthy/stale/no_data/disabled)
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PluginRegistryEntry' }
+    post:
+      tags: [Fleet & inventory]
+      summary: Create/update a tenant plugin registry entry (operator/admin; audit PLUGIN_REGISTRY_SAVE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PluginRegistryRequest' }
+      responses:
+        '200':
+          description: Saved entry with usage health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PluginRegistryEntry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: plugin_id not found in caller tenant }
+        '409': { description: Plugin name/version already exists in caller tenant }
+    delete:
+      tags: [Fleet & inventory]
+      summary: Delete a tenant plugin registry entry (operator/admin; audit PLUGIN_REGISTRY_DELETE)
+      parameters: [ { name: id, in: query, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Plugin not found in caller tenant }
+  /api/fleet/plugins/{id}/manifest:
+    get:
+      tags: [Fleet & inventory]
+      summary: Render a deterministic agent-compatible plugin manifest TOML with SHA-256 and HMAC-SHA256 signature (command signing key)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        '200':
+          description: Signed manifest (manifest_toml fields match agent PluginCommandConfig; signature verifies with plugin_signing_key)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plugin_id: { type: string }
+                  name: { type: string }
+                  version: { type: string }
+                  enabled: { type: boolean }
+                  manifest_toml: { type: string }
+                  sha256: { type: string }
+                  signature: { type: string }
+                  signature_algorithm: { type: string, enum: [hmac-sha256] }
+                  key_source: { type: string, enum: [command_signing_key] }
+                  signed_at: { type: string, format: date-time }
+        '404': { description: Plugin not found in caller tenant or unknown route }
+        '503': { description: Command signing key is not configured }
   /api/report/compliance:
     get:
       tags: [Policies & compliance]
@@ -5889,6 +5955,35 @@ components:
         completed_at: { type: string, format: date-time }
         rolled_back_at: { type: string, format: date-time }
         rollback_by: { type: string }
+    PluginRegistryRequest:
+      type: object
+      properties:
+        plugin_id: { type: string, description: Present to update an existing entry in the caller tenant }
+        name: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$' }
+        version: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.+-]{0,31}$' }
+        description: { type: string, maxLength: 500 }
+        command: { type: string, maxLength: 512 }
+        args:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 512 }
+        timeout_seconds: { type: integer, minimum: 1, maximum: 3600, default: 30 }
+        max_memory_mb: { type: integer, minimum: 64, maximum: 65536, default: 512 }
+        max_cpu_percent: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        enabled: { type: boolean, default: true }
+    PluginRegistryEntry:
+      allOf:
+        - $ref: '#/components/schemas/PluginRegistryRequest'
+        - type: object
+          properties:
+            plugin_id: { type: string }
+            tenant_id: { type: string }
+            created_by: { type: string }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+            agents_reporting: { type: integer }
+            last_reported_at: { type: string, format: date-time }
+            health: { type: string, enum: [healthy, stale, no_data, disabled] }
     CrisisNotifyOutcome:
       type: object
       properties:

@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant plugin registry with signed versioned manifests and usage health
+  (JT-050): migration 126 adds `plugin_registry` (tenant-scoped name/version
+  uniqueness, command/args, timeout/memory/CPU limits, enabled flag, created
+  metadata; included in DSAR export and tenant purge). Added `GET/POST/DELETE
+  /api/fleet/plugins` with validation/normalization, tenant-scoped update and
+  delete, duplicate `409`, audit `PLUGIN_REGISTRY_SAVE`/`PLUGIN_REGISTRY_DELETE`
+  and usage health derived from latest-scan `agent-plugin-output` components
+  (`healthy`/`stale` >30d/`no_data`/`disabled`, `agents_reporting`,
+  `last_reported_at`). Added `GET /api/fleet/plugins/{id}/manifest` returning
+  deterministic agent-compatible `plugin.toml` fields plus SHA-256 and
+  HMAC-SHA256 signature over the TOML bytes using the server command signing
+  key (verifiable by agent `plugin.toml.sig` checks). Added handler and live
+  Postgres tests, and OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE updates.
 - Fleet health alerts, agent quarantine and redacted diagnostic bundles
   (JT-050): migration 125 adds `agent_quarantines` (active/released state,
   reason/actor/time); included in DSAR export and tenant purge.
