@@ -7,6 +7,25 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Terraform plan crypto discovery import (JT-051): added operator/admin
+  `POST /api/imports/terraform` accepting Terraform plan JSON
+  (`planned_values.root_module.resources` plus nested child modules, or a
+  simplified top-level `resources` list; max 4 MiB / 1000 resources) with
+  tenant-safe `host_uuid` / deterministic `source` (`tf-<hash>`) identity and
+  optional hostname. Creates per-resource components and recursively scans
+  `values` (skipping sensitive keys and never echoing values) for weak TLS
+  protocols/legacy TLS policies, weak ciphers (RC4/3DES/DES/NULL/EXPORT/MD5/
+  anon/CBC/SHA1), disabled TLS verification (`insecure`, `skip_tls_verify`,
+  `verify=false`, etc.), and classical/undersized KMS/ACM/key-vault/TLS key
+  resources (`key_spec`/`key_algorithm`/`algorithm`, `rsa_bits`, ECDSA curves).
+  Emits deterministic `TF-TLS-WEAK-PROTOCOL`, `TF-TLS-WEAK-CIPHER`,
+  `TF-LEGACY-TLS-POLICY`, `TF-TLS-VERIFY-DISABLED`, `TF-WEAK-KEY-SIZE` and
+  `TF-QUANTUM-VULNERABLE-KEY` findings, runs active tenant policy assessment,
+  inserts telemetry and audits `TERRAFORM_IMPORT`; returns resources/
+  components/weak_settings/quantum_vulnerable/findings counts. Tests cover
+  plan mapping, nested modules, algorithms, rule counts, secret non-echo,
+  audit, validation/isolation/role guards, resource cap and helper parsing;
+  OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE updated.
 - UI locale switcher and RTL foundation (JT-058): header language selector
   for `en`/`fa`/`zh`/`es` with localStorage persistence and browser-locale
   detection fallback, `html[lang]` and `html[dir]` updates (`fa` renders RTL),
