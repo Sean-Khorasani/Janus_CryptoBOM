@@ -1211,7 +1211,10 @@ response) classify matching config findings as `auto` before LLM suggestions:
 `HostKeyAlgorithms`/`PubkeyAcceptedAlgorithms` with hybrid PQ KEX, refusing
 Match-block partial edits) and `windows.schannel_disable_legacy` (legacy
 protocol/cipher disable, TLS 1.2 enable via existing Schannel JSON applier).
-Recipe payloads are `janus-recipe-v1` JSON documents (or the Schannel JSON
+`GET /api/crisis/recipes/manifest` publishes the deterministic recipe catalog
+as canonical JSON signed with HMAC-SHA256 using the command signing key
+(`janus-recipe-catalog-v1`, `catalog_version`/`sha256`/`signature`, `503` when
+unsigned). Recipe payloads are `janus-recipe-v1` JSON documents (or the Schannel JSON
 array) stored on actions as `recipe_id`/`recipe_version`/`recipe_title`/
 `recipe_summary`/`recipe_payload`; the agent detects recipe payloads instead of
 a unified diff and applies them through the same backup → validate → reload →

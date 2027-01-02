@@ -1057,6 +1057,18 @@ paths:
                   recipes:
                     type: array
                     items: { $ref: '#/components/schemas/CrisisRecipe' }
+  /api/crisis/recipes/manifest:
+    get:
+      tags: [Crisis response]
+      summary: Signed deterministic remediation recipe catalog manifest (HMAC-SHA256 over canonical catalog JSON; 503 when signing key unset)
+      responses:
+        '200':
+          description: Recipe catalog JSON string plus SHA-256 and HMAC-SHA256 signature metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisRecipeCatalogManifest' }
+        '405': { description: Method not allowed; use GET }
+        '503': { description: Command signing key is not configured }
   /api/crisis/assess:
     post:
       tags: [Crisis response]
@@ -6666,6 +6678,18 @@ components:
         plan_id: { type: string, format: uuid }
         containment_policy_version: { type: string }
         containment_error: { type: string }
+    CrisisRecipeCatalogManifest:
+      type: object
+      properties:
+        schema_version: { type: string, example: janus-recipe-catalog-v1 }
+        catalog_version: { type: string, example: recipes-0123456789abcdef, description: "recipes-<first 16 hex chars of sha256>" }
+        recipe_count: { type: integer }
+        catalog_json: { type: string, description: "Canonical JSON bytes covered by sha256 and signature (schema_version + recipes[])" }
+        sha256: { type: string }
+        signature: { type: string, description: Hex HMAC-SHA256 of catalog_json using the server command signing key }
+        signature_algorithm: { type: string, example: hmac-sha256 }
+        key_source: { type: string, example: command_signing_key }
+        signed_at: { type: string, format: date-time }
     CrisisDrillCheck:
       type: object
       properties:

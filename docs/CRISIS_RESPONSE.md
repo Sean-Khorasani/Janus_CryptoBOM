@@ -308,6 +308,18 @@ Active traffic blocking/firewall enforcement, broader direct containment
 commands, and event-driven triggers tied to live monitoring alerts remain
 roadmap work.
 
+### Signed recipe catalog manifest
+
+`GET /api/crisis/recipes/manifest` returns the deterministic remediation recipe
+catalog as strict `janus-recipe-catalog-v1` JSON without executing anything:
+`catalog_json` is canonical JSON (`schema_version` + `recipes[]` from
+`internal/recipes`), `sha256` is its digest, `catalog_version` is
+`recipes-<sha256[:16]>`, and `signature` is hex HMAC-SHA256 over the exact
+`catalog_json` bytes using the server command signing key (`key_source:
+command_signing_key`, `signature_algorithm: hmac-sha256`). If no command signing
+key is configured the endpoint returns `503` rather than an unsigned manifest.
+Requests other than GET return `405`.
+
 ### Pre-crisis drills
 
 `POST /api/crisis/drills` runs a tabletop drill for a built-in or custom
@@ -644,9 +656,9 @@ Next phases (not yet automated):
    traffic-blocking/firewall enforcement and broader direct containment
    commands.
 2. **Additional deterministic recipe classes:** Java security properties,
-   OpenSSL config, Windows trust store and certificate rotation, broader SSH
-   PQC signature support, and separately signed/distributed recipe catalog
-   manifests.
+   OpenSSL config, Windows trust store and certificate rotation and broader
+   SSH PQC signature support (signed/distributed recipe catalog manifests are
+   implemented via `/api/crisis/recipes/manifest`).
 3. **Verification expansion:** finding/command verification, plan auto-close,
    scheduled background workers, post-change TLS/PQC handshake correlation and
    wave canary promotion/auto-rollback correlation are implemented; remaining

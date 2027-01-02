@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Signed deterministic recipe catalog manifest (JT-083): added unauthenticated
+  read-only `GET /api/crisis/recipes/manifest` returning
+  `janus-recipe-catalog-v1` with `recipe_count`, canonical `catalog_json`
+  (`schema_version` + recipes[]), `sha256`, `catalog_version`
+  (`recipes-<sha256[:16]>`), hex HMAC-SHA256 `signature` using the server
+  command signing key, `signature_algorithm`/`key_source`/`signed_at`; returns
+  `503` when the signing key is unset and `405` for non-GET. Added
+  `TestCrisisRecipeCatalogManifest` (unsigned 503, canonical JSON/hash/HMAC
+  verification, recipe fidelity, determinism, tamper detection, method guard);
+  OpenAPI/API_REFERENCE/GUIDE/CRISIS_RESPONSE updated.
 - Crisis SLO and error-budget definitions (JT-083): `docs/SLO.md` now
   includes suggested SLOs/error-budget policies for crisis action SLA
   adherence, auto-remediation queue freshness, open-plan timeliness and
