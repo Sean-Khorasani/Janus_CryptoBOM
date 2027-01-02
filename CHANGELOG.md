@@ -7,6 +7,24 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agent-group bulk operations with progress and rollback (JT-050): migration
+  124 adds `agent_bulk_operations` and `agent_bulk_operation_items`. `POST
+  /api/fleet/groups/bulk` applies `scan-now`/`scan-pause`/`scan-resume`/
+  `scan-cancel` (queues durable per-agent janus-agent commands) or
+  `assign-profile` (requires caller-tenant profile, updates direct profile
+  mappings and records prior mappings) to every current group member in one
+  transaction; `GET /api/fleet/bulk-operations[/{id}]` returns tenant-scoped
+  operations with derived status/progress (`queued`/`in_progress`/`completed`/
+  `partially_completed`/`failed`/`rolled_back`/`rollback_partial`) and item
+  command states/output; `POST /api/fleet/bulk-operations/{id}/rollback`
+  restores captured profile mappings when unchanged (else marks
+  `rollback_failed` per item), refuses non-profile or already-rolled-back
+  operations with `409`; audits `FLEET_BULK_OPERATION_CREATE` and
+  `FLEET_BULK_OPERATION_ROLLBACK`; DSAR export and tenant purge include bulk
+  operations/items. UI Agent Groups panel adds Bulk rescan, Apply profile to
+  members, recent bulk operations progress and Rollback. Added handler tests,
+  live Postgres progress/rollback/partial-failure/tenant-isolation test,
+  Playwright coverage, and OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE updates.
 - Fleet agent groups and configuration inheritance (JT-050): migration 123 adds
   tenant-scoped `agent_groups` with static host UUIDs, dynamic metadata
   selectors (tags, business services, criticalities, OS substring), priority,

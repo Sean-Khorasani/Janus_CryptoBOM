@@ -29,6 +29,21 @@ interface AgentGroupMember {
   tags: string[];
 }
 
+interface AgentBulkOperation {
+  operation_id: string;
+  group_id: string;
+  group_name?: string;
+  action: string;
+  profile_id?: string;
+  status: string;
+  total_items: number;
+  completed_items: number;
+  failed_items: number;
+  pending_items: number;
+  rolled_back_items: number;
+  rolled_back_at?: string;
+}
+
 function splitList(raw: string): string[] {
   return raw
     .split(/[\s,]+/)
@@ -59,6 +74,7 @@ export function AgentGroupsPanel() {
     count: number;
     members: AgentGroupMember[];
   } | null>(null);
+  const [bulkOps, setBulkOps] = useState<AgentBulkOperation[]>([]);
 
   const authHeaders = (extra: Record<string, string> = {}) => {
     const token = localStorage.getItem("janus_token");
@@ -83,9 +99,20 @@ export function AgentGroupsPanel() {
     }
   }, []);
 
+  const loadBulkOps = useCallback(async () => {
+    try {
+      const res = await fetch("/api/fleet/bulk-operations?limit=20", { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = (await res.json()) as AgentBulkOperation[];
+      setBulkOps(Array.isArray(data) ? data : []);
+    } catch {
+      // Bulk operation history is optional for older deployments.
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    Promise.all([loadGroups(), loadProfiles()]).catch(() => {
+    Promise.all([loadGroups(), loadProfiles(), loadBulkOps()]).catch(() => {
       if (!cancelled) {
         // Existing deployments or mocked environments may not expose groups yet.
       }
@@ -93,7 +120,7 @@ export function AgentGroupsPanel() {
     return () => {
       cancelled = true;
     };
-  }, [loadGroups, loadProfiles]);
+  }, [loadGroups, loadProfiles, loadBulkOps]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -127,7 +154,7 @@ export function AgentGroupsPanel() {
     setError("");
     setLoading(true);
     try {
-      await Promise.all([loadGroups(), loadProfiles()]);
+      await Promise.all([loadGroups(), loadProfiles(), loadBulkOps()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not refresh agent groups");
     } finally {
@@ -209,6 +236,60 @@ export function AgentGroupsPanel() {
       setMemberPreview({ groupId: group.group_id, groupName: group.name, count: data.count, members: data.members || [] });
     } catch {
       setError(`Could not load members for ${group.name}`);
+    }
+  };
+
+  const runBulk = async (group: AgentGroup, action: string) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const body: Record<string, unknown> = { group_id: group.group_id, action };
+      if (action === "assign-profile") body.profile_id = group.profile_id;
+      const res = await fetch("/api/fleet/groups/bulk", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(payload?.error || `Bulk ${action} failed (${res.status})`);
+      }
+      const op = (await res.json()) as AgentBulkOperation;
+      setNotice(
+        `Bulk ${op.action} (${op.operation_id}) for ${group.name}: ${op.status} — ${op.total_items} agent(s), ` +
+          `${op.completed_items} completed, ${op.failed_items} failed, ${op.pending_items} pending.`,
+      );
+      await loadBulkOps();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Bulk ${action} failed`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const rollbackBulk = async (op: AgentBulkOperation) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/fleet/bulk-operations/${encodeURIComponent(op.operation_id)}/rollback`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(payload?.error || `Rollback failed (${res.status})`);
+      }
+      const rolled = (await res.json()) as AgentBulkOperation;
+      setNotice(
+        `Rollback ${rolled.operation_id}: ${rolled.status} — ${rolled.rolled_back_items} restored, ${rolled.failed_items} failed.`,
+      );
+      await Promise.all([loadBulkOps(), loadGroups()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Rollback failed");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -435,7 +516,23 @@ export function AgentGroupsPanel() {
                   {group.static_host_uuids.length > 0 ? ` · Hosts: ${group.static_host_uuids.length}` : ""}
                 </span>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void runBulk(group, "scan-now")}
+                  className="text-[10px] font-semibold text-[#0e6b4a] underline disabled:opacity-50 dark:text-[#8fe3b8]"
+                >
+                  Bulk rescan
+                </button>
+                <button
+                  type="button"
+                  disabled={loading || !group.profile_id}
+                  onClick={() => void runBulk(group, "assign-profile")}
+                  className="text-[10px] font-semibold text-[#0e6b4a] underline disabled:opacity-50 dark:text-[#8fe3b8]"
+                >
+                  Apply profile to members
+                </button>
                 <button
                   type="button"
                   onClick={() => void previewMembers(group)}
@@ -465,6 +562,37 @@ export function AgentGroupsPanel() {
           ))
         )}
       </ul>
+
+      <div className="mt-4 border-t border-[#dfe5dc] pt-3 dark:border-[#2a3a30]" data-testid="fleet-bulk-operations">
+        <h3 className="text-xs font-semibold dark:text-[#e8ede9]">Recent bulk operations</h3>
+        {bulkOps.length === 0 ? (
+          <p className="mt-1 text-[11px] text-[#4d594f] dark:text-[#8fa991]">No bulk operations yet.</p>
+        ) : (
+          <ul aria-label="Bulk operations" className="mt-1 divide-y divide-[#dfe5dc] text-[11px] dark:divide-[#2a3a30]">
+            {bulkOps.map(op => (
+              <li key={op.operation_id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                <span className="text-[#17211c] dark:text-[#cfe0d4]">
+                  <strong>{op.action}</strong> · {op.group_name || op.group_id} · {op.status} ·{" "}
+                  {op.completed_items}/{op.total_items} completed
+                  {op.failed_items > 0 ? `, ${op.failed_items} failed` : ""}
+                  {op.pending_items > 0 ? `, ${op.pending_items} pending` : ""}
+                  {op.rolled_back_at ? `, ${op.rolled_back_items} rolled back` : ""}
+                </span>
+                {op.action === "assign-profile" && !op.rolled_back_at && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void rollbackBulk(op)}
+                    className="text-[10px] font-semibold text-red-700 underline disabled:opacity-50 dark:text-red-400"
+                  >
+                    Rollback
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       {memberPreview && (
         <div

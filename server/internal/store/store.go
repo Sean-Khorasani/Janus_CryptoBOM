@@ -123,6 +123,10 @@ type Store interface {
 	CreateAgentGroupForTenant(ctx context.Context, tenantID string, g *AgentGroup) error
 	DeleteAgentGroupForTenant(ctx context.Context, tenantID, groupID string) (bool, error)
 	ListAgentGroupMembersForTenant(ctx context.Context, tenantID, groupID string) ([]AgentGroupMember, error)
+	CreateAgentBulkOperation(ctx context.Context, tenantID string, op *AgentBulkOperation) error
+	GetAgentBulkOperation(ctx context.Context, tenantID, operationID string) (*AgentBulkOperation, error)
+	ListAgentBulkOperations(ctx context.Context, tenantID string, limit int) ([]AgentBulkOperation, error)
+	RollbackAgentBulkOperation(ctx context.Context, tenantID, operationID, actor string, now time.Time) (*AgentBulkOperation, error)
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error)
 	InsertAuditLog(ctx context.Context, al *AuditLog) error
@@ -3076,6 +3080,45 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_groups_tenant_name
 CREATE INDEX IF NOT EXISTS idx_agent_groups_tenant_priority
   ON agent_groups(tenant_id, priority, name);
 `},
+	{124, "Tenant agent-group bulk operations with progress and rollback", `
+CREATE TABLE IF NOT EXISTS agent_bulk_operations (
+  operation_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  group_id TEXT NOT NULL DEFAULT '',
+  group_name TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  profile_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued',
+  actor TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ,
+  rolled_back_at TIMESTAMPTZ,
+  rollback_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_agent_bulk_ops_tenant
+  ON agent_bulk_operations(tenant_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS agent_bulk_operation_items (
+  item_id BIGSERIAL PRIMARY KEY,
+  operation_id UUID NOT NULL REFERENCES agent_bulk_operations(operation_id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  host_uuid TEXT NOT NULL,
+  hostname TEXT NOT NULL DEFAULT '',
+  command_id TEXT NOT NULL DEFAULT '',
+  previous_profile_id TEXT NOT NULL DEFAULT '',
+  previous_profile_set BOOLEAN NOT NULL DEFAULT FALSE,
+  result_profile_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued',
+  error TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(operation_id, host_uuid)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_bulk_items_op
+  ON agent_bulk_operation_items(operation_id, item_id);
+CREATE INDEX IF NOT EXISTS idx_agent_bulk_items_command
+  ON agent_bulk_operation_items(command_id) WHERE command_id <> '';
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4834,6 +4877,52 @@ type AgentGroupMember struct {
 	BusinessService string   `json:"business_service,omitempty"`
 	Criticality     string   `json:"criticality,omitempty"`
 	Tags            []string `json:"tags"`
+}
+
+var (
+	ErrBulkOperationNotRollbackable   = errors.New("bulk operation cannot be rolled back")
+	ErrBulkOperationAlreadyRolledBack = errors.New("bulk operation already rolled back")
+)
+
+// AgentBulkOperation is a tenant-scoped bulk action applied to all members of
+// an agent group. Scan actions enqueue per-agent scan-control commands; the
+// assign-profile action updates direct profile mappings and records the prior
+// mapping for rollback. Progress is derived from item/command state on read.
+type AgentBulkOperation struct {
+	OperationID     string                   `json:"operation_id"`
+	TenantID        string                   `json:"tenant_id,omitempty"`
+	GroupID         string                   `json:"group_id"`
+	GroupName       string                   `json:"group_name,omitempty"`
+	Action          string                   `json:"action"`
+	ProfileID       string                   `json:"profile_id,omitempty"`
+	Status          string                   `json:"status"`
+	Actor           string                   `json:"actor,omitempty"`
+	TotalItems      int                      `json:"total_items"`
+	CompletedItems  int                      `json:"completed_items"`
+	FailedItems     int                      `json:"failed_items"`
+	PendingItems    int                      `json:"pending_items"`
+	RolledBackItems int                      `json:"rolled_back_items"`
+	Items           []AgentBulkOperationItem `json:"items,omitempty"`
+	CreatedAt       time.Time                `json:"created_at"`
+	UpdatedAt       time.Time                `json:"updated_at"`
+	CompletedAt     *time.Time               `json:"completed_at,omitempty"`
+	RolledBackAt    *time.Time               `json:"rolled_back_at,omitempty"`
+	RollbackBy      string                   `json:"rollback_by,omitempty"`
+}
+
+// AgentBulkOperationItem tracks one agent's participation in a bulk operation.
+type AgentBulkOperationItem struct {
+	ItemID             int64     `json:"item_id,omitempty"`
+	OperationID        string    `json:"operation_id,omitempty"`
+	HostUUID           string    `json:"host_uuid"`
+	Hostname           string    `json:"hostname,omitempty"`
+	CommandID          string    `json:"command_id,omitempty"`
+	Status             string    `json:"status"`
+	Error              string    `json:"error,omitempty"`
+	PreviousProfileID  string    `json:"previous_profile_id,omitempty"`
+	PreviousProfileSet bool      `json:"previous_profile_set,omitempty"`
+	ResultProfileID    string    `json:"result_profile_id,omitempty"`
+	UpdatedAt          time.Time `json:"updated_at,omitempty"`
 }
 
 type AuditLog struct {
@@ -7793,6 +7882,8 @@ type TenantDataExport struct {
 	FleetConfigs              json.RawMessage `json:"fleet_configs"`
 	ConfigProfiles            json.RawMessage `json:"config_profiles"`
 	AgentGroups               json.RawMessage `json:"agent_groups"`
+	AgentBulkOperations       json.RawMessage `json:"agent_bulk_operations"`
+	AgentBulkOperationItems   json.RawMessage `json:"agent_bulk_operation_items"`
 	RetentionPolicies         json.RawMessage `json:"fleet_retention_policies"`
 	ComplianceExceptions      json.RawMessage `json:"compliance_exceptions"`
 	WavePlans                 json.RawMessage `json:"wave_plans"`
@@ -7917,6 +8008,8 @@ ORDER BY username, tenant_id`, nil},
 		{&out.FleetConfigs, `SELECT * FROM fleet_configs WHERE tenant_id=$1`, []string{"llm_api_key"}},
 		{&out.ConfigProfiles, `SELECT * FROM config_profiles WHERE tenant_id=$1 ORDER BY name`, []string{"llm_api_key"}},
 		{&out.AgentGroups, `SELECT * FROM agent_groups WHERE tenant_id=$1 ORDER BY priority, name`, nil},
+		{&out.AgentBulkOperations, `SELECT * FROM agent_bulk_operations WHERE tenant_id=$1 ORDER BY created_at DESC, operation_id`, nil},
+		{&out.AgentBulkOperationItems, `SELECT * FROM agent_bulk_operation_items WHERE tenant_id=$1 ORDER BY operation_id, item_id`, nil},
 		{&out.RetentionPolicies, `SELECT * FROM fleet_retention_policies WHERE tenant_id=$1`, nil},
 		{&out.ComplianceExceptions, `SELECT * FROM compliance_exceptions WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.WavePlans, `SELECT * FROM wave_plans WHERE tenant_id=$1 ORDER BY created_at`, nil},
@@ -8014,6 +8107,8 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"fleet_webhooks", `DELETE FROM fleet_webhooks WHERE tenant_id=$1`},
 		{"compliance_exceptions", `DELETE FROM compliance_exceptions WHERE tenant_id=$1`},
 		{"wave_plans", `DELETE FROM wave_plans WHERE tenant_id=$1`},
+		{"agent_bulk_operation_items", `DELETE FROM agent_bulk_operation_items WHERE tenant_id=$1`},
+		{"agent_bulk_operations", `DELETE FROM agent_bulk_operations WHERE tenant_id=$1`},
 		{"agent_groups", `DELETE FROM agent_groups WHERE tenant_id=$1`},
 		{"config_profiles", `DELETE FROM config_profiles WHERE tenant_id=$1`},
 		{"fleet_configs", `DELETE FROM fleet_configs WHERE tenant_id=$1`},
@@ -9512,6 +9607,359 @@ ORDER BY a.hostname, a.host_uuid`, tenantID)
 		}
 	}
 	return out, rows.Err()
+}
+
+const agentBulkOperationColumns = `operation_id::text, tenant_id, group_id, group_name, action, profile_id, status, actor,
+created_at, updated_at, completed_at, rolled_back_at, rollback_by`
+
+type agentBulkRowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanAgentBulkOperation(row agentBulkRowScanner) (*AgentBulkOperation, error) {
+	var op AgentBulkOperation
+	if err := row.Scan(&op.OperationID, &op.TenantID, &op.GroupID, &op.GroupName, &op.Action, &op.ProfileID,
+		&op.Status, &op.Actor, &op.CreatedAt, &op.UpdatedAt, &op.CompletedAt, &op.RolledBackAt, &op.RollbackBy); err != nil {
+		return nil, err
+	}
+	return &op, nil
+}
+
+// CreateAgentBulkOperation persists an operation and its per-agent items in
+// one transaction. Scan actions enqueue durable janus-agent control commands;
+// assign-profile updates direct profile mappings while recording the prior
+// mapping for later rollback.
+func (p *Postgres) CreateAgentBulkOperation(ctx context.Context, tenantID string, op *AgentBulkOperation) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if len(op.Items) == 0 {
+		return errors.New("bulk operation has no items")
+	}
+	if op.OperationID == "" {
+		op.OperationID = uuid.NewString()
+	}
+	now := time.Now().UTC()
+	initialStatus := "queued"
+	assignProfile := op.Action == "assign-profile"
+	if assignProfile {
+		initialStatus = "completed"
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_bulk_operations
+(operation_id, tenant_id, group_id, group_name, action, profile_id, status, actor, created_at, updated_at)
+VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
+		op.OperationID, tenantID, op.GroupID, op.GroupName, op.Action, op.ProfileID, initialStatus, op.Actor, now); err != nil {
+		return err
+	}
+	for i := range op.Items {
+		item := &op.Items[i]
+		item.OperationID = op.OperationID
+		item.Error = ""
+		if assignProfile {
+			var prev string
+			err := tx.QueryRow(ctx, `SELECT m.profile_id
+FROM agent_profile_mappings m
+JOIN assets a ON a.host_uuid = m.host_uuid
+JOIN config_profiles p ON p.profile_id = m.profile_id
+WHERE m.host_uuid=$1 AND a.tenant_id=$2 AND p.tenant_id=$2`, item.HostUUID, tenantID).Scan(&prev)
+			if err == nil {
+				item.PreviousProfileID = prev
+				item.PreviousProfileSet = true
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `INSERT INTO agent_profile_mappings (host_uuid, profile_id, mapped_at)
+SELECT $1,$2,$3
+WHERE EXISTS (SELECT 1 FROM assets WHERE host_uuid=$1 AND tenant_id=$4)
+  AND EXISTS (SELECT 1 FROM config_profiles WHERE profile_id=$2 AND tenant_id=$4)
+ON CONFLICT (host_uuid) DO UPDATE SET profile_id=EXCLUDED.profile_id, mapped_at=EXCLUDED.mapped_at`,
+				item.HostUUID, op.ProfileID, now, tenantID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return pgx.ErrNoRows
+			}
+			item.ResultProfileID = op.ProfileID
+			item.Status = "completed"
+			item.CommandID = ""
+		} else {
+			if item.CommandID == "" {
+				item.CommandID = uuid.NewString()
+			}
+			cmd := &pb.MigrationCommand{
+				CommandId:        item.CommandID,
+				HostUuid:         item.HostUUID,
+				TargetService:    "janus-agent",
+				MigrationProfile: op.Action,
+				DryRun:           false,
+			}
+			raw, jerr := json.Marshal(cmd)
+			if jerr != nil {
+				return jerr
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO agent_commands (command_id, host_uuid, command_payload, status)
+VALUES ($1,$2,$3::jsonb,'queued') ON CONFLICT (command_id) DO NOTHING`, item.CommandID, item.HostUUID, string(raw)); err != nil {
+				return err
+			}
+			item.Status = "queued"
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO agent_bulk_operation_items
+(operation_id, tenant_id, host_uuid, hostname, command_id, previous_profile_id, previous_profile_set,
+ result_profile_id, status, error, created_at, updated_at)
+VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING item_id`,
+			op.OperationID, tenantID, item.HostUUID, item.Hostname, item.CommandID,
+			item.PreviousProfileID, item.PreviousProfileSet, item.ResultProfileID,
+			item.Status, item.Error, now).Scan(&item.ItemID); err != nil {
+			return err
+		}
+		item.UpdatedAt = now
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	op.TenantID = tenantID
+	op.Status = initialStatus
+	op.CreatedAt = now
+	op.UpdatedAt = now
+	if assignProfile {
+		op.CompletedAt = &now
+	}
+	return nil
+}
+
+func (p *Postgres) hydrateAgentBulkOperation(ctx context.Context, tenantID string, op *AgentBulkOperation, includeItems bool) error {
+	rows, err := p.pool.Query(ctx, `SELECT i.item_id, i.host_uuid, i.hostname, i.command_id, i.status, i.error,
+  i.previous_profile_id, i.previous_profile_set, i.result_profile_id, i.updated_at,
+  COALESCE(c.status,''), COALESCE(c.output,'')
+FROM agent_bulk_operation_items i
+LEFT JOIN agent_commands c ON c.command_id = i.command_id AND i.command_id <> ''
+WHERE i.operation_id::text=$1 AND i.tenant_id=$2
+ORDER BY i.item_id`, op.OperationID, tenantID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	items := []AgentBulkOperationItem{}
+	for rows.Next() {
+		var item AgentBulkOperationItem
+		var cmdStatus, cmdOutput string
+		if err := rows.Scan(&item.ItemID, &item.HostUUID, &item.Hostname, &item.CommandID, &item.Status, &item.Error,
+			&item.PreviousProfileID, &item.PreviousProfileSet, &item.ResultProfileID, &item.UpdatedAt,
+			&cmdStatus, &cmdOutput); err != nil {
+			return err
+		}
+		item.OperationID = op.OperationID
+		if item.CommandID != "" && item.Status == "queued" {
+			switch cmdStatus {
+			case "delivered":
+				item.Status = "delivered"
+			case "executing":
+				item.Status = "executing"
+			case "completed":
+				item.Status = "completed"
+			case "failed":
+				item.Status = "failed"
+				item.Error = cmdOutput
+			}
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	total := len(items)
+	completed, failed, pending, rolledBack := 0, 0, 0, 0
+	anyStarted := false
+	for _, item := range items {
+		switch item.Status {
+		case "completed":
+			completed++
+			anyStarted = true
+		case "failed", "rollback_failed":
+			failed++
+			anyStarted = true
+		case "rolled_back":
+			rolledBack++
+			anyStarted = true
+		case "queued", "":
+			pending++
+		default:
+			pending++
+			anyStarted = true
+		}
+	}
+	op.TotalItems = total
+	op.CompletedItems = completed
+	op.FailedItems = failed
+	op.PendingItems = pending
+	op.RolledBackItems = rolledBack
+	switch {
+	case op.RolledBackAt != nil:
+		if failed > 0 {
+			op.Status = "rollback_partial"
+		} else {
+			op.Status = "rolled_back"
+		}
+	case total > 0 && completed == total:
+		op.Status = "completed"
+	case total > 0 && failed == total:
+		op.Status = "failed"
+	case total > 0 && pending == 0:
+		op.Status = "partially_completed"
+	case anyStarted || completed > 0 || failed > 0:
+		op.Status = "in_progress"
+	default:
+		op.Status = "queued"
+	}
+	if (op.Status == "completed" || op.Status == "partially_completed" || op.Status == "failed") && op.CompletedAt == nil {
+		t := op.UpdatedAt
+		op.CompletedAt = &t
+	}
+	if includeItems {
+		op.Items = items
+	} else {
+		op.Items = nil
+	}
+	return nil
+}
+
+func (p *Postgres) GetAgentBulkOperation(ctx context.Context, tenantID, operationID string) (*AgentBulkOperation, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	row := p.pool.QueryRow(ctx, `SELECT `+agentBulkOperationColumns+`
+FROM agent_bulk_operations WHERE tenant_id=$1 AND operation_id::text=$2`, tenantID, operationID)
+	op, err := scanAgentBulkOperation(row)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.hydrateAgentBulkOperation(ctx, tenantID, op, true); err != nil {
+		return nil, err
+	}
+	return op, nil
+}
+
+func (p *Postgres) ListAgentBulkOperations(ctx context.Context, tenantID string, limit int) ([]AgentBulkOperation, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := p.pool.Query(ctx, `SELECT `+agentBulkOperationColumns+`
+FROM agent_bulk_operations WHERE tenant_id=$1 ORDER BY created_at DESC, operation_id DESC LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	ops := []AgentBulkOperation{}
+	for rows.Next() {
+		op, err := scanAgentBulkOperation(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ops = append(ops, *op)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for i := range ops {
+		if err := p.hydrateAgentBulkOperation(ctx, tenantID, &ops[i], false); err != nil {
+			return nil, err
+		}
+	}
+	return ops, nil
+}
+
+// RollbackAgentBulkOperation restores the direct profile mappings captured by
+// an assign-profile operation. If a mapping was changed after the operation or
+// a previous profile/asset was deleted, that item is marked rollback_failed
+// while other items are still restored.
+func (p *Postgres) RollbackAgentBulkOperation(ctx context.Context, tenantID, operationID, actor string, now time.Time) (*AgentBulkOperation, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	op, err := p.GetAgentBulkOperation(ctx, tenantID, operationID)
+	if err != nil {
+		return nil, err
+	}
+	if op.Action != "assign-profile" {
+		return nil, ErrBulkOperationNotRollbackable
+	}
+	if op.RolledBackAt != nil {
+		return nil, ErrBulkOperationAlreadyRolledBack
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for i := range op.Items {
+		item := &op.Items[i]
+		status := "rolled_back"
+		errMsg := ""
+		var current string
+		curErr := tx.QueryRow(ctx, `SELECT m.profile_id
+FROM agent_profile_mappings m JOIN assets a ON a.host_uuid = m.host_uuid
+WHERE m.host_uuid=$1 AND a.tenant_id=$2`, item.HostUUID, tenantID).Scan(&current)
+		if curErr != nil && !errors.Is(curErr, pgx.ErrNoRows) {
+			return nil, curErr
+		}
+		if curErr == nil && current != op.ProfileID {
+			status = "rollback_failed"
+			errMsg = "profile mapping changed since operation"
+		} else if item.PreviousProfileSet {
+			var assetOK, profileOK bool
+			if err := tx.QueryRow(ctx, `SELECT
+EXISTS (SELECT 1 FROM assets WHERE host_uuid=$1 AND tenant_id=$3),
+EXISTS (SELECT 1 FROM config_profiles WHERE profile_id=$2 AND tenant_id=$3)`,
+				item.HostUUID, item.PreviousProfileID, tenantID).Scan(&assetOK, &profileOK); err != nil {
+				return nil, err
+			}
+			if !assetOK || !profileOK {
+				status = "rollback_failed"
+				errMsg = "previous profile or asset no longer exists in tenant"
+			} else if _, err := tx.Exec(ctx, `INSERT INTO agent_profile_mappings (host_uuid, profile_id, mapped_at)
+VALUES ($1,$2,$3)
+ON CONFLICT (host_uuid) DO UPDATE SET profile_id=EXCLUDED.profile_id, mapped_at=EXCLUDED.mapped_at`,
+				item.HostUUID, item.PreviousProfileID, now); err != nil {
+				return nil, err
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `DELETE FROM agent_profile_mappings
+WHERE host_uuid=$1 AND host_uuid IN (SELECT host_uuid FROM assets WHERE tenant_id=$2)`, item.HostUUID, tenantID); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent_bulk_operation_items
+SET status=$3, error=$4, updated_at=$5
+WHERE operation_id::text=$1 AND tenant_id=$2 AND host_uuid=$6`,
+			operationID, tenantID, status, errMsg, now, item.HostUUID); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE agent_bulk_operations
+SET rolled_back_at=$3, rollback_by=$4, updated_at=$3
+WHERE operation_id::text=$1 AND tenant_id=$2`, operationID, tenantID, now, actor); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return p.GetAgentBulkOperation(ctx, tenantID, operationID)
 }
 
 // ---------------------------------------------------------------------------

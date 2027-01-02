@@ -4753,6 +4753,73 @@ paths:
                     items: { $ref: '#/components/schemas/AgentGroupMember' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Group not found in caller tenant }
+  /api/fleet/groups/bulk:
+    post:
+      tags: [Fleet & inventory]
+      summary: Apply a bulk action to every current member of a tenant agent group (operator/admin; audit FLEET_BULK_OPERATION_CREATE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [group_id, action]
+              properties:
+                group_id: { type: string }
+                action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, assign-profile] }
+                profile_id: { type: string, description: Required for assign-profile; must belong to caller tenant }
+      responses:
+        '202':
+          description: Operation accepted with per-agent items, command IDs (scan actions) or completed profile mappings (assign-profile)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentBulkOperation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Agent group or profile not found in caller tenant }
+        '409': { description: Group has no matching agents or exceeds 1000 members per operation }
+  /api/fleet/bulk-operations:
+    get:
+      tags: [Fleet & inventory]
+      summary: List tenant bulk operations newest first with derived progress counts (items omitted)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Bulk operations with status/progress
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AgentBulkOperation' }
+  /api/fleet/bulk-operations/{operation_id}:
+    get:
+      tags: [Fleet & inventory]
+      summary: Get one tenant bulk operation with per-agent items and derived command/rollback status
+      parameters: [ { name: operation_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+      responses:
+        '200':
+          description: Bulk operation with items
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentBulkOperation' }
+        '404': { description: Operation not found in caller tenant }
+  /api/fleet/bulk-operations/{operation_id}/rollback:
+    post:
+      tags: [Fleet & inventory]
+      summary: Roll back an assign-profile bulk operation to captured previous mappings (operator/admin; audit FLEET_BULK_OPERATION_ROLLBACK)
+      parameters: [ { name: operation_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+      responses:
+        '200':
+          description: Updated operation (rolled_back or rollback_partial with per-item rollback_failed reasons)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentBulkOperation' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Operation not found in caller tenant }
+        '409': { description: Operation is not a profile assignment or was already rolled back }
   /api/report/compliance:
     get:
       tags: [Policies & compliance]
@@ -5662,6 +5729,42 @@ components:
         business_service: { type: string }
         criticality: { type: string }
         tags: { type: array, items: { type: string } }
+    AgentBulkOperationItem:
+      type: object
+      properties:
+        item_id: { type: integer }
+        host_uuid: { type: string }
+        hostname: { type: string }
+        command_id: { type: string, description: Durable janus-agent control command for scan actions }
+        status: { type: string, enum: [queued, delivered, executing, completed, failed, rolled_back, rollback_failed] }
+        error: { type: string }
+        previous_profile_id: { type: string }
+        previous_profile_set: { type: boolean }
+        result_profile_id: { type: string }
+        updated_at: { type: string, format: date-time }
+    AgentBulkOperation:
+      type: object
+      properties:
+        operation_id: { type: string, format: uuid }
+        group_id: { type: string }
+        group_name: { type: string }
+        action: { type: string, enum: [scan-now, scan-pause, scan-resume, scan-cancel, assign-profile] }
+        profile_id: { type: string }
+        status: { type: string, enum: [queued, in_progress, completed, partially_completed, failed, rolled_back, rollback_partial] }
+        actor: { type: string }
+        total_items: { type: integer }
+        completed_items: { type: integer }
+        failed_items: { type: integer }
+        pending_items: { type: integer }
+        rolled_back_items: { type: integer }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AgentBulkOperationItem' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        rolled_back_at: { type: string, format: date-time }
+        rollback_by: { type: string }
     CrisisNotifyOutcome:
       type: object
       properties:

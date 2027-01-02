@@ -2,8 +2,11 @@ import { expect, test } from "@playwright/test";
 
 test("agent groups create, preview, edit and delete with config inheritance", async ({ page }) => {
   let groups: Array<Record<string, unknown>> = [];
+  let bulkOps: Array<Record<string, unknown>> = [];
   const posts: Array<Record<string, unknown>> = [];
   const deletes: string[] = [];
+  const bulkPosts: Array<Record<string, unknown>> = [];
+  const rollbacks: string[] = [];
   let failNextCreate = false;
 
   await page.route("**/api/**", route => {
@@ -41,6 +44,43 @@ test("agent groups create, preview, edit and delete with config inheritance", as
           { profile_id: "p-high", name: "High Security", exclude_dirs: "node_modules", min_key_size: 4096, scan_schedule: "hourly", llm_api_url: "https://llm.example/v1" },
         ],
       });
+    }
+    if (path === "/api/fleet/groups/bulk" && request.method() === "POST") {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      bulkPosts.push(body);
+      const scan = body.action === "scan-now";
+      const op = {
+        operation_id: scan ? "op-1" : "op-2",
+        group_id: body.group_id,
+        group_name: "Finance Windows Servers",
+        action: body.action,
+        profile_id: body.profile_id,
+        status: scan ? "queued" : "completed",
+        total_items: 1,
+        completed_items: scan ? 0 : 1,
+        failed_items: 0,
+        pending_items: scan ? 1 : 0,
+        rolled_back_items: 0,
+      };
+      bulkOps = [op, ...bulkOps];
+      return route.fulfill({ status: 202, json: op });
+    }
+    if (path === "/api/fleet/bulk-operations" && request.method() === "GET") {
+      return route.fulfill({ status: 200, headers: { "X-Total-Count": String(bulkOps.length) }, json: bulkOps });
+    }
+    if (path.startsWith("/api/fleet/bulk-operations/") && path.endsWith("/rollback") && request.method() === "POST") {
+      const id = path.split("/")[4];
+      rollbacks.push(id);
+      let rolled: Record<string, unknown> = {};
+      bulkOps = bulkOps.map(op => {
+        if (op.operation_id !== id) return op;
+        rolled = {
+          ...op, status: "rolled_back", completed_items: 0, pending_items: 0,
+          rolled_back_items: op.total_items, rolled_back_at: "2027-07-01T10:00:00Z",
+        };
+        return rolled;
+      });
+      return route.fulfill({ status: 200, json: rolled });
     }
     if (path === "/api/fleet/groups" && request.method() === "GET") {
       return route.fulfill({ status: 200, headers: { "X-Total-Count": String(groups.length) }, json: groups });
@@ -147,6 +187,27 @@ test("agent groups create, preview, edit and delete with config inheritance", as
   expect(posts).toHaveLength(2);
   expect(posts[1]).toMatchObject({ group_id: "grp-1", priority: 40, enabled: false });
   await expect(list).toContainText("(priority 40, disabled)");
+
+  // Group-targeted bulk operations: rescan and profile assignment with rollback.
+  await panel.getByRole("button", { name: "Bulk rescan" }).click();
+  await expect(panel.getByRole("status")).toContainText(
+    "Bulk scan-now (op-1) for Finance Windows Servers: queued — 1 agent(s), 0 completed, 0 failed, 1 pending.",
+  );
+  expect(bulkPosts[0]).toEqual({ group_id: "grp-1", action: "scan-now" });
+  const bulkPanel = panel.getByTestId("fleet-bulk-operations");
+  await expect(bulkPanel).toContainText("scan-now · Finance Windows Servers · queued · 0/1 completed, 1 pending");
+
+  await panel.getByRole("button", { name: "Apply profile to members" }).click();
+  await expect(panel.getByRole("status")).toContainText(
+    "Bulk assign-profile (op-2) for Finance Windows Servers: completed — 1 agent(s), 1 completed, 0 failed, 0 pending.",
+  );
+  expect(bulkPosts[1]).toEqual({ group_id: "grp-1", action: "assign-profile", profile_id: "p-high" });
+  await expect(bulkPanel).toContainText("assign-profile · Finance Windows Servers · completed · 1/1 completed");
+  await bulkPanel.getByRole("button", { name: "Rollback" }).click();
+  await expect(panel.getByRole("status")).toContainText("Rollback op-2: rolled_back — 1 restored, 0 failed.");
+  expect(rollbacks).toEqual(["op-2"]);
+  await expect(bulkPanel).toContainText("rolled_back · 0/1 completed, 1 rolled back");
+  await expect(bulkPanel.getByRole("button", { name: "Rollback" })).toHaveCount(0);
 
   await panel.getByRole("button", { name: "Delete group Finance Windows Servers" }).click();
   await expect(panel.getByRole("status")).toContainText("Deleted agent group Finance Windows Servers.");

@@ -177,7 +177,7 @@ transactionally; new migrations are appended to the `migrations` slice in `store
 |------|--------|
 | Inventory | `assets` (agents + heartbeat telemetry; `tenant_id` per WP-020), `telemetry_payloads` (raw CBOM as JSONB), `crypto_findings` (deduplicated, UNIQUE on `asset_ref, algorithm, policy_rule_id`); `pg_trgm` GIN indexes (schema 66) accelerate global search across assets/findings/components/certificates |
 | Migration | `migration_transactions` (command lifecycle) |
-| Fleet | `fleet_configs`, `config_profiles`, `agent_profile_mappings`, `agent_groups` (tenant static/dynamic groups with profile inheritance) |
+| Fleet | `fleet_configs`, `config_profiles`, `agent_profile_mappings`, `agent_groups` (tenant static/dynamic groups with profile inheritance), `agent_bulk_operations` / `agent_bulk_operation_items` (group-targeted bulk actions, command progress, profile rollback) |
 | Identity & tenancy | `agent_credentials` (per-agent identity + `tenant_id`, WP-029/WP-020), `tenants` (WP-020) |
 | Governance | `audit_logs`, `finding_lifecycle_events`, `compliance_exceptions`, diagnostics, webhooks (+ failure tracking), retention |
 | Settings | `advanced_settings` (JSONB, admin-configurable) |
@@ -239,7 +239,7 @@ per-agent HMAC token.
 | POST | `/api/policies/active` | op/admin | Switch active profile (WS broadcast) |
 | GET/POST | `/api/policies/{version}/revisions[/{id}]`, `/diff`, `/rollback`, `/api/policies/dry-run` | op/admin | Tenant policy revision history/diff/rollback and offline impact preview against latest stored telemetry |
 | GET | `/api/policy/rules`, `/api/policy/rules/{id}` | — | Policy rule catalog |
-| GET/POST/DELETE | `/api/fleet/config`, `/api/fleet/profiles`, `/api/fleet/profiles/mapping`, `/api/fleet/groups`, `/api/fleet/groups/members` | — | Fleet config + profile CRUD + agent mapping + agent groups and membership preview (effective config inherits tenant defaults → groups → direct profile) |
+| GET/POST/DELETE | `/api/fleet/config`, `/api/fleet/profiles`, `/api/fleet/profiles/mapping`, `/api/fleet/groups`, `/api/fleet/groups/members`, `/api/fleet/groups/bulk`, `/api/fleet/bulk-operations[/{id}[/rollback]]` | — | Fleet config + profile CRUD + agent mapping + agent groups/membership preview + group-targeted bulk scan controls and profile assignment/rollback (effective config inherits tenant defaults → groups → direct profile) |
 | GET | `/api/scan-config/schema` | — | Canonical scan-parameter schema |
 | GET/POST/DELETE | `/api/webhooks` | - / op/admin | tenant-scoped SIEM webhook management |
 | GET/POST/PUT/DELETE | `/api/notifications/routes[/{id}]` | - / op/admin | tenant notification routes (masked secrets, severity/dedup/quiet hours) |
