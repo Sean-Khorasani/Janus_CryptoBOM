@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, RefreshCw } from "lucide-react";
 import { errorMessage } from "../apiError";
+import { useFormat, useI18n } from "../i18n";
 
 type OnboardingStep = {
   id: string;
@@ -31,14 +32,9 @@ const statusClass: Record<string, string> = {
   optional: "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]",
 };
 
-const statusLabel: Record<string, string> = {
-  complete: "Complete",
-  attention: "Needs attention",
-  pending: "Pending",
-  optional: "Optional",
-};
-
 export function AdminSetupPanel() {
+  const { formatNumber } = useFormat();
+  const { t, tf } = useI18n();
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -50,10 +46,10 @@ export function AdminSetupPanel() {
       const response = await fetch("/api/admin/onboarding-status", { headers: authHeaders() });
       if (!response.ok) throw new Error(await errorMessage(response));
       const data = (await response.json()) as OnboardingStatus;
-      if (!data || !Array.isArray(data.steps)) throw new Error("Unexpected onboarding status response");
+      if (!data || !Array.isArray(data.steps)) throw new Error(t("admin_setup.unexpected"));
       setStatus(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load setup checklist");
+      setError(err instanceof Error ? err.message : t("admin_setup.load_failed"));
     } finally {
       setLoading(false);
     }
@@ -69,10 +65,10 @@ export function AdminSetupPanel() {
         <div>
           <h3 id="admin-setup-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
             <CheckCircle2 size={15} aria-hidden="true" />
-            Guided setup checklist
+            {t("admin_setup.title")}
           </h3>
           <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-            Day-1 readiness checks for database, secrets, transport TLS, SSO, agents and audit integrity. No secret values are returned.
+            {t("admin_setup.description")}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -84,7 +80,7 @@ export function AdminSetupPanel() {
                   : "bg-[#f5f0dd] text-[#725600] dark:bg-[#382f14] dark:text-[#fbbf24]"
               }`}
             >
-              {status.ready ? "Required steps complete" : "Setup in progress"}
+              {status.ready ? t("admin_setup.ready") : t("admin_setup.in_progress")}
             </span>
           )}
           <button
@@ -94,12 +90,12 @@ export function AdminSetupPanel() {
             disabled={loading}
           >
             <RefreshCw size={13} aria-hidden="true" />
-            Refresh setup checklist
+            {t("admin_setup.refresh")}
           </button>
         </div>
       </div>
 
-      {loading && !status && <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading setup checklist...</p>}
+      {loading && !status && <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("admin_setup.loading")}</p>}
       {error && (
         <div role="alert" className="mt-3 rounded bg-[#fdecec] px-3 py-2 text-xs text-[#8b1d27] dark:bg-[#3a181c] dark:text-[#f87171]">
           {error}
@@ -108,9 +104,9 @@ export function AdminSetupPanel() {
       {status && (
         <>
           <p className="mt-3 text-xs text-[#4d594f] dark:text-[#a8bbab]">
-            {status.completed} of {status.total} checklist steps complete for tenant <span className="font-mono">{status.tenant_id}</span>.
+            {tf("admin_setup.progress", { completed: formatNumber(status.completed), total: formatNumber(status.total), tenant: status.tenant_id })}
           </p>
-          <ol className="mt-3 space-y-2" aria-label="Setup checklist steps">
+          <ol className="mt-3 space-y-2" aria-label={t("admin_setup.steps_aria")}>
             {status.steps.map(step => (
               <li
                 key={step.id}
@@ -120,11 +116,11 @@ export function AdminSetupPanel() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium dark:text-[#e8ede9]">{step.title}</span>
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${statusClass[step.status] || statusClass.optional}`}>
-                      {statusLabel[step.status] || step.status}
+                      {t(`admin_setup.status_${step.status}`, step.status)}
                     </span>
                     {step.optional && step.status !== "optional" && (
                       <span className="rounded bg-[#edf1ea] px-1.5 py-0.5 text-[10px] text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]">
-                        optional
+                        {t("admin_setup.status_optional")}
                       </span>
                     )}
                   </div>
@@ -134,9 +130,9 @@ export function AdminSetupPanel() {
                   <a
                     className="shrink-0 font-medium text-[#17603a] underline dark:text-[#4ade80]"
                     href={step.action}
-                    aria-label={`Go to ${step.title} section`}
+                    aria-label={tf("admin_setup.go_to", { title: step.title })}
                   >
-                    Open section
+                    {t("admin_setup.open_section")}
                   </a>
                 )}
               </li>

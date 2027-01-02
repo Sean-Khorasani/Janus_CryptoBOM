@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Admin guided setup checklist and tenant data encryption key panel
+  localization (JT-058): translated `AdminSetupPanel` title/description,
+  ready/in-progress badge, refresh/loading states, localized checklist
+  progress counts with tenant slot, list aria label, status labels
+  (complete/attention/pending/optional), optional badge, localized step link
+  aria and open-section action; translated `TenantDataKeyPanel` title/
+  description, refresh/rotate/confirm/cancel actions and confirmation dialog
+  body/aria, active-key/created/key-count labels with localized digits and
+  dates, localized key table aria/headers/status values/loading/empty states,
+  rotation success/previous-key-retained notice and load/rotation error
+  messages with 38 new keys across `en`/`fa`/`zh`/`es` plus typed union
+  (server-provided onboarding steps and key IDs remain API-defined). Tests:
+  `ui/tests/i18n-admin-setup.spec.ts` covers en/fa/es/zh panel content,
+  rotation confirmation/status path, localized counts and non-admin notice
+  with Persian axe serious/critical zero; existing admin setup/tenant key
+  specs pass; build entry 246.3 KB gzip / all JS 283.4 KB within budgets.
+  Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Settings & Admin feature-flag, demo-data and security-health panel
   localization (JT-058): translated `AdminFeatureFlagsPanel`,
   `AdminDemoDataPanel` and `AdminSecurityHealthPanel` headings/descriptions,
