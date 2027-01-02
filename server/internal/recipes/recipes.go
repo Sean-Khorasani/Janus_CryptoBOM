@@ -22,6 +22,7 @@ const (
 	IDApacheTLSCiphers   = "apache.tls_ciphers"
 	IDSSHHardening       = "ssh.sshd_crypto_hardening"
 	IDJavaSecurity       = "java.security_hardening"
+	IDOpenSSLConfig      = "openssl.config_hardening"
 	IDWindowsSchannel    = "windows.schannel_disable_legacy"
 	recipeVersionV1      = 1
 	SchannelRegistryRoot = `HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL`
@@ -38,6 +39,10 @@ const (
 	sshPubkeyAlgorithms            = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
 	javaTLSDisabledAlgorithms      = "SSLv3, TLSv1, TLSv1.1, RC4, DES, MD5withRSA, DH keySize < 1024, EC keySize < 224, 3DES_EDE_CBC, anon, NULL"
 	javaCertpathDisabledAlgorithms = "MD2, MD5, SHA1 jdkCA & usage TLSServer, RSA keySize < 1024, DSA keySize < 1024, EC keySize < 224"
+	opensslSection                 = "system_default_sect"
+	opensslMinProtocol             = "TLSv1.2"
+	opensslHardenedCipherString    = "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1"
+	opensslHardenedCiphersuites    = "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
 )
 
 // RecipeInfo is machine-readable catalog metadata for one deterministic recipe.
@@ -126,6 +131,12 @@ func Catalog() []RecipeInfo {
 			AppliesWhen: "java.security file with a legacy TLS/certpath/cipher or key-size finding",
 		},
 		{
+			ID: IDOpenSSLConfig, Version: recipeVersionV1, Title: "OpenSSL system default TLS hardening",
+			Description: "Update MinProtocol, CipherString and Ciphersuites in the OpenSSL system_default_sect section to disable legacy protocols/ciphers.",
+			Service:     "openssl", PayloadSchema: SchemaV1,
+			AppliesWhen: "openssl.cnf/openssl.conf with system_default_sect and a TLS/cipher finding",
+		},
+		{
 			ID: IDWindowsSchannel, Version: recipeVersionV1, Title: "Windows Schannel legacy protocol/cipher disable",
 			Description: "Apply Schannel registry policy changes disabling SSL 2.0/3.0, TLS 1.0/1.1, RC4, 3DES and DES while enabling TLS 1.2.",
 			Service:     "windows-schannel-policy", PayloadSchema: "janus-schannel-json-v1",
@@ -181,6 +192,15 @@ func javaSecurityParameters() map[string]any {
 	return map[string]any{
 		"tls_disabled_algorithms":      javaTLSDisabledAlgorithms,
 		"certpath_disabled_algorithms": javaCertpathDisabledAlgorithms,
+	}
+}
+
+func opensslParameters() map[string]any {
+	return map[string]any{
+		"section":       opensslSection,
+		"min_protocol":  opensslMinProtocol,
+		"cipher_string": opensslHardenedCipherString,
+		"ciphersuites":  opensslHardenedCiphersuites,
 	}
 }
 
@@ -258,6 +278,19 @@ func Match(f Finding) (Plan, bool) {
 				Title: "OpenSSH crypto hardening", Service: "ssh", ConfigPath: configPath,
 				Summary: "update or add global KexAlgorithms/Ciphers/MACs/HostKeyAlgorithms/PubkeyAcceptedAlgorithms hardening directives",
 				Payload: buildRecipeDocument(IDSSHHardening, sshParameters()),
+			}, true
+		}
+		return Plan{}, false
+	}
+
+	// OpenSSL config files (openssl.cnf / openssl.conf / service openssl).
+	if base == "openssl.cnf" || base == "openssl.conf" || strings.Contains(pathLower, "/ssl/openssl") || f.Service == "openssl" {
+		if hasAny(keywords, "TLS", "SSL", "CIPHER", "PROTOCOL", "MINPROTOCOL", "CIPHERSTRING", "CIPHERSUITES", "DOWNGRADE", "RC4", "3DES", "MD5", "SHA1", "SHA-1", "CBC", "NULL") {
+			return Plan{
+				RecipeID: IDOpenSSLConfig, Version: recipeVersionV1,
+				Title: "OpenSSL system default TLS hardening", Service: "openssl", ConfigPath: configPath,
+				Summary: "set system_default_sect MinProtocol/CipherString/Ciphersuites hardening values",
+				Payload: buildRecipeDocument(IDOpenSSLConfig, opensslParameters()),
 			}, true
 		}
 		return Plan{}, false

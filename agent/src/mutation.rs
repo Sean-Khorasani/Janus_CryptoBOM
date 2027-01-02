@@ -414,6 +414,12 @@ impl MutationEngine {
                 validate_java_security_properties(&content)?;
                 return Ok("java security properties syntax OK".to_string());
             }
+            "openssl" => {
+                let content = fs::read_to_string(config_path)
+                    .with_context(|| format!("read {} for validation", config_path.display()))?;
+                validate_openssl_config(&content)?;
+                return Ok("openssl configuration syntax OK".to_string());
+            }
             "nginx" => vec![("nginx", vec!["-t".into(), "-c".into(), config_path_display])],
             "apache" => vec![
                 ("apachectl", vec!["configtest".into()]),
@@ -427,35 +433,40 @@ impl MutationEngine {
     }
 
     async fn reload(&self, service: &str) -> Result<String> {
-        let candidates: Vec<(&str, Vec<String>)> = match service.to_ascii_lowercase().as_str() {
-            "java-security" => {
-                return Ok(
-                    "java security properties written; restart Java processes to apply changes"
+        let candidates: Vec<(&str, Vec<String>)> =
+            match service.to_ascii_lowercase().as_str() {
+                "java-security" => {
+                    return Ok(
+                        "java security properties written; restart Java processes to apply changes"
+                            .to_string(),
+                    )
+                }
+                "openssl" => return Ok(
+                    "openssl configuration written; restart TLS services using it to apply changes"
                         .to_string(),
-                )
-            }
-            "nginx" => vec![
-                ("nginx", vec!["-s".into(), "reload".into()]),
-                ("systemctl", vec!["reload".into(), "nginx".into()]),
-                ("service", vec!["nginx".into(), "reload".into()]),
-            ],
-            "apache" => vec![
-                ("apachectl", vec!["graceful".into()]),
-                ("apache2ctl", vec!["graceful".into()]),
-                ("systemctl", vec!["reload".into(), "apache2".into()]),
-                ("systemctl", vec!["reload".into(), "httpd".into()]),
-            ],
-            "ssh" if cfg!(target_os = "windows") => {
-                vec![("powershell", vec!["Restart-Service".into(), "sshd".into()])]
-            }
-            "ssh" => vec![
-                ("systemctl", vec!["reload".into(), "sshd".into()]),
-                ("systemctl", vec!["reload".into(), "ssh".into()]),
-                ("service", vec!["sshd".into(), "reload".into()]),
-                ("service", vec!["ssh".into(), "reload".into()]),
-            ],
-            other => anyhow::bail!("no reloader for service {other}"),
-        };
+                ),
+                "nginx" => vec![
+                    ("nginx", vec!["-s".into(), "reload".into()]),
+                    ("systemctl", vec!["reload".into(), "nginx".into()]),
+                    ("service", vec!["nginx".into(), "reload".into()]),
+                ],
+                "apache" => vec![
+                    ("apachectl", vec!["graceful".into()]),
+                    ("apache2ctl", vec!["graceful".into()]),
+                    ("systemctl", vec!["reload".into(), "apache2".into()]),
+                    ("systemctl", vec!["reload".into(), "httpd".into()]),
+                ],
+                "ssh" if cfg!(target_os = "windows") => {
+                    vec![("powershell", vec!["Restart-Service".into(), "sshd".into()])]
+                }
+                "ssh" => vec![
+                    ("systemctl", vec!["reload".into(), "sshd".into()]),
+                    ("systemctl", vec!["reload".into(), "ssh".into()]),
+                    ("service", vec!["sshd".into(), "reload".into()]),
+                    ("service", vec!["ssh".into(), "reload".into()]),
+                ],
+                other => anyhow::bail!("no reloader for service {other}"),
+            };
         self.run_adapter_candidates(&candidates).await
     }
 
@@ -649,6 +660,7 @@ fn ensure_supported_service(service: &str) -> Result<()> {
         | "apache"
         | "ssh"
         | "java-security"
+        | "openssl"
         | "windows-trust-store"
         | "windows-schannel-policy" => Ok(()),
         other => anyhow::bail!("no migration adapter for service {other}"),
@@ -688,6 +700,46 @@ fn validate_java_security_properties(content: &str) -> Result<()> {
     }
     if continuation {
         anyhow::bail!("java security properties end with a dangling line continuation");
+    }
+    Ok(())
+}
+
+fn validate_openssl_config(content: &str) -> Result<()> {
+    for (index, raw) in content.lines().enumerate() {
+        let line = raw.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        if let Some(include) = trimmed.strip_prefix(".include") {
+            if include.trim().is_empty() {
+                anyhow::bail!(
+                    "openssl config line {} has an empty .include path",
+                    index + 1
+                );
+            }
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            if !trimmed.ends_with(']')
+                || trimmed.len() < 3
+                || trimmed[1..trimmed.len() - 1].trim().is_empty()
+            {
+                anyhow::bail!(
+                    "openssl config line {} has an invalid section header",
+                    index + 1
+                );
+            }
+            continue;
+        }
+        match line.find('=') {
+            Some(eq) if !line[..eq].trim().is_empty() => {}
+            Some(_) => anyhow::bail!("openssl config line {} has an empty key", index + 1),
+            None => anyhow::bail!(
+                "openssl config line {} is neither a section header nor key = value",
+                index + 1
+            ),
+        }
     }
     Ok(())
 }
@@ -1720,6 +1772,90 @@ mod tests {
             fs::read_dir(&backup_dir).expect("backups").count(),
             before_count
         );
+    }
+
+    #[tokio::test]
+    async fn openssl_config_recipe_dry_run_apply_validate_and_idempotency() {
+        let dir = TestDir::new();
+        let config = dir.0.join("openssl.cnf");
+        let original = "# OpenSSL\r\n[openssl_init]\r\nssl_conf = ssl_sect\r\n[system_default_sect]\r\nMinProtocol = TLSv1\r\nCipherString = DEFAULT:@SECLEVEL=1\r\n";
+        fs::write(&config, original).expect("write openssl.cnf");
+        let engine = active_engine(&dir, "openssl");
+        let payload = r#"{"schema":"janus-recipe-v1","recipe_id":"openssl.config_hardening","version":1,"parameters":{"section":"system_default_sect","min_protocol":"TLSv1.2","cipher_string":"ECDHE+AESGCM:!RC4:!3DES","ciphersuites":"TLS_AES_256_GCM_SHA384"}}"#;
+
+        let dry = engine
+            .execute(signed_command_with_payload(
+                &engine, "openssl", &config, payload, true,
+            ))
+            .await;
+        assert_eq!(
+            dry.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            dry.error_vector
+        );
+        assert!(dry
+            .output
+            .contains("recipe=openssl.config_hardening version=1 changes=true"));
+        assert_eq!(
+            fs::read_to_string(&config).expect("read openssl.cnf"),
+            original
+        );
+        assert!(!dir.0.join("backups").exists(), "dry-run must not back up");
+
+        let active = engine
+            .execute(signed_command_with_payload(
+                &engine, "openssl", &config, payload, false,
+            ))
+            .await;
+        assert_eq!(
+            active.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            active.error_vector
+        );
+        assert!(active.output.contains("migration applied: service=openssl"));
+        assert!(active.output.contains("recipe=openssl.config_hardening"));
+        assert_eq!(
+            fs::read_to_string(&config).expect("read updated openssl.cnf"),
+            "# OpenSSL\r\n[openssl_init]\r\nssl_conf = ssl_sect\r\n[system_default_sect]\r\nMinProtocol = TLSv1.2\r\nCipherString = ECDHE+AESGCM:!RC4:!3DES\r\nCiphersuites = TLS_AES_256_GCM_SHA384\r\n"
+        );
+        let backup_dir = dir.0.join("backups");
+        assert_eq!(fs::read_dir(&backup_dir).expect("backups").count(), 1);
+
+        let idempotent = engine
+            .execute(signed_command_with_payload(
+                &engine, "openssl", &config, payload, false,
+            ))
+            .await;
+        assert_eq!(
+            idempotent.state,
+            MigrationState::Succeeded as i32,
+            "{}",
+            idempotent.error_vector
+        );
+        assert!(idempotent.output.contains("already compliant"));
+        assert_eq!(fs::read_dir(&backup_dir).expect("backups").count(), 1);
+
+        let missing_section = dir.0.join("missing-openssl.cnf");
+        let missing_original = "[openssl_init]\nssl_conf = ssl_sect\n";
+        fs::write(&missing_section, missing_original).expect("write missing section config");
+        let failed = engine
+            .execute(signed_command_with_payload(
+                &engine,
+                "openssl",
+                &missing_section,
+                payload,
+                false,
+            ))
+            .await;
+        assert_eq!(failed.state, MigrationState::Failed as i32);
+        assert!(failed.error_vector.contains("precondition failed"));
+        assert_eq!(
+            fs::read_to_string(&missing_section).expect("read missing section config"),
+            missing_original
+        );
+        assert_eq!(fs::read_dir(&backup_dir).expect("backups").count(), 1);
     }
 
     #[test]

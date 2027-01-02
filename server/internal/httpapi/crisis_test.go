@@ -836,7 +836,7 @@ func TestCrisisScenariosAndAssessHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	if scenariosResp.SchemaVersion != crisis.SchemaVersion || len(scenariosResp.Scenarios) != 4 ||
-		len(scenariosResp.Recipes) != 7 || scenariosResp.Recipes[0].ID != "nginx.tls_protocols" || scenariosResp.Recipes[0].Version != 1 {
+		len(scenariosResp.Recipes) != 8 || scenariosResp.Recipes[0].ID != "nginx.tls_protocols" || scenariosResp.Recipes[0].Version != 1 {
 		t.Fatalf("scenarios response = %+v", scenariosResp)
 	}
 	rec = httptest.NewRecorder()

@@ -157,9 +157,10 @@ config classes. Recipe metadata is returned with `GET /api/crisis/scenarios`
 | `apache.tls_ciphers` | apache | Replace active `SSLCipherSuite` directives with an AEAD-only cipher list (`ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1`), preserving indentation, CRLF/LF and trailing comments |
 | `ssh.sshd_crypto_hardening` | ssh | Update existing global `KexAlgorithms`, `Ciphers`, `MACs`, `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms` directives or add missing ones before the first `Match` block (hybrid `mlkem768x25519-sha256`/`sntrup761x25519-sha512@openssh.com` KEX; no SHA-1/CBC/3DES/DSA/ssh-rsa); refuses partial hardening when a targeted directive appears inside a `Match` block |
 | `java.security_hardening` | java-security | Update or append `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms` in extensionless `java.security` properties files (hardened TLS/certpath algorithm lists, CRLF/LF and comment preservation; local syntax validation, reload is a no-op requiring a Java process restart; refuses line continuation on target keys) |
+| `openssl.config_hardening` | openssl | Update or append `MinProtocol`, `CipherString` and `Ciphersuites` inside an existing OpenSSL config section (default `system_default_sect`), preserving comments/inline comments/other sections and CRLF/LF; local config syntax validation, restart-required reload notice, refuses line continuation on target keys |
 | `windows.schannel_disable_legacy` | windows-schannel-policy | Emit Schannel registry DWORD changes disabling SSL 2.0/3.0, TLS 1.0/1.1 and RC4/3DES/DES, enabling TLS 1.2 (uses the existing agent Schannel JSON applier) |
 
-Nginx/Apache/OpenSSH/Java recipe payloads are `janus-recipe-v1` JSON documents
+Nginx/Apache/OpenSSH/Java/OpenSSL recipe payloads are `janus-recipe-v1` JSON documents
 (`{"schema":"janus-recipe-v1","recipe_id":"...","version":1,"parameters":{...}}`)
 embedded in the signed migration command payload. The agent detects the recipe
 document instead of a unified diff, applies the deterministic transformation,
@@ -656,11 +657,12 @@ Next phases (not yet automated):
    telemetry evaluation are implemented; remaining work is active
    traffic-blocking/firewall enforcement and broader direct containment
    commands.
-2. **Additional deterministic recipe classes:** OpenSSL config, Windows trust
-   store and certificate rotation and broader SSH PQC signature support
-   (signed/distributed recipe catalog manifests and Java security properties
-   hardening are implemented via `/api/crisis/recipes/manifest` and
-   `java.security_hardening`).
+2. **Additional deterministic recipe classes:** Windows trust store and
+   certificate rotation and broader SSH PQC signature support
+   (signed/distributed recipe catalog manifests plus Java security properties
+   and OpenSSL config hardening are implemented via
+   `/api/crisis/recipes/manifest`, `java.security_hardening` and
+   `openssl.config_hardening`).
 3. **Verification expansion:** finding/command verification, plan auto-close,
    scheduled background workers, post-change TLS/PQC handshake correlation and
    wave canary promotion/auto-rollback correlation are implemented; remaining

@@ -40,7 +40,7 @@ func TestCrisisRecipeCatalogManifest(t *testing.T) {
 	}
 	catalog := recipes.Catalog()
 	if manifest.SchemaVersion != crisisRecipeCatalogSchemaVersion || manifest.RecipeCount != len(catalog) ||
-		len(catalog) != 7 || manifest.SignatureAlgorithm != "hmac-sha256" || manifest.KeySource != "command_signing_key" ||
+		len(catalog) != 8 || manifest.SignatureAlgorithm != "hmac-sha256" || manifest.KeySource != "command_signing_key" ||
 		manifest.SignedAt.IsZero() || len(manifest.SHA256) != 64 || len(manifest.Signature) != 64 ||
 		manifest.CatalogVersion == "" || !strings.HasPrefix(manifest.CatalogVersion, "recipes-") ||
 		manifest.CatalogVersion != "recipes-"+manifest.SHA256[:16] {

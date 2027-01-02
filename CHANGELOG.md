@@ -7,6 +7,17 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- OpenSSL config deterministic remediation recipe (JT-048/JT-083): added
+  `openssl.config_hardening` v1 to the recipe catalog/matcher (service
+  `openssl`; payload `section`/`min_protocol`/`cipher_string`/`ciphersuites`
+  defaulting to `system_default_sect`, `TLSv1.2`, AEAD cipher string, TLS 1.3
+  ciphersuites). Agent transform updates/appends target keys within the
+  existing section, preserves comments/inline comments/other sections and
+  CRLF/LF, rejects invalid params and line continuation on target keys, and is
+  idempotent. Added `openssl` local config syntax validation and
+  restart-required reload notice in mutation engine. Tests: Go catalog/matcher/
+  manifest tests, Rust recipe transform and mutation dry-run/active/
+  idempotent/precondition tests; docs updated.
 - Java security properties deterministic remediation recipe (JT-048/JT-083):
   added `java.security_hardening` v1 to the recipe catalog/matcher (service
   `java-security`, extensionless `java.security` now allowed by both server

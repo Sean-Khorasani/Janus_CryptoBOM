@@ -52,6 +52,9 @@ pub fn apply_if_recipe(original: &str, payload: &str) -> Result<Option<RecipeOut
         ("apache.tls_ciphers", 1) => apply_apache_tls_ciphers(original, &doc.parameters)?,
         ("ssh.sshd_crypto_hardening", 1) => apply_ssh_hardening(original, &doc.parameters)?,
         ("java.security_hardening", 1) => apply_java_security_hardening(original, &doc.parameters)?,
+        ("openssl.config_hardening", 1) => {
+            apply_openssl_config_hardening(original, &doc.parameters)?
+        }
         (id, version) => bail!("unsupported recipe {id} v{version}"),
     };
     outcome.recipe_id = doc.recipe_id;
@@ -431,6 +434,161 @@ fn apply_java_security_hardening(original: &str, params: &Value) -> Result<Recip
     })
 }
 
+fn openssl_section_name(body: &str) -> Option<&str> {
+    let trimmed = body.trim();
+    if trimmed.len() >= 3 && trimmed.starts_with('[') && trimmed.ends_with(']') {
+        let name = trimmed[1..trimmed.len() - 1].trim();
+        if !name.is_empty() {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn append_openssl_missing(
+    out: &mut String,
+    found: &mut Vec<&str>,
+    targets: &[(&str, &str)],
+    eol: &str,
+) -> usize {
+    let mut changed = 0usize;
+    for (key, value) in targets {
+        if !found.contains(key) {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push_str(eol);
+            }
+            out.push_str(key);
+            out.push_str(" = ");
+            out.push_str(value);
+            out.push_str(eol);
+            changed += 1;
+        }
+    }
+    changed
+}
+
+fn apply_openssl_config_hardening(original: &str, params: &Value) -> Result<RecipeOutcome> {
+    let section = params
+        .get("section")
+        .and_then(Value::as_str)
+        .context("openssl.config_hardening requires section")?;
+    validate_value(section, "_.-", 128)?;
+    let min_protocol = params
+        .get("min_protocol")
+        .and_then(Value::as_str)
+        .context("openssl.config_hardening requires min_protocol")?;
+    if min_protocol != "TLSv1.2" && min_protocol != "TLSv1.3" {
+        bail!("unsupported OpenSSL MinProtocol {min_protocol:?} (expected TLSv1.2 or TLSv1.3)");
+    }
+    let cipher_string = params
+        .get("cipher_string")
+        .and_then(Value::as_str)
+        .context("openssl.config_hardening requires cipher_string")?;
+    validate_value(cipher_string, ":+!-_=@.,", 512)?;
+    let ciphersuites = params
+        .get("ciphersuites")
+        .and_then(Value::as_str)
+        .context("openssl.config_hardening requires ciphersuites")?;
+    validate_value(ciphersuites, ":_-", 256)?;
+    let targets = [
+        ("MinProtocol", min_protocol),
+        ("CipherString", cipher_string),
+        ("Ciphersuites", ciphersuites),
+    ];
+    let eol = if original.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut out = String::with_capacity(original.len() + 256);
+    let mut found: Vec<&str> = Vec::new();
+    let mut changed = 0usize;
+    let mut seen_section = false;
+    let mut in_target = false;
+    for line in original.split_inclusive('\n') {
+        let (body, ending) = split_line_ending(line);
+        if let Some(name) = openssl_section_name(body) {
+            if in_target {
+                changed += append_openssl_missing(&mut out, &mut found, &targets, eol);
+            }
+            in_target = name == section;
+            if in_target {
+                seen_section = true;
+            }
+            out.push_str(body);
+            out.push_str(ending);
+            continue;
+        }
+        if !in_target {
+            out.push_str(body);
+            out.push_str(ending);
+            continue;
+        }
+        let trimmed = body.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            out.push_str(body);
+            out.push_str(ending);
+            continue;
+        }
+        if trimmed.starts_with('.') {
+            out.push_str(body);
+            out.push_str(ending);
+            continue;
+        }
+        let Some(eq) = trimmed.find('=') else {
+            out.push_str(body);
+            out.push_str(ending);
+            continue;
+        };
+        let key = trimmed[..eq].trim();
+        if key.is_empty() {
+            out.push_str(body);
+            out.push_str(ending);
+            continue;
+        }
+        if let Some((target_key, value)) = targets.iter().find(|(k, _)| *k == key) {
+            if body.trim_end().ends_with('\\') {
+                bail!("recipe precondition failed: {target_key} uses line continuation");
+            }
+            if !found.contains(target_key) {
+                found.push(target_key);
+            }
+            let rest = &trimmed[eq + 1..];
+            let comment = rest
+                .find('#')
+                .map(|idx| rest[idx..].trim_end())
+                .unwrap_or("");
+            let indent = &body[..body.len() - trimmed.len()];
+            let new_body = if comment.is_empty() {
+                format!("{indent}{target_key} = {value}")
+            } else {
+                format!("{indent}{target_key} = {value} {comment}")
+            };
+            if new_body != body {
+                changed += 1;
+            }
+            out.push_str(&new_body);
+            out.push_str(ending);
+        } else {
+            out.push_str(body);
+            out.push_str(ending);
+        }
+    }
+    if in_target {
+        changed += append_openssl_missing(&mut out, &mut found, &targets, eol);
+    }
+    if !seen_section {
+        bail!("recipe precondition failed: OpenSSL section [{section}] not found");
+    }
+    Ok(RecipeOutcome {
+        recipe_id: String::new(),
+        version: 0,
+        content: out,
+        changed: changed > 0,
+        summary: format!("[{section}] MinProtocol/CipherString/Ciphersuites hardened"),
+    })
+}
+
 fn apply_ssh_hardening(original: &str, params: &Value) -> Result<RecipeOutcome> {
     let fields: [(&str, &str); 5] = [
         ("kex_algorithms", "KexAlgorithms"),
@@ -741,6 +899,31 @@ mod tests {
         let continuation =
             "jdk.tls.disabledAlgorithms=SSLv3, \\\nRC4\njdk.certpath.disabledAlgorithms=MD5\n";
         assert!(apply_if_recipe(continuation, missing_both).is_err());
+    }
+
+    #[test]
+    fn openssl_config_hardening_updates_section_preserves_other_sections_and_is_idempotent() {
+        let original = "# OpenSSL config\r\n[openssl_init]\r\nssl_conf = ssl_sect\r\n[system_default_sect]\r\nMinProtocol = TLSv1 # legacy\r\nCipherString = DEFAULT:@SECLEVEL=1\r\n[other_sect]\r\nMinProtocol = TLSv1\r\n";
+        let payload = r#"{"schema":"janus-recipe-v1","recipe_id":"openssl.config_hardening","version":1,"parameters":{"section":"system_default_sect","min_protocol":"TLSv1.2","cipher_string":"ECDHE+AESGCM:!RC4:!3DES","ciphersuites":"TLS_AES_256_GCM_SHA384"}}"#;
+        let outcome = run(original, payload);
+        assert!(outcome.changed);
+        assert_eq!(outcome.recipe_id, "openssl.config_hardening");
+        assert_eq!(outcome.version, 1);
+        assert_eq!(
+            outcome.content,
+            "# OpenSSL config\r\n[openssl_init]\r\nssl_conf = ssl_sect\r\n[system_default_sect]\r\nMinProtocol = TLSv1.2 # legacy\r\nCipherString = ECDHE+AESGCM:!RC4:!3DES\r\nCiphersuites = TLS_AES_256_GCM_SHA384\r\n[other_sect]\r\nMinProtocol = TLSv1\r\n"
+        );
+        assert!(!run(&outcome.content, payload).changed);
+
+        assert!(apply_if_recipe("[openssl_init]\nssl_conf = ssl_sect\n", payload).is_err());
+        let bad_protocol = r#"{"schema":"janus-recipe-v1","recipe_id":"openssl.config_hardening","version":1,"parameters":{"section":"system_default_sect","min_protocol":"TLSv1.1","cipher_string":"DEFAULT","ciphersuites":"TLS_AES_256_GCM_SHA384"}}"#;
+        assert!(apply_if_recipe(original, bad_protocol).is_err());
+        let bad_chars = r#"{"schema":"janus-recipe-v1","recipe_id":"openssl.config_hardening","version":1,"parameters":{"section":"system_default_sect","min_protocol":"TLSv1.2","cipher_string":"DEFAULT;bad","ciphersuites":"TLS_AES_256_GCM_SHA384"}}"#;
+        assert!(apply_if_recipe(original, bad_chars).is_err());
+        let continuation_original = "[system_default_sect]\nMinProtocol = TLSv1 \\\n  TLSv1.1\n";
+        assert!(apply_if_recipe(continuation_original, payload).is_err());
+        let missing_params = r#"{"schema":"janus-recipe-v1","recipe_id":"openssl.config_hardening","version":1,"parameters":{"section":"system_default_sect"}}"#;
+        assert!(apply_if_recipe(original, missing_params).is_err());
     }
 
     #[test]

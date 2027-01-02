@@ -413,7 +413,7 @@ max_memory_mb = 512
 max_cpu_percent = 50
 
 [active]
-allowed_services = ["nginx", "apache", "ssh", "java-security", "windows-trust-store", "windows-schannel-policy"]
+allowed_services = ["nginx", "apache", "ssh", "java-security", "openssl", "windows-trust-store", "windows-schannel-policy"]
 allowed_config_roots = ["."]
 backup_dir = ".janus-backups"
 ```
@@ -1211,7 +1211,10 @@ response) classify matching config findings as `auto` before LLM suggestions:
 (updates/appends `jdk.tls.disabledAlgorithms` and
 `jdk.certpath.disabledAlgorithms` in extensionless `java.security` files;
 validated locally by properties syntax and applied with a restart-required
-reload notice) (global `KexAlgorithms`/`Ciphers`/`MACs`/
+reload notice), `openssl.config_hardening` (updates/appends `MinProtocol`,
+`CipherString` and `Ciphersuites` in the existing `system_default_sect` section
+of `openssl.cnf`/`openssl.conf`; local config syntax validation and
+restart-required reload notice) (global `KexAlgorithms`/`Ciphers`/`MACs`/
 `HostKeyAlgorithms`/`PubkeyAcceptedAlgorithms` with hybrid PQ KEX, refusing
 Match-block partial edits) and `windows.schannel_disable_legacy` (legacy
 protocol/cipher disable, TLS 1.2 enable via existing Schannel JSON applier).

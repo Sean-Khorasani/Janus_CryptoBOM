@@ -8,8 +8,8 @@ import (
 
 func TestCatalogIsCompleteAndUnique(t *testing.T) {
 	cat := Catalog()
-	if len(cat) != 7 {
-		t.Fatalf("catalog size = %d, want 7", len(cat))
+	if len(cat) != 8 {
+		t.Fatalf("catalog size = %d, want 8", len(cat))
 	}
 	seen := map[string]bool{}
 	for _, info := range cat {
@@ -176,6 +176,27 @@ func TestMatchSSHWindowsSchannelAndExclusions(t *testing.T) {
 		ConfigPath: "/opt/java/openjdk/conf/security/java.security", Algorithm: "ML-DSA-65", Title: "PQC already present",
 	}); ok {
 		t.Fatalf("safe PQC java finding unexpectedly matched %+v", plan)
+	}
+
+	opensslPlan, ok := Match(Finding{
+		ConfigPath: "/etc/ssl/openssl.cnf", Service: "openssl",
+		Algorithm: "TLSv1.1", Title: "OpenSSL system_default MinProtocol allows legacy TLS",
+	})
+	if !ok || opensslPlan.RecipeID != IDOpenSSLConfig || opensslPlan.Service != "openssl" ||
+		opensslPlan.ConfigPath != "/etc/ssl/openssl.cnf" || opensslPlan.Version != 1 {
+		t.Fatalf("openssl config plan = %+v ok=%v", opensslPlan, ok)
+	}
+	if err := json.Unmarshal([]byte(opensslPlan.Payload), &doc); err != nil || doc.Schema != SchemaV1 ||
+		doc.RecipeID != IDOpenSSLConfig || doc.Parameters["section"] != opensslSection ||
+		doc.Parameters["min_protocol"] != opensslMinProtocol ||
+		doc.Parameters["cipher_string"] != opensslHardenedCipherString ||
+		doc.Parameters["ciphersuites"] != opensslHardenedCiphersuites {
+		t.Fatalf("openssl recipe document = %+v err=%v payload=%s", doc, err, opensslPlan.Payload)
+	}
+	if plan, ok := Match(Finding{
+		ConfigPath: "/etc/ssl/openssl.cnf", Service: "openssl", Algorithm: "ML-KEM-768", Title: "PQC group",
+	}); ok {
+		t.Fatalf("safe PQC openssl finding unexpectedly matched %+v", plan)
 	}
 
 	// Exclusions: safe PQC algorithms, non-mutable source files, unrelated
