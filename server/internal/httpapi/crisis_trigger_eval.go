@@ -214,3 +214,74 @@ func RunCrisisTriggerWorker(ctx context.Context, api *API, interval time.Duratio
 		}
 	}
 }
+
+const crisisTriggerLiveThrottle = 5 * time.Second
+
+// EvaluateCrisisTriggersForTenant evaluates all tenant trigger rules once.
+// Disabled/cooldown/active-plan/threshold guards are applied by each rule.
+func (a *API) EvaluateCrisisTriggersForTenant(ctx context.Context, tenant string, now time.Time) ([]crisisTriggerOutcome, error) {
+	tenant = normalizeTenant(tenant)
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	rules, err := a.store.ListCrisisTriggerRules(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	outcomes := make([]crisisTriggerOutcome, 0, len(rules))
+	for i := range rules {
+		out, err := a.evaluateCrisisTriggerRule(ctx, &rules[i], "crisis-trigger", now)
+		if err != nil {
+			slog.Warn("live crisis trigger evaluation failed", "rule_id", rules[i].RuleID, "tenant", tenant, "error", err)
+			outcomes = append(outcomes, crisisTriggerOutcome{
+				RuleID: rules[i].RuleID, RuleName: rules[i].Name, TenantID: rules[i].TenantID,
+				Status: "error", Reason: "evaluation_failed",
+				MinFindings: rules[i].MinFindings, MinSeverity: rules[i].MinSeverity,
+			})
+			continue
+		}
+		outcomes = append(outcomes, *out)
+	}
+	return outcomes, nil
+}
+
+// EvaluateCrisisTriggersOnTelemetry is wired into telemetry ingestion so newly
+// arrived findings can trigger plans/containment immediately. Evaluation is
+// throttled per tenant to bound work under high-frequency streams; the
+// background crisis trigger worker still evaluates rules on its interval.
+func (a *API) EvaluateCrisisTriggersOnTelemetry(ctx context.Context, tenant string) {
+	tenant = normalizeTenant(tenant)
+	now := time.Now().UTC()
+	a.crisisTriggerMu.Lock()
+	if a.crisisTriggerLast == nil {
+		a.crisisTriggerLast = map[string]time.Time{}
+	}
+	if last, ok := a.crisisTriggerLast[tenant]; ok && now.Sub(last) < crisisTriggerLiveThrottle {
+		a.crisisTriggerMu.Unlock()
+		return
+	}
+	if len(a.crisisTriggerLast) > 1024 {
+		a.crisisTriggerLast = map[string]time.Time{}
+	}
+	a.crisisTriggerLast[tenant] = now
+	a.crisisTriggerMu.Unlock()
+	outcomes, err := a.EvaluateCrisisTriggersForTenant(ctx, tenant, now)
+	if err != nil {
+		slog.Warn("live crisis trigger evaluation failed", "tenant", tenant, "error", err)
+		return
+	}
+	triggered, failed := 0, 0
+	for _, outcome := range outcomes {
+		switch outcome.Status {
+		case "triggered":
+			triggered++
+		case "error":
+			failed++
+		}
+	}
+	if triggered > 0 || failed > 0 {
+		slog.Info("live telemetry crisis trigger evaluation", "tenant", tenant, "triggered", triggered, "errors", failed)
+	}
+}

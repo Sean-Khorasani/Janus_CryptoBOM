@@ -348,7 +348,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_POLICY_SCHEDULE_WORKER_INTERVAL` | `15s` | Poll interval for the scheduled tenant policy activation worker (`<=0` disables automatic activation) |
 | `JANUS_AGENTLESS_WORKER_INTERVAL` | `5s` | Poll interval for the agentless scan worker: enqueues jobs for due scan schedules and executes queued jobs over SSH (`<=0` disables) |
 | `JANUS_CRISIS_VERIFY_INTERVAL` | `5m` | Background interval for re-verifying open crisis plans whose non-dismissed actions have never been verified or were last verified longer ago than this interval (actor `crisis-verifier`, audit `CRISIS_PLAN_VERIFY`; `<=0` disables) |
-| `JANUS_CRISIS_TRIGGER_INTERVAL` | `1m` | Background interval for evaluating enabled automatic crisis containment trigger rules against open tenant findings (cooldown and active-plan guards apply; actor `crisis-trigger`; creates plans and optionally activates containment; `<=0` disables) |
+| `JANUS_CRISIS_TRIGGER_INTERVAL` | `1m` | Background interval for evaluating enabled automatic crisis containment trigger rules against open tenant findings (cooldown and active-plan guards apply; actor `crisis-trigger`; creates plans and optionally activates containment; telemetry ingestion also evaluates live rules throttled to 5s per tenant; `<=0` disables the periodic worker) |
 | `JANUS_CASE_SLA_INTERVAL` | `5m` | Poll interval for the SOC case SLA escalation worker, which atomically claims overdue open cases (4h per-case cooldown), dispatches priority-mapped alerts through tenant notification routes and audits `CASE_SLA_ESCALATE` (`<=0` disables) |
 | `JANUS_CASE_TICKET_SYNC_INTERVAL` | `5m` | Poll interval for the background ITSM ticket sync worker, which leases due case ticket links (`FOR UPDATE SKIP LOCKED`) and refreshes external status/case mapping (`<=0` disables) |
 
@@ -1177,7 +1177,10 @@ built-in scenario or custom affected algorithms with minimum severity/count
 thresholds, cooldown, and optional automatic containment activation. A
 background worker evaluates due enabled rules each interval, creates a crisis
 plan when thresholds are met, and skips while an active plan already exists for
-the scenario. Plan verification also correlates tenant wave-plan canary
+the scenario; telemetry ingestion also runs live tenant trigger evaluation
+after storing a payload (throttled to once per 5 seconds per tenant) so new
+matching findings can trigger immediately without waiting for the next worker
+tick. Plan verification also correlates tenant wave-plan canary
 cohorts: promoted canary hosts add positive evidence, evaluated active waves
 attach `pending`, and hosts in rolled-back canary waves are blocked with
 `canary_risk`/`last_error` unless the action is dismissed. Plan/action responses

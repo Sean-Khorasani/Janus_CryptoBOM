@@ -7,6 +7,16 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Live telemetry-driven crisis trigger evaluation (JT-083): gRPC
+  `StreamTelemetry` now invokes a wired `EvaluateCrisisTriggersOnTelemetry`
+  hook after storing each payload (detached goroutine tracked by the graceful
+  drain WaitGroup, 30s timeout), evaluating all tenant trigger rules with a
+  5-second per-tenant throttle so newly arrived matching findings can create
+  plans/activate containment immediately; periodic trigger worker remains the
+  fallback and per-tenant isolation is preserved. Added
+  `EvaluateCrisisTriggersForTenant` and tests covering direct tenant
+  evaluation, disabled/custom skip outcomes, live throttling, post-window
+  re-evaluation and cross-tenant isolation.
 - Bidirectional ITSM ticket status sync into crisis actions (JT-083): added
   store `SyncCrisisActionsFromCase` transactional propagation triggered by SOC
   case ticket sync (manual endpoint and background worker). Resolving a

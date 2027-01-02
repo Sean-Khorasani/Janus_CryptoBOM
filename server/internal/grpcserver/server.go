@@ -74,11 +74,19 @@ type Server struct {
 	// graceful shutdown can wait for them to finish instead of dropping
 	// critical-finding notifications mid-flight (OPS-001).
 	webhookWg sync.WaitGroup
+	// crisisTriggerHook evaluates tenant automatic crisis containment trigger
+	// rules after telemetry is ingested. Optional; nil disables live evaluation
+	// (the periodic worker still runs).
+	crisisTriggerHook func(context.Context, string)
 }
 
 // SetNotifier wires the operator notification dispatcher (OPS-003). Optional; when unset or
 // disabled, critical-finding alerting is a no-op (SIEM webhooks still fire independently).
 func (s *Server) SetNotifier(n *notify.Dispatcher) { s.notifier = n }
+
+// SetCrisisTriggerHook wires live crisis trigger evaluation after telemetry
+// ingestion. Optional; nil falls back to the periodic trigger worker only.
+func (s *Server) SetCrisisTriggerHook(hook func(context.Context, string)) { s.crisisTriggerHook = hook }
 
 func New(store store.Store, policy *policy.Engine, orch *orchestrator.Orchestrator, wsHub *ws.Hub) *Server {
 	return &Server{
@@ -225,6 +233,17 @@ func (s *Server) StreamTelemetry(stream pb.JanusTelemetry_StreamTelemetryServer)
 		s.assessForTenant(stream.Context(), payload, hostTenantID)
 		if err := s.store.InsertTelemetry(stream.Context(), payload); err != nil {
 			return err
+		}
+		if s.crisisTriggerHook != nil && hostTenantID != "" {
+			hook := s.crisisTriggerHook
+			hookTenant := hostTenantID
+			s.webhookWg.Add(1)
+			go func() {
+				defer s.webhookWg.Done()
+				hookCtx, cancel := context.WithTimeout(context.WithoutCancel(stream.Context()), 30*time.Second)
+				defer cancel()
+				hook(hookCtx, hookTenant)
+			}()
 		}
 
 		// Telemetry Webhook Dispatch Feature

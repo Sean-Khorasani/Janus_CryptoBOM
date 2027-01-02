@@ -371,10 +371,15 @@ When triggered, the rule creates a crisis plan from the current assessment
 activates containment, records `last_triggered_at`/`last_plan_id`, audits
 `CRISIS_TRIGGER_FIRE`, and broadcasts `crisis_triggered`. The background worker
 (`JANUS_CRISIS_TRIGGER_INTERVAL`, default `1m`, `<=0` disables) evaluates due
-enabled rules (bounded to 200 per pass) as actor `crisis-trigger`. Rules are
-included in tenant DSAR export and purge. The Crisis Response UI adds a
-**Crisis containment triggers** section to create/edit/toggle/delete rules,
-choose built-in or custom scenarios, set thresholds/cooldown/auto-containment,
+enabled rules (bounded to 200 per pass) as actor `crisis-trigger`. Telemetry
+ingestion also invokes live tenant trigger evaluation immediately after a
+payload is stored (`StreamTelemetry` hook, throttled to once per 5 seconds per
+tenant, tracked for graceful drain), so newly arrived matching findings can
+create plans and optionally activate containment without waiting for the next
+worker tick; the periodic worker remains the fallback. Rules are included in
+tenant DSAR export and purge. The Crisis Response UI adds a **Crisis
+containment triggers** section to create/edit/toggle/delete rules, choose
+built-in or custom scenarios, set thresholds/cooldown/auto-containment,
 evaluate rules now and inspect the outcome and last-triggered plan.
 
 ### Advisory crisis narrative with guardrails
@@ -587,8 +592,8 @@ Implemented in this slice:
 - **Automatic containment triggers**: tenant rules over built-in/custom
   scenarios with severity/count thresholds, cooldown, optional auto-containment
   activation, active-plan dedupe, manual evaluate endpoint, background worker
-  (`JANUS_CRISIS_TRIGGER_INTERVAL`), audit and Crisis Response UI rule
-  management/outcomes.
+  (`JANUS_CRISIS_TRIGGER_INTERVAL`) and live throttled evaluation on telemetry
+  ingestion, audit and Crisis Response UI rule management/outcomes.
 - **Advisory crisis narrative**: bounded, DLP-sanitized plan evidence,
   injection quarantine/detection, strict LLM JSON/length/citation validation,
   deterministic fallback, provenance/guardrail metadata, audit and UI
@@ -615,10 +620,10 @@ Next phases (not yet automated):
 
 1. **Runtime containment enforcement expansion:** agent-side local policy
    sync, containment findings, command-target refusal, diff-introduced
-   denied-pattern refusal and tenant automatic trigger rules/worker are
-   implemented; remaining work is active traffic-blocking/firewall enforcement,
-   broader direct containment commands and event-driven triggers tied to live
-   monitoring alerts.
+   denied-pattern refusal and tenant automatic trigger rules/worker with live
+   telemetry evaluation are implemented; remaining work is active
+   traffic-blocking/firewall enforcement and broader direct containment
+   commands.
 2. **Additional deterministic recipe classes:** Java security properties,
    OpenSSL config, Windows trust store and certificate rotation, broader SSH
    PQC signature support, and separately signed/distributed recipe catalog

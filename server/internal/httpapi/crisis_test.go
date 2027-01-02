@@ -3219,3 +3219,94 @@ func TestCrisisSLATimersAndPolicyOverrides(t *testing.T) {
 		t.Fatalf("verified action SLA = %+v", verified.Plan.Actions[1])
 	}
 }
+
+func TestCrisisTriggerLiveTelemetryEvaluation(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	createRule := func(body string) store.CrisisTriggerRule {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.crisisTriggers(rec, iamCtxRequest(http.MethodPost, "/api/crisis/triggers", body, "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create trigger rule = %d %s", rec.Code, rec.Body.String())
+		}
+		var rule store.CrisisTriggerRule
+		if err := json.Unmarshal(rec.Body.Bytes(), &rule); err != nil {
+			t.Fatal(err)
+		}
+		return rule
+	}
+	qdayRule := createRule(`{"name":"Q-Day live","scenario_id":"qday_public_key","min_severity":4,"min_findings":3,"cooldown_minutes":0}`)
+	disabledRule := createRule(`{"name":"Disabled live","scenario_id":"rsa_broken","enabled":false,"min_severity":4,"min_findings":1,"cooldown_minutes":0}`)
+	customRule := createRule(`{"name":"Custom live","affected_algorithms":["X-CUSTOM"],"min_severity":5,"min_findings":1,"cooldown_minutes":0}`)
+
+	outcomes, err := api.EvaluateCrisisTriggersForTenant(context.Background(), "tenant-a", time.Now().UTC())
+	if err != nil {
+		t.Fatalf("EvaluateCrisisTriggersForTenant: %v", err)
+	}
+	byRule := map[string]crisisTriggerOutcome{}
+	for _, out := range outcomes {
+		byRule[out.RuleID] = out
+	}
+	if len(byRule) != 3 {
+		t.Fatalf("tenant outcomes = %+v", outcomes)
+	}
+	if got := byRule[qdayRule.RuleID]; got.Status != "triggered" || got.PlanID == "" || got.MatchedFindings != 3 {
+		t.Fatalf("qday live outcome = %+v", got)
+	}
+	if got := byRule[disabledRule.RuleID]; got.Status != "skipped" || got.Reason != "disabled" {
+		t.Fatalf("disabled live outcome = %+v", got)
+	}
+	if got := byRule[customRule.RuleID]; got.Status != "skipped" || got.Reason != "threshold_not_met" {
+		t.Fatalf("custom live outcome = %+v", got)
+	}
+	if len(st.plans) != 1 {
+		t.Fatalf("plans after direct tenant evaluation = %d, want 1", len(st.plans))
+	}
+	// Other tenant has no rules and no plans after evaluation.
+	otherOutcomes, err := api.EvaluateCrisisTriggersForTenant(context.Background(), "tenant-b", time.Now().UTC())
+	if err != nil || len(otherOutcomes) != 0 {
+		t.Fatalf("other tenant outcomes = %+v err=%v", otherOutcomes, err)
+	}
+
+	// Live telemetry path: throttled per tenant, then re-evaluates after the window.
+	st2 := newCrisisMockStore()
+	api2 := newCrisisTestAPI(st2)
+	create2 := func(body string) store.CrisisTriggerRule {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api2.crisisTriggers(rec, iamCtxRequest(http.MethodPost, "/api/crisis/triggers", body, "op-a", "operator", "tenant-a"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create trigger rule = %d %s", rec.Code, rec.Body.String())
+		}
+		var rule store.CrisisTriggerRule
+		if err := json.Unmarshal(rec.Body.Bytes(), &rule); err != nil {
+			t.Fatal(err)
+		}
+		return rule
+	}
+	create2(`{"name":"Q-Day live","scenario_id":"qday_public_key","min_severity":4,"min_findings":3,"cooldown_minutes":0}`)
+	ctx := context.Background()
+	api2.EvaluateCrisisTriggersOnTelemetry(ctx, "tenant-a")
+	if len(st2.plans) != 1 {
+		t.Fatalf("live evaluation plans = %d, want 1", len(st2.plans))
+	}
+	// New rule created immediately after a live evaluation is throttled until the window elapses.
+	create2(`{"name":"RSA live","scenario_id":"rsa_broken","min_severity":4,"min_findings":2,"cooldown_minutes":0}`)
+	api2.EvaluateCrisisTriggersOnTelemetry(ctx, "tenant-a")
+	if len(st2.plans) != 1 {
+		t.Fatalf("throttled live evaluation created plan: %d", len(st2.plans))
+	}
+	api2.crisisTriggerMu.Lock()
+	api2.crisisTriggerLast["tenant-a"] = time.Now().UTC().Add(-crisisTriggerLiveThrottle - time.Second)
+	api2.crisisTriggerMu.Unlock()
+	api2.EvaluateCrisisTriggersOnTelemetry(ctx, "tenant-a")
+	if len(st2.plans) != 2 {
+		t.Fatalf("post-throttle live evaluation plans = %d, want 2", len(st2.plans))
+	}
+	// Telemetry for another tenant is independent and does not see tenant-a rules.
+	api2.EvaluateCrisisTriggersOnTelemetry(ctx, "tenant-b")
+	if len(st2.plans) != 2 {
+		t.Fatalf("other tenant live evaluation changed plans: %d", len(st2.plans))
+	}
+}

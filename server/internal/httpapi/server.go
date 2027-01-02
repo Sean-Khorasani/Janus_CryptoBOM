@@ -84,6 +84,10 @@ type API struct {
 	tenantQuotaMu     sync.Mutex
 	tenantQuotas      *tokenQuotaLimiter
 	tenantQuotaLimits map[string]tenantQuotaLimitEntry
+	// crisisTriggerMu throttles live (telemetry-driven) crisis trigger
+	// evaluation per tenant; crisisTriggerLast holds the last run time.
+	crisisTriggerMu   sync.Mutex
+	crisisTriggerLast map[string]time.Time
 }
 
 // BeginDraining flips the API into draining mode (OPS-001). After this call the
