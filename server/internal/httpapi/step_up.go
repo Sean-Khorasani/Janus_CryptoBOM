@@ -93,7 +93,7 @@ func VerifyStepUpToken(token string, secret []byte) (*StepUpClaims, error) {
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return nil, errors.New("invalid step-up token")
 	}
-	provided, err := base64.RawURLEncoding.DecodeString(parts[1])
+	provided, err := base64.RawURLEncoding.Strict().DecodeString(parts[1])
 	if err != nil {
 		return nil, errors.New("invalid step-up token")
 	}
@@ -102,7 +102,7 @@ func VerifyStepUpToken(token string, secret []byte) (*StepUpClaims, error) {
 	if !hmac.Equal(provided, mac.Sum(nil)) {
 		return nil, errors.New("invalid step-up token signature")
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
+	payload, err := base64.RawURLEncoding.Strict().DecodeString(parts[0])
 	if err != nil {
 		return nil, errors.New("invalid step-up token")
 	}

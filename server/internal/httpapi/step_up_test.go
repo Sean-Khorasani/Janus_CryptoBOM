@@ -110,9 +110,29 @@ func TestStepUpTokenIssueVerifyAndMiddleware(t *testing.T) {
 	}
 
 	// Token tampering, wrong secret, wrong key domain and expiry fail.
-	tampered := issued.Token[:len(issued.Token)-2] + "aa"
+	parts := strings.Split(strings.TrimPrefix(issued.Token, "su_"), ".")
+	if len(parts) != 2 || len(parts[1]) < 12 {
+		t.Fatalf("issued step-up token shape = %+v", issued)
+	}
+	sig := []byte(parts[1])
+	replacement := byte('A')
+	if sig[10] == replacement {
+		replacement = 'B'
+	}
+	sig[10] = replacement
+	tampered := "su_" + parts[0] + "." + string(sig)
 	if _, err := VerifyStepUpToken(tampered, secret); err == nil {
 		t.Fatal("tampered step-up token should fail")
+	}
+	// Non-canonical trailing base64 bits must be rejected rather than decoding
+	// to the same signature bytes.
+	last := parts[1][len(parts[1])-1]
+	nonCanonical := parts[1][:len(parts[1])-1] + "a"
+	if last == 'a' {
+		nonCanonical = parts[1][:len(parts[1])-1] + "b"
+	}
+	if _, err := VerifyStepUpToken("su_"+parts[0]+"."+nonCanonical, secret); err == nil {
+		t.Fatal("non-canonical step-up token should fail")
 	}
 	if _, err := VerifyStepUpToken(issued.Token, []byte("another-secret")); err == nil {
 		t.Fatal("wrong-secret step-up token should fail")
