@@ -924,7 +924,9 @@ inventory on failure), record `last_inventory_status`/`error`/`count`/
 `synced_at` on the config and audit `PKI_INVENTORY_SYNC` (certificate PEM
 content is not fetched for Venafi or Keyfactor). The cached inventory is
 readable by authenticated tenant users via `GET /api/pki/certificates`
-(`X-Total-Count`, ordered by expiry), is included in DSAR export/purge, and is
+(`X-Total-Count`, ordered by expiry with unknown expiry last, serial and
+provider tie-breakers; optional `limit` 1-500 default 500 and keyset `cursor`
+from `X-Next-Cursor` for stable paging), is included in DSAR export/purge, and is
 displayed in the Settings & Admin PKI panel with a **Sync PKI inventory**
 action; the panel exposes provider selection, Vault signing fields, Keyfactor
 username/token fields and the Vault-only CSR issuance form.
@@ -951,8 +953,10 @@ and dates; Vault key name/type/latest version/usage/creation date), the
 tenant's cached keys are atomically replaced (failures preserve the last good
 inventory), `last_sync_status`/`error`/`count`/`at` is recorded on the config
 and `KMS_INVENTORY_SYNC` is audited. Authenticated tenant users can read the
-cached inventory via `GET /api/kms/keys` (`X-Total-Count`); secrets are
-stripped from DSAR exports and configs/keys are purged with the tenant.
+cached inventory via `GET /api/kms/keys` (`X-Total-Count`, ordered by key ID and
+provider; optional `limit` 1-500 default 500 and keyset `cursor` from
+`X-Next-Cursor` for stable paging); secrets are stripped from DSAR exports and
+configs/keys are purged with the tenant.
 Settings & Admin adds an **External KMS key inventory (AWS KMS / Vault
 Transit)** panel for provider/config selection, sync, last-sync visibility,
 deletion and the synced key table. Keyfactor/Venafi connectors remain future

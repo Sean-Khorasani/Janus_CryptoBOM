@@ -252,16 +252,49 @@ func (a *API) listPKICertificates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := normalizeTenant(TenantFromContext(r.Context()))
+	query := r.URL.Query()
+	limit, err := parseInventoryPageLimit(query)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	var cursor *pkiCertificateCursor
+	if rawCursor := strings.TrimSpace(query.Get("cursor")); rawCursor != "" {
+		decoded, err := decodePKICertificateCursor(rawCursor)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		cursor = decoded
+	}
 	certs, err := a.store.ListTenantPKICertificates(r.Context(), tenant, "")
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if certs == nil {
-		certs = []store.TenantPKICertificate{}
+	items := make([]store.TenantPKICertificate, len(certs))
+	copy(items, certs)
+	sort.SliceStable(items, func(i, j int) bool {
+		return pkiCertificateInventoryBefore(items[i], items[j])
+	})
+	total := len(items)
+	filtered := make([]store.TenantPKICertificate, 0, len(items))
+	for _, c := range items {
+		if cursor == nil || pkiCertificateAfterCursor(c, *cursor) {
+			filtered = append(filtered, c)
+		}
 	}
-	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", len(certs)))
-	writeJSON(w, http.StatusOK, certs)
+	end := limit
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	page := filtered[:end]
+	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
+	if end < len(filtered) && len(page) > 0 {
+		last := page[len(page)-1]
+		w.Header().Set("X-Next-Cursor", encodePKICertificateCursor(last.NotAfter, last.Provider, last.SerialNumber))
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func errorsIsNoRows(err error) bool { return err == pgx.ErrNoRows }

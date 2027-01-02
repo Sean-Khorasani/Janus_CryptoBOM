@@ -2576,17 +2576,28 @@ paths:
   /api/pki/certificates:
     get:
       tags: [Certificates]
-      summary: List cached external PKI certificates for the caller tenant (ordered by expiry)
+      summary: List cached external PKI certificates for the caller tenant (ordered by expiry, serial, provider; optional keyset pagination)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 500 }
+          description: Page size (1-500). The default returns the full cached inventory (sync cap 500); request smaller pages and follow X-Next-Cursor for stable keyset pagination.
+        - name: cursor
+          in: query
+          schema: { type: string }
+          description: Opaque keyset cursor from a previous X-Next-Cursor response (expiry, serial_number, provider)
       responses:
         '200':
-          description: Cached external PKI certificates (X-Total-Count header)
+          description: Cached external PKI certificates (X-Total-Count is the full cached total; X-Next-Cursor is set when more rows remain)
           headers:
             X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+            X-Next-Cursor: { description: Cursor for the next keyset page when more rows remain, schema: { type: string } }
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/PKICertificate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/admin/kms:
     get:
       tags: [Admin & governance]
@@ -2656,17 +2667,28 @@ paths:
   /api/kms/keys:
     get:
       tags: [Certificates]
-      summary: List cached external KMS keys for the caller tenant (ordered by key ID)
+      summary: List cached external KMS keys for the caller tenant (ordered by key ID, provider; optional keyset pagination)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 500 }
+          description: Page size (1-500). The default returns the full cached inventory (sync cap 500); request smaller pages and follow X-Next-Cursor for stable keyset pagination.
+        - name: cursor
+          in: query
+          schema: { type: string }
+          description: Opaque keyset cursor from a previous X-Next-Cursor response (key_id, provider)
       responses:
         '200':
-          description: Cached external KMS keys (X-Total-Count header)
+          description: Cached external KMS keys (X-Total-Count is the full cached total; X-Next-Cursor is set when more rows remain)
           headers:
             X-Total-Count: { $ref: '#/components/headers/XTotalCount' }
+            X-Next-Cursor: { description: Cursor for the next keyset page when more rows remain, schema: { type: string } }
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/KMSKey' }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/admin/cmdb:
     get:
       tags: [Admin & governance]

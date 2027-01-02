@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- External PKI/KMS inventory keyset pagination (JT-054): `GET
+  /api/pki/certificates` and `GET /api/kms/keys` now accept optional validated
+  `limit` 1-500 (default 500, matching the sync caps so existing clients still
+  receive the full cached inventory) and opaque versioned base64url `cursor`
+  tokens from `X-Next-Cursor`, keeping `X-Total-Count` as the full cached
+  total and returning `X-Next-Cursor` while more rows remain. PKI ordering is
+  expiry ASC NULLS LAST with serial/provider tie-breakers; KMS ordering is
+  key_id/provider; both return 400 on invalid limit/cursor. Added cursor
+  encode/decode helpers and multi-page handler tests covering equal-expiry,
+  unknown-expiry, duplicate key_id across providers, tenant isolation,
+  deterministic cursors and validation matrix. OpenAPI/API_REFERENCE/GUIDE
+  updated.
 - Tenant LLM Configuration panel localization (JT-058): translated
   `TenantLLMConfigPanel` heading/description, source badge (tenant override/
   server env), admin-required notice, loading state, enable/air-gapped

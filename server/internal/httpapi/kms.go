@@ -612,14 +612,45 @@ func (a *API) listKMSKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := normalizeTenant(TenantFromContext(r.Context()))
+	query := r.URL.Query()
+	limit, err := parseInventoryPageLimit(query)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	var cursor *kmsKeyCursor
+	if rawCursor := strings.TrimSpace(query.Get("cursor")); rawCursor != "" {
+		decoded, err := decodeKMSKeyCursor(rawCursor)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		cursor = decoded
+	}
 	keys, err := a.store.ListTenantKMSKeys(r.Context(), tenant, "")
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if keys == nil {
-		keys = []store.TenantKMSKey{}
+	items := make([]store.TenantKMSKey, len(keys))
+	copy(items, keys)
+	sortKMSKeys(items)
+	total := len(items)
+	filtered := make([]store.TenantKMSKey, 0, len(items))
+	for _, k := range items {
+		if cursor == nil || kmsKeyAfterCursor(k, *cursor) {
+			filtered = append(filtered, k)
+		}
 	}
-	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", len(keys)))
-	writeJSON(w, http.StatusOK, keys)
+	end := limit
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	page := filtered[:end]
+	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", total))
+	if end < len(filtered) && len(page) > 0 {
+		last := page[len(page)-1]
+		w.Header().Set("X-Next-Cursor", encodeKMSKeyCursor(last.KeyID, last.Provider))
+	}
+	writeJSON(w, http.StatusOK, page)
 }
