@@ -2761,6 +2761,58 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Pending policy proposal limit reached (50) }
         '502': { description: Git provider fetch or decode error }
+  /api/git/pr-comment:
+    post:
+      tags: [Admin & governance]
+      summary: Post a GitHub PR or GitLab MR comment using the tenant Policy Git integration credentials (operator/admin; audit GIT_PR_COMMENT)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [change_id, body]
+              additionalProperties: false
+              properties:
+                change_id:
+                  oneOf: [{ type: integer, minimum: 1, maximum: 2000000000 }, { type: string, pattern: '^[1-9][0-9]{0,9}$' }]
+                body: { type: string, minLength: 1, maxLength: 60000, description: Markdown comment body (no control chars except newline/tab/CR) }
+                repository: { type: string, description: Optional owner/repo; must match the configured repository case-insensitively }
+                dry_run: { type: boolean, default: false }
+      responses:
+        '201':
+          description: Posted comment (status posted, provider, repository, change_id, comment_id, comment_url, http_status, target_url, dry_run false); audits GIT_PR_COMMENT
+        '200':
+          description: Dry-run target metadata (status dry_run, target_url, body_chars)
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { description: Git provider request failed or returned non-2xx }
+  /api/git/commit-status:
+    post:
+      tags: [Admin & governance]
+      summary: Post a GitHub/GitLab commit status using the tenant Policy Git integration credentials (operator/admin; audit GIT_COMMIT_STATUS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commit_sha, state]
+              additionalProperties: false
+              properties:
+                commit_sha: { type: string, pattern: '^[0-9a-fA-F]{7,64}$' }
+                state: { type: string, enum: [success, failure, pending, error] }
+                context: { type: string, maxLength: 100, description: Defaults to configured status_context or janus/policy-sync }
+                description: { type: string, maxLength: 140, description: 'Collapsed whitespace; defaults to "Janus CryptoBOM: <state>"' }
+                dry_run: { type: boolean, default: false }
+      responses:
+        '201':
+          description: Posted commit status (status posted, provider, repository, commit_sha, state, context, description, http_status, target_url, dry_run false); audits GIT_COMMIT_STATUS
+        '200':
+          description: Dry-run target metadata (status dry_run, target_url)
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { description: Git provider request failed or returned non-2xx }
   /api/admin/permissions:
     get:
       tags: [Admin & governance]

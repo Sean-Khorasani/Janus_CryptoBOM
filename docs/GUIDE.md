@@ -1811,7 +1811,20 @@ failures do not fail the policy sync, and the result is returned in the sync
 response `writeback` object, stored as `last_writeback_state`/`context`/`sha`/
 `error`/`at` on the config and audited as `POLICY_GIT_WRITEBACK`. The Settings &
 Admin Policy Git panel exposes the write-back toggle/context and last write-back
-metadata. Writing back Git PRs/checks beyond commit status remains future work.
+metadata. The same tenant-scoped Git credentials (provider/base_url/repository
+and encrypted token) power explicit operator/admin PR comment and commit-status
+posting: `POST /api/git/pr-comment` posts a markdown `body` to GitHub PR
+`change_id` or GitLab MR `change_id` (`repository` optional but must match the
+configured repo; `dry_run:true` returns the target URL without contacting the
+provider), and `POST /api/git/commit-status` posts `success`/`failure`/`pending`/
+`error` (GitLab maps failure/error to `failed`) for a 7-64 hex `commit_sha`
+with optional `context` (default configured `status_context`/`janus/policy-sync`)
+and `description` (default `Janus CryptoBOM: <state>`). Both require a configured
+token, use the SSRF-safe client with 10s timeout, never return or audit the token
+or comment body, return `201` with posted metadata (or `200` for dry-run), audit
+`GIT_PR_COMMENT`/`GIT_COMMIT_STATUS`, and return `502` on provider failures. The
+`comment_body` returned by `POST /api/imports/git-diff` can be posted directly
+through `/api/git/pr-comment` by a Git/CI integration.
 
 **Signed policy bundles.** Policy profiles can be exported as Ed25519-signed
 JSON bundles via `GET /api/policies/{version}/bundle` (also available from

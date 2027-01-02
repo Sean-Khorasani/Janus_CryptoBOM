@@ -7,6 +7,25 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Outbound GitHub/GitLab PR comment and commit-status posting (JT-051):
+  added operator/admin `POST /api/git/pr-comment` and `POST
+  /api/git/commit-status` reusing the tenant's Policy Git integration
+  credentials (provider/base_url/repository and encrypted token from
+  `/api/admin/policy-git`, token decrypted only for upstream auth and
+  never returned/audited). PR comments validate positive `change_id`,
+  markdown body (<=60000 chars, no control chars), optional matching
+  repository and dry-run target preview; commit statuses validate 7-64
+  hex SHA, state `success|failure|pending|error` (GitLab failure/error
+  mapped to failed), optional safe context defaulting to configured
+  `status_context`/`janus/policy-sync`, and whitespace-normalized
+  description <=140 chars. Responses return posted metadata/comment id/url
+  or dry-run target; audits `GIT_PR_COMMENT`/`GIT_COMMIT_STATUS` without
+  body or token; provider errors return `502`, missing config/token or
+  validation `400`. Tests cover GitHub and GitLab comment/status payloads
+  and APIs, auth headers, dry-run no-call, default context/description,
+  audit redaction, validation matrix, unconfigured/missing-token/decrypt
+  failures and provider error handling; OpenAPI/API_REFERENCE/GUIDE/
+  CHANGELOG updated.
 - TLS certificate inventory keyset cursor pagination (JT-054): `GET
   /api/certificates` now accepts an opaque `cursor` for the default
   soonest-expiry order (unknown expiry last, `cert_id` ascending tie-break),
