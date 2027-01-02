@@ -56,6 +56,7 @@ type Store interface {
 	SetCrisisPlanContainment(ctx context.Context, tenantID, planID, policyVersion, previousVersion, actor string, now time.Time) (*crisis.Plan, error)
 	UpdateCrisisAction(ctx context.Context, tenantID, planID, actionID, status, commandID, caseID, lastError string) (*crisis.Action, error)
 	UpdateCrisisActionVerification(ctx context.Context, tenantID, planID, actionID, status, lastError, note, actor string, now time.Time) (*crisis.Action, error)
+	ListCrisisPlansDueVerification(ctx context.Context, cutoff time.Time) ([]CrisisPlanRef, error)
 	CrisisResponseMetrics(ctx context.Context) ([]CrisisTenantMetrics, error)
 	GetMigrationByCommandID(ctx context.Context, tenantID, commandID string) (*Migration, error)
 	ListSuggestionsForTenant(ctx context.Context, tenantID string) ([]LLMSuggestion, error)

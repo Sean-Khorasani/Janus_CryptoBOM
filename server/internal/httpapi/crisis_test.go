@@ -285,6 +285,30 @@ func (m *crisisMockStore) GetMigrationByCommandID(_ context.Context, _ string, c
 	}
 	return nil, pgx.ErrNoRows
 }
+func (m *crisisMockStore) ListCrisisPlansDueVerification(_ context.Context, cutoff time.Time) ([]store.CrisisPlanRef, error) {
+	out := []store.CrisisPlanRef{}
+	for _, planID := range m.planOrder {
+		p := m.plans[planID]
+		if p == nil || (p.Status != crisis.PlanStatusActive && p.Status != crisis.PlanStatusMitigating) {
+			continue
+		}
+		due := false
+		for _, action := range p.Actions {
+			if action.Status == crisis.ActionStatusDismissed {
+				continue
+			}
+			if action.VerifiedAt == nil || action.VerifiedAt.Before(cutoff) {
+				due = true
+				break
+			}
+		}
+		if due {
+			out = append(out, store.CrisisPlanRef{TenantID: p.TenantID, PlanID: p.PlanID})
+		}
+	}
+	return out, nil
+}
+
 func (m *crisisMockStore) UpdateCrisisActionVerification(_ context.Context, tenantID, planID, actionID, status, lastError, note, actor string, now time.Time) (*crisis.Action, error) {
 	p, ok := m.plans[planID]
 	if !ok || (tenantID != "" && p.TenantID != tenantID) {
@@ -1774,5 +1798,77 @@ func TestCrisisPlanCasesMaterializeGroupingChunkingAndFilter(t *testing.T) {
 	}
 	if !strings.Contains(chunkStore.cases[0].Title, "(1/2)") || !strings.Contains(chunkStore.cases[1].Title, "(2/2)") {
 		t.Fatalf("chunk case titles = %q / %q", chunkStore.cases[0].Title, chunkStore.cases[1].Title)
+	}
+}
+
+func TestCrisisVerifyScheduledWorker(t *testing.T) {
+	st := newCrisisMockStore()
+	api := newCrisisTestAPI(st)
+	rec := httptest.NewRecorder()
+	api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var plan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	n, err := api.VerifyDueCrisisPlans(ctx, 5*time.Minute)
+	if err != nil || n != 1 {
+		t.Fatalf("first due verification = %d err=%v", n, err)
+	}
+	if len(st.audits) == 0 {
+		t.Fatal("missing scheduled verification audit")
+	}
+	last := st.audits[len(st.audits)-1]
+	if last.Username != "crisis-verifier" || last.Action != "CRISIS_PLAN_VERIFY" || last.TenantID != "tenant-a" ||
+		!strings.Contains(last.Details, "plan_id="+plan.PlanID) {
+		t.Fatalf("scheduled audit = %+v", last)
+	}
+	for _, action := range st.plans[plan.PlanID].Actions {
+		if action.VerifiedAt == nil || action.VerifiedBy != "crisis-verifier" {
+			t.Fatalf("action not verified by worker: %+v", action)
+		}
+	}
+	// Immediately re-running the worker verifies nothing because actions are fresh.
+	if n, err := api.VerifyDueCrisisPlans(ctx, 5*time.Minute); err != nil || n != 0 {
+		t.Fatalf("fresh due verification = %d err=%v", n, err)
+	}
+	// Age actions past the cutoff: the plan becomes due again and re-verification reopens
+	// nothing while findings stay open, preserving action verification metadata.
+	old := time.Now().UTC().Add(-10 * time.Minute)
+	for i := range st.plans[plan.PlanID].Actions {
+		st.plans[plan.PlanID].Actions[i].VerifiedAt = &old
+	}
+	if n, err := api.VerifyDueCrisisPlans(ctx, 5*time.Minute); err != nil || n != 1 {
+		t.Fatalf("stale due verification = %d err=%v", n, err)
+	}
+	// Close all plan findings and age actions again; worker auto-resolves the plan.
+	for i := range st.findings {
+		st.findings[i].Status = "remediated"
+	}
+	for i := range st.plans[plan.PlanID].Actions {
+		st.plans[plan.PlanID].Actions[i].VerifiedAt = &old
+	}
+	if n, err := api.VerifyDueCrisisPlans(ctx, 5*time.Minute); err != nil || n != 1 {
+		t.Fatalf("auto-resolve due verification = %d err=%v", n, err)
+	}
+	if st.plans[plan.PlanID].Status != crisis.PlanStatusResolved {
+		t.Fatalf("plan status = %q, want resolved", st.plans[plan.PlanID].Status)
+	}
+	if n, err := api.VerifyDueCrisisPlans(ctx, 5*time.Minute); err != nil || n != 0 {
+		t.Fatalf("resolved plan due verification = %d err=%v", n, err)
+	}
+	// Handler still enforces method/not-found/resolved guards after refactor.
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodGet, "/api/crisis/plans/"+plan.PlanID+"/verify", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET verify = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	api.crisisPlanByID(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans/"+plan.PlanID+"/verify", "", "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("resolved verify = %d %s", rec.Code, rec.Body.String())
 	}
 }

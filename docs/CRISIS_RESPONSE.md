@@ -326,6 +326,15 @@ current tenant findings and linked migration command state, persisting
 - **Command succeeded but finding still open**: action is `in_progress`; a
   dry-run command notes that an active command and re-scan are required, while
   an active command notes re-scan is required.
+- **Background verification**: the server runs a periodic worker
+  (`JANUS_CRISIS_VERIFY_INTERVAL`, default 5m, `<=0` disables) that selects open
+  (`active`/`mitigating`) plans with at least one non-dismissed action whose
+  `verified_at` is null or older than the interval (oldest plans first, up to
+  100 per pass) and runs the same verification logic per plan tenant under
+  actor `crisis-verifier`, auditing `CRISIS_PLAN_VERIFY`. Freshly verified plans
+  and resolved plans are skipped until the interval elapses or a regression
+  reopens an action; the manual `POST .../verify` endpoint shares the same
+  logic.
 - **Manual/no command**: open findings keep the action's existing status
   (`open`, `blocked` preserving `last_error`, or `in_progress`); a missing linked
   command is reported in the result note; `dismissed` actions are terminal and
@@ -407,11 +416,11 @@ Implemented in this slice:
   findings in `janus-agent check`/local reports, and makes the agent mutation
   engine refuse commands whose target algorithms or diff-introduced config
   lines match denied patterns (safe PQC tokens and exclusions exempt).
-- **Verification and auto-close loop**: explicit verification re-checks
-  findings and linked migration states, closes remediated actions, blocks
-  failed/rolling-back commands, tracks in-progress commands, reopens
-  regressions and auto-resolves completed plans with persisted verification
-  notes/actor/time.
+- **Verification and auto-close loop**: explicit and scheduled background
+  verification re-checks findings and linked migration states, closes
+  remediated actions, blocks failed/rolling-back commands, tracks in-progress
+  commands, reopens regressions and auto-resolves completed plans with
+  persisted verification notes/actor/time.
 - **Responder notifications/ITSM/SIEM/chat dispatch**: structured crisis
   summary/containment/verification alerts delivered through tenant
   notification routes with dedup, severity gate, quiet-hours queueing,

@@ -294,6 +294,41 @@ func TestCrisisPlansAndSuggestionsLive(t *testing.T) {
 		t.Fatalf("update missing action verification err = %v, want ErrNoRows", err)
 	}
 
+	// Background verification lookup: plans with unverified/stale actions are due.
+	if _, err := pg.UpdateCrisisActionVerification(ctx, tenant, plan.PlanID, plan.Actions[0].ActionID,
+		crisis.ActionStatusInProgress, "", "pending", "op-verify", verifiedAt); err != nil {
+		t.Fatalf("verify action 0: %v", err)
+	}
+	due, err := pg.ListCrisisPlansDueVerification(ctx, verifiedAt.Add(-time.Minute))
+	if err != nil {
+		t.Fatalf("list due verification: %v", err)
+	}
+	foundDue := false
+	for _, ref := range due {
+		if ref.PlanID == plan.PlanID {
+			if ref.TenantID != tenant {
+				t.Fatalf("due ref tenant = %q, want %q", ref.TenantID, tenant)
+			}
+			foundDue = true
+		}
+	}
+	if foundDue {
+		t.Fatal("freshly verified plan should not be due")
+	}
+	stale, err := pg.ListCrisisPlansDueVerification(ctx, verifiedAt.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("list stale due verification: %v", err)
+	}
+	foundDue = false
+	for _, ref := range stale {
+		if ref.PlanID == plan.PlanID && ref.TenantID == tenant {
+			foundDue = true
+		}
+	}
+	if !foundDue {
+		t.Fatalf("stale plan not due: %+v", stale)
+	}
+
 	// DSAR export includes crisis plans/actions; purge removes them.
 	exp, err := pg.ExportTenantData(ctx, tenant)
 	if err != nil {

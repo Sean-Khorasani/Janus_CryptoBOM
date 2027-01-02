@@ -378,3 +378,40 @@ RETURNING `+crisisActionColumns, tenantID, planID, actionID, status, commandID, 
 	}
 	return &a, nil
 }
+
+// CrisisPlanRef identifies one tenant crisis plan for background verification.
+type CrisisPlanRef struct {
+	TenantID string `json:"tenant_id"`
+	PlanID   string `json:"plan_id"`
+}
+
+// ListCrisisPlansDueVerification returns non-resolved crisis plans that have at
+// least one non-dismissed action whose verification is missing or older than
+// cutoff, oldest plans first (bounded to 100 plans per pass).
+func (p *Postgres) ListCrisisPlansDueVerification(ctx context.Context, cutoff time.Time) ([]CrisisPlanRef, error) {
+	rows, err := p.pool.Query(ctx, `
+SELECT p.tenant_id, p.plan_id::text
+FROM crisis_plans p
+WHERE p.status IN ('active','mitigating')
+  AND EXISTS (
+    SELECT 1 FROM crisis_actions a
+    WHERE a.tenant_id = p.tenant_id AND a.plan_id = p.plan_id
+      AND a.status <> 'dismissed'
+      AND (a.verified_at IS NULL OR a.verified_at < $1)
+  )
+ORDER BY p.created_at ASC, p.plan_id ASC
+LIMIT 100`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CrisisPlanRef{}
+	for rows.Next() {
+		var ref CrisisPlanRef
+		if err := rows.Scan(&ref.TenantID, &ref.PlanID); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}

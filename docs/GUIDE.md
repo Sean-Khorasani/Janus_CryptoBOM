@@ -346,6 +346,7 @@ webhooks (`/api/webhooks`) are tenant-scoped so findings never broadcast across 
 | `JANUS_REPORT_WORKER_INTERVAL` | `60s` | Poll interval for the tenant scheduled-report delivery worker (`<=0` disables automatic delivery; manual `/run` still works) |
 | `JANUS_POLICY_SCHEDULE_WORKER_INTERVAL` | `15s` | Poll interval for the scheduled tenant policy activation worker (`<=0` disables automatic activation) |
 | `JANUS_AGENTLESS_WORKER_INTERVAL` | `5s` | Poll interval for the agentless scan worker: enqueues jobs for due scan schedules and executes queued jobs over SSH (`<=0` disables) |
+| `JANUS_CRISIS_VERIFY_INTERVAL` | `5m` | Background interval for re-verifying open crisis plans whose non-dismissed actions have never been verified or were last verified longer ago than this interval (actor `crisis-verifier`, audit `CRISIS_PLAN_VERIFY`; `<=0` disables) |
 | `JANUS_CASE_SLA_INTERVAL` | `5m` | Poll interval for the SOC case SLA escalation worker, which atomically claims overdue open cases (4h per-case cooldown), dispatches priority-mapped alerts through tenant notification routes and audits `CASE_SLA_ESCALATE` (`<=0` disables) |
 | `JANUS_CASE_TICKET_SYNC_INTERVAL` | `5m` | Poll interval for the background ITSM ticket sync worker, which leases due case ticket links (`FOR UPDATE SKIP LOCKED`) and refreshes external status/case mapping (`<=0` disables) |
 

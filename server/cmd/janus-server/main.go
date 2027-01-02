@@ -357,6 +357,10 @@ func main() {
 		go httpapi.RunAgentlessWorker(ctx, api, cfg.AgentlessWorkerInterval)
 		slog.Info("agentless scan worker enabled", "interval", cfg.AgentlessWorkerInterval.String())
 	}
+	if cfg.CrisisVerifyInterval > 0 {
+		go httpapi.RunCrisisVerifyWorker(ctx, api, cfg.CrisisVerifyInterval)
+		slog.Info("crisis verification worker enabled", "interval", cfg.CrisisVerifyInterval.String())
+	}
 	if cfg.CaseTicketSyncInterval > 0 {
 		go httpapi.RunCaseTicketSyncWorker(ctx, api, cfg.CaseTicketSyncInterval)
 		slog.Info("case ticket sync worker enabled", "interval", cfg.CaseTicketSyncInterval.String())

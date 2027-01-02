@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -80,33 +82,33 @@ type crisisVerifyResponse struct {
 	Plan         *crisis.Plan         `json:"plan"`
 }
 
-// crisisPlanVerify handles POST /api/crisis/plans/{plan_id}/verify: it
-// re-checks tenant findings and linked migration command states, updates each
-// action's verification status/note and auto-resolves the plan once every
-// action is done or dismissed.
-func (a *API) crisisPlanVerify(w http.ResponseWriter, r *http.Request, tenant, planID string) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	plan, ok := a.loadCrisisPlanForRequest(w, r, tenant, planID)
-	if !ok {
-		return
+var errCrisisPlanResolved = errors.New("crisis plan is resolved; reopen it before verifying")
+
+func crisisVerifyAuditDetails(resp *crisisVerifyResponse) string {
+	return fmt.Sprintf("plan_id=%s checked=%d verified=%d blocked=%d in_progress=%d reopened=%d open=%d dismissed=%d auto_resolved=%t",
+		resp.PlanID, resp.Checked, resp.Verified, resp.Blocked, resp.InProgress, resp.Reopened, resp.Open, resp.Dismissed, resp.AutoResolved)
+}
+
+// verifyCrisisPlan re-checks tenant findings and linked migration command
+// states, updates each action's verification status/note and auto-resolves the
+// plan once every action is done or dismissed. It is shared by the HTTP handler
+// and the background verification worker.
+func (a *API) verifyCrisisPlan(ctx context.Context, tenant, planID, actor string) (*crisisVerifyResponse, error) {
+	plan, err := a.store.GetCrisisPlan(ctx, tenant, planID)
+	if err != nil {
+		return nil, err
 	}
 	if plan.Status == crisis.PlanStatusResolved {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "crisis plan is resolved; reopen it before verifying"})
-		return
+		return nil, errCrisisPlanResolved
 	}
-	findings, err := a.loadCrisisFindings(r.Context(), tenant)
+	findings, err := a.loadCrisisFindings(ctx, tenant)
 	if err != nil {
-		writeError(w, err)
-		return
+		return nil, err
 	}
 	findingsByID := make(map[string]store.Finding, len(findings))
 	for _, f := range findings {
 		findingsByID[f.FindingID] = f
 	}
-	actor := auditActor(r)
 	now := time.Now().UTC()
 	resp := crisisVerifyResponse{
 		PlanID: planID, VerifiedAt: now, VerifiedBy: actor,
@@ -154,7 +156,7 @@ func (a *API) crisisPlanVerify(w http.ResponseWriter, r *http.Request, tenant, p
 				note = fmt.Sprintf("finding %s no longer reported by scans", action.FindingID)
 			}
 			if action.CommandID != "" {
-				mig, merr := a.store.GetMigrationByCommandID(r.Context(), tenant, action.CommandID)
+				mig, merr := a.store.GetMigrationByCommandID(ctx, tenant, action.CommandID)
 				if merr == nil {
 					stateName := verifyMigrationStateLabel(mig.State)
 					result.CommandState = stateName
@@ -168,8 +170,7 @@ func (a *API) crisisPlanVerify(w http.ResponseWriter, r *http.Request, tenant, p
 						}
 					}
 				} else if !errors.Is(merr, pgx.ErrNoRows) {
-					writeError(w, merr)
-					return
+					return nil, merr
 				} else {
 					result.CommandState = "missing"
 					note += fmt.Sprintf("; migration %s not found", action.CommandID)
@@ -178,15 +179,14 @@ func (a *API) crisisPlanVerify(w http.ResponseWriter, r *http.Request, tenant, p
 			outcome = "verified"
 			resp.Verified++
 		case action.CommandID != "":
-			mig, merr := a.store.GetMigrationByCommandID(r.Context(), tenant, action.CommandID)
+			mig, merr := a.store.GetMigrationByCommandID(ctx, tenant, action.CommandID)
 			if errors.Is(merr, pgx.ErrNoRows) {
 				result.CommandState = "missing"
 				note = fmt.Sprintf("migration %s not found; finding %s is still %s", action.CommandID, action.FindingID, findingStatus)
 				outcome = "open"
 				resp.Open++
 			} else if merr != nil {
-				writeError(w, merr)
-				return
+				return nil, merr
 			} else {
 				result.CommandState = verifyMigrationStateLabel(mig.State)
 				switch mig.State {
@@ -237,10 +237,9 @@ func (a *API) crisisPlanVerify(w http.ResponseWriter, r *http.Request, tenant, p
 			}
 		}
 
-		updated, uerr := a.store.UpdateCrisisActionVerification(r.Context(), tenant, planID, action.ActionID, newStatus, lastError, crisisTruncateRunes(note, 500), actor, now)
+		updated, uerr := a.store.UpdateCrisisActionVerification(ctx, tenant, planID, action.ActionID, newStatus, lastError, crisisTruncateRunes(note, 500), actor, now)
 		if uerr != nil {
-			writeError(w, uerr)
-			return
+			return nil, uerr
 		}
 		result.Status = updated.Status
 		result.Outcome = outcome
@@ -256,28 +255,112 @@ func (a *API) crisisPlanVerify(w http.ResponseWriter, r *http.Request, tenant, p
 		}
 	}
 	if allClosed && plan.Status != crisis.PlanStatusResolved {
-		updatedPlan, uerr := a.store.UpdateCrisisPlanStatus(r.Context(), tenant, planID, crisis.PlanStatusResolved, now)
+		updatedPlan, uerr := a.store.UpdateCrisisPlanStatus(ctx, tenant, planID, crisis.PlanStatusResolved, now)
 		if uerr != nil {
-			writeError(w, uerr)
-			return
+			return nil, uerr
 		}
 		plan = updatedPlan
 		resp.AutoResolved = true
 	} else {
-		refreshed, ferr := a.store.GetCrisisPlan(r.Context(), tenant, planID)
+		refreshed, ferr := a.store.GetCrisisPlan(ctx, tenant, planID)
 		if ferr != nil {
-			writeError(w, ferr)
-			return
+			return nil, ferr
 		}
 		plan = refreshed
 	}
 	resp.PlanStatus = plan.Status
 	resp.Plan = plan
+	return &resp, nil
+}
+
+// crisisPlanVerify handles POST /api/crisis/plans/{plan_id}/verify.
+func (a *API) crisisPlanVerify(w http.ResponseWriter, r *http.Request, tenant, planID string) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	actor := auditActor(r)
+	resp, err := a.verifyCrisisPlan(r.Context(), tenant, planID, actor)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "crisis plan not found"})
+			return
+		}
+		if errors.Is(err, errCrisisPlanResolved) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		writeError(w, err)
+		return
+	}
 	a.insertAudit(r, &store.AuditLog{
 		Username: actor,
 		Action:   "CRISIS_PLAN_VERIFY",
-		Details: fmt.Sprintf("plan_id=%s checked=%d verified=%d blocked=%d in_progress=%d reopened=%d open=%d dismissed=%d auto_resolved=%t",
-			planID, resp.Checked, resp.Verified, resp.Blocked, resp.InProgress, resp.Reopened, resp.Open, resp.Dismissed, resp.AutoResolved),
+		Details:  crisisVerifyAuditDetails(resp),
 	})
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// VerifyDueCrisisPlans re-verifies open crisis plans whose actions have not
+// been verified within maxAge. Each plan is verified under its own tenant and
+// audited as CRISIS_PLAN_VERIFY with actor crisis-verifier. Returns the number
+// of plans verified.
+func (a *API) VerifyDueCrisisPlans(ctx context.Context, maxAge time.Duration) (int, error) {
+	if maxAge <= 0 {
+		maxAge = 5 * time.Minute
+	}
+	refs, err := a.store.ListCrisisPlansDueVerification(ctx, time.Now().UTC().Add(-maxAge))
+	if err != nil {
+		return 0, err
+	}
+	verified := 0
+	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return verified, err
+		}
+		resp, verr := a.verifyCrisisPlan(ctx, ref.TenantID, ref.PlanID, "crisis-verifier")
+		if verr != nil {
+			if errors.Is(verr, pgx.ErrNoRows) || errors.Is(verr, errCrisisPlanResolved) {
+				continue
+			}
+			slog.Warn("crisis plan verification failed", "tenant", ref.TenantID, "plan_id", ref.PlanID, "error", verr)
+			continue
+		}
+		insertAuditFor(ctx, a.store, &store.AuditLog{
+			TenantID: ref.TenantID, Username: "crisis-verifier", Action: "CRISIS_PLAN_VERIFY",
+			Details: crisisVerifyAuditDetails(resp),
+		})
+		verified++
+	}
+	return verified, nil
+}
+
+// RunCrisisVerifyWorker periodically re-verifies open crisis plans until ctx
+// is cancelled.
+func RunCrisisVerifyWorker(ctx context.Context, api *API, interval time.Duration) {
+	if interval <= 0 {
+		return
+	}
+	run := func() {
+		runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		if n, err := api.VerifyDueCrisisPlans(runCtx, interval); err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("crisis verification worker failed", "error", err)
+			}
+		} else if n > 0 {
+			slog.Info("re-verified due crisis plans", "count", n)
+		}
+	}
+	run()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
 }

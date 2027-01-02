@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Scheduled crisis plan verification worker (JT-083): extracted the crisis
+  verification loop into shared `verifyCrisisPlan` (used by the existing
+  `POST /api/crisis/plans/{id}/verify` endpoint and the new background
+  worker) and added `ListCrisisPlansDueVerification` (open active/mitigating
+  plans with a non-dismissed action whose verification is missing or older
+  than the cutoff, oldest first, max 100 per pass). Added
+  `VerifyDueCrisisPlans`, `RunCrisisVerifyWorker` and
+  `JANUS_CRISIS_VERIFY_INTERVAL` (default 5m; <=0 disables), wired into server
+  startup; scheduled verifications use actor `crisis-verifier` and audit
+  `CRISIS_PLAN_VERIFY`. Added mock-store worker test
+  (`TestCrisisVerifyScheduledWorker`) covering due verification, fresh skip,
+  stale re-verification and auto-resolve, plus live Postgres due-plan lookup
+  assertions in `TestCrisisPlansAndSuggestionsLive` (passed); updated
+  CRISIS_RESPONSE/GUIDE/CHANGELOG.
 - GitHub Action Janus CI Gate (JT-054): added composite action
   `actions/janus-ci-gate/action.yml` with `mode: scan` (wraps
   `scripts/janus-ci.sh` with `fail-on`, outputting SARIF/CBOM paths) and
