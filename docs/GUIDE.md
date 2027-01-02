@@ -1214,7 +1214,12 @@ confidence (up to 5), with explicit `priority_factors`, `target_algorithm` and
 `recommended_steps`. Deterministic recipes (`recipes[]` in the scenarios
 response) classify matching config findings as `auto` before LLM suggestions:
 `nginx.tls_protocols`, `nginx.tls_ciphers`, `apache.tls_protocols`,
-`apache.tls_ciphers`, `ssh.sshd_crypto_hardening`, `java.security_hardening`
+`apache.tls_ciphers`, `ssh.sshd_crypto_hardening`, `ssh.pqc_signature_hardening`
+(updates/adds `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms`,
+`CASignatureAlgorithms` and `HostbasedAcceptedAlgorithms` preferring hybrid
+`ssh-mldsa44-ed25519`/`ssh-mldsa87-p384` with modern classical fallbacks;
+requires sshd supporting those names, with `sshd -t` validation rolling back on
+older versions), `java.security_hardening`
 (updates/appends `jdk.tls.disabledAlgorithms` and
 `jdk.certpath.disabledAlgorithms` in extensionless `java.security` files;
 validated locally by properties syntax and applied with a restart-required

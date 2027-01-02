@@ -6,10 +6,49 @@ import (
 	"testing"
 )
 
+func TestMatchSSHPQCSignatureRecipe(t *testing.T) {
+	plan, ok := Match(Finding{
+		ConfigPath: "/etc/ssh/sshd_config", Service: "ssh",
+		Algorithm: "RSA-2048", PolicyRuleID: "JANUS-PQC-SSH-001",
+		Title: "SSH host key authentication lacks hybrid ML-DSA signature support",
+	})
+	if !ok || plan.RecipeID != IDSSHPQC || plan.Service != "ssh" || plan.ConfigPath != "/etc/ssh/sshd_config" ||
+		plan.Version != 1 || !strings.Contains(plan.Summary, "ML-DSA") {
+		t.Fatalf("ssh pqc plan = %+v ok=%v", plan, ok)
+	}
+	var doc struct {
+		Schema     string         `json:"schema"`
+		RecipeID   string         `json:"recipe_id"`
+		Version    int            `json:"version"`
+		Parameters map[string]any `json:"parameters"`
+	}
+	if err := json.Unmarshal([]byte(plan.Payload), &doc); err != nil {
+		t.Fatalf("decode ssh pqc recipe payload: %v (%s)", err, plan.Payload)
+	}
+	if doc.Schema != SchemaV1 || doc.RecipeID != IDSSHPQC || doc.Version != 1 {
+		t.Fatalf("ssh pqc recipe document = %+v", doc)
+	}
+	for _, key := range []string{"host_key_algorithms", "pubkey_algorithms", "casignature_algorithms", "hostbased_algorithms"} {
+		value, _ := doc.Parameters[key].(string)
+		if !strings.HasPrefix(value, "ssh-mldsa44-ed25519,ssh-mldsa87-p384,") ||
+			!strings.Contains(value, "rsa-sha2-512") || !strings.Contains(value, "ssh-ed25519") {
+			t.Fatalf("ssh pqc %s = %q", key, value)
+		}
+	}
+	// Legacy SSH findings still select the broader SSH hardening recipe.
+	legacy, ok := Match(Finding{
+		ConfigPath: "/etc/ssh/sshd_config", Service: "ssh",
+		Algorithm: "3DES", PolicyRuleID: "JANUS-SSH-001", Title: "Legacy SSH cipher",
+	})
+	if !ok || legacy.RecipeID != IDSSHHardening {
+		t.Fatalf("legacy ssh plan = %+v ok=%v", legacy, ok)
+	}
+}
+
 func TestCatalogIsCompleteAndUnique(t *testing.T) {
 	cat := Catalog()
-	if len(cat) != 9 {
-		t.Fatalf("catalog size = %d, want 9", len(cat))
+	if len(cat) != 10 {
+		t.Fatalf("catalog size = %d, want 10", len(cat))
 	}
 	seen := map[string]bool{}
 	for _, info := range cat {

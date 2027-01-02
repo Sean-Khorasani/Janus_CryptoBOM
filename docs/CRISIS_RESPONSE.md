@@ -156,6 +156,7 @@ config classes. Recipe metadata is returned with `GET /api/crisis/scenarios`
 | `apache.tls_protocols` | apache | Replace active `SSLProtocol` directives with `all -SSLv2 -SSLv3 -TLSv1 -TLSv1.1` |
 | `apache.tls_ciphers` | apache | Replace active `SSLCipherSuite` directives with an AEAD-only cipher list (`ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!MD5:!RC4:!3DES:!SHA1`), preserving indentation, CRLF/LF and trailing comments |
 | `ssh.sshd_crypto_hardening` | ssh | Update existing global `KexAlgorithms`, `Ciphers`, `MACs`, `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms` directives or add missing ones before the first `Match` block (hybrid `mlkem768x25519-sha256`/`sntrup761x25519-sha512@openssh.com` KEX; no SHA-1/CBC/3DES/DSA/ssh-rsa); refuses partial hardening when a targeted directive appears inside a `Match` block |
+| `ssh.pqc_signature_hardening` | ssh | Update/add global `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms`, `CASignatureAlgorithms` and `HostbasedAcceptedAlgorithms` preferring hybrid ML-DSA signatures (`ssh-mldsa44-ed25519`, `ssh-mldsa87-p384`) with modern classical fallbacks (`ssh-ed25519`, ECDSA P-384/P-521, `rsa-sha2-512/256`); preserves comments/CRLF, inserts missing directives before the first `Match` block and refuses targeted directives inside `Match` blocks (requires sshd supporting the listed PQC names; `sshd -t` validation rolls back unknown algorithms on older servers) |
 | `java.security_hardening` | java-security | Update or append `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms` in extensionless `java.security` properties files (hardened TLS/certpath algorithm lists, CRLF/LF and comment preservation; local syntax validation, reload is a no-op requiring a Java process restart; refuses line continuation on target keys) |
 | `openssl.config_hardening` | openssl | Update or append `MinProtocol`, `CipherString` and `Ciphersuites` inside an existing OpenSSL config section (default `system_default_sect`), preserving comments/inline comments/other sections and CRLF/LF; local config syntax validation, restart-required reload notice, refuses line continuation on target keys |
 | `windows.schannel_disable_legacy` | windows-schannel-policy | Emit Schannel registry DWORD changes disabling SSL 2.0/3.0, TLS 1.0/1.1 and RC4/3DES/DES, enabling TLS 1.2 (uses the existing agent Schannel JSON applier) |
@@ -187,8 +188,8 @@ thumbprint locally (rejecting private keys, multiple certificates and malformed
 PEM), computes the expected thumbprint, verifies the imported thumbprint, backs
 up/exports the superseded certificate before removal, re-checks store presence
 and post-migration TLS verification, and rolls back both the import and old
-certificate removal on failure. This brings the catalog to 9 recipes and is listed
-in the signed catalog manifest; active rotation still requires approvals,
+certificate removal on failure. This brings the catalog to 10 recipes and is
+listed in the signed catalog manifest; active rotation still requires approvals,
 change-ticket/window gates and step-up authentication.
 
 ## 5. API and data model
@@ -731,10 +732,14 @@ Next phases (not yet automated):
    certificate import/rotation is implemented via the signed
    `windows.trust_store_certificate` recipe (single PEM validation, allowed
    store, thumbprint verification, optional old-thumbprint backup/removal and
-   rollback); signed recipe catalog manifests, Java security properties and
-   OpenSSL config hardening are also implemented. Remaining work is automatic
-   finding-to-trust-store rotation targeting, additional certificate stores and
-   broader SSH PQC signature support.
+   rollback); SSH hybrid PQC signature hardening is implemented via
+   `ssh.pqc_signature_hardening` (HostKeyAlgorithms/PubkeyAcceptedAlgorithms/
+   CASignatureAlgorithms/HostbasedAcceptedAlgorithms preferring
+   `ssh-mldsa44-ed25519`/`ssh-mldsa87-p384`); signed recipe catalog manifests,
+   Java security properties and OpenSSL config hardening are also implemented.
+   Remaining work is automatic finding-to-trust-store targeting, additional
+   certificate stores, and SSH host/user key generation and rotation
+   orchestration.
 3. **Verification expansion:** finding/command verification, plan auto-close,
    scheduled background workers, post-change TLS/PQC handshake correlation and
    wave canary promotion/auto-rollback correlation are implemented; remaining

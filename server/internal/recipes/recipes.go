@@ -21,6 +21,7 @@ const (
 	IDApacheTLSProtocols = "apache.tls_protocols"
 	IDApacheTLSCiphers   = "apache.tls_ciphers"
 	IDSSHHardening       = "ssh.sshd_crypto_hardening"
+	IDSSHPQC             = "ssh.pqc_signature_hardening"
 	IDJavaSecurity       = "java.security_hardening"
 	IDOpenSSLConfig      = "openssl.config_hardening"
 	IDWindowsSchannel    = "windows.schannel_disable_legacy"
@@ -38,6 +39,7 @@ const (
 	sshMACs                        = "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512,hmac-sha2-256"
 	sshHostKeyAlgorithms           = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
 	sshPubkeyAlgorithms            = "ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
+	sshPQCAlgorithms               = "ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256"
 	javaTLSDisabledAlgorithms      = "SSLv3, TLSv1, TLSv1.1, RC4, DES, MD5withRSA, DH keySize < 1024, EC keySize < 224, 3DES_EDE_CBC, anon, NULL"
 	javaCertpathDisabledAlgorithms = "MD2, MD5, SHA1 jdkCA & usage TLSServer, RSA keySize < 1024, DSA keySize < 1024, EC keySize < 224"
 	opensslSection                 = "system_default_sect"
@@ -126,6 +128,12 @@ func Catalog() []RecipeInfo {
 			AppliesWhen: "sshd_config/ssh_config file with a legacy SSH algorithm or key finding",
 		},
 		{
+			ID: IDSSHPQC, Version: recipeVersionV1, Title: "OpenSSH PQC hybrid signature hardening",
+			Description: "Update or add HostKeyAlgorithms, PubkeyAcceptedAlgorithms, CASignatureAlgorithms and HostbasedAcceptedAlgorithms preferring hybrid ML-DSA signature algorithms (ssh-mldsa44-ed25519, ssh-mldsa87-p384) with modern classical fallbacks.",
+			Service:     "ssh", PayloadSchema: SchemaV1,
+			AppliesWhen: "sshd_config/ssh_config file with a PQC/signature/host-key finding",
+		},
+		{
 			ID: IDJavaSecurity, Version: recipeVersionV1, Title: "Java security properties crypto hardening",
 			Description: "Update or add jdk.tls.disabledAlgorithms and jdk.certpath.disabledAlgorithms in java.security to disable legacy protocols, ciphers and weak key sizes.",
 			Service:     "java-security", PayloadSchema: SchemaV1,
@@ -192,6 +200,15 @@ func sshParameters() map[string]any {
 		"macs":                sshMACs,
 		"host_key_algorithms": sshHostKeyAlgorithms,
 		"pubkey_algorithms":   sshPubkeyAlgorithms,
+	}
+}
+
+func sshPQCParameters() map[string]any {
+	return map[string]any{
+		"host_key_algorithms":    sshPQCAlgorithms,
+		"pubkey_algorithms":      sshPQCAlgorithms,
+		"casignature_algorithms": sshPQCAlgorithms,
+		"hostbased_algorithms":   sshPQCAlgorithms,
 	}
 }
 
@@ -279,6 +296,17 @@ func Match(f Finding) (Plan, bool) {
 
 	// OpenSSH sshd_config / ssh_config.
 	if base == "sshd_config" || base == "ssh_config" || strings.Contains(pathLower, "/ssh/") || f.Service == "ssh" {
+		sshFinding := strings.ToUpper(f.Algorithm + " " + f.Title)
+		ruleKeywords := strings.ToUpper(f.PolicyRuleID)
+		if hasAny(sshFinding, "ML-DSA", "MLDSA", "PQC", "POST-QUANTUM", "POST QUANTUM", "SIGNATURE") ||
+			hasAny(ruleKeywords, "ML-DSA", "MLDSA", "SSH-PQC", "CASIGNATURE") {
+			return Plan{
+				RecipeID: IDSSHPQC, Version: recipeVersionV1,
+				Title: "OpenSSH PQC hybrid signature hardening", Service: "ssh", ConfigPath: configPath,
+				Summary: "update or add global HostKeyAlgorithms/PubkeyAcceptedAlgorithms/CASignatureAlgorithms/HostbasedAcceptedAlgorithms preferring hybrid ML-DSA signatures",
+				Payload: buildRecipeDocument(IDSSHPQC, sshPQCParameters()),
+			}, true
+		}
 		if hasAny(keywords, "SSH", "RSA", "DSA", "ECDSA", "SHA-1", "SHA1", "MD5", "3DES", "CBC", "DIFFIE-HELLMAN", "HMAC", "RC4") {
 			return Plan{
 				RecipeID: IDSSHHardening, Version: recipeVersionV1,

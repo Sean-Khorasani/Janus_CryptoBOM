@@ -51,6 +51,7 @@ pub fn apply_if_recipe(original: &str, payload: &str) -> Result<Option<RecipeOut
         ("apache.tls_protocols", 1) => apply_apache_tls_protocols(original, &doc.parameters)?,
         ("apache.tls_ciphers", 1) => apply_apache_tls_ciphers(original, &doc.parameters)?,
         ("ssh.sshd_crypto_hardening", 1) => apply_ssh_hardening(original, &doc.parameters)?,
+        ("ssh.pqc_signature_hardening", 1) => apply_ssh_pqc_hardening(original, &doc.parameters)?,
         ("java.security_hardening", 1) => apply_java_security_hardening(original, &doc.parameters)?,
         ("openssl.config_hardening", 1) => {
             apply_openssl_config_hardening(original, &doc.parameters)?
@@ -281,11 +282,11 @@ fn apply_apache_tls_ciphers(original: &str, params: &Value) -> Result<RecipeOutc
     })
 }
 
-fn ssh_value<'a>(params: &'a Value, key: &str) -> Result<&'a str> {
+fn ssh_value_for<'a>(params: &'a Value, key: &str, recipe_id: &str) -> Result<&'a str> {
     let value = params
         .get(key)
         .and_then(Value::as_str)
-        .with_context(|| format!("ssh.sshd_crypto_hardening requires {key}"))?;
+        .with_context(|| format!("{recipe_id} requires {key}"))?;
     validate_value(value, "@._,-", 512)?;
     Ok(value)
 }
@@ -589,17 +590,15 @@ fn apply_openssl_config_hardening(original: &str, params: &Value) -> Result<Reci
     })
 }
 
-fn apply_ssh_hardening(original: &str, params: &Value) -> Result<RecipeOutcome> {
-    let fields: [(&str, &str); 5] = [
-        ("kex_algorithms", "KexAlgorithms"),
-        ("ciphers", "Ciphers"),
-        ("macs", "MACs"),
-        ("host_key_algorithms", "HostKeyAlgorithms"),
-        ("pubkey_algorithms", "PubkeyAcceptedAlgorithms"),
-    ];
+fn apply_ssh_fields(
+    original: &str,
+    params: &Value,
+    recipe_id: &str,
+    fields: &[(&str, &str)],
+) -> Result<RecipeOutcome> {
     let mut values: Vec<(&str, &str)> = Vec::with_capacity(fields.len());
     for (key, keyword) in fields {
-        values.push((keyword, ssh_value(params, key)?));
+        values.push((*keyword, ssh_value_for(params, key, recipe_id)?));
     }
     let eol = if original.contains("\r\n") {
         "\r\n"
@@ -694,10 +693,31 @@ fn apply_ssh_hardening(original: &str, params: &Value) -> Result<RecipeOutcome> 
         content: out,
         changed: changed > 0,
         summary: format!(
-            "updated {} sshd_config directives",
+            "updated {} {recipe_id} directives",
             seen.len() + missing.len()
         ),
     })
+}
+
+fn apply_ssh_hardening(original: &str, params: &Value) -> Result<RecipeOutcome> {
+    let fields: [(&str, &str); 5] = [
+        ("kex_algorithms", "KexAlgorithms"),
+        ("ciphers", "Ciphers"),
+        ("macs", "MACs"),
+        ("host_key_algorithms", "HostKeyAlgorithms"),
+        ("pubkey_algorithms", "PubkeyAcceptedAlgorithms"),
+    ];
+    apply_ssh_fields(original, params, "ssh.sshd_crypto_hardening", &fields)
+}
+
+fn apply_ssh_pqc_hardening(original: &str, params: &Value) -> Result<RecipeOutcome> {
+    let fields: [(&str, &str); 4] = [
+        ("host_key_algorithms", "HostKeyAlgorithms"),
+        ("pubkey_algorithms", "PubkeyAcceptedAlgorithms"),
+        ("casignature_algorithms", "CASignatureAlgorithms"),
+        ("hostbased_algorithms", "HostbasedAcceptedAlgorithms"),
+    ];
+    apply_ssh_fields(original, params, "ssh.pqc_signature_hardening", &fields)
 }
 
 #[cfg(test)]
@@ -855,6 +875,34 @@ mod tests {
           }
         }"#;
         assert!(apply_if_recipe("Port 22\n", bad_chars).is_err());
+    }
+
+    #[test]
+    fn ssh_pqc_signature_hardening_updates_and_inserts_directives_before_match() {
+        let original = "Port 22\nHostKeyAlgorithms ssh-ed25519,rsa-sha2-512 # old\nMatch User backup\n  AllowTcpForwarding no\n";
+        let payload = r#"{
+          "schema":"janus-recipe-v1","recipe_id":"ssh.pqc_signature_hardening","version":1,
+          "parameters":{
+            "host_key_algorithms":"ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519",
+            "pubkey_algorithms":"ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519",
+            "casignature_algorithms":"ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519",
+            "hostbased_algorithms":"ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519"
+          }
+        }"#;
+        let outcome = run(original, payload);
+        assert!(outcome.changed);
+        assert_eq!(outcome.recipe_id, "ssh.pqc_signature_hardening");
+        assert_eq!(outcome.version, 1);
+        assert_eq!(
+            outcome.content,
+            "Port 22\nHostKeyAlgorithms ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519 # old\nPubkeyAcceptedAlgorithms ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519\nCASignatureAlgorithms ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519\nHostbasedAcceptedAlgorithms ssh-mldsa44-ed25519,ssh-mldsa87-p384,ssh-ed25519\nMatch User backup\n  AllowTcpForwarding no\n"
+        );
+        assert!(!run(&outcome.content, payload).changed);
+
+        let missing = r#"{"schema":"janus-recipe-v1","recipe_id":"ssh.pqc_signature_hardening","version":1,"parameters":{"host_key_algorithms":"ssh-mldsa44-ed25519"}}"#;
+        assert!(apply_if_recipe("Port 22\n", missing).is_err());
+        let match_block = "Match User x\n  CASignatureAlgorithms ssh-ed25519\n";
+        assert!(apply_if_recipe(match_block, payload).is_err());
     }
 
     #[test]

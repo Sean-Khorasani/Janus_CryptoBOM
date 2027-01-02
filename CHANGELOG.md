@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SSH hybrid PQC signature hardening recipe (JT-048/JT-083): added
+  `ssh.pqc_signature_hardening` v1 to the recipe catalog/matcher (10 recipes;
+  service `ssh`) selecting for SSH PQC/signature findings and updating or
+  inserting global `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms`,
+  `CASignatureAlgorithms` and `HostbasedAcceptedAlgorithms` with
+  `ssh-mldsa44-ed25519,ssh-mldsa87-p384` prefixed ahead of Ed25519/ECDSA
+  P-384/P-521/RSA-SHA2 fallbacks. Agent transform generalizes the SSH
+  directive replacer, preserves comments/CRLF, inserts missing directives
+  before the first `Match` block, refuses targeted directives inside `Match`
+  blocks and remains idempotent; sshd validation rolls back unknown algorithms
+  on older servers. Tests: Go catalog/match tests (PQC vs legacy SSH routing),
+  Rust transform/validation tests (161 Rust tests passed, clippy -D warnings,
+  fmt); docs/OpenAPI/CHANGELOG updated.
 - Windows trust-store certificate rotation recipe (JT-048/JT-083): added
   catalog recipe `windows.trust_store_certificate` v1 (service
   `windows-trust-store`, `janus-recipe-v1`) for operator-initiated signed
