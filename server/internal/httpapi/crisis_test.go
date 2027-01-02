@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/janus-cbom/janus/server/internal/config"
 	"github.com/janus-cbom/janus/server/internal/crisis"
 	"github.com/janus-cbom/janus/server/internal/orchestrator"
 	"github.com/janus-cbom/janus/server/internal/pb"
@@ -2727,5 +2728,188 @@ func TestCrisisTriggerRulesAndAutomaticTrigger(t *testing.T) {
 	}
 	if len(st.rules) != 2 {
 		t.Fatalf("remaining rules = %d", len(st.rules))
+	}
+}
+
+func TestCrisisPlanNarrativeGuardsFallbackAndLLM(t *testing.T) {
+	st := newCrisisMockStore()
+	st.settings = &store.TenantSettings{ConsentLLMProcessing: true}
+	api := newCrisisTestAPI(st)
+	rec := httptest.NewRecorder()
+	api.crisisPlans(rec, iamCtxRequest(http.MethodPost, "/api/crisis/plans", `{"scenario_id":"qday_public_key","title":"Q-Day narrative plan"}`, "op-a", "operator", "tenant-a"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create plan = %d %s", rec.Code, rec.Body.String())
+	}
+	var plan crisis.Plan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	basePath := "/api/crisis/plans/" + plan.PlanID + "/narrative"
+	doNarrative := func(method, role, tenant string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		api.crisisPlanByID(w, iamCtxRequest(method, basePath, "", "op-a", role, tenant))
+		return w
+	}
+
+	if w := doNarrative(http.MethodGet, "operator", "tenant-a"); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET narrative = %d", w.Code)
+	}
+	if w := doNarrative(http.MethodPost, "operator", "tenant-b"); w.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant narrative = %d %s", w.Code, w.Body.String())
+	}
+	roleHandler := RequireRole([]string{"operator", "admin"})(http.HandlerFunc(api.crisisPlanByID))
+	vw := httptest.NewRecorder()
+	roleHandler.ServeHTTP(vw, iamCtxRequest(http.MethodPost, basePath, "", "viewer-a", "viewer", "tenant-a"))
+	if vw.Code != http.StatusForbidden {
+		t.Fatalf("viewer narrative = %d", vw.Code)
+	}
+
+	// Consent and residency gates precede any fallback.
+	st.settings.ConsentLLMProcessing = false
+	if w := doNarrative(http.MethodPost, "operator", "tenant-a"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "consent_required") {
+		t.Fatalf("consent gate = %d %s", w.Code, w.Body.String())
+	}
+	st.settings.ConsentLLMProcessing = true
+	st.settings.DataRegion = "eu-central-1"
+	api.cfg.LLM = config.LLMConfig{
+		BaseURL: "http://127.0.0.1:1/v1", APIKeyValue: "test-key", ModelAnalysis: "gpt-test",
+		CapabilityMode: "analysis_only", ProviderRegion: "us-east-1", AirGapped: true, TimeoutSeconds: 5,
+	}
+	api.llmSvc = nil
+	if w := doNarrative(http.MethodPost, "operator", "tenant-a"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "data_residency_mismatch") {
+		t.Fatalf("residency gate = %d %s", w.Code, w.Body.String())
+	}
+
+	// Disabled provider returns a deterministic advisory narrative.
+	api.cfg.LLM = config.LLMConfig{}
+	api.llmSvc = nil
+	st.settings.DataRegion = ""
+	w := doNarrative(http.MethodPost, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("fallback narrative = %d %s", w.Code, w.Body.String())
+	}
+	var fallback crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &fallback); err != nil {
+		t.Fatal(err)
+	}
+	if fallback.SchemaVersion != crisisNarrativeSchemaVersion || fallback.PlanID != plan.PlanID ||
+		fallback.Source != "deterministic_fallback" || fallback.LLMUsed || !fallback.AdvisoryOnly ||
+		!fallback.HumanReviewRequired || fallback.FallbackReason != "llm_disabled" || fallback.Model != "" ||
+		!strings.Contains(fallback.ExecutiveSummary, "Q-Day narrative plan") ||
+		!strings.Contains(fallback.ExecutiveSummary, "3 open finding(s) across 2 affected business service(s)") ||
+		len(fallback.KeyRisks) == 0 || len(fallback.KeyRisks) > 8 ||
+		len(fallback.RecommendedNextSteps) == 0 || len(fallback.RecommendedNextSteps) > 10 ||
+		len(fallback.Citations) < 3 || fallback.Citations[0] != "plan:"+plan.PlanID ||
+		fallback.Citations[1] != "scenario:qday_public_key" || len(fallback.EvidenceSHA256) != 64 {
+		t.Fatalf("fallback narrative = %+v", fallback)
+	}
+	if !fallback.Guardrails.BoundedEvidence || fallback.Guardrails.MaxEvidenceBytes != 65536 ||
+		!fallback.Guardrails.DLPSanitized || fallback.Guardrails.InjectionDetected ||
+		fallback.Guardrails.InjectionMarkerCount != 0 || fallback.Guardrails.LLMAttempted ||
+		fallback.Guardrails.LLMValidated || !fallback.Guardrails.SchemaValid || !fallback.Guardrails.CitationsValid ||
+		fallback.Guardrails.CitationCount != len(fallback.Citations) ||
+		fallback.Guardrails.PromptName != "crisis-narrative" || fallback.Guardrails.PromptVersion != "1.0" {
+		t.Fatalf("fallback guardrails = %+v", fallback.Guardrails)
+	}
+	last := st.audits[len(st.audits)-1]
+	if last.Action != "CRISIS_NARRATIVE" || last.TenantID != "tenant-a" || last.Username != "op-a" ||
+		!strings.Contains(last.Details, "plan_id="+plan.PlanID) || !strings.Contains(last.Details, "source=deterministic_fallback") ||
+		!strings.Contains(last.Details, "fallback_reason=llm_disabled") || !strings.Contains(last.Details, "llm_attempted=false") {
+		t.Fatalf("fallback narrative audit = %+v", last)
+	}
+
+	// Valid LLM output is strictly validated and returned.
+	valid := true
+	var providerCalls int
+	var providerUser string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls++
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") || r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("unexpected provider request path=%q auth=%q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode provider body: %v", err)
+		}
+		if len(body.Messages) == 2 && body.Messages[1].Role == "user" {
+			providerUser = body.Messages[1].Content
+		}
+		content := fmt.Sprintf(`{"executive_summary":"Advisory narrative for plan %s.","key_risks":["RSA exposure remains in Payments."],"recommended_next_steps":["Activate containment if approved.","Verify remediation with fresh scans."],"citations":["plan:%s","scenario:qday_public_key","service:Payments"]}`, plan.PlanID, plan.PlanID)
+		if !valid {
+			content = `{"executive_summary":"Forged narrative","key_risks":["risk"],"recommended_next_steps":["step"],"citations":["finding:not-in-plan"]}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   "gpt-4o-mini",
+			"choices": []map[string]any{{"message": map[string]string{"content": content}}},
+			"usage":   map[string]int{"prompt_tokens": 88, "completion_tokens": 44},
+		})
+	}))
+	defer provider.Close()
+	api.cfg.LLM = config.LLMConfig{
+		BaseURL: provider.URL, APIKeyValue: "test-key", ModelAnalysis: "gpt-test",
+		CapabilityMode: "analysis_only", ProviderRegion: "eu-central-1", AirGapped: true, TimeoutSeconds: 5,
+	}
+	api.llmSvc = nil
+	st.settings.DataRegion = "eu-central-1"
+	w = doNarrative(http.MethodPost, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("LLM narrative = %d %s", w.Code, w.Body.String())
+	}
+	var llmResp crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &llmResp); err != nil {
+		t.Fatal(err)
+	}
+	if llmResp.Source != "llm" || !llmResp.LLMUsed || llmResp.Model != "gpt-4o-mini" ||
+		llmResp.FallbackReason != "" || !strings.Contains(llmResp.ExecutiveSummary, "Advisory narrative for plan "+plan.PlanID) ||
+		len(llmResp.KeyRisks) != 1 || len(llmResp.RecommendedNextSteps) != 2 ||
+		len(llmResp.Citations) != 3 || llmResp.Citations[0] != "plan:"+plan.PlanID ||
+		llmResp.TokensIn != 88 || llmResp.TokensOut != 44 || len(llmResp.InputHash) != 64 || len(llmResp.OutputHash) != 64 ||
+		llmResp.LatencyMS < 0 || len(llmResp.EvidenceSHA256) != 64 {
+		t.Fatalf("LLM narrative response = %+v", llmResp)
+	}
+	if !llmResp.Guardrails.LLMAttempted || !llmResp.Guardrails.LLMValidated || !llmResp.Guardrails.SchemaValid ||
+		!llmResp.Guardrails.CitationsValid || llmResp.Guardrails.CitationCount != 3 || llmResp.Guardrails.InjectionDetected {
+		t.Fatalf("LLM narrative guardrails = %+v", llmResp.Guardrails)
+	}
+	if providerCalls != 1 || !strings.Contains(providerUser, "<untrusted_evidence>") ||
+		!strings.Contains(providerUser, "allowed_citation_ids") || !strings.Contains(providerUser, "Q-Day narrative plan") {
+		t.Fatalf("provider prompt calls=%d user=%q", providerCalls, providerUser)
+	}
+	if last := st.audits[len(st.audits)-1]; last.Action != "CRISIS_NARRATIVE" ||
+		!strings.Contains(last.Details, "source=llm") || !strings.Contains(last.Details, "llm_validated=true") ||
+		!strings.Contains(last.Details, "model=gpt-4o-mini") || !strings.Contains(last.Details, "fallback_reason=") {
+		t.Fatalf("LLM narrative audit = %+v", last)
+	}
+
+	// Invalid LLM output (disallowed citation) degrades to deterministic fallback.
+	valid = false
+	w = doNarrative(http.MethodPost, "operator", "tenant-a")
+	if w.Code != http.StatusOK {
+		t.Fatalf("invalid LLM fallback = %d %s", w.Code, w.Body.String())
+	}
+	var invalidFallback crisisNarrativeResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &invalidFallback); err != nil {
+		t.Fatal(err)
+	}
+	if invalidFallback.Source != "deterministic_fallback" || invalidFallback.LLMUsed ||
+		invalidFallback.FallbackReason != "llm_error" || !invalidFallback.Guardrails.LLMAttempted ||
+		invalidFallback.Guardrails.LLMValidated || !invalidFallback.Guardrails.SchemaValid ||
+		!invalidFallback.Guardrails.CitationsValid || providerCalls != 2 ||
+		strings.Contains(invalidFallback.ExecutiveSummary, "Forged") {
+		t.Fatalf("invalid LLM fallback = %+v calls=%d", invalidFallback, providerCalls)
+	}
+	if last := st.audits[len(st.audits)-1]; !strings.Contains(last.Details, "llm_attempted=true") ||
+		!strings.Contains(last.Details, "llm_validated=false") || !strings.Contains(last.Details, "fallback_reason=llm_error") {
+		t.Fatalf("invalid LLM fallback audit = %+v", last)
+	}
+	// Narrative generation never mutates the plan or actions.
+	if stored := st.plans[plan.PlanID]; stored == nil || stored.Status != crisis.PlanStatusActive ||
+		len(stored.Actions) != len(plan.Actions) {
+		t.Fatalf("plan mutated by narrative: %+v", stored)
 	}
 }

@@ -292,6 +292,8 @@ func (a *API) crisisPlanByID(w http.ResponseWriter, r *http.Request) {
 		a.crisisPlanVerify(w, r, tenant, planID)
 	case len(parts) == 2 && parts[1] == "notify":
 		a.crisisPlanNotify(w, r, tenant, planID)
+	case len(parts) == 2 && parts[1] == "narrative":
+		a.crisisPlanNarrative(w, r, tenant, planID)
 	case len(parts) == 3 && parts[1] == "actions":
 		actionID, aerr := url.PathUnescape(parts[2])
 		if aerr != nil || actionID == "" || strings.Contains(actionID, "/") {

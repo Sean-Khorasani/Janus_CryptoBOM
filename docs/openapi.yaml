@@ -1445,6 +1445,21 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Plan not found in caller tenant or route ID not found }
+  /api/crisis/plans/{plan_id}/narrative:
+    parameters:
+      - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Crisis response]
+      summary: Generate an advisory crisis narrative with DLP, injection, schema and citation guardrails (operator/admin; audit CRISIS_NARRATIVE; advisory only, human review required)
+      responses:
+        '200':
+          description: Advisory narrative from the configured tenant LLM or deterministic fallback, with guardrail/provenance metadata; no plan/command/policy/notification state is changed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrisisNarrativeResponse' }
+        '403': { $ref: '#/components/responses/Forbidden', description: Role forbidden, feature disabled, LLM consent missing or data-residency mismatch }
+        '404': { description: Plan not found in caller tenant }
+        '405': { description: Method not allowed; use POST }
   /api/crisis/plans/{plan_id}/cases:
     parameters:
       - { name: plan_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1764,7 +1779,7 @@ paths:
             schema:
               type: object
               properties:
-                prompt_name: { type: string, description: finding-verdict (default) or remediation-suggestion }
+                prompt_name: { type: string, description: finding-verdict (default), remediation-suggestion or crisis-narrative }
                 evidence: { type: object, description: Evidence JSON, max 64 KiB }
       responses:
         '200': { description: Rendered prompt, prompt version/SHA-256 and injection markers }
@@ -6209,6 +6224,44 @@ components:
         decision: { type: string, enum: [approve, reject] }
         note: { type: string }
         created_at: { type: string, format: date-time }
+    CrisisNarrativeGuardrails:
+      type: object
+      properties:
+        bounded_evidence: { type: boolean }
+        max_evidence_bytes: { type: integer, example: 65536 }
+        dlp_sanitized: { type: boolean }
+        injection_detected: { type: boolean }
+        injection_marker_count: { type: integer }
+        llm_attempted: { type: boolean }
+        llm_validated: { type: boolean }
+        schema_valid: { type: boolean }
+        citations_valid: { type: boolean }
+        citation_count: { type: integer }
+        prompt_name: { type: string, example: crisis-narrative }
+        prompt_version: { type: string, example: "1.0" }
+    CrisisNarrativeResponse:
+      type: object
+      properties:
+        schema_version: { type: string, example: janus-crisis-narrative-v1 }
+        plan_id: { type: string, format: uuid }
+        generated_at: { type: string, format: date-time }
+        source: { type: string, enum: [llm, deterministic_fallback] }
+        llm_used: { type: boolean }
+        advisory_only: { type: boolean, enum: [true] }
+        human_review_required: { type: boolean, enum: [true] }
+        model: { type: string }
+        executive_summary: { type: string, maxLength: 1200 }
+        key_risks: { type: array, minItems: 1, maxItems: 8, items: { type: string, maxLength: 240 } }
+        recommended_next_steps: { type: array, minItems: 1, maxItems: 10, items: { type: string, maxLength: 300 } }
+        citations: { type: array, minItems: 1, maxItems: 20, items: { type: string }, description: Validated subset of evidence allowed_citation_ids }
+        fallback_reason: { type: string, enum: [llm_disabled, llm_error] }
+        evidence_sha256: { type: string }
+        input_hash: { type: string }
+        output_hash: { type: string }
+        tokens_in: { type: integer }
+        tokens_out: { type: integer }
+        latency_ms: { type: integer }
+        guardrails: { $ref: '#/components/schemas/CrisisNarrativeGuardrails' }
     CrisisRequest:
       type: object
       description: Built-in scenario_id or custom affected_algorithms (at least one required); optional title and ITSM change ticket

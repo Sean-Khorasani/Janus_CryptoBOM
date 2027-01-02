@@ -116,6 +116,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     drills: [] as Array<Record<string, unknown>>,
     drillDetails: [] as string[],
     drillExports: [] as string[],
+    narratives: [] as Array<{ plan_id: string; body: Record<string, unknown> }>,
   };
   const drillHistory: Array<Record<string, unknown>> = [];
   const drillReports = new Map<string, Record<string, unknown>>();
@@ -322,6 +323,34 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
             { action_id: "act-3", finding_id: "f3", previous_status: "in_progress", status: "in_progress", outcome: "in_progress", finding_status: "open", note: "finding f3 is still open" },
           ],
           plan: currentPlan(),
+        },
+      });
+    }
+    if (path === "/api/crisis/plans/plan-1/narrative" && method === "POST") {
+      const body = (request.postDataJSON() || {}) as Record<string, unknown>;
+      captured.narratives.push({ plan_id: "plan-1", body });
+      return route.fulfill({
+        status: 200,
+        json: {
+          schema_version: "janus-crisis-narrative-v1",
+          plan_id: "plan-1",
+          generated_at: "2027-07-01T09:25:30Z",
+          source: "llm",
+          llm_used: true,
+          advisory_only: true,
+          human_review_required: true,
+          model: "gpt-4o-mini",
+          executive_summary: "Prioritize Payments and verify remediation before resolving the Q-Day plan.",
+          key_risks: ["RSA exposure remains in Payments.", "Containment policy is inactive."],
+          recommended_next_steps: ["Activate containment if approved.", "Run fresh scans and review verification evidence."],
+          citations: ["plan:plan-1", "scenario:qday_public_key", "service:Payments"],
+          evidence_sha256: "a".repeat(64),
+          guardrails: {
+            bounded_evidence: true, max_evidence_bytes: 65536, dlp_sanitized: true,
+            injection_detected: false, injection_marker_count: 0, llm_attempted: true,
+            llm_validated: true, schema_valid: true, citations_valid: true, citation_count: 3,
+            prompt_name: "crisis-narrative", prompt_version: "1.0",
+          },
         },
       });
     }
@@ -534,6 +563,29 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     "Notification (summary): 2 delivered, 0 queued, 1 skipped, 0 failed.",
   );
   expect(captured.notify).toEqual([{ event: "summary" }]);
+
+  // Generate an advisory narrative with citation and guardrail display.
+  await page.getByRole("button", { name: "Generate narrative" }).click();
+  const narrativePanel = page.getByTestId("crisis-narrative");
+  await expect(narrativePanel).toBeVisible();
+  await expect(narrativePanel).toContainText("Advisory crisis narrative");
+  await expect(narrativePanel).toContainText("LLM-assisted");
+  await expect(narrativePanel).toContainText("model gpt-4o-mini");
+  await expect(page.getByTestId("crisis-narrative-summary")).toContainText(
+    "Prioritize Payments and verify remediation before resolving the Q-Day plan.",
+  );
+  await expect(page.getByTestId("crisis-narrative-risks")).toContainText("RSA exposure remains in Payments.");
+  await expect(page.getByTestId("crisis-narrative-steps")).toContainText("Activate containment if approved.");
+  await expect(page.getByTestId("crisis-narrative-citations")).toContainText("plan:plan-1");
+  await expect(page.getByTestId("crisis-narrative-citations")).toContainText("service:Payments");
+  await expect(page.getByTestId("crisis-narrative-guardrails")).toContainText("Advisory only");
+  await expect(page.getByTestId("crisis-narrative-guardrails")).toContainText("human review required");
+  await expect(page.getByTestId("crisis-narrative-guardrails")).toContainText("bounded evidence (65536 B)");
+  await expect(page.getByTestId("crisis-narrative-guardrails")).toContainText("injection markers 0");
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
+    "Generated advisory narrative (llm).",
+  );
+  expect(captured.narratives).toEqual([{ plan_id: "plan-1", body: {} }]);
 
   // Resolve and reopen plan status.
   await page.getByRole("button", { name: "Resolve plan" }).click();

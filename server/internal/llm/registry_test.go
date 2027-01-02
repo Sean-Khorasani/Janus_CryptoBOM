@@ -7,8 +7,8 @@ import (
 
 func TestPromptCatalogAndDryRun(t *testing.T) {
 	catalog := PromptCatalog()
-	if len(catalog) != 2 {
-		t.Fatalf("PromptCatalog len = %d, want 2", len(catalog))
+	if len(catalog) != 3 {
+		t.Fatalf("PromptCatalog len = %d, want 3", len(catalog))
 	}
 	byName := map[string]PromptInfo{}
 	for _, p := range catalog {
@@ -17,7 +17,8 @@ func TestPromptCatalogAndDryRun(t *testing.T) {
 			t.Fatalf("incomplete prompt info: %+v", p)
 		}
 	}
-	if byName[VerdictPromptName].Version != VerdictPromptVersion || byName[RemediationPromptName].Version != RemediationPromptVersion {
+	if byName[VerdictPromptName].Version != VerdictPromptVersion || byName[RemediationPromptName].Version != RemediationPromptVersion ||
+		byName[CrisisNarrativePromptName].Version != CrisisNarrativePromptVersion {
 		t.Fatalf("catalog versions mismatch: %+v", catalog)
 	}
 
@@ -47,6 +48,15 @@ func TestPromptCatalogAndDryRun(t *testing.T) {
 	if rem.Name != RemediationPromptName || rem.Version != RemediationPromptVersion || rem.System == "" || rem.EvidenceBytes != 2 {
 		t.Fatalf("remediation dry-run = %+v", rem)
 	}
+	nar, err := RenderPromptDryRun(CrisisNarrativePromptName, []byte(`{"plan_id":"p1","allowed_citation_ids":["plan:p1"],"notes":"token=supersecret alice@example.com"}`))
+	if err != nil {
+		t.Fatalf("crisis narrative dry-run: %v", err)
+	}
+	if nar.Name != CrisisNarrativePromptName || nar.Version != CrisisNarrativePromptVersion || nar.System == "" ||
+		!strings.Contains(nar.User, "<untrusted_evidence>") ||
+		strings.Contains(nar.User, "supersecret") || strings.Contains(nar.User, "alice@example.com") {
+		t.Fatalf("crisis narrative dry-run = %+v", nar)
+	}
 	if _, err := RenderPromptDryRun("no-such-prompt", nil); err == nil {
 		t.Fatal("unknown prompt name accepted")
 	}
@@ -68,7 +78,8 @@ func TestEmbeddedCorpusOfflineEval(t *testing.T) {
 	if report.InjectionCases == 0 || report.BenignCases == 0 || report.Passed != report.Total || report.PassRate != 1.0 {
 		t.Fatalf("offline eval metrics = %+v", report)
 	}
-	if report.PromptVersions[VerdictPromptName] != VerdictPromptVersion || report.PromptVersions[RemediationPromptName] != RemediationPromptVersion {
+	if report.PromptVersions[VerdictPromptName] != VerdictPromptVersion || report.PromptVersions[RemediationPromptName] != RemediationPromptVersion ||
+		report.PromptVersions[CrisisNarrativePromptName] != CrisisNarrativePromptVersion {
 		t.Fatalf("eval prompt versions = %+v", report.PromptVersions)
 	}
 }

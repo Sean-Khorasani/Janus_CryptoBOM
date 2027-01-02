@@ -231,6 +231,37 @@ type CrisisTriggerOutcome = {
   containment_error?: string;
 };
 
+type CrisisNarrativeResponse = {
+  schema_version: string;
+  plan_id: string;
+  generated_at: string;
+  source: string;
+  llm_used: boolean;
+  advisory_only: boolean;
+  human_review_required: boolean;
+  model?: string;
+  executive_summary: string;
+  key_risks: string[];
+  recommended_next_steps: string[];
+  citations: string[];
+  fallback_reason?: string;
+  evidence_sha256: string;
+  guardrails: {
+    bounded_evidence: boolean;
+    max_evidence_bytes: number;
+    dlp_sanitized: boolean;
+    injection_detected: boolean;
+    injection_marker_count: number;
+    llm_attempted: boolean;
+    llm_validated: boolean;
+    schema_valid: boolean;
+    citations_valid: boolean;
+    citation_count: number;
+    prompt_name: string;
+    prompt_version: string;
+  };
+};
+
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const token = localStorage.getItem("janus_token");
   return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
@@ -328,6 +359,7 @@ export function CrisisResponsePanel() {
   const [triggerEnabled, setTriggerEnabled] = useState(true);
   const [editingTriggerId, setEditingTriggerId] = useState("");
   const [triggerOutcome, setTriggerOutcome] = useState<CrisisTriggerOutcome | null>(null);
+  const [narrative, setNarrative] = useState<CrisisNarrativeResponse | null>(null);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [stepUpBusy, setStepUpBusy] = useState(false);
   const [stepUpError, setStepUpError] = useState("");
@@ -414,6 +446,7 @@ export function CrisisResponsePanel() {
     setNotice("");
     setExecuteResult(null);
     setCasesResult(null);
+    setNarrative(null);
     setStepUpOpen(false);
     setLoading(true);
     try {
@@ -651,6 +684,7 @@ export function CrisisResponsePanel() {
     setNotice("");
     setExecuteResult(null);
     setCasesResult(null);
+    setNarrative(null);
     setStepUpOpen(false);
     setLoading(true);
     try {
@@ -686,6 +720,7 @@ export function CrisisResponsePanel() {
     setNotice("");
     setExecuteResult(null);
     setCasesResult(null);
+    setNarrative(null);
     setStepUpOpen(false);
     if (!planId) {
       setPlan(null);
@@ -801,6 +836,29 @@ export function CrisisResponsePanel() {
       await loadPlans();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Verifying crisis plan failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const generateNarrative = async (planId: string) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/narrative`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data = (await res.json()) as CrisisNarrativeResponse;
+      setNarrative(data);
+      setNotice(
+        `Generated advisory narrative (${data.source}${data.fallback_reason ? `: ${data.fallback_reason}` : ""}).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Generating crisis narrative failed");
     } finally {
       setLoading(false);
     }
@@ -1681,6 +1739,14 @@ export function CrisisResponsePanel() {
               >
                 Notify responders
               </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void generateNarrative(plan.plan_id)}
+                className="rounded border border-[#dfe5dc] px-3 py-1.5 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+              >
+                Generate narrative
+              </button>
             </div>
           )}
 
@@ -1722,6 +1788,64 @@ export function CrisisResponsePanel() {
                   ))}
                 </ul>
               )}
+            </div>
+          )}
+
+          {narrative && plan && narrative.plan_id === plan.plan_id && (
+            <div
+              data-testid="crisis-narrative"
+              className="mt-3 rounded border border-[#dfe5dc] bg-[#f7f8f5] p-3 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold dark:text-[#e8ede9]">Advisory crisis narrative</h3>
+                  <p className="mt-0.5 text-[#4d594f] dark:text-[#8fa991]">
+                    {narrative.llm_used ? "LLM-assisted" : "Deterministic fallback"}
+                    {narrative.model ? ` · model ${narrative.model}` : ""}
+                    {narrative.fallback_reason ? ` · fallback ${narrative.fallback_reason}` : ""}
+                    {` · generated ${formatTime(narrative.generated_at)}`}
+                  </p>
+                </div>
+                <span className="rounded bg-[#dbeafe] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#1e40af] dark:bg-[#152238] dark:text-[#60a5fa]">
+                  {narrative.llm_used ? "LLM-assisted" : "deterministic fallback"}
+                </span>
+              </div>
+              <p className="mt-2 text-[#17211c] dark:text-[#e8ede9]" data-testid="crisis-narrative-summary">
+                {narrative.executive_summary}
+              </p>
+              <div className="mt-2 grid gap-2 md:grid-cols-2">
+                <div data-testid="crisis-narrative-risks">
+                  <h4 className="font-semibold dark:text-[#e8ede9]">Key risks</h4>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[#4d594f] dark:text-[#8fa991]">
+                    {narrative.key_risks.map(risk => (
+                      <li key={risk}>{risk}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div data-testid="crisis-narrative-steps">
+                  <h4 className="font-semibold dark:text-[#e8ede9]">Recommended next steps</h4>
+                  <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[#4d594f] dark:text-[#8fa991]">
+                    {narrative.recommended_next_steps.map(step => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              </div>
+              <div className="mt-2" data-testid="crisis-narrative-citations">
+                <h4 className="font-semibold dark:text-[#e8ede9]">Citations</h4>
+                <ul className="mt-1 flex flex-wrap gap-1" aria-label="Crisis narrative citations">
+                  {narrative.citations.map(citation => (
+                    <li key={citation} className="rounded bg-[#edf1ea] px-2 py-0.5 font-mono text-[11px] text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]">
+                      {citation}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <p className="mt-2 text-[11px] text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-narrative-guardrails">
+                Advisory only · human review required · DLP sanitized · bounded evidence ({narrative.guardrails.max_evidence_bytes} B) ·{" "}
+                schema validated · citations valid · injection markers {narrative.guardrails.injection_marker_count}
+                {narrative.guardrails.injection_detected ? " (detected)" : ""}
+              </p>
             </div>
           )}
 

@@ -20,6 +20,12 @@ const (
 	// RemediationPromptVersion is bumped on every change to the remediation prompt.
 	//   1.0 — initial structured suggestion prompt (human_approval_required always true)
 	RemediationPromptVersion = "1.0"
+
+	// CrisisNarrativePromptName identifies the advisory crisis narrative prompt.
+	CrisisNarrativePromptName = "crisis-narrative"
+	// CrisisNarrativePromptVersion is bumped on every change to the narrative prompt.
+	//   1.0 — initial bounded/guarded advisory narrative prompt
+	CrisisNarrativePromptVersion = "1.0"
 )
 
 // PromptSet is a named, versioned prompt the registry can hand out.

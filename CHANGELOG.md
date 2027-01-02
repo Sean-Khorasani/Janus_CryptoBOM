@@ -7,6 +7,22 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Guarded advisory crisis narrative (JT-083): added versioned
+  `crisis-narrative` LLM prompt (v1.0) to the prompt catalog/offline dry-run
+  registry and `llm.Service.GenerateCrisisNarrative` with bounded DLP-sanitized
+  evidence, `<untrusted_evidence>` quarantine/injection detection, token/rate
+  budgets, strict JSON/length/citation-subset validation, output DLP and
+  injection checks. New operator/admin `POST /api/crisis/plans/{plan_id}/narrative`
+  builds a bounded plan snapshot with allowed citation IDs, honors feature
+  flag/consent/data-residency gates, returns the validated LLM narrative or a
+  deterministic fallback (`llm_disabled`/`llm_error`) with `advisory_only`,
+  `human_review_required`, hashes/model/token/latency and guardrail metadata,
+  and audits `CRISIS_NARRATIVE` without mutating plan state. Crisis Response UI
+  adds **Generate narrative** and renders summary, risks, steps, citations and
+  guardrails. Tests: LLM guardrail/validation matrix, handler fallback/consent/
+  residency/LLM success-invalid-output/no-mutation suite, registry/dry-run
+  updates and Playwright/axe narrative flow; OpenAPI/API_REFERENCE/GUIDE/
+  CRISIS_RESPONSE updated.
 - Automatic crisis containment trigger rules (JT-083): migration 135 adds
   tenant-scoped `crisis_trigger_rules` (included in DSAR export/purge) with
   built-in/custom scenario targeting, min severity/count thresholds, cooldown,

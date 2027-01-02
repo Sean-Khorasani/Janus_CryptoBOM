@@ -1166,7 +1166,12 @@ paths, active policy deny list and enabled notification routing) without
 creating plans/commands, sending alerts or changing policy. `GET
 /api/crisis/drills` lists recent drills and `GET
 /api/crisis/drills/{drill_id}` or `/export` reads/downloads a stored report
-(tenant-scoped, export audited). Automatic containment triggers (`/api/crisis/triggers`,
+(tenant-scoped, export audited). `POST /api/crisis/plans/{plan_id}/narrative`
+generates an advisory narrative for a saved plan using the configured tenant
+LLM when available (or a deterministic fallback) with bounded DLP-sanitized
+evidence, injection quarantine/detection, strict schema/citation validation,
+guardrail metadata and audit; the output is advisory only and requires human
+review. Automatic containment triggers (`/api/crisis/triggers`,
 `/{rule_id}`, `/{rule_id}/evaluate`) let operators define tenant rules by
 built-in scenario or custom affected algorithms with minimum severity/count
 thresholds, cooldown, and optional automatic containment activation. A
@@ -1665,7 +1670,7 @@ Tenant LLM Configuration, Agent Update Rollout and Notification Routes panels.
 All data shown is scoped to the signed-in user's tenant (WP-020).
 
 **Prompt registry, offline eval and dry-run.** `GET /api/llm/prompts` returns
-the versioned prompt families (`finding-verdict`, `remediation-suggestion`) with
+the versioned prompt families (`finding-verdict`, `remediation-suggestion`, `crisis-narrative`) with
 system-prompt SHA-256 hashes and character counts. `GET /api/llm/evals` runs the
 checked-in synthetic injection-defense corpus offline and reports deterministic
 per-case marker/pass counts plus prompt versions (it explicitly does not

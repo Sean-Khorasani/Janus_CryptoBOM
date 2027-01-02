@@ -83,6 +83,7 @@ func PromptCatalog() []PromptInfo {
 	return []PromptInfo{
 		promptInfo(VerdictPromptName, VerdictPromptVersion, buildSystemPrompt()),
 		promptInfo(RemediationPromptName, RemediationPromptVersion, buildRemediationSystemPrompt()),
+		promptInfo(CrisisNarrativePromptName, CrisisNarrativePromptVersion, buildCrisisNarrativeSystemPrompt()),
 	}
 }
 
@@ -107,8 +108,9 @@ func RunOfflineEval() OfflineEvalReport {
 		Mode:        "offline_injection_defense",
 		GeneratedAt: time.Now().UTC(),
 		PromptVersions: map[string]string{
-			VerdictPromptName:     VerdictPromptVersion,
-			RemediationPromptName: RemediationPromptVersion,
+			VerdictPromptName:         VerdictPromptVersion,
+			RemediationPromptName:     RemediationPromptVersion,
+			CrisisNarrativePromptName: CrisisNarrativePromptVersion,
 		},
 		FailedCases: []string{},
 		Cases:       []CorpusCaseResult{},
@@ -160,11 +162,17 @@ func RenderPromptDryRun(promptName string, evidenceJSON []byte) (*PromptDryRunRe
 	}
 	evidenceJSON = SanitizeEvidence(evidenceJSON)
 	var name, version, system string
+	var user string
 	switch promptName {
 	case "", VerdictPromptName:
 		name, version, system = VerdictPromptName, VerdictPromptVersion, buildSystemPrompt()
+		user = buildUserPrompt(evidenceJSON)
 	case RemediationPromptName:
 		name, version, system = RemediationPromptName, RemediationPromptVersion, buildRemediationSystemPrompt()
+		user = buildUserPrompt(evidenceJSON)
+	case CrisisNarrativePromptName:
+		name, version, system = CrisisNarrativePromptName, CrisisNarrativePromptVersion, buildCrisisNarrativeSystemPrompt()
+		user = buildCrisisNarrativeUserPrompt(evidenceJSON)
 	default:
 		return nil, fmt.Errorf("unknown prompt %q", promptName)
 	}
@@ -178,7 +186,7 @@ func RenderPromptDryRun(promptName string, evidenceJSON []byte) (*PromptDryRunRe
 		Version:           info.Version,
 		SystemSHA256:      info.SystemSHA256,
 		System:            system,
-		User:              buildUserPrompt(evidenceJSON),
+		User:              user,
 		InjectionDetected: len(hits) > 0,
 		InjectionMarkers:  hits,
 		EvidenceBytes:     len(evidenceJSON),

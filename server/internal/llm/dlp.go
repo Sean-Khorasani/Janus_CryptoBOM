@@ -64,6 +64,12 @@ func sanitizeDLPValue(v any) any {
 	}
 }
 
+// SanitizeText redacts secrets/PII from a plain-text string using the same DLP
+// patterns as evidence sanitization.
+func SanitizeText(s string) string {
+	return sanitizeDLPString(s)
+}
+
 // SanitizeEvidence redacts secrets/PII from JSON evidence while preserving the
 // JSON structure. Non-JSON input falls back to string-level redaction.
 func SanitizeEvidence(raw []byte) []byte {

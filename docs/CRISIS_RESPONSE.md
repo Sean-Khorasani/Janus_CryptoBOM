@@ -377,6 +377,45 @@ included in tenant DSAR export and purge. The Crisis Response UI adds a
 choose built-in or custom scenarios, set thresholds/cooldown/auto-containment,
 evaluate rules now and inspect the outcome and last-triggered plan.
 
+### Advisory crisis narrative with guardrails
+
+`POST /api/crisis/plans/{plan_id}/narrative` (operator/admin) returns an
+advisory `janus-crisis-narrative-v1` narrative for a stored plan. It is
+designed for incident-commander communication and is never an authority to
+execute commands, activate policy or bypass gates (`advisory_only: true`,
+`human_review_required: true`, no state mutation).
+
+- **Bounded evidence:** server-side plan snapshot only (plan/scenario/status,
+  progress and summary counts, containment state, top 10 business services and
+  top 20 actions with clipped strings; max 64 KiB) plus an
+  `allowed_citation_ids` list built from plan/scenario/service/finding/action
+  and containment IDs.
+- **Policy gates:** honors the tenant `llm_analysis` feature flag, LLM
+  processing consent and data-residency checks before generating anything.
+- **LLM guardrails:** the configured tenant LLM provider receives only
+  DLP-sanitized evidence in the user turn inside `<untrusted_evidence>`
+  delimiters under the versioned `crisis-narrative` prompt (v1.0). Injection
+  markers are detected and flagged; output is rejected unless it is valid JSON
+  with a non-empty summary (<=1200 chars), 1-8 risks (<=240 chars), 1-10 next
+  steps (<=300 chars) and 1-20 citations all present in
+  `allowed_citation_ids`; output is DLP-sanitized again and rejected if it
+  contains injection-like instructions. Token/budget/rate guards use the
+  shared LLM service limits.
+- **Deterministic fallback:** when the provider is disabled or any provider or
+  validation error occurs, Janus returns a deterministic narrative built only
+  from plan counts/status/services/containment and allowed citations
+  (`source: deterministic_fallback`, `fallback_reason: llm_disabled|llm_error`)
+  so operators still get grounded guidance.
+- **Metadata:** `evidence_sha256`, optional LLM `input_hash`/`output_hash`,
+  model, tokens, latency and a `guardrails` object (`bounded_evidence`,
+  `max_evidence_bytes`, `dlp_sanitized`, `injection_detected`/marker count,
+  `llm_attempted`, `llm_validated`, `schema_valid`, `citations_valid`,
+  `citation_count`, prompt name/version). `CRISIS_NARRATIVE` is audited with
+  source/model/guardrail counts.
+- **UI:** Crisis Response saved-plan actions include **Generate narrative**,
+  rendering source/model/fallback, executive summary, key risks, next steps,
+  citations and the guardrail summary.
+
 ### Verification and auto-close loop
 
 `POST /api/crisis/plans/{plan_id}/verify` re-evaluates every action against
@@ -511,6 +550,10 @@ Implemented in this slice:
   activation, active-plan dedupe, manual evaluate endpoint, background worker
   (`JANUS_CRISIS_TRIGGER_INTERVAL`), audit and Crisis Response UI rule
   management/outcomes.
+- **Advisory crisis narrative**: bounded, DLP-sanitized plan evidence,
+  injection quarantine/detection, strict LLM JSON/length/citation validation,
+  deterministic fallback, provenance/guardrail metadata, audit and UI
+  rendering; advisory only and never bypasses execution gates.
 - **Responder notifications/ITSM/SIEM/chat dispatch**: structured crisis
   summary/containment/verification alerts delivered through tenant
   notification routes with dedup, severity gate, quiet-hours queueing,
@@ -553,9 +596,12 @@ Next phases (not yet automated):
    history/export and UI readiness/gap review are implemented; remaining work
    is scheduled what-if assessments, saved baseline plans and TTSA estimates
    per business service.
-6. **LLM-assisted planning with guardrails:** narrative executive summaries and
-   step suggestions grounded in the deterministic plan, with DLP, provenance
-   and human review; never allow LLM output to bypass execution gates.
+6. **LLM-assisted planning with guardrails:** advisory narrative summaries,
+   key risks and next steps are grounded in the deterministic plan with bounded
+   evidence, DLP, injection quarantine, strict schema/citation validation,
+   deterministic fallback, provenance and human-review flags; remaining work is
+   persisted reviewer sign-off/edit history and multi-audience variants. LLM
+   output never bypasses execution gates.
 7. **Scale and metrics:** crisis-specific Prometheus metrics, alert rules
    (`JanusCrisisContainmentActive`, `JanusCrisisAutoActionsPending`,
    `JanusCrisisBlockedActions`, `JanusCrisisCriticalServices`,
