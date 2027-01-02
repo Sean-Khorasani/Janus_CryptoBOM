@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Crisis Response traffic-blocking UI (JT-083): plan view adds an Active
+  traffic blocking (firewall) panel showing deterministic
+  `traffic_policy_version`, containment/effective status, staged/effective
+  badge and normalized CIDR/direction/protocol/port rule table, with an
+  operator/admin editor to add, edit, remove, reset and save up to 64 rules;
+  server validation errors (e.g. over-broad/link-local CIDR) display inline
+  while keeping the draft; containment activate/revert and plan resolve/reopen
+  refresh effective state; resolved plans show a reopen note instead of the
+  editor. Tests: extended Playwright crisis-response spec for staged rules,
+  inline 400 validation error, add/remove/save request payload, effective/staged
+  transitions across containment activate/revert and resolved/reopen guards,
+  plus axe; full Playwright suite 174 passed / 1 skipped, UI build green;
+  CRISIS_RESPONSE/GUIDE/CHANGELOG updated.
 - Crisis active traffic-blocking firewall enforcement (JT-083): crisis plans
   gain operator-defined traffic block rules via migration 138
   (`crisis_plans.traffic_blocks`) and `GET/PUT

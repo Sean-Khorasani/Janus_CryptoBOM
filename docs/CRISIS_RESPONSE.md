@@ -286,8 +286,14 @@ previous policy version, clears the plan containment fields and audits
 is active, when the previous profile no longer exists, or when the tenant's
 active policy changed externally after activation (to avoid overwriting an
 operator's newer policy decision). Activation is refused (`409`) on resolved
-plans and when containment is already active for the plan. The Crisis Response
-UI shows containment state and offers Activate/Revert actions.
+plans or when containment is already active for the plan. The Crisis Response
+UI shows containment state and offers Activate/Revert actions plus an Active
+traffic blocking panel in the plan view: it displays the deterministic policy
+version, containment/effective status and normalized rule table, and (for
+operator/admin on unresolved plans) an editor to add, edit, remove, reset and
+save CIDR/direction/protocol/port rows; server validation errors appear inline
+while keeping the draft, and containment/status changes refresh the effective
+state.
 
 ### Agent runtime containment enforcement
 
@@ -365,6 +371,11 @@ SQLite cache so restarts skip re-applying identical rules, failed versions are
 not retried on every config poll (retried after a config version change or
 agent restart), and an empty effective policy removes previously installed
 rules. Failures are logged and do not block heartbeat/config polling.
+
+The Crisis Response tab's **Active traffic blocking (firewall)** panel shows
+the current policy version, staged/effective badge and rule table, and lets
+operators/admins add or remove rules and save them; resolved plans show a
+reopen note instead of the editor.
 
 Broader direct containment commands and event-driven triggers tied to live
 monitoring alerts remain roadmap work.
@@ -718,7 +729,9 @@ Implemented in this slice:
   and deterministic `traffic_policy_version` to agents through
   `/api/agent/config`, applies it with Linux nftables or Windows firewall rules
   (with a local state marker and no-op/cleanup handling), and clears rules
-  when containment is reverted, the plan is resolved or rules are cleared.
+  when containment is reverted, the plan is resolved or rules are cleared; the
+  Crisis Response UI Active traffic blocking panel displays status and edits
+  staged rules.
 - **Verification and auto-close loop**: explicit and scheduled background
   verification re-checks findings and linked migration states, closes
   remediated actions, blocks failed/rolling-back commands, tracks in-progress

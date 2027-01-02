@@ -108,6 +108,21 @@ type CrisisAssessment = {
   actions: CrisisAction[];
 };
 
+type TrafficBlockRule = {
+  cidr: string;
+  direction: string;
+  protocol: string;
+  port: number;
+};
+
+type CrisisTrafficBlocksView = {
+  plan_id: string;
+  rules: TrafficBlockRule[];
+  policy_version: string;
+  containment_active: boolean;
+  effective: boolean;
+};
+
 type CrisisPlan = {
   plan_id: string;
   title: string;
@@ -136,6 +151,9 @@ type CrisisPlan = {
   previous_policy_version?: string;
   containment_activated_at?: string;
   containment_activated_by?: string;
+  traffic_blocks?: TrafficBlockRule[];
+  traffic_policy_version?: string;
+  traffic_blocking_active?: boolean;
 };
 
 type ExecuteResponse = {
@@ -389,6 +407,40 @@ function formatTime(value?: string): string {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
 
+function coerceTrafficRule(raw: unknown): TrafficBlockRule {
+  const value = (raw && typeof raw === "object" ? raw : {}) as Partial<TrafficBlockRule>;
+  return {
+    cidr: String(value.cidr || ""),
+    direction: String(value.direction || "both"),
+    protocol: String(value.protocol || "any"),
+    port: Number(value.port || 0),
+  };
+}
+
+function normalizeTrafficView(data: unknown, fallbackPlan?: CrisisPlan | null): CrisisTrafficBlocksView {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const view = data as Partial<CrisisTrafficBlocksView>;
+    return {
+      plan_id: String(view.plan_id || fallbackPlan?.plan_id || ""),
+      rules: Array.isArray(view.rules) ? view.rules.map(coerceTrafficRule) : [],
+      policy_version: String(view.policy_version || "crisis-traffic-none"),
+      containment_active: Boolean(view.containment_active),
+      effective: Boolean(view.effective),
+    };
+  }
+  const planRules = Array.isArray(fallbackPlan?.traffic_blocks)
+    ? fallbackPlan!.traffic_blocks!.map(coerceTrafficRule)
+    : [];
+  const containment = Boolean(fallbackPlan?.containment_policy_version) && fallbackPlan?.status !== "resolved";
+  return {
+    plan_id: fallbackPlan?.plan_id || "",
+    rules: planRules,
+    policy_version: fallbackPlan?.traffic_policy_version || "crisis-traffic-none",
+    containment_active: containment,
+    effective: Boolean(fallbackPlan?.traffic_blocking_active),
+  };
+}
+
 const cardClass = "rounded border border-[#dfe5dc] bg-[#f7f8f5] p-2 dark:border-[#2a3a30] dark:bg-[#0d1210]";
 
 export function CrisisResponsePanel() {
@@ -433,6 +485,8 @@ export function CrisisResponsePanel() {
   const [narrativeEditSteps, setNarrativeEditSteps] = useState("");
   const [narrativeEditNote, setNarrativeEditNote] = useState("");
   const [narrativeRevisions, setNarrativeRevisions] = useState<CrisisNarrativeRevision[]>([]);
+  const [trafficView, setTrafficView] = useState<CrisisTrafficBlocksView | null>(null);
+  const [trafficRules, setTrafficRules] = useState<TrafficBlockRule[]>([]);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [stepUpBusy, setStepUpBusy] = useState(false);
   const [stepUpError, setStepUpError] = useState("");
@@ -446,6 +500,11 @@ export function CrisisResponsePanel() {
     setNarrativeEditSteps("");
     setNarrativeEditNote("");
     setNarrativeRevisions([]);
+  };
+
+  const clearTraffic = () => {
+    setTrafficView(null);
+    setTrafficRules([]);
   };
 
   const loadScenarios = useCallback(async () => {
@@ -496,7 +555,31 @@ export function CrisisResponsePanel() {
     const data = (await res.json()) as CrisisPlan;
     setPlan(data);
     setAssessment(null);
+    return data;
   }, []);
+
+  const loadTrafficBlocks = useCallback(async (planId: string, fallbackPlan?: CrisisPlan | null) => {
+    const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/traffic-blocks`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(await errorMessage(res));
+    const data: unknown = await res.json().catch(() => null);
+    const view = normalizeTrafficView(data, fallbackPlan);
+    setTrafficView(view);
+    setTrafficRules(view.rules);
+  }, []);
+
+  const refreshTrafficForPlan = useCallback(
+    async (planData: CrisisPlan) => {
+      try {
+        await loadTrafficBlocks(planData.plan_id, planData);
+      } catch (trafficErr) {
+        const fallback = normalizeTrafficView(null, planData);
+        setTrafficView(fallback);
+        setTrafficRules(fallback.rules);
+        setError(trafficErr instanceof Error ? trafficErr.message : "Could not load traffic block rules");
+      }
+    },
+    [loadTrafficBlocks],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -550,6 +633,7 @@ export function CrisisResponsePanel() {
       const data = (await res.json()) as CrisisAssessment;
       setAssessment(data);
       setPlan(null);
+      clearTraffic();
       setNotice(`Exposure assessed for ${data.scenario.name}: ${data.summary.open_findings} action(s) across ${data.summary.business_services_affected} business service(s).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Crisis assessment failed");
@@ -776,6 +860,7 @@ export function CrisisResponsePanel() {
     setExecuteResult(null);
     setCasesResult(null);
     clearNarrative();
+    clearTraffic();
     setStepUpOpen(false);
     setLoading(true);
     try {
@@ -788,6 +873,7 @@ export function CrisisResponsePanel() {
       const saved = (await res.json()) as CrisisPlan;
       setPlan(saved);
       setAssessment(null);
+      await refreshTrafficForPlan(saved);
       setNotice(`Saved crisis action plan ${saved.plan_id} with ${saved.actions.length} prioritized action(s).`);
       await loadPlans();
     } catch (err) {
@@ -812,6 +898,7 @@ export function CrisisResponsePanel() {
     setExecuteResult(null);
     setCasesResult(null);
     clearNarrative();
+    clearTraffic();
     setStepUpOpen(false);
     if (!planId) {
       setPlan(null);
@@ -819,7 +906,8 @@ export function CrisisResponsePanel() {
     }
     setLoading(true);
     try {
-      await loadPlan(planId);
+      const loaded = await loadPlan(planId);
+      await refreshTrafficForPlan(loaded);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load crisis plan");
     } finally {
@@ -1089,6 +1177,7 @@ export function CrisisResponsePanel() {
       if (!res.ok) throw new Error(await errorMessage(res));
       const updated = (await res.json()) as CrisisPlan;
       setPlan(updated);
+      await refreshTrafficForPlan(updated);
       setNotice(
         action === "activate"
           ? `Containment policy ${updated.containment_policy_version} activated; tenant policy now denies ${updated.scenario.affected_algorithms.join(", ")}.`
@@ -1116,6 +1205,7 @@ export function CrisisResponsePanel() {
       if (!res.ok) throw new Error(await errorMessage(res));
       const updated = (await res.json()) as CrisisPlan;
       setPlan(updated);
+      await refreshTrafficForPlan(updated);
       setNotice(`Crisis plan status updated to ${updated.status}.`);
       await loadPlans();
     } catch (err) {
@@ -1125,10 +1215,79 @@ export function CrisisResponsePanel() {
     }
   };
 
+  const addTrafficRule = () => {
+    setTrafficRules(prev => [...prev, { cidr: "", direction: "both", protocol: "any", port: 0 }]);
+  };
+
+  const updateTrafficRule = (index: number, patch: Partial<TrafficBlockRule>) => {
+    setTrafficRules(prev => prev.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
+  };
+
+  const removeTrafficRule = (index: number) => {
+    setTrafficRules(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const resetTrafficDraft = () => {
+    setTrafficRules(trafficView?.rules ?? []);
+    setError("");
+    setNotice("");
+  };
+
+  const saveTrafficBlocks = async (planId: string) => {
+    setError("");
+    setNotice("");
+    const invalid = trafficRules.findIndex(rule => !rule.cidr.trim());
+    if (invalid >= 0) {
+      setError(`Traffic block rule ${invalid + 1} requires a CIDR or IP address.`);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/crisis/plans/${encodeURIComponent(planId)}/traffic-blocks`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          rules: trafficRules.map(rule => ({
+            cidr: rule.cidr.trim(),
+            direction: rule.direction,
+            protocol: rule.protocol,
+            port: Number(rule.port) || 0,
+          })),
+        }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res));
+      const data: unknown = await res.json();
+      const view = normalizeTrafficView(data, plan);
+      setTrafficView(view);
+      setTrafficRules(view.rules);
+      setPlan(prev =>
+        prev && prev.plan_id === planId
+          ? {
+              ...prev,
+              traffic_blocks: view.rules,
+              traffic_policy_version: view.policy_version,
+              traffic_blocking_active: view.effective,
+            }
+          : prev,
+      );
+      setNotice(
+        `Saved ${view.rules.length} traffic block rule(s) (${view.policy_version}); ` +
+          (view.effective
+            ? "enforced on tenant agents via /api/agent/config."
+            : "staged until crisis containment is active for this unresolved plan."),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Saving traffic block rules failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const currentScenario: Scenario | null = plan?.scenario ?? assessment?.scenario ?? null;
   const currentSummary: CrisisSummary | null = plan?.summary ?? assessment?.summary ?? null;
   const currentServices: BusinessService[] = plan?.business_services ?? assessment?.business_services ?? [];
   const currentActions: CrisisAction[] = plan?.actions ?? assessment?.actions ?? [];
+  const currentTraffic = plan ? (trafficView ?? normalizeTrafficView(null, plan)) : null;
 
   return (
     <div className="space-y-4">
@@ -1965,6 +2124,187 @@ export function CrisisResponsePanel() {
                     </button>
                   )}
                 </div>
+              )}
+            </div>
+          )}
+
+          {plan && currentTraffic && (
+            <div
+              data-testid="crisis-traffic-blocking"
+              className="mt-3 rounded border border-[#dfe5dc] p-3 text-xs dark:border-[#2a3a30]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold dark:text-[#e8ede9]">Active traffic blocking (firewall)</h3>
+                  <p className="mt-0.5 text-[#4d594f] dark:text-[#8fa991]">
+                    Rules are pushed to tenant agents via /api/agent/config and enforced with Linux nftables or Windows
+                    firewall rules only while this plan has active containment and is unresolved; agents clear them after
+                    containment revert or plan resolution.
+                  </p>
+                  <p className="mt-1 text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-traffic-policy-version">
+                    Policy {currentTraffic.policy_version} · {currentTraffic.rules.length} rule(s) · containment{" "}
+                    {currentTraffic.containment_active ? "active" : "inactive"}
+                  </p>
+                </div>
+                <span
+                  data-testid="crisis-traffic-status"
+                  className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                    currentTraffic.effective
+                      ? "bg-[#dbeafe] text-[#1e40af] dark:bg-[#152238] dark:text-[#60a5fa]"
+                      : "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#a8bbab]"
+                  }`}
+                >
+                  {currentTraffic.effective ? "effective" : "staged"}
+                </span>
+              </div>
+
+              {currentTraffic.rules.length > 0 ? (
+                <div className="mt-2 overflow-x-auto">
+                  <table aria-label="Crisis traffic block rules" className="w-full min-w-[560px] text-left text-xs">
+                    <thead className="text-[#4d594f] dark:text-[#8fa991]">
+                      <tr>
+                        <th scope="col" className="p-2">CIDR / IP</th>
+                        <th scope="col" className="p-2">Direction</th>
+                        <th scope="col" className="p-2">Protocol</th>
+                        <th scope="col" className="p-2">Port</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {currentTraffic.rules.map((rule, index) => (
+                        <tr
+                          key={`${rule.cidr}-${rule.direction}-${rule.protocol}-${rule.port}-${index}`}
+                          data-testid={`crisis-traffic-rule-${index}`}
+                          className="border-t border-[#edf1ea] dark:border-[#22302a]"
+                        >
+                          <td className="p-2 font-mono dark:text-[#e8ede9]">{rule.cidr}</td>
+                          <td className="p-2">{rule.direction}</td>
+                          <td className="p-2">{rule.protocol}</td>
+                          <td className="p-2">{rule.port > 0 ? rule.port : "all"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p
+                  data-testid="crisis-traffic-empty"
+                  className="mt-2 rounded border border-[#edf1ea] p-2 text-[#4d594f] dark:border-[#22302a] dark:text-[#8fa991]"
+                >
+                  No traffic block rules staged for this plan.
+                </p>
+              )}
+
+              {canManage && plan.status !== "resolved" && (
+                <div className="mt-3 space-y-2" data-testid="crisis-traffic-editor">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={loading || trafficRules.length >= 64}
+                      onClick={addTrafficRule}
+                      className="rounded border border-[#dfe5dc] px-2.5 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Add traffic block rule
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void saveTrafficBlocks(plan.plan_id)}
+                      className="rounded bg-[#17211c] px-2.5 py-1 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]"
+                    >
+                      Save traffic blocks
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={resetTrafficDraft}
+                      className="rounded border border-[#dfe5dc] px-2.5 py-1 font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Reset traffic blocks
+                    </button>
+                    <span className="text-[#4d594f] dark:text-[#8fa991]">
+                      Up to 64 rules; port 0 allows all ports and requires tcp/udp when set.
+                    </span>
+                  </div>
+                  {trafficRules.length === 0 && (
+                    <p className="text-[#4d594f] dark:text-[#8fa991]" data-testid="crisis-traffic-editor-empty">
+                      No staged rules in the editor. Add a rule to block traffic while containment is active.
+                    </p>
+                  )}
+                  {trafficRules.map((rule, index) => (
+                    <div
+                      key={index}
+                      data-testid={`crisis-traffic-editor-rule-${index}`}
+                      className="grid items-end gap-2 rounded border border-[#edf1ea] p-2 dark:border-[#22302a] sm:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto]"
+                    >
+                      <label className="flex flex-col gap-1">
+                        <span className="font-medium">Rule {index + 1} CIDR / IP</span>
+                        <input
+                          aria-label={`Traffic block rule ${index + 1} CIDR`}
+                          value={rule.cidr}
+                          maxLength={64}
+                          placeholder="203.0.113.7 or 198.51.100.0/24"
+                          onChange={event => updateTrafficRule(index, { cidr: event.target.value })}
+                          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="font-medium">Rule {index + 1} direction</span>
+                        <select
+                          aria-label={`Traffic block rule ${index + 1} direction`}
+                          value={rule.direction}
+                          onChange={event => updateTrafficRule(index, { direction: event.target.value })}
+                          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                        >
+                          <option value="both">both</option>
+                          <option value="inbound">inbound</option>
+                          <option value="outbound">outbound</option>
+                        </select>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="font-medium">Rule {index + 1} protocol</span>
+                        <select
+                          aria-label={`Traffic block rule ${index + 1} protocol`}
+                          value={rule.protocol}
+                          onChange={event => updateTrafficRule(index, { protocol: event.target.value })}
+                          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                        >
+                          <option value="any">any</option>
+                          <option value="tcp">tcp</option>
+                          <option value="udp">udp</option>
+                        </select>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="font-medium">Rule {index + 1} port</span>
+                        <input
+                          aria-label={`Traffic block rule ${index + 1} port`}
+                          type="number"
+                          min={0}
+                          max={65535}
+                          value={rule.port}
+                          onChange={event => updateTrafficRule(index, { port: Number(event.target.value) || 0 })}
+                          className="h-8 rounded border border-[#dfe5dc] bg-white px-2 dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        aria-label={`Remove traffic block rule ${index + 1}`}
+                        disabled={loading}
+                        onClick={() => removeTrafficRule(index)}
+                        className="h-8 rounded border border-[#efb7a5] px-2 font-medium text-[#8b2d16] disabled:opacity-50 dark:border-[#f87171] dark:text-[#f87171]"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {canManage && plan.status === "resolved" && (
+                <p
+                  data-testid="crisis-traffic-resolved-note"
+                  className="mt-2 text-[#4d594f] dark:text-[#8fa991]"
+                >
+                  Plan is resolved; reopen it before editing traffic block rules.
+                </p>
               )}
             </div>
           )}

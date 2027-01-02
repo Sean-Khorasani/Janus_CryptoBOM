@@ -1292,7 +1292,11 @@ all tenant active rules into deterministic `traffic_policy_version` +
 `traffic_blocks` on `GET /api/agent/config`, and agents apply them to the host
 firewall (Linux nftables or Windows firewall group) and remove them when
 containment reverts/resolves or rules are cleared. The traffic-blocks view
-reports `containment_active` and `effective`. `POST /api/crisis/plans/{plan_id}/verify`
+reports `containment_active` and `effective`. The **Crisis Response** tab's
+Active traffic blocking panel renders the policy version, staged/effective
+badge and normalized rule table, and gives operators/admins an editor to
+add/remove/reset/save rules (inline validation errors keep the draft; resolved
+plans show a reopen note instead of the editor). `POST /api/crisis/plans/{plan_id}/verify`
 re-checks current tenant findings and linked migration commands: findings
 `remediated`/`resolved`/missing close the action as `done` with persisted
 `verified_at`/`verified_by`/`verification_note`; `done` actions whose finding
@@ -1315,8 +1319,9 @@ linked cases and the top open business services for large-fleet monitoring.
 The **Crisis Response** tab provides scenario assessment, containment
 checklist, service/action tables, saved plan selection, status changes,
 containment activate/revert, dry-run/active execution with step-up, Verify
-progress (notes/verifier/progress), Notify responders, case creation and a
-live portfolio summary/table. See [CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for
+progress (notes/verifier/progress), Notify responders, case creation, an
+Active traffic blocking firewall rule panel and a live portfolio
+summary/table. See [CRISIS_RESPONSE.md](CRISIS_RESPONSE.md) for
 scenario analysis, requirements and the staged roadmap.
 
 **Risk register.** `GET /api/risk-register` lists tenant risk entries ordered

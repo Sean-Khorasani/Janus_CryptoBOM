@@ -103,6 +103,27 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   let containmentActive = false;
   let verified = false;
   let planStatus = "active";
+  let trafficBlocks: Array<{ cidr: string; direction: string; protocol: string; port: number }> = [];
+  let trafficVersion = "crisis-traffic-none";
+  const normalizeTraffic = (rules: Array<Record<string, unknown>>) =>
+    rules
+      .map(raw => {
+        const cidr = String(raw.cidr || "").trim();
+        return {
+          cidr: cidr.includes("/") ? cidr : `${cidr}/32`,
+          direction: String(raw.direction || "both"),
+          protocol: String(raw.protocol || "any"),
+          port: Number(raw.port || 0),
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.cidr.localeCompare(b.cidr) ||
+          a.direction.localeCompare(b.direction) ||
+          a.protocol.localeCompare(b.protocol) ||
+          a.port - b.port,
+      );
+  const trafficEffective = () => containmentActive && planStatus !== "resolved" && trafficBlocks.length > 0;
   const captured = {
     assess: [] as Array<Record<string, unknown>>,
     planPost: [] as Array<Record<string, unknown>>,
@@ -120,6 +141,7 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
     narrativeReviews: [] as Array<{ id: string; body: Record<string, unknown> }>,
     narrativeEdits: [] as Array<{ id: string; body: Record<string, unknown> }>,
     revisionLoads: [] as string[],
+    trafficPuts: [] as Array<Record<string, unknown>>,
   };
   const drillHistory: Array<Record<string, unknown>> = [];
   const drillReports = new Map<string, Record<string, unknown>>();
@@ -186,6 +208,9 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
             containment_activated_by: "admin-crisis",
           }
         : {}),
+      traffic_blocks: trafficBlocks,
+      traffic_policy_version: trafficVersion,
+      traffic_blocking_active: trafficEffective(),
     };
   };
 
@@ -484,6 +509,41 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
         },
       });
     }
+    if (path === "/api/crisis/plans/plan-1/traffic-blocks" && method === "GET") {
+      return route.fulfill({
+        status: 200,
+        json: {
+          plan_id: "plan-1",
+          rules: trafficBlocks,
+          policy_version: trafficVersion,
+          containment_active: containmentActive && planStatus !== "resolved",
+          effective: trafficEffective(),
+        },
+      });
+    }
+    if (path === "/api/crisis/plans/plan-1/traffic-blocks" && method === "PUT") {
+      const body = request.postDataJSON() as { rules?: Array<Record<string, unknown>> };
+      captured.trafficPuts.push(body as Record<string, unknown>);
+      const rawRules = Array.isArray(body.rules) ? body.rules : [];
+      if (rawRules.some(rule => String(rule.cidr || "").includes("0.0.0.0/0"))) {
+        return route.fulfill({
+          status: 400,
+          json: { error: "rule 1: cidr is too broad; minimum prefix is /8 for IPv4 and /16 for IPv6" },
+        });
+      }
+      trafficBlocks = normalizeTraffic(rawRules);
+      trafficVersion = trafficBlocks.length > 0 ? `crisis-traffic-test${trafficBlocks.length}` : "crisis-traffic-none";
+      return route.fulfill({
+        status: 200,
+        json: {
+          plan_id: "plan-1",
+          rules: trafficBlocks,
+          policy_version: trafficVersion,
+          containment_active: containmentActive && planStatus !== "resolved",
+          effective: trafficEffective(),
+        },
+      });
+    }
     if (path === "/api/crisis/plans/plan-1/containment/activate" && method === "POST") {
       captured.containment.push("activate");
       containmentActive = true;
@@ -663,6 +723,38 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(page.getByTestId("crisis-plan-progress")).toContainText("1 done");
   expect(captured.verify).toHaveLength(1);
 
+  // Stage active traffic-block firewall rules; validation errors keep the draft and enforcement waits for containment.
+  const traffic = page.getByTestId("crisis-traffic-blocking");
+  await expect(traffic).toBeVisible();
+  await expect(page.getByTestId("crisis-traffic-status")).toHaveText("staged");
+  await expect(page.getByTestId("crisis-traffic-empty")).toContainText("No traffic block rules staged");
+  await page.getByRole("button", { name: "Add traffic block rule" }).click();
+  await page.getByLabel("Traffic block rule 1 CIDR").fill("0.0.0.0/0");
+  await page.getByLabel("Traffic block rule 1 direction").selectOption("inbound");
+  await page.getByLabel("Traffic block rule 1 protocol").selectOption("tcp");
+  await page.getByLabel("Traffic block rule 1 port").fill("443");
+  await page.getByRole("button", { name: "Save traffic blocks" }).click();
+  await expect(page.getByRole("alert")).toContainText("too broad");
+  await page.getByLabel("Traffic block rule 1 CIDR").fill("203.0.113.7");
+  await page.getByRole("button", { name: "Add traffic block rule" }).click();
+  await page.getByLabel("Traffic block rule 2 CIDR").fill("198.51.100.0/24");
+  await page.getByRole("button", { name: "Remove traffic block rule 2" }).click();
+  await expect(page.getByLabel("Traffic block rule 2 CIDR")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save traffic blocks" }).click();
+  await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
+    "Saved 1 traffic block rule(s) (crisis-traffic-test1); staged until crisis containment is active for this unresolved plan.",
+  );
+  await expect(page.getByTestId("crisis-traffic-policy-version")).toContainText("crisis-traffic-test1");
+  await expect(page.getByTestId("crisis-traffic-policy-version")).toContainText("containment inactive");
+  await expect(page.getByTestId("crisis-traffic-rule-0")).toContainText("203.0.113.7/32");
+  await expect(page.getByTestId("crisis-traffic-rule-0")).toContainText("inbound");
+  await expect(page.getByTestId("crisis-traffic-rule-0")).toContainText("tcp");
+  await expect(page.getByTestId("crisis-traffic-rule-0")).toContainText("443");
+  expect(captured.trafficPuts).toHaveLength(2);
+  expect(captured.trafficPuts[1]).toEqual({
+    rules: [{ cidr: "203.0.113.7", direction: "inbound", protocol: "tcp", port: 443 }],
+  });
+
   // Activate and revert the tenant containment policy profile.
   const containment = page.getByTestId("crisis-containment-status");
   await expect(containment).toContainText("Containment policy inactive.");
@@ -671,11 +763,14 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   await expect(containment).toContainText("previous t");
   await expect(containment).toContainText("denies RSA, ECDSA");
   await expect(containment).toContainText("activated by admin-crisis");
+  await expect(page.getByTestId("crisis-traffic-status")).toHaveText("effective");
+  await expect(page.getByTestId("crisis-traffic-policy-version")).toContainText("containment active");
   await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText(
     "Containment policy crisis-plan-1 activated; tenant policy now denies RSA",
   );
   await page.getByRole("button", { name: "Revert containment policy" }).click();
   await expect(containment).toContainText("Containment policy inactive.");
+  await expect(page.getByTestId("crisis-traffic-status")).toHaveText("staged");
   await expect(page.getByTestId("crisis-response-panel").getByRole("status")).toContainText("Containment policy reverted");
   expect(captured.containment).toEqual(["activate", "revert"]);
 
@@ -773,9 +868,13 @@ test("Crisis response assesses exposure, saves a plan, executes auto actions and
   // Resolve and reopen plan status.
   await page.getByRole("button", { name: "Resolve plan" }).click();
   await expect(page.getByTestId("crisis-plan-status")).toHaveText("resolved");
+  await expect(page.getByTestId("crisis-traffic-resolved-note")).toBeVisible();
+  await expect(page.getByTestId("crisis-traffic-editor")).toHaveCount(0);
   expect(captured.statusPuts).toContainEqual({ status: "resolved" });
   await page.getByRole("button", { name: "Reopen plan" }).click();
   await expect(page.getByTestId("crisis-plan-status")).toHaveText("active");
+  await expect(page.getByTestId("crisis-traffic-resolved-note")).toHaveCount(0);
+  await expect(page.getByTestId("crisis-traffic-editor")).toBeVisible();
   expect(captured.statusPuts).toContainEqual({ status: "active" });
 
   // Custom scenario uses affected_algorithms from the form.
