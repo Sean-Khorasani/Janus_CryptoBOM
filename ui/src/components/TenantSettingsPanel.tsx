@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n";
 
 type TenantSettings = {
   tenant_id?: string;
@@ -36,6 +37,7 @@ async function responseError(response: Response): Promise<string> {
 }
 
 export function TenantSettingsPanel() {
+  const { t, tf } = useI18n();
   const role = (typeof localStorage !== "undefined" && localStorage.getItem("janus_role")) || "";
   const canManage = role === "admin";
   const [displayName, setDisplayName] = useState("");
@@ -87,7 +89,7 @@ export function TenantSettingsPanel() {
         if (!cancelled) apply(settings);
       })
       .catch(error => {
-        if (!cancelled) setStatus(`Tenant settings unavailable: ${error instanceof Error ? error.message : "request failed"}`);
+        if (!cancelled) setStatus(tf("tenant_settings.unavailable", { detail: error instanceof Error ? error.message : t("common.request_failed") }));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -123,9 +125,9 @@ export function TenantSettingsPanel() {
       if (!response.ok) throw new Error(await responseError(response));
       const saved = (await response.json()) as TenantSettings;
       apply(saved);
-      setStatus("Tenant settings saved");
+      setStatus(t("tenant_settings.saved"));
     } catch (error) {
-      setStatus(`Save failed: ${error instanceof Error ? error.message : "request failed"}`);
+      setStatus(tf("tenant_settings.save_failed", { detail: error instanceof Error ? error.message : t("common.request_failed") }));
     } finally {
       setSaving(false);
     }
@@ -135,81 +137,81 @@ export function TenantSettingsPanel() {
     <section className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]" aria-labelledby="tenant-settings-heading">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 id="tenant-settings-heading" className="text-base font-semibold dark:text-[#e8ede9]">Tenant Settings</h2>
+          <h2 id="tenant-settings-heading" className="text-base font-semibold dark:text-[#e8ede9]">{t("tenant_settings.title")}</h2>
           <p className="mt-0.5 text-xs text-[#697469] dark:text-[#8fa991]">
-            Tenant branding, support contacts, quota limits and legal hold controls.
+            {t("tenant_settings.description")}
           </p>
         </div>
-        {updatedBy && <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">Last updated by {updatedBy}</span>}
+        {updatedBy && <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">{tf("tenant_settings.updated_by", { user: updatedBy })}</span>}
       </div>
 
       {loading ? (
-        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">Loading tenant settings...</p>
+        <p className="mt-3 text-xs text-[#697469] dark:text-[#8fa991]">{t("tenant_settings.loading")}</p>
       ) : (
         <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Display name</span>
-            <input aria-label="Display name" value={displayName} maxLength={120} disabled={!canManage} onChange={event => setDisplayName(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.display_name")}</span>
+            <input aria-label={t("tenant_settings.display_name")} value={displayName} maxLength={120} disabled={!canManage} onChange={event => setDisplayName(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Primary color</span>
-            <input aria-label="Primary color" value={primaryColor} disabled={!canManage} onChange={event => setPrimaryColor(event.target.value)} placeholder="#11845b" className="h-8 rounded border border-[#dfe5dc] px-2 font-mono disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.primary_color")}</span>
+            <input aria-label={t("tenant_settings.primary_color")} value={primaryColor} disabled={!canManage} onChange={event => setPrimaryColor(event.target.value)} placeholder="#11845b" className="h-8 rounded border border-[#dfe5dc] px-2 font-mono disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Support email</span>
-            <input aria-label="Support email" type="email" value={supportEmail} disabled={!canManage} onChange={event => setSupportEmail(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.support_email")}</span>
+            <input aria-label={t("tenant_settings.support_email")} type="email" value={supportEmail} disabled={!canManage} onChange={event => setSupportEmail(event.target.value)} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Support URL</span>
-            <input aria-label="Support URL" value={supportUrl} disabled={!canManage} onChange={event => setSupportUrl(event.target.value)} placeholder="https://support.example" className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.support_url")}</span>
+            <input aria-label={t("tenant_settings.support_url")} value={supportUrl} disabled={!canManage} onChange={event => setSupportUrl(event.target.value)} placeholder="https://support.example" className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Max API tokens (0 = unlimited)</span>
-            <input aria-label="Max API tokens" type="number" min={0} max={10000} value={maxApiTokens} disabled={!canManage} onChange={event => setMaxApiTokens(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.max_api_tokens")}</span>
+            <input aria-label={t("tenant_settings.max_api_tokens_aria")} type="number" min={0} max={10000} value={maxApiTokens} disabled={!canManage} onChange={event => setMaxApiTokens(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Max local users (0 = unlimited)</span>
-            <input aria-label="Max local users" type="number" min={0} max={10000} value={maxLocalUsers} disabled={!canManage} onChange={event => setMaxLocalUsers(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.max_local_users")}</span>
+            <input aria-label={t("tenant_settings.max_local_users_aria")} type="number" min={0} max={10000} value={maxLocalUsers} disabled={!canManage} onChange={event => setMaxLocalUsers(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">API rate limit / min (0 = global only)</span>
-            <input aria-label="API rate limit per minute" type="number" min={0} max={100000} value={apiRateLimit} disabled={!canManage} onChange={event => setApiRateLimit(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.api_rate_limit")}</span>
+            <input aria-label={t("tenant_settings.api_rate_limit_aria")} type="number" min={0} max={100000} value={apiRateLimit} disabled={!canManage} onChange={event => setApiRateLimit(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="font-medium">Data region</span>
-            <input aria-label="Data region" value={dataRegion} maxLength={64} disabled={!canManage} onChange={event => setDataRegion(event.target.value)} placeholder="e.g. eu-central-1 or on-prem" className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.data_region")}</span>
+            <input aria-label={t("tenant_settings.data_region")} value={dataRegion} maxLength={64} disabled={!canManage} onChange={event => setDataRegion(event.target.value)} placeholder={t("tenant_settings.data_region_placeholder")} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
-            <input aria-label="Allow LLM evidence processing" type="checkbox" checked={consentLLM} disabled={!canManage} onChange={event => setConsentLLM(event.target.checked)} />
-            <span>Allow LLM evidence processing for this tenant (required for analyze/batch/proxy; disabling returns consent_required)</span>
+            <input aria-label={t("tenant_settings.consent_llm_aria")} type="checkbox" checked={consentLLM} disabled={!canManage} onChange={event => setConsentLLM(event.target.checked)} />
+            <span>{t("tenant_settings.consent_llm")}</span>
           </label>
           <label className="flex items-center gap-2">
-            <input aria-label="Allow binary analysis" type="checkbox" checked={consentBinary} disabled={!canManage} onChange={event => setConsentBinary(event.target.checked)} />
-            <span>Allow binary analysis</span>
+            <input aria-label={t("tenant_settings.consent_binary")} type="checkbox" checked={consentBinary} disabled={!canManage} onChange={event => setConsentBinary(event.target.checked)} />
+            <span>{t("tenant_settings.consent_binary")}</span>
           </label>
           <label className="flex items-center gap-2">
-            <input aria-label="Allow process-memory scraping" type="checkbox" checked={consentMemory} disabled={!canManage} onChange={event => setConsentMemory(event.target.checked)} />
-            <span>Allow process-memory scraping</span>
+            <input aria-label={t("tenant_settings.consent_memory")} type="checkbox" checked={consentMemory} disabled={!canManage} onChange={event => setConsentMemory(event.target.checked)} />
+            <span>{t("tenant_settings.consent_memory")}</span>
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
-            <input aria-label="Enforce maintenance windows" type="checkbox" checked={enforceMaintenance} disabled={!canManage} onChange={event => setEnforceMaintenance(event.target.checked)} />
-            <span>Require an active maintenance window for active (non-dry-run) migrations (active blackout windows always block migrations; dry-run is unaffected)</span>
+            <input aria-label={t("tenant_settings.enforce_maintenance_aria")} type="checkbox" checked={enforceMaintenance} disabled={!canManage} onChange={event => setEnforceMaintenance(event.target.checked)} />
+            <span>{t("tenant_settings.enforce_maintenance")}</span>
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
-            <input aria-label="Require ITSM change ticket" type="checkbox" checked={requireChangeTicket} disabled={!canManage} onChange={event => setRequireChangeTicket(event.target.checked)} />
-            <span>Require an ITSM change ticket (`change_ticket`) for active (non-dry-run) migrations; dry-run is unaffected</span>
+            <input aria-label={t("tenant_settings.require_change_ticket_aria")} type="checkbox" checked={requireChangeTicket} disabled={!canManage} onChange={event => setRequireChangeTicket(event.target.checked)} />
+            <span>{t("tenant_settings.require_change_ticket")}</span>
           </label>
           <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
-            <input aria-label="Legal hold" type="checkbox" checked={legalHold} disabled={!canManage} onChange={event => setLegalHold(event.target.checked)} />
-            <span>Legal hold (blocks DSAR and retention purges while active)</span>
+            <input aria-label={t("tenant_settings.legal_hold_aria")} type="checkbox" checked={legalHold} disabled={!canManage} onChange={event => setLegalHold(event.target.checked)} />
+            <span>{t("tenant_settings.legal_hold")}</span>
           </label>
           <label className="flex flex-col gap-1 sm:col-span-2 lg:col-span-3">
-            <span className="font-medium">Legal hold reason</span>
-            <input aria-label="Legal hold reason" value={legalHoldReason} maxLength={256} disabled={!canManage || !legalHold} onChange={event => setLegalHoldReason(event.target.value)} placeholder="Required when legal hold is enabled" className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+            <span className="font-medium">{t("tenant_settings.legal_hold_reason")}</span>
+            <input aria-label={t("tenant_settings.legal_hold_reason")} value={legalHoldReason} maxLength={256} disabled={!canManage || !legalHold} onChange={event => setLegalHoldReason(event.target.value)} placeholder={t("tenant_settings.legal_hold_reason_placeholder")} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
-            <button type="button" disabled={!canManage || saving} onClick={() => void save()} className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">Save tenant settings</button>
-            {!canManage && <span className="text-[#697469] dark:text-[#8fa991]">Admin role required to change tenant settings.</span>}
+            <button type="button" disabled={!canManage || saving} onClick={() => void save()} className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">{t("tenant_settings.save")}</button>
+            {!canManage && <span className="text-[#697469] dark:text-[#8fa991]">{t("tenant_settings.admin_required")}</span>}
           </div>
         </div>
       )}

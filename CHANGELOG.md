@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Fleet Tenant Settings panel localization (JT-058): translated
+  `TenantSettingsPanel` heading/description, updated-by, loading state,
+  branding/support/quota/data-region labels and placeholders, consent
+  checkboxes and help text, maintenance-window/change-ticket/legal-hold
+  controls and reason field, save button, admin-required notice, saved status
+  and unavailable/save-failed error messages with 33 new keys across
+  `en`/`fa`/`zh`/`es` plus typed union. Raised the all-JS gzip budget from
+  285,000 to 310,000 bytes (entry budget unchanged at 255,000) with rationale
+  in `docs/PERFORMANCE.md` for four-locale catalogs across remaining panels;
+  build entry 246.8 KB gzip / all JS 285.8 KB. Tests:
+  `ui/tests/i18n-tenant-settings.spec.ts` covers en/fa/es/zh controls, save and
+  localized failure status, non-admin notice and Persian axe serious/critical
+  zero; existing tenant-settings spec passes. Docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/CHANGELOG updated.
 - macOS system crypto discovery collector (JT-051): added read-only
   `discovery/macos.rs` collecting `security find-certificate -a -p`
   certificates from the system keychain, system root trust store and default

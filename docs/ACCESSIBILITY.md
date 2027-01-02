@@ -21,10 +21,12 @@ workflows.
   messages, finding lifecycle timeline drawer (history, assignment, comments,
   event/status labels and messages), finding remediation blueprint
   recommendations/steps (code examples remain canonical), Fleet Command Agent
-  Inventory table/filters/bulk-selection/detail drawer, Settings & Admin
-  tenant feature flags/demo sample data/security health panels, guided setup
-  checklist and tenant data-encryption-key panel and crypto-exposure graph
-  labels/legend/aria and severity badges have component-level translations
+  Inventory table/filters/bulk-selection/detail drawer, Fleet Command Tenant
+  Settings panel (branding, support, quotas, consents, maintenance/change-ticket
+  and legal-hold controls), Settings & Admin tenant feature flags/demo sample
+  data/security health panels, guided setup checklist and tenant
+  data-encryption-key panel and crypto-exposure graph labels/legend/aria and
+  severity badges have component-level translations
   (server-provided check/flag/guide/onboarding step content remains as
   returned by the API).
   Dates, times, relative times, numbers, percentages, currency and short dates
@@ -65,7 +67,9 @@ workflows.
   actions with Persian axe checks; `ui/tests/i18n-admin-setup.spec.ts` covers
   localized Admin setup checklist/tenant data-key panel chrome, statuses,
   rotation confirmation/status/error paths and non-admin notice with Persian
-  axe checks.
+  axe checks; `ui/tests/i18n-tenant-settings.spec.ts` covers localized Tenant
+  Settings branding/quota/consent/legal-hold controls, save/error statuses and
+  non-admin notice with Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live
