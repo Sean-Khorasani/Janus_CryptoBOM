@@ -21,7 +21,7 @@ func TestTenantSettingsRegionAndConsentLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
-	if !defaults.ConsentLLMProcessing || !defaults.ConsentBinaryAnalysis || !defaults.ConsentMemoryScraping || defaults.DataRegion != "" {
+	if !defaults.ConsentLLMProcessing || !defaults.ConsentBinaryAnalysis || !defaults.ConsentMemoryScraping || defaults.DataRegion != "" || defaults.APIRateLimitPerMinute != 0 {
 		t.Fatalf("unexpected default settings: %+v", defaults)
 	}
 
@@ -29,6 +29,7 @@ func TestTenantSettingsRegionAndConsentLive(t *testing.T) {
 		DisplayName: "EU SOC", PrimaryColor: "#2f6fed",
 		DataRegion: "eu-central-1", ConsentLLMProcessing: false,
 		ConsentBinaryAnalysis: false, ConsentMemoryScraping: false,
+		APIRateLimitPerMinute: 120,
 	}
 	if err := pg.UpsertTenantSettings(ctx, tenantA, in, "admin-a"); err != nil {
 		t.Fatalf("upsert: %v", err)
@@ -37,7 +38,7 @@ func TestTenantSettingsRegionAndConsentLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	if got.DataRegion != "eu-central-1" || got.ConsentLLMProcessing || got.ConsentBinaryAnalysis || got.ConsentMemoryScraping || got.UpdatedBy != "admin-a" || got.DisplayName != "EU SOC" {
+	if got.DataRegion != "eu-central-1" || got.APIRateLimitPerMinute != 120 || got.ConsentLLMProcessing || got.ConsentBinaryAnalysis || got.ConsentMemoryScraping || got.UpdatedBy != "admin-a" || got.DisplayName != "EU SOC" {
 		t.Fatalf("loaded settings: %+v", got)
 	}
 	other, err := pg.GetTenantSettings(ctx, tenantB)

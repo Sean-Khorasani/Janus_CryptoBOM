@@ -69,6 +69,9 @@ func validateTenantSettings(s *store.TenantSettings) string {
 	if s.MaxLocalUsers < 0 || s.MaxLocalUsers > 10000 {
 		return "max_local_users must be between 0 and 10000 (0 = unlimited)"
 	}
+	if s.APIRateLimitPerMinute < 0 || s.APIRateLimitPerMinute > 100000 {
+		return "api_rate_limit_per_minute must be between 0 and 100000 (0 = global per-IP limit only)"
+	}
 	return ""
 }
 
@@ -112,7 +115,8 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 		_, hasMemory := fields["consent_memory_scraping"]
 		_, hasEnforceMaint := fields["enforce_maintenance_windows"]
 		_, hasRequireChangeTicket := fields["require_change_ticket"]
-		if !hasConsent || !hasRegion || !hasBinary || !hasMemory || !hasEnforceMaint || !hasRequireChangeTicket {
+		_, hasRateLimit := fields["api_rate_limit_per_minute"]
+		if !hasConsent || !hasRegion || !hasBinary || !hasMemory || !hasEnforceMaint || !hasRequireChangeTicket || !hasRateLimit {
 			existing, gerr := a.store.GetTenantSettings(r.Context(), tenant)
 			if gerr == nil && existing != nil {
 				if !hasConsent {
@@ -132,6 +136,9 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 				}
 				if !hasRequireChangeTicket {
 					s.RequireChangeTicket = existing.RequireChangeTicket
+				}
+				if !hasRateLimit {
+					s.APIRateLimitPerMinute = existing.APIRateLimitPerMinute
 				}
 			} else {
 				if !hasConsent {
@@ -155,7 +162,9 @@ func (a *API) tenantSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		details := "display_name=" + s.DisplayName + " max_api_tokens=" + intStr(int64(s.MaxAPITokens)) +
-			" max_local_users=" + intStr(int64(s.MaxLocalUsers)) + " legal_hold=" + strconv.FormatBool(s.LegalHold)
+			" max_local_users=" + intStr(int64(s.MaxLocalUsers)) +
+			" api_rate_limit_per_minute=" + intStr(int64(s.APIRateLimitPerMinute)) +
+			" legal_hold=" + strconv.FormatBool(s.LegalHold)
 		if s.LegalHold {
 			details += " legal_hold_reason=" + s.LegalHoldReason
 		}

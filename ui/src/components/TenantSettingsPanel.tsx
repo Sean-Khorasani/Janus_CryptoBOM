@@ -8,6 +8,7 @@ type TenantSettings = {
   support_url: string;
   max_api_tokens: number;
   max_local_users: number;
+  api_rate_limit_per_minute?: number;
   legal_hold: boolean;
   legal_hold_reason?: string;
   data_region?: string;
@@ -43,6 +44,7 @@ export function TenantSettingsPanel() {
   const [supportUrl, setSupportUrl] = useState("");
   const [maxApiTokens, setMaxApiTokens] = useState(0);
   const [maxLocalUsers, setMaxLocalUsers] = useState(0);
+  const [apiRateLimit, setApiRateLimit] = useState(0);
   const [legalHold, setLegalHold] = useState(false);
   const [legalHoldReason, setLegalHoldReason] = useState("");
   const [dataRegion, setDataRegion] = useState("");
@@ -63,6 +65,7 @@ export function TenantSettingsPanel() {
     setSupportUrl(settings.support_url || "");
     setMaxApiTokens(settings.max_api_tokens || 0);
     setMaxLocalUsers(settings.max_local_users || 0);
+    setApiRateLimit(settings.api_rate_limit_per_minute || 0);
     setLegalHold(Boolean(settings.legal_hold));
     setLegalHoldReason(settings.legal_hold_reason || "");
     setDataRegion(settings.data_region || "");
@@ -106,6 +109,7 @@ export function TenantSettingsPanel() {
           support_url: supportUrl,
           max_api_tokens: Number(maxApiTokens),
           max_local_users: Number(maxLocalUsers),
+          api_rate_limit_per_minute: Number(apiRateLimit),
           legal_hold: legalHold,
           legal_hold_reason: legalHoldReason,
           data_region: dataRegion,
@@ -166,6 +170,10 @@ export function TenantSettingsPanel() {
           <label className="flex flex-col gap-1">
             <span className="font-medium">Max local users (0 = unlimited)</span>
             <input aria-label="Max local users" type="number" min={0} max={10000} value={maxLocalUsers} disabled={!canManage} onChange={event => setMaxLocalUsers(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">API rate limit / min (0 = global only)</span>
+            <input aria-label="API rate limit per minute" type="number" min={0} max={100000} value={apiRateLimit} disabled={!canManage} onChange={event => setApiRateLimit(Number(event.target.value))} className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]" />
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-medium">Data region</span>

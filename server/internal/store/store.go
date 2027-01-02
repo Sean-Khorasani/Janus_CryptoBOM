@@ -3311,6 +3311,10 @@ CREATE TABLE IF NOT EXISTS oauth_clients (
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_clients_tenant ON oauth_clients(tenant_id, created_at DESC);
 `},
+	{133, "Tenant-level API request rate quota", `
+ALTER TABLE tenant_settings
+  ADD COLUMN IF NOT EXISTS api_rate_limit_per_minute INTEGER NOT NULL DEFAULT 0;
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -5373,6 +5377,7 @@ type TenantSettings struct {
 	SupportURL                string    `json:"support_url"`
 	MaxAPITokens              int       `json:"max_api_tokens"`
 	MaxLocalUsers             int       `json:"max_local_users"`
+	APIRateLimitPerMinute     int       `json:"api_rate_limit_per_minute"`
 	LegalHold                 bool      `json:"legal_hold"`
 	LegalHoldReason           string    `json:"legal_hold_reason,omitempty"`
 	DataRegion                string    `json:"data_region,omitempty"`
@@ -6092,12 +6097,12 @@ func (p *Postgres) GetTenantSettings(ctx context.Context, tenantID string) (*Ten
 	var updatedBy string
 	var updatedAt time.Time
 	err := p.pool.QueryRow(ctx, `SELECT display_name, primary_color, support_email, support_url,
-  max_api_tokens, max_local_users, legal_hold, legal_hold_reason, data_region, consent_llm_processing,
+  max_api_tokens, max_local_users, api_rate_limit_per_minute, legal_hold, legal_hold_reason, data_region, consent_llm_processing,
   consent_binary_analysis, consent_memory_scraping, enforce_maintenance_windows, require_change_ticket,
   updated_by, updated_at
 FROM tenant_settings WHERE tenant_id=$1`, tenantID).Scan(
 		&s.DisplayName, &s.PrimaryColor, &s.SupportEmail, &s.SupportURL,
-		&s.MaxAPITokens, &s.MaxLocalUsers, &s.LegalHold, &s.LegalHoldReason,
+		&s.MaxAPITokens, &s.MaxLocalUsers, &s.APIRateLimitPerMinute, &s.LegalHold, &s.LegalHoldReason,
 		&s.DataRegion, &s.ConsentLLMProcessing, &s.ConsentBinaryAnalysis, &s.ConsentMemoryScraping,
 		&s.EnforceMaintenanceWindows, &s.RequireChangeTicket, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -6120,10 +6125,10 @@ func (p *Postgres) UpsertTenantSettings(ctx context.Context, tenantID string, s 
 		s.PrimaryColor = "#11845b"
 	}
 	err := p.pool.QueryRow(ctx, `INSERT INTO tenant_settings
-(tenant_id, display_name, primary_color, support_email, support_url, max_api_tokens, max_local_users,
+(tenant_id, display_name, primary_color, support_email, support_url, max_api_tokens, max_local_users, api_rate_limit_per_minute,
  legal_hold, legal_hold_reason, data_region, consent_llm_processing, consent_binary_analysis,
  consent_memory_scraping, enforce_maintenance_windows, require_change_ticket, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now())
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   display_name=EXCLUDED.display_name,
   primary_color=EXCLUDED.primary_color,
@@ -6131,6 +6136,7 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   support_url=EXCLUDED.support_url,
   max_api_tokens=EXCLUDED.max_api_tokens,
   max_local_users=EXCLUDED.max_local_users,
+  api_rate_limit_per_minute=EXCLUDED.api_rate_limit_per_minute,
   legal_hold=EXCLUDED.legal_hold,
   legal_hold_reason=EXCLUDED.legal_hold_reason,
   data_region=EXCLUDED.data_region,
@@ -6143,7 +6149,7 @@ ON CONFLICT (tenant_id) DO UPDATE SET
   updated_at=now()
 RETURNING updated_at`,
 		tenantID, s.DisplayName, s.PrimaryColor, s.SupportEmail, s.SupportURL,
-		s.MaxAPITokens, s.MaxLocalUsers, s.LegalHold, s.LegalHoldReason,
+		s.MaxAPITokens, s.MaxLocalUsers, s.APIRateLimitPerMinute, s.LegalHold, s.LegalHoldReason,
 		s.DataRegion, s.ConsentLLMProcessing, s.ConsentBinaryAnalysis, s.ConsentMemoryScraping,
 		s.EnforceMaintenanceWindows, s.RequireChangeTicket, updatedBy).Scan(&s.UpdatedAt)
 	if err != nil {

@@ -7,6 +7,15 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Tenant-level API request quotas (JT-054): migration 133 adds
+  `tenant_settings.api_rate_limit_per_minute` (0 = global per-IP limit only,
+  0–100000). `PUT /api/tenant/settings` validates it, preserves it on partial
+  updates, audits `api_rate_limit_per_minute`, and a new middleware guard
+  enforces a per-tenant fixed one-minute window emitting
+  `X-Tenant-RateLimit-Limit/Remaining/Reset` and `429` with `Retry-After` when
+  exhausted (settings cached 15s, store errors fail open). Added Tenant
+  Settings UI input, Playwright coverage, handler/guard tests and live
+  Postgres round-trip assertions; OpenAPI/API_REFERENCE/GUIDE updated.
 - Kubernetes manifest crypto import (JT-051): added `POST
   /api/imports/kubernetes` (operator/admin) parsing single/multi-document
   YAML/JSON manifests (including `List`, max 8 MiB / 1000 objects) into a

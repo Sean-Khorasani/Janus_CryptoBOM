@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -77,7 +79,7 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &defaults); err != nil {
 		t.Fatal(err)
 	}
-	if defaults.TenantID != "tenant-a" || defaults.PrimaryColor != "#11845b" || defaults.MaxAPITokens != 0 || !defaults.ConsentLLMProcessing || !defaults.ConsentBinaryAnalysis || !defaults.ConsentMemoryScraping || defaults.DataRegion != "" {
+	if defaults.TenantID != "tenant-a" || defaults.PrimaryColor != "#11845b" || defaults.MaxAPITokens != 0 || defaults.APIRateLimitPerMinute != 0 || !defaults.ConsentLLMProcessing || !defaults.ConsentBinaryAnalysis || !defaults.ConsentMemoryScraping || defaults.DataRegion != "" {
 		t.Fatalf("default settings = %+v", defaults)
 	}
 
@@ -94,7 +96,7 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 	// Admin updates tenant-a branding + quota; tenant-b stays default.
 	rec = httptest.NewRecorder()
 	api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings",
-		`{"display_name":" Acme SOC ","primary_color":"#2f6fed","support_email":"soc@acme.example","support_url":"https://support.acme.example","max_api_tokens":2,"max_local_users":1}`,
+		`{"display_name":" Acme SOC ","primary_color":"#2f6fed","support_email":"soc@acme.example","support_url":"https://support.acme.example","max_api_tokens":2,"max_local_users":1,"api_rate_limit_per_minute":120}`,
 		"admin-a", "admin", "tenant-a"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin update: %d %s", rec.Code, rec.Body.String())
@@ -103,7 +105,7 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.DisplayName != "Acme SOC" || saved.PrimaryColor != "#2f6fed" || saved.MaxAPITokens != 2 || saved.MaxLocalUsers != 1 || saved.UpdatedBy != "admin-a" || saved.TenantID != "tenant-a" {
+	if saved.DisplayName != "Acme SOC" || saved.PrimaryColor != "#2f6fed" || saved.MaxAPITokens != 2 || saved.MaxLocalUsers != 1 || saved.APIRateLimitPerMinute != 120 || saved.UpdatedBy != "admin-a" || saved.TenantID != "tenant-a" {
 		t.Fatalf("saved settings = %+v", saved)
 	}
 	rec = httptest.NewRecorder()
@@ -124,6 +126,8 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 		`{"support_url":"http://remote.example/x"}`,
 		`{"max_api_tokens":-1}`,
 		`{"max_local_users":10001}`,
+		`{"api_rate_limit_per_minute":-1}`,
+		`{"api_rate_limit_per_minute":100001}`,
 		`not-json`,
 	}
 	for _, body := range badBodies {
@@ -137,8 +141,22 @@ func TestTenantSettingsBrandingIsolationAndValidation(t *testing.T) {
 	api.tenantSettings(rec, iamCtxRequest(http.MethodGet, "/api/tenant/settings", "", "admin-a", "admin", "tenant-a"))
 	var after store.TenantSettings
 	_ = json.Unmarshal(rec.Body.Bytes(), &after)
-	if after.DisplayName != "Acme SOC" || after.MaxAPITokens != 2 {
+	if after.DisplayName != "Acme SOC" || after.MaxAPITokens != 2 || after.APIRateLimitPerMinute != 120 {
 		t.Fatalf("invalid updates changed settings: %+v", after)
+	}
+	rec = httptest.NewRecorder()
+	api.tenantSettings(rec, iamCtxRequest(http.MethodPut, "/api/tenant/settings", `{"display_name":"Acme SOC"}`, "admin-a", "admin", "tenant-a"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"api_rate_limit_per_minute":120`) {
+		t.Fatalf("partial update rate limit = %d %s", rec.Code, rec.Body.String())
+	}
+	foundQuotaAudit := false
+	for _, al := range st.iamMockStore.audit {
+		if al.Action == "TENANT_SETTINGS_UPDATE" && strings.Contains(al.Details, "api_rate_limit_per_minute=120") {
+			foundQuotaAudit = true
+		}
+	}
+	if !foundQuotaAudit {
+		t.Fatal("missing tenant quota audit detail")
 	}
 
 	// Audit entry is scoped to the tenant.
@@ -396,4 +414,75 @@ func TestTenantQuotasEnforcedForUsersAndTokens(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("token after revoke: %d %s", rec.Code, rec.Body.String())
 	}
+}
+
+func TestTenantRequestQuotaGuard(t *testing.T) {
+	st := newTenantSettingsMockStore()
+	st.settings["tenant-a"] = &store.TenantSettings{TenantID: "tenant-a", APIRateLimitPerMinute: 2}
+	api := &API{store: st}
+	nextCalls := 0
+	guard := api.tenantRequestQuotaGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nextCalls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	do := func(tenant string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/assets", nil)
+		if tenant != "" {
+			req = req.WithContext(context.WithValue(req.Context(), TenantContextKey, tenant))
+		}
+		w := httptest.NewRecorder()
+		guard.ServeHTTP(w, req)
+		return w
+	}
+	for i := 0; i < 2; i++ {
+		w := do("tenant-a")
+		if w.Code != http.StatusOK {
+			t.Fatalf("request %d = %d %s", i+1, w.Code, w.Body.String())
+		}
+		if w.Header().Get("X-Tenant-RateLimit-Limit") != "2" ||
+			w.Header().Get("X-Tenant-RateLimit-Remaining") != fmt.Sprintf("%d", 1-i) ||
+			w.Header().Get("X-Tenant-RateLimit-Reset") == "" {
+			t.Fatalf("request %d headers = %v", i+1, w.Header())
+		}
+	}
+	w := do("tenant-a")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("X-Tenant-RateLimit-Remaining") != "0" ||
+		w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), "tenant rate limit exceeded") {
+		t.Fatalf("third request = %d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+	}
+	if nextCalls != 2 {
+		t.Fatalf("next handler calls = %d, want 2", nextCalls)
+	}
+	for i := 0; i < 4; i++ {
+		if w := do("tenant-b"); w.Code != http.StatusOK || w.Header().Get("X-Tenant-RateLimit-Limit") != "" {
+			t.Fatalf("tenant-b request %d = %d headers=%v", i+1, w.Code, w.Header())
+		}
+	}
+	if w := do(""); w.Code != http.StatusOK {
+		t.Fatalf("unauthenticated path = %d", w.Code)
+	}
+	if nextCalls != 7 {
+		t.Fatalf("next handler calls = %d, want 7", nextCalls)
+	}
+	broken := &API{store: &failingTenantSettingsStore{handlerMockStore: &handlerMockStore{}}}
+	brokenCalls := 0
+	brokenGuard := broken.tenantRequestQuotaGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		brokenCalls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/api/assets", nil)
+	req = req.WithContext(context.WithValue(req.Context(), TenantContextKey, "tenant-a"))
+	bw := httptest.NewRecorder()
+	brokenGuard.ServeHTTP(bw, req)
+	if bw.Code != http.StatusOK || brokenCalls != 1 {
+		t.Fatalf("store error guard = %d calls=%d", bw.Code, brokenCalls)
+	}
+}
+
+type failingTenantSettingsStore struct {
+	*handlerMockStore
+}
+
+func (m *failingTenantSettingsStore) GetTenantSettings(context.Context, string) (*store.TenantSettings, error) {
+	return nil, errors.New("settings store unavailable")
 }

@@ -79,6 +79,11 @@ type API struct {
 	// quotas (JT-027); lazily initialized via concInit for test-constructed APIs.
 	conc     *concurrencyGuard
 	concInit sync.Once
+	// tenantQuotaMu guards the tenant-level API rate quota cache/limiter
+	// (tenant_settings.api_rate_limit_per_minute).
+	tenantQuotaMu     sync.Mutex
+	tenantQuotas      *tokenQuotaLimiter
+	tenantQuotaLimits map[string]tenantQuotaLimitEntry
 }
 
 // BeginDraining flips the API into draining mode (OPS-001). After this call the
@@ -399,7 +404,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// inner is the application stack; the auth-credential endpoints keep their own stricter
 	// 20/min limiter (wired on the mux above). tenantStatusGuard runs after auth so it
 	// can block archived/purged tenant identities before reaching the API mux.
-	var inner http.Handler = apiVersionMiddleware(drainGuard(api, authWrapper(bodyLimit(api.concurrencyGuard(api.tenantStatusGuard(ScopeEnforce(api.idempotencyMiddleware(mux))))))))
+	var inner http.Handler = apiVersionMiddleware(drainGuard(api, authWrapper(bodyLimit(api.concurrencyGuard(api.tenantStatusGuard(api.tenantRequestQuotaGuard(ScopeEnforce(api.idempotencyMiddleware(mux)))))))))
 	// Global per-IP rate limit across the whole REST API (OPS-002). Generous default so
 	// dashboard polling / WS-fallback is unaffected; JANUS_API_RATE_LIMIT_PER_MIN=0 disables.
 	if cfg.APIRateLimitPerMin > 0 {
