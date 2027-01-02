@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Plugin registry UI catalog (JT-050): Fleet Command adds a Plugin Registry
+  panel listing tenant plugin versions with usage health/limits, create/edit/
+  delete forms (name/version/description/command/args/timeout/memory/CPU/
+  enabled), and signed manifest preview showing `manifest_toml`, SHA-256,
+  HMAC-SHA256 signature, algorithm and key source. Added Playwright coverage
+  for create, health badges, signed manifest preview, edit/disable, delete and
+  conflict errors, plus GUIDE/CHANGELOG updates.
 - Staged rollout rings for agent updates (JT-050): migration 128 adds
   `rollout_rings JSONB` to `agent_update_policies`. `GET/PUT
   /api/tenant/update-policy` accepts optional ordered `rollout_rings` (≤10;
