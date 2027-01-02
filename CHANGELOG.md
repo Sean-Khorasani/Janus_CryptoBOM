@@ -7,6 +7,21 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Fleet agent groups and configuration inheritance (JT-050): migration 123 adds
+  tenant-scoped `agent_groups` with static host UUIDs, dynamic metadata
+  selectors (tags, business services, criticalities, OS substring), priority,
+  enabled flag and optional configuration profile. Added `GET/POST/DELETE
+  /api/fleet/groups` (validation, normalization/dedupe, tenant isolation,
+  case-insensitive unique names, `FLEET_GROUP_SAVE`/`FLEET_GROUP_DELETE` audit)
+  and `GET /api/fleet/groups/members?id=` active-asset membership preview.
+  Effective `GET /api/fleet/config?host_uuid=` now inherits tenant defaults →
+  matching enabled groups (lower priority number wins, reverse application so
+  higher-precedence overrides) → direct agent profile mapping, overrides only
+  non-empty/non-zero profile fields and reports `profile_id`/`applied_groups`.
+  Groups are included in DSAR export and tenant purge. Added handler tests,
+  live Postgres inheritance/isolation/membership/FK tests, Fleet Command
+  Agent Groups panel with membership preview, Playwright coverage, and
+  OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE updates.
 - Agent-side crisis containment runtime enforcement (JT-083): `GET
   /api/agent/config` now always includes the host tenant's active policy
   `policy_version` and normalized `denied_algorithms` list (independent of

@@ -118,6 +118,11 @@ type Store interface {
 	DeleteConfigProfileForTenant(ctx context.Context, tenantID, profileID string) error
 	GetAgentProfileMappingsForTenant(ctx context.Context, tenantID string) ([]AgentProfileMapping, error)
 	MapAgentToProfileForTenant(ctx context.Context, tenantID, hostUUID, profileID string) error
+	ListAgentGroupsForTenant(ctx context.Context, tenantID string) ([]AgentGroup, error)
+	GetAgentGroupForTenant(ctx context.Context, tenantID, groupID string) (*AgentGroup, error)
+	CreateAgentGroupForTenant(ctx context.Context, tenantID string, g *AgentGroup) error
+	DeleteAgentGroupForTenant(ctx context.Context, tenantID, groupID string) (bool, error)
+	ListAgentGroupMembersForTenant(ctx context.Context, tenantID, groupID string) ([]AgentGroupMember, error)
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error)
 	InsertAuditLog(ctx context.Context, al *AuditLog) error
@@ -3048,6 +3053,29 @@ ALTER TABLE crisis_actions
   ADD COLUMN IF NOT EXISTS verified_by TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS verification_note TEXT NOT NULL DEFAULT '';
 `},
+	{123, "Tenant agent groups for fleet configuration inheritance", `
+CREATE TABLE IF NOT EXISTS agent_groups (
+  group_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  priority INTEGER NOT NULL DEFAULT 100,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  profile_id TEXT REFERENCES config_profiles(profile_id) ON DELETE SET NULL,
+  match_tags TEXT[] NOT NULL DEFAULT '{}',
+  match_business_services TEXT[] NOT NULL DEFAULT '{}',
+  match_criticalities TEXT[] NOT NULL DEFAULT '{}',
+  match_os TEXT[] NOT NULL DEFAULT '{}',
+  static_host_uuids TEXT[] NOT NULL DEFAULT '{}',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_groups_tenant_name
+  ON agent_groups(tenant_id, lower(name));
+CREATE INDEX IF NOT EXISTS idx_agent_groups_tenant_priority
+  ON agent_groups(tenant_id, priority, name);
+`},
 }
 
 // SchemaVersion returns the number of schema migrations defined in this build.
@@ -4757,14 +4785,55 @@ CREATE INDEX IF NOT EXISTS idx_migration_transactions_host_uuid ON migration_tra
 `
 
 type FleetConfig struct {
-	ConfigID     string    `json:"config_id"`
-	TenantID     string    `json:"tenant_id,omitempty"`
-	ExcludeDirs  string    `json:"exclude_dirs"`
-	MinKeySize   int       `json:"min_key_size"`
-	ScanSchedule string    `json:"scan_schedule"`
-	LLMApiKey    string    `json:"llm_api_key"`
-	LLMApiUrl    string    `json:"llm_api_url"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ConfigID      string              `json:"config_id"`
+	TenantID      string              `json:"tenant_id,omitempty"`
+	ExcludeDirs   string              `json:"exclude_dirs"`
+	MinKeySize    int                 `json:"min_key_size"`
+	ScanSchedule  string              `json:"scan_schedule"`
+	LLMApiKey     string              `json:"llm_api_key"`
+	LLMApiUrl     string              `json:"llm_api_url"`
+	ProfileID     string              `json:"profile_id,omitempty"`
+	AppliedGroups []AppliedAgentGroup `json:"applied_groups,omitempty"`
+	UpdatedAt     time.Time           `json:"updated_at"`
+}
+
+// AppliedAgentGroup describes one group that contributed to an agent's
+// effective fleet configuration, ordered from highest to lowest precedence.
+type AppliedAgentGroup struct {
+	GroupID  string `json:"group_id"`
+	Name     string `json:"name"`
+	Priority int    `json:"priority"`
+}
+
+// AgentGroup is a tenant-scoped group of agents selected statically by host
+// UUID and/or dynamically by asset metadata/OS criteria. Its profile (when set)
+// overrides the tenant fleet defaults for matching agents.
+type AgentGroup struct {
+	GroupID               string    `json:"group_id"`
+	TenantID              string    `json:"tenant_id,omitempty"`
+	Name                  string    `json:"name"`
+	Description           string    `json:"description,omitempty"`
+	Priority              int       `json:"priority"`
+	Enabled               bool      `json:"enabled"`
+	ProfileID             string    `json:"profile_id,omitempty"`
+	MatchTags             []string  `json:"match_tags"`
+	MatchBusinessServices []string  `json:"match_business_services"`
+	MatchCriticalities    []string  `json:"match_criticalities"`
+	MatchOS               []string  `json:"match_os"`
+	StaticHostUUIDs       []string  `json:"static_host_uuids"`
+	CreatedBy             string    `json:"created_by,omitempty"`
+	CreatedAt             time.Time `json:"created_at,omitempty"`
+	UpdatedAt             time.Time `json:"updated_at,omitempty"`
+}
+
+// AgentGroupMember is one asset matching an agent group's selectors.
+type AgentGroupMember struct {
+	HostUUID        string   `json:"host_uuid"`
+	Hostname        string   `json:"hostname,omitempty"`
+	OSName          string   `json:"os_name,omitempty"`
+	BusinessService string   `json:"business_service,omitempty"`
+	Criticality     string   `json:"criticality,omitempty"`
+	Tags            []string `json:"tags"`
 }
 
 type AuditLog struct {
@@ -7723,6 +7792,7 @@ type TenantDataExport struct {
 	AuditLogs                 json.RawMessage `json:"audit_logs"`
 	FleetConfigs              json.RawMessage `json:"fleet_configs"`
 	ConfigProfiles            json.RawMessage `json:"config_profiles"`
+	AgentGroups               json.RawMessage `json:"agent_groups"`
 	RetentionPolicies         json.RawMessage `json:"fleet_retention_policies"`
 	ComplianceExceptions      json.RawMessage `json:"compliance_exceptions"`
 	WavePlans                 json.RawMessage `json:"wave_plans"`
@@ -7846,6 +7916,7 @@ ORDER BY username, tenant_id`, nil},
 		{&out.AuditLogs, `SELECT * FROM audit_logs WHERE tenant_id=$1 ORDER BY seq`, nil},
 		{&out.FleetConfigs, `SELECT * FROM fleet_configs WHERE tenant_id=$1`, []string{"llm_api_key"}},
 		{&out.ConfigProfiles, `SELECT * FROM config_profiles WHERE tenant_id=$1 ORDER BY name`, []string{"llm_api_key"}},
+		{&out.AgentGroups, `SELECT * FROM agent_groups WHERE tenant_id=$1 ORDER BY priority, name`, nil},
 		{&out.RetentionPolicies, `SELECT * FROM fleet_retention_policies WHERE tenant_id=$1`, nil},
 		{&out.ComplianceExceptions, `SELECT * FROM compliance_exceptions WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.WavePlans, `SELECT * FROM wave_plans WHERE tenant_id=$1 ORDER BY created_at`, nil},
@@ -7943,6 +8014,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"fleet_webhooks", `DELETE FROM fleet_webhooks WHERE tenant_id=$1`},
 		{"compliance_exceptions", `DELETE FROM compliance_exceptions WHERE tenant_id=$1`},
 		{"wave_plans", `DELETE FROM wave_plans WHERE tenant_id=$1`},
+		{"agent_groups", `DELETE FROM agent_groups WHERE tenant_id=$1`},
 		{"config_profiles", `DELETE FROM config_profiles WHERE tenant_id=$1`},
 		{"fleet_configs", `DELETE FROM fleet_configs WHERE tenant_id=$1`},
 		{"fleet_retention_policies", `DELETE FROM fleet_retention_policies WHERE tenant_id=$1`},
@@ -9122,20 +9194,324 @@ ON CONFLICT (host_uuid) DO UPDATE SET
 	return nil
 }
 
+type agentMatchContext struct {
+	hostUUID        string
+	osName          string
+	businessService string
+	criticality     string
+	tags            []string
+}
+
+func containsStringFold(list []string, value string) bool {
+	needle := strings.ToLower(strings.TrimSpace(value))
+	if needle == "" {
+		return false
+	}
+	for _, item := range list {
+		if strings.ToLower(strings.TrimSpace(item)) == needle {
+			return true
+		}
+	}
+	return false
+}
+
+// agentGroupMatches reports whether an agent belongs to a group. Static host
+// UUIDs and dynamic selectors are combined as a union; within dynamic
+// selectors every non-empty criterion must match (AND).
+func agentGroupMatches(g AgentGroup, ctx agentMatchContext) bool {
+	for _, host := range g.StaticHostUUIDs {
+		if host == ctx.hostUUID {
+			return true
+		}
+	}
+	hasDynamic := len(g.MatchTags) > 0 || len(g.MatchBusinessServices) > 0 || len(g.MatchCriticalities) > 0 || len(g.MatchOS) > 0
+	if !hasDynamic {
+		return false
+	}
+	if len(g.MatchTags) > 0 {
+		matched := false
+		for _, tag := range ctx.tags {
+			if containsStringFold(g.MatchTags, tag) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	if len(g.MatchBusinessServices) > 0 && !containsStringFold(g.MatchBusinessServices, ctx.businessService) {
+		return false
+	}
+	if len(g.MatchCriticalities) > 0 && !containsStringFold(g.MatchCriticalities, ctx.criticality) {
+		return false
+	}
+	if len(g.MatchOS) > 0 {
+		osLower := strings.ToLower(strings.TrimSpace(ctx.osName))
+		matched := false
+		for _, want := range g.MatchOS {
+			w := strings.ToLower(strings.TrimSpace(want))
+			if w != "" && strings.Contains(osLower, w) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+// overlayFleetProfile applies non-empty/non-zero profile fields over fc so
+// unset profile fields inherit lower-precedence configuration.
+func overlayFleetProfile(fc *FleetConfig, cp ConfigProfile) {
+	if cp.ExcludeDirs != "" {
+		fc.ExcludeDirs = cp.ExcludeDirs
+	}
+	if cp.MinKeySize > 0 {
+		fc.MinKeySize = cp.MinKeySize
+	}
+	if cp.ScanSchedule != "" {
+		fc.ScanSchedule = cp.ScanSchedule
+	}
+	if cp.LLMApiKey != "" {
+		fc.LLMApiKey = cp.LLMApiKey
+	}
+	if cp.LLMApiUrl != "" {
+		fc.LLMApiUrl = cp.LLMApiUrl
+	}
+}
+
+// GetConfigForAgent returns the effective fleet configuration for one agent by
+// inheriting tenant fleet defaults, then applying matching enabled agent groups
+// (lowest precedence first, so lower priority numbers win; applied_groups is
+// reported highest precedence first), then the direct agent profile mapping.
 func (p *Postgres) GetConfigForAgent(ctx context.Context, hostUUID string) (*FleetConfig, error) {
 	tenantID := "default"
-	_ = p.pool.QueryRow(ctx, `SELECT COALESCE(NULLIF(tenant_id,''),'default') FROM assets WHERE host_uuid = $1`, hostUUID).Scan(&tenantID)
-	var fc FleetConfig
-	err := p.pool.QueryRow(ctx, `
-SELECT p.profile_id, p.exclude_dirs, p.min_key_size, p.scan_schedule, p.llm_api_key, p.llm_api_url, p.updated_at
+	osName := ""
+	err := p.pool.QueryRow(ctx, `SELECT COALESCE(NULLIF(tenant_id,''),'default'), COALESCE(os_name,'') FROM assets WHERE host_uuid = $1`, hostUUID).Scan(&tenantID, &osName)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	fc, err := p.GetFleetConfigForTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := p.GetAssetMetadata(ctx, hostUUID)
+	if err != nil {
+		return nil, err
+	}
+	matchCtx := agentMatchContext{
+		hostUUID: hostUUID, osName: osName,
+		businessService: meta.BusinessService, criticality: meta.Criticality, tags: meta.Tags,
+	}
+	groups, err := p.ListAgentGroupsForTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := p.GetConfigProfilesForTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	profileByID := make(map[string]ConfigProfile, len(profiles))
+	for _, cp := range profiles {
+		profileByID[cp.ProfileID] = cp
+	}
+	matched := make([]AgentGroup, 0, len(groups))
+	for _, g := range groups {
+		if !g.Enabled || !agentGroupMatches(g, matchCtx) {
+			continue
+		}
+		matched = append(matched, g)
+	}
+	// Groups are ordered highest precedence first (priority ASC, name ASC).
+	for i := len(matched) - 1; i >= 0; i-- {
+		g := matched[i]
+		if g.ProfileID == "" {
+			continue
+		}
+		if cp, ok := profileByID[g.ProfileID]; ok {
+			overlayFleetProfile(fc, cp)
+		}
+	}
+	if len(matched) > 0 {
+		applied := make([]AppliedAgentGroup, len(matched))
+		for i, g := range matched {
+			applied[i] = AppliedAgentGroup{GroupID: g.GroupID, Name: g.Name, Priority: g.Priority}
+		}
+		fc.AppliedGroups = applied
+	}
+	var directProfileID string
+	err = p.pool.QueryRow(ctx, `SELECT p.profile_id
 FROM agent_profile_mappings m
 JOIN config_profiles p ON m.profile_id = p.profile_id
-WHERE m.host_uuid = $1 AND p.tenant_id = $2`, hostUUID, tenantID).Scan(&fc.ConfigID, &fc.ExcludeDirs, &fc.MinKeySize, &fc.ScanSchedule, &fc.LLMApiKey, &fc.LLMApiUrl, &fc.UpdatedAt)
+WHERE m.host_uuid = $1 AND p.tenant_id = $2`, hostUUID, tenantID).Scan(&directProfileID)
 	if err == nil {
-		fc.TenantID = tenantID
-		return &fc, nil
+		if cp, ok := profileByID[directProfileID]; ok {
+			overlayFleetProfile(fc, cp)
+		}
+		fc.ProfileID = directProfileID
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
 	}
-	return p.GetFleetConfigForTenant(ctx, tenantID)
+	return fc, nil
+}
+
+const agentGroupColumns = `group_id, tenant_id, name, description, priority, enabled,
+COALESCE(profile_id,''), match_tags, match_business_services, match_criticalities,
+match_os, static_host_uuids, created_by, created_at, updated_at`
+
+func scanAgentGroup(row pgx.Row) (*AgentGroup, error) {
+	var g AgentGroup
+	if err := row.Scan(&g.GroupID, &g.TenantID, &g.Name, &g.Description, &g.Priority, &g.Enabled,
+		&g.ProfileID, &g.MatchTags, &g.MatchBusinessServices, &g.MatchCriticalities,
+		&g.MatchOS, &g.StaticHostUUIDs, &g.CreatedBy, &g.CreatedAt, &g.UpdatedAt); err != nil {
+		return nil, err
+	}
+	if g.MatchTags == nil {
+		g.MatchTags = []string{}
+	}
+	if g.MatchBusinessServices == nil {
+		g.MatchBusinessServices = []string{}
+	}
+	if g.MatchCriticalities == nil {
+		g.MatchCriticalities = []string{}
+	}
+	if g.MatchOS == nil {
+		g.MatchOS = []string{}
+	}
+	if g.StaticHostUUIDs == nil {
+		g.StaticHostUUIDs = []string{}
+	}
+	return &g, nil
+}
+
+func (p *Postgres) ListAgentGroupsForTenant(ctx context.Context, tenantID string) ([]AgentGroup, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `SELECT `+agentGroupColumns+`
+FROM agent_groups WHERE tenant_id=$1 ORDER BY priority ASC, name ASC`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AgentGroup{}
+	for rows.Next() {
+		g, err := scanAgentGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *g)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) GetAgentGroupForTenant(ctx context.Context, tenantID, groupID string) (*AgentGroup, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	row := p.pool.QueryRow(ctx, `SELECT `+agentGroupColumns+`
+FROM agent_groups WHERE tenant_id=$1 AND group_id=$2`, tenantID, groupID)
+	return scanAgentGroup(row)
+}
+
+func (p *Postgres) CreateAgentGroupForTenant(ctx context.Context, tenantID string, g *AgentGroup) error {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	if g.GroupID == "" {
+		g.GroupID = uuid.NewString()
+	}
+	ensure := func(items []string) []string {
+		if items == nil {
+			return []string{}
+		}
+		return items
+	}
+	g.TenantID = tenantID
+	g.MatchTags = ensure(g.MatchTags)
+	g.MatchBusinessServices = ensure(g.MatchBusinessServices)
+	g.MatchCriticalities = ensure(g.MatchCriticalities)
+	g.MatchOS = ensure(g.MatchOS)
+	g.StaticHostUUIDs = ensure(g.StaticHostUUIDs)
+	row := p.pool.QueryRow(ctx, `
+INSERT INTO agent_groups (group_id, tenant_id, name, description, priority, enabled, profile_id,
+  match_tags, match_business_services, match_criticalities, match_os, static_host_uuids, created_by)
+SELECT $1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,$11,$12,$13
+WHERE $7 = '' OR EXISTS (SELECT 1 FROM config_profiles WHERE profile_id=$7 AND tenant_id=$2)
+ON CONFLICT (group_id) DO UPDATE SET
+  name=EXCLUDED.name,
+  description=EXCLUDED.description,
+  priority=EXCLUDED.priority,
+  enabled=EXCLUDED.enabled,
+  profile_id=EXCLUDED.profile_id,
+  match_tags=EXCLUDED.match_tags,
+  match_business_services=EXCLUDED.match_business_services,
+  match_criticalities=EXCLUDED.match_criticalities,
+  match_os=EXCLUDED.match_os,
+  static_host_uuids=EXCLUDED.static_host_uuids,
+  updated_at=now()
+WHERE agent_groups.tenant_id = EXCLUDED.tenant_id
+RETURNING created_by, created_at, updated_at`,
+		g.GroupID, tenantID, g.Name, g.Description, g.Priority, g.Enabled, g.ProfileID,
+		g.MatchTags, g.MatchBusinessServices, g.MatchCriticalities, g.MatchOS, g.StaticHostUUIDs, g.CreatedBy)
+	if err := row.Scan(&g.CreatedBy, &g.CreatedAt, &g.UpdatedAt); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteAgentGroupForTenant(ctx context.Context, tenantID, groupID string) (bool, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	tag, err := p.pool.Exec(ctx, `DELETE FROM agent_groups WHERE tenant_id=$1 AND group_id=$2`, tenantID, groupID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (p *Postgres) ListAgentGroupMembersForTenant(ctx context.Context, tenantID, groupID string) ([]AgentGroupMember, error) {
+	group, err := p.GetAgentGroupForTenant(ctx, tenantID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	rows, err := p.pool.Query(ctx, `
+SELECT a.host_uuid, COALESCE(a.hostname,''), COALESCE(a.os_name,''),
+       COALESCE(m.business_service,''), COALESCE(m.criticality,'medium'), COALESCE(m.tags,'{}')
+FROM assets a
+LEFT JOIN asset_metadata m ON m.host_uuid = a.host_uuid
+WHERE a.tenant_id = $1 AND COALESCE(m.lifecycle_status,'active') <> 'decommissioned'
+ORDER BY a.hostname, a.host_uuid`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AgentGroupMember{}
+	for rows.Next() {
+		var member AgentGroupMember
+		if err := rows.Scan(&member.HostUUID, &member.Hostname, &member.OSName,
+			&member.BusinessService, &member.Criticality, &member.Tags); err != nil {
+			return nil, err
+		}
+		if member.Tags == nil {
+			member.Tags = []string{}
+		}
+		ctxMatch := agentMatchContext{
+			hostUUID: member.HostUUID, osName: member.OSName,
+			businessService: member.BusinessService, criticality: member.Criticality, tags: member.Tags,
+		}
+		if agentGroupMatches(*group, ctxMatch) {
+			out = append(out, member)
+		}
+	}
+	return out, rows.Err()
 }
 
 // ---------------------------------------------------------------------------

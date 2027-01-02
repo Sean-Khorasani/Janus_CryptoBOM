@@ -9,6 +9,7 @@ import { AgentUpdatePolicyPanel } from "./AgentUpdatePolicyPanel";
 import { TenantSettingsPanel } from "./TenantSettingsPanel";
 import { TenantLLMConfigPanel } from "./TenantLLMConfigPanel";
 import { NotificationRoutes } from "./NotificationRoutes";
+import { AgentGroupsPanel } from "./AgentGroupsPanel";
 
 interface FleetManagementProps {
   assets: Asset[];
@@ -438,6 +439,7 @@ export function FleetManagement({
       <TenantSettingsPanel />
       <TenantLLMConfigPanel />
       <NotificationRoutes />
+      <AgentGroupsPanel />
       {/* Toast Alert */}
       {toastMessage && (
         <div

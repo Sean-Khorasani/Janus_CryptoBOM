@@ -4690,6 +4690,69 @@ paths:
       tags: [Fleet & inventory]
       summary: Map an agent to a configuration profile (operator/admin)
       responses: { '200': { description: Mapped }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /api/fleet/groups:
+    get:
+      tags: [Fleet & inventory]
+      summary: List tenant agent groups ordered by priority ASC then name ASC
+      responses:
+        '200':
+          description: Agent groups
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AgentGroup' }
+    post:
+      tags: [Fleet & inventory]
+      summary: Create/update a tenant agent group with static/dynamic selectors and optional config profile (operator/admin; audit FLEET_GROUP_SAVE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentGroupRequest' }
+      responses:
+        '200':
+          description: Saved normalized group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Group update target or config profile not found in caller tenant }
+        '409': { description: Case-insensitive group name already exists in caller tenant }
+    delete:
+      tags: [Fleet & inventory]
+      summary: Delete a tenant agent group (operator/admin; audit FLEET_GROUP_DELETE)
+      parameters: [ { name: id, in: query, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Group not found in caller tenant }
+  /api/fleet/groups/members:
+    get:
+      tags: [Fleet & inventory]
+      summary: Preview tenant assets matching an agent group's static/dynamic selectors
+      parameters: [ { name: id, in: query, required: true, schema: { type: string } } ]
+      responses:
+        '200':
+          description: Matching active/non-decommissioned tenant assets
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  group_id: { type: string }
+                  count: { type: integer }
+                  members:
+                    type: array
+                    items: { $ref: '#/components/schemas/AgentGroupMember' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { description: Group not found in caller tenant }
   /api/report/compliance:
     get:
       tags: [Policies & compliance]
@@ -5566,6 +5629,39 @@ components:
           type: array
           items: { $ref: '#/components/schemas/CrisisVerifyResult' }
         plan: { $ref: '#/components/schemas/CrisisPlan' }
+    AgentGroupRequest:
+      type: object
+      properties:
+        group_id: { type: string, description: Present to update an existing group in the caller tenant }
+        name: { type: string, maxLength: 128 }
+        description: { type: string, maxLength: 500 }
+        priority: { type: integer, minimum: 1, maximum: 1000, default: 100, description: Lower numbers have higher precedence }
+        enabled: { type: boolean, default: true }
+        profile_id: { type: string, description: Optional caller-tenant config profile override }
+        match_tags: { type: array, maxItems: 100, items: { type: string } }
+        match_business_services: { type: array, maxItems: 100, items: { type: string } }
+        match_criticalities: { type: array, maxItems: 100, items: { type: string } }
+        match_os: { type: array, maxItems: 100, items: { type: string, description: Case-insensitive substring match against asset OS name } }
+        static_host_uuids: { type: array, maxItems: 100, items: { type: string } }
+    AgentGroup:
+      allOf:
+        - $ref: '#/components/schemas/AgentGroupRequest'
+        - type: object
+          properties:
+            group_id: { type: string }
+            tenant_id: { type: string }
+            created_by: { type: string }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    AgentGroupMember:
+      type: object
+      properties:
+        host_uuid: { type: string }
+        hostname: { type: string }
+        os_name: { type: string }
+        business_service: { type: string }
+        criticality: { type: string }
+        tags: { type: array, items: { type: string } }
     CrisisNotifyOutcome:
       type: object
       properties:
