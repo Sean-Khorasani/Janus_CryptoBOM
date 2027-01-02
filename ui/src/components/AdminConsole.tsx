@@ -68,6 +68,17 @@ type APIToken = {
   revoked_at?: string;
   last_used_at?: string;
 };
+type OAuthClient = {
+  client_id: string;
+  name: string;
+  secret_prefix?: string;
+  role: string;
+  permission_group_id?: string | null;
+  token_ttl_seconds: number;
+  revoked_at?: string | null;
+  created_at?: string;
+  last_used_at?: string;
+};
 type Tenant = { tenant_id: string; name: string; status: string; created_at?: string };
 type AuditLog = {
   log_id: string;
@@ -184,6 +195,12 @@ export function AdminConsole() {
   const [issuedToken, setIssuedToken] = useState("");
   const [tokenForm, setTokenForm] = useState({ name: "", role: "viewer", expires_in_hours: "0", permission_group_id: "", rate_limit_per_minute: "0" });
 
+  const [oauthClients, setOAuthClients] = useState<OAuthClient[]>([]);
+  const [oauthError, setOAuthError] = useState("");
+  const [oauthStatus, setOAuthStatus] = useState("");
+  const [issuedOAuth, setIssuedOAuth] = useState<{ client_id: string; client_secret: string } | null>(null);
+  const [oauthForm, setOAuthForm] = useState({ name: "", role: "viewer", permission_group_id: "", token_ttl_seconds: "3600" });
+
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantsError, setTenantsError] = useState("");
   const [tenantStatus, setTenantStatus] = useState("");
@@ -282,6 +299,16 @@ export function AdminConsole() {
     }
   }, []);
 
+  const loadOAuthClients = useCallback(async () => {
+    setOAuthError("");
+    try {
+      const data = await requestJSON<OAuthClient[]>("/api/admin/oauth-clients");
+      setOAuthClients(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setOAuthError(error instanceof Error ? error.message : "Could not load OAuth clients");
+    }
+  }, []);
+
   const loadTenants = useCallback(async () => {
     setTenantsError("");
     try {
@@ -322,10 +349,11 @@ export function AdminConsole() {
     void loadPermissionCatalog();
     void loadBreakGlass();
     void loadTokens();
+    void loadOAuthClients();
     void loadTenants();
     void loadAudit();
     void loadEnrollments();
-  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadPermissionGroups, loadDepartments, loadPermissionCatalog, loadBreakGlass, loadTokens, loadTenants, loadAudit, loadEnrollments]);
+  }, [isAdmin, loadHealth, loadRelease, loadUsers, loadPermissionGroups, loadDepartments, loadPermissionCatalog, loadBreakGlass, loadTokens, loadOAuthClients, loadTenants, loadAudit, loadEnrollments]);
 
   const filteredAudit = useMemo(() => {
     const q = auditFilter.trim().toLowerCase();
@@ -585,6 +613,41 @@ export function AdminConsole() {
       await loadTokens();
     } catch (error) {
       setTokenStatus(`API token revoke failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const submitOAuthClient = async (event: FormEvent) => {
+    event.preventDefault();
+    setOAuthStatus("");
+    setIssuedOAuth(null);
+    try {
+      const created = await requestJSON<OAuthClient & { client_secret: string }>("/api/admin/oauth-clients", {
+        method: "POST",
+        body: JSON.stringify({
+          name: oauthForm.name.trim(),
+          role: oauthForm.role,
+          permission_group_id: oauthForm.permission_group_id,
+          token_ttl_seconds: Number(oauthForm.token_ttl_seconds) || 3600
+        })
+      });
+      setIssuedOAuth({ client_id: created.client_id, client_secret: created.client_secret });
+      setOAuthStatus(`Created OAuth client ${created.name}; the client secret is shown once below.`);
+      setOAuthForm({ name: "", role: "viewer", permission_group_id: "", token_ttl_seconds: "3600" });
+      await loadOAuthClients();
+    } catch (error) {
+      setOAuthStatus(`OAuth client creation failed: ${error instanceof Error ? error.message : "request failed"}`);
+    }
+  };
+
+  const revokeOAuthClient = async (client: OAuthClient) => {
+    setOAuthStatus("");
+    setIssuedOAuth(null);
+    try {
+      await requestJSON(`/api/admin/oauth-clients?id=${encodeURIComponent(client.client_id)}`, { method: "DELETE" });
+      setOAuthStatus(`Revoked OAuth client ${client.name}`);
+      await loadOAuthClients();
+    } catch (error) {
+      setOAuthStatus(`OAuth client revoke failed: ${error instanceof Error ? error.message : "request failed"}`);
     }
   };
 
@@ -1108,6 +1171,85 @@ export function AdminConsole() {
               </div>
             )}
             {tokenStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{tokenStatus}</div>}
+          </div>
+
+          <div className={cardClass} aria-labelledby="admin-oauth-heading">
+            <h3 id="admin-oauth-heading" className="flex items-center gap-2 text-sm font-semibold dark:text-[#e8ede9]">
+              <KeyRound size={16} aria-hidden="true" /> OAuth2 clients (client credentials)
+            </h3>
+            <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
+              Machine clients exchange client_id + client_secret at <code>POST /api/oauth2/token</code> for a short-lived scoped JWT.
+            </p>
+            {oauthError && <div role="alert" className="mt-2 text-xs text-[#8b1d27] dark:text-[#f87171]">{oauthError}</div>}
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">OAuth2 clients in the caller tenant</caption>
+                <thead className="text-[#697469] dark:text-[#8fa991]">
+                  <tr><th className="py-1">Name</th><th>Client ID</th><th>Role</th><th>Permission group</th><th>Token TTL</th><th>Created</th><th>Last used</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                  {oauthClients.map(client => (
+                    <tr key={client.client_id} className="border-t border-[#edf1ea] dark:border-[#22302a]">
+                      <td className="py-1.5 font-medium">{client.name}</td>
+                      <td className="font-mono">{client.client_id}</td>
+                      <td>{client.role}</td>
+                      <td>{permissionGroupName(client.permission_group_id)}</td>
+                      <td>{client.token_ttl_seconds}s</td>
+                      <td>{formatTime(client.created_at)}</td>
+                      <td>{formatTime(client.last_used_at)}</td>
+                      <td>
+                        {client.revoked_at ? (
+                          <StatusBadge value="revoked" />
+                        ) : (
+                          <button type="button" className={buttonClass} aria-label={`Revoke OAuth client ${client.name}`} onClick={() => void revokeOAuthClient(client)}>
+                            Revoke
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {oauthClients.length === 0 && (
+                    <tr><td colSpan={8} className="py-2 text-[#697469] dark:text-[#8fa991]">No OAuth clients issued.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <form className="mt-3 grid gap-2 text-xs sm:grid-cols-5" onSubmit={event => void submitOAuthClient(event)} aria-label="Create OAuth client">
+              <label className="flex flex-col gap-1">
+                <span>Client name</span>
+                <input aria-label="OAuth client name" className={inputClass} value={oauthForm.name} onChange={event => setOAuthForm(prev => ({ ...prev, name: event.target.value }))} required />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Role</span>
+                <select aria-label="OAuth client role" className={inputClass} value={oauthForm.role} onChange={event => setOAuthForm(prev => ({ ...prev, role: event.target.value, permission_group_id: event.target.value === "admin" ? "" : prev.permission_group_id }))}>
+                  <option value="viewer">viewer</option>
+                  <option value="operator">operator</option>
+                  <option value="admin">admin</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Permission group</span>
+                <select aria-label="OAuth client permission group" className={inputClass} disabled={oauthForm.role === "admin"} value={oauthForm.permission_group_id} onChange={event => setOAuthForm(prev => ({ ...prev, permission_group_id: event.target.value }))}>
+                  <option value="">none</option>
+                  {groups.map(group => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Token TTL seconds (60-86400)</span>
+                <input aria-label="OAuth client token TTL seconds" type="number" min={60} max={86400} className={inputClass} value={oauthForm.token_ttl_seconds} onChange={event => setOAuthForm(prev => ({ ...prev, token_ttl_seconds: event.target.value }))} />
+              </label>
+              <div className="flex items-end">
+                <button type="submit" className={primaryClass}>Create OAuth client</button>
+              </div>
+            </form>
+            {issuedOAuth && (
+              <div role="status" className="mt-2 rounded border border-[#f0d8a8] bg-[#fff8e8] p-3 text-xs dark:border-[#5a4720] dark:bg-[#2b2413]">
+                <p className="font-semibold">Copy this client secret now; it will not be shown again.</p>
+                <p className="mt-1 font-mono">{issuedOAuth.client_id}</p>
+                <code className="mt-1 block break-all font-mono">{issuedOAuth.client_secret}</code>
+              </div>
+            )}
+            {oauthStatus && <div role="status" className="mt-2 rounded bg-[#edf1ea] px-3 py-2 text-xs dark:bg-[#22302a]">{oauthStatus}</div>}
           </div>
 
           <div className={cardClass} aria-labelledby="admin-tenants-heading">

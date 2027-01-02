@@ -13,6 +13,7 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
     { name: "cases:write", description: "Manage SOC cases and evidence" },
     { name: "findings:read", description: "View findings and analytics" },
   ];
+  const oauthClients: Array<{ client_id: string; name: string; role: string; permission_group_id?: string | null; token_ttl_seconds: number; created_at: string }> = [];
   const tokens: Array<{ token_id: string; name: string; prefix: string; role: string; permission_group_id?: string | null; rate_limit_per_minute?: number; created_at: string }> = [
     { token_id: "tok-existing", name: "existing-ci", prefix: "jn_abc123456", role: "viewer", rate_limit_per_minute: 0, created_at: "2027-01-01T00:00:00Z" },
   ];
@@ -124,6 +125,31 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
       const idx = users.findIndex(user => user.username === username);
       if (idx >= 0) users.splice(idx, 1);
       return route.fulfill({ status: 200, json: { status: "deleted", username } });
+    }
+    if (path === "/api/admin/oauth-clients") {
+      if (method === "GET") return route.fulfill({ status: 200, headers: { "X-Total-Count": String(oauthClients.length) }, json: oauthClients });
+      if (method === "POST") {
+        captured.oauthClient = request.postDataJSON();
+        const body = captured.oauthClient as { name: string; role: string; permission_group_id?: string; token_ttl_seconds?: number };
+        const client = {
+          client_id: "oc_new-1", name: body.name, role: body.role,
+          permission_group_id: body.permission_group_id || null, token_ttl_seconds: body.token_ttl_seconds || 3600,
+          created_at: "2027-01-01T01:00:00Z",
+        };
+        oauthClients.push(client);
+        return route.fulfill({
+          status: 201,
+          json: {
+            ...client, client_secret: "jcs_new-client-secret-value", secret_prefix: "jcs_new-clie", tenant_id: "default",
+          },
+        });
+      }
+      if (method === "DELETE") {
+        captured.revokeOAuthClientId = url.searchParams.get("id");
+        const idx = oauthClients.findIndex(client => client.client_id === captured.revokeOAuthClientId);
+        if (idx >= 0) oauthClients.splice(idx, 1);
+        return route.fulfill({ status: 200, json: { status: "revoked" } });
+      }
     }
     if (path === "/api/admin/api-tokens") {
       if (method === "GET") return route.fulfill({ status: 200, json: tokens });
@@ -285,6 +311,23 @@ test("settings and admin console manages users, tokens, tenants, audit and diagn
   await expect(page.getByText("jn_rotated-token-value")).toBeVisible();
   await expect(page.getByText("Rotated API token existing-ci; the previous token is immediately invalid.")).toBeVisible();
   expect(captured.rotateTokenId).toBe("tok-existing");
+
+  await page.getByLabel("Permission group name").fill("OAuth Group");
+  await page.getByRole("button", { name: "Create permission group" }).click();
+  await expect(page.getByText("Created permission group OAuth Group")).toBeVisible();
+  await page.getByLabel("OAuth client name").fill("ci-automation");
+  await page.getByLabel("OAuth client role").selectOption("operator");
+  await page.getByLabel("OAuth client permission group").selectOption("pg-new");
+  await page.getByLabel("OAuth client token TTL seconds").fill("900");
+  await page.getByRole("button", { name: "Create OAuth client" }).click();
+  await expect(page.getByText("jcs_new-client-secret-value")).toBeVisible();
+  expect(captured.oauthClient).toMatchObject({
+    name: "ci-automation", role: "operator", permission_group_id: "pg-new", token_ttl_seconds: 900,
+  });
+  await expect(page.getByRole("row", { name: /ci-automation/ })).toContainText("900s");
+  await page.getByRole("button", { name: "Revoke OAuth client ci-automation" }).click();
+  await expect(page.getByText("Revoked OAuth client ci-automation")).toBeVisible();
+  expect(captured.revokeOAuthClientId).toBe("oc_new-1");
 
   await page.getByLabel("New tenant id").fill("team-alpha");
   await page.getByLabel("New tenant name").fill("Team Alpha");

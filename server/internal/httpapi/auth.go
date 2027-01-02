@@ -266,7 +266,7 @@ func AuthMiddlewareWithTokens(secret []byte, agentSecret []byte, disableAuth boo
 
 			// /api/health, login, metrics and the ticket-authenticated WebSocket
 			// endpoint are the only unauthenticated routes.
-			if r.URL.Path == "/api/health" || r.URL.Path == "/api/livez" || r.URL.Path == "/api/readyz" || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/ldap/login" || r.URL.Path == "/api/auth/oidc/login" || r.URL.Path == "/api/auth/oidc/callback" || r.URL.Path == "/api/auth/saml/login" || r.URL.Path == "/api/auth/saml/acs" || r.URL.Path == "/api/agent/enroll" || r.URL.Path == "/metrics" || r.URL.Path == "/api/ws" {
+			if r.URL.Path == "/api/health" || r.URL.Path == "/api/livez" || r.URL.Path == "/api/readyz" || r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/ldap/login" || r.URL.Path == "/api/auth/oidc/login" || r.URL.Path == "/api/auth/oidc/callback" || r.URL.Path == "/api/auth/saml/login" || r.URL.Path == "/api/auth/saml/acs" || r.URL.Path == "/api/oauth2/token" || r.URL.Path == "/api/agent/enroll" || r.URL.Path == "/metrics" || r.URL.Path == "/api/ws" {
 				next.ServeHTTP(w, r)
 				return
 			}

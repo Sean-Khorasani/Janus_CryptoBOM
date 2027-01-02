@@ -197,6 +197,11 @@ type Store interface {
 	RevokeAPIToken(ctx context.Context, tokenID, tenantID string) (bool, error)
 	UpdateAPITokenRateLimit(ctx context.Context, tenantID, tokenID string, limit int) (*APIToken, error)
 	TouchAPIToken(ctx context.Context, tokenID string) error
+	CreateOAuthClient(ctx context.Context, c *OAuthClient) error
+	ListOAuthClients(ctx context.Context, tenantID string) ([]OAuthClient, error)
+	GetOAuthClientByID(ctx context.Context, clientID string) (*OAuthClient, error)
+	RevokeOAuthClient(ctx context.Context, tenantID, clientID string) (bool, error)
+	TouchOAuthClient(ctx context.Context, clientID string) error
 	CountAPITokensForTenant(ctx context.Context, tenantID string) (int, error)
 	CountAPITokensWithPermissionGroup(ctx context.Context, tenantID, groupID string) (int, error)
 	CountLocalUsersForTenant(ctx context.Context, tenantID string) (int, error)
@@ -3286,6 +3291,24 @@ CREATE INDEX IF NOT EXISTS idx_agentless_schedules_due
 	{131, "Per-API-token rate limits", `
 ALTER TABLE api_tokens
   ADD COLUMN IF NOT EXISTS rate_limit_per_minute INTEGER NOT NULL DEFAULT 0;
+`},
+	{132, "OAuth2 client-credentials clients", `
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  secret_prefix TEXT NOT NULL DEFAULT '',
+  secret_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'viewer',
+  permission_group_id UUID,
+  token_ttl_seconds INTEGER NOT NULL DEFAULT 3600,
+  revoked_at TIMESTAMPTZ,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at TIMESTAMPTZ,
+  UNIQUE (tenant_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_clients_tenant ON oauth_clients(tenant_id, created_at DESC);
 `},
 }
 
@@ -8175,6 +8198,7 @@ type TenantDataExport struct {
 	AgentlessTargets          json.RawMessage `json:"agentless_targets"`
 	AgentlessSchedules        json.RawMessage `json:"agentless_schedules"`
 	AgentlessScanJobs         json.RawMessage `json:"agentless_scan_jobs"`
+	OAuthClients              json.RawMessage `json:"oauth_clients"`
 	RetentionPolicies         json.RawMessage `json:"fleet_retention_policies"`
 	ComplianceExceptions      json.RawMessage `json:"compliance_exceptions"`
 	WavePlans                 json.RawMessage `json:"wave_plans"`
@@ -8307,6 +8331,7 @@ ORDER BY username, tenant_id`, nil},
 		{&out.AgentlessTargets, `SELECT * FROM agentless_targets WHERE tenant_id=$1 ORDER BY name, target_id`, nil},
 		{&out.AgentlessSchedules, `SELECT * FROM agentless_schedules WHERE tenant_id=$1 ORDER BY name, schedule_id`, nil},
 		{&out.AgentlessScanJobs, `SELECT * FROM agentless_scan_jobs WHERE tenant_id=$1 ORDER BY created_at DESC, job_id`, nil},
+		{&out.OAuthClients, `SELECT * FROM oauth_clients WHERE tenant_id=$1 ORDER BY created_at DESC, client_id`, []string{"secret_hash"}},
 		{&out.RetentionPolicies, `SELECT * FROM fleet_retention_policies WHERE tenant_id=$1`, nil},
 		{&out.ComplianceExceptions, `SELECT * FROM compliance_exceptions WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.WavePlans, `SELECT * FROM wave_plans WHERE tenant_id=$1 ORDER BY created_at`, nil},
@@ -8462,6 +8487,7 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"oidc_identities", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
 		{"scim_user_profiles", `DELETE FROM scim_user_profiles WHERE username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"api_tokens", `DELETE FROM api_tokens WHERE tenant_id=$1`},
+		{"oauth_clients", `DELETE FROM oauth_clients WHERE tenant_id=$1`},
 		{"tenant_memberships", `DELETE FROM tenant_memberships WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"break_glass_accounts", `DELETE FROM break_glass_accounts WHERE tenant_id=$1 OR username IN (SELECT username FROM local_users WHERE tenant_id=$1)`},
 		{"local_users", `DELETE FROM local_users WHERE tenant_id=$1`},

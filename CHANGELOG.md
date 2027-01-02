@@ -7,6 +7,22 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- OAuth 2.0 client-credentials flow (JT-054): migration 132 adds
+  `oauth_clients` (hashed client secret, role, optional permission-group
+  binding, token TTL, revocation, last-used). Added admin
+  `GET/POST/DELETE /api/admin/oauth-clients` (one-time `oc_…` client ID and
+  `jcs_…` secret, case-insensitive tenant name uniqueness, group validation,
+  audit `IAM_OAUTH_CLIENT_CREATE`/`IAM_OAUTH_CLIENT_REVOKE`) and public
+  `POST /api/oauth2/token` supporting `client_credentials` via form, JSON or
+  HTTP Basic auth, constant-time secret hash comparison, archived-tenant
+  rejection, live permission-group/department resolution, optional group
+  permission `scope` subset, short-lived scoped Bearer JWT with exact TTL and
+  no-store headers, `OAUTH2_TOKEN_ISSUE` audit and OAuth error responses.
+  Clients included in DSAR export (secret hash stripped) and purge. Added
+  Go handler/flow/middleware tests (`TestOAuth2ClientCredentialsFlow`), live
+  Postgres client/DSAR test (`TestOAuthClientsAndDSARLive`, passed), Admin
+  Console OAuth2 clients create/list/revoke panel and Playwright
+  admin-console coverage; OpenAPI/API_REFERENCE/GUIDE updated.
 - Per-API-token rate quotas (JT-054): migration 131 adds
   `rate_limit_per_minute` (0 = global limit only) to `api_tokens`;
   `POST /api/admin/api-tokens` accepts `rate_limit_per_minute` (0–100000) and

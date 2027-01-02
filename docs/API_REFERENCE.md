@@ -233,6 +233,18 @@ each token has its own bucket and unlimited tokens are unaffected. Expired or re
 return `401`. API-token actors cannot manage their own password or MFA
 (`/api/auth/change-password`, `/api/auth/mfa/*`).
 
+**OAuth 2.0 client credentials.** Admins manage machine clients with
+`GET/POST/DELETE /api/admin/oauth-clients` (plaintext `client_secret` `jcs_…` shown
+once, only its SHA-256 hash stored; optional role or permission-group binding and
+`token_ttl_seconds` 60–86400). Clients exchange `client_id`/`client_secret` at
+`POST /api/oauth2/token` (`grant_type=client_credentials`, form, JSON body or
+HTTP Basic auth) for a short-lived Bearer JWT scoped to the client role or
+permission group (group/department resolved live at exchange; optional `scope`
+narrows a group-bound client to a subset of its permissions). Responses use
+`Cache-Control: no-store`; invalid credentials return `401 invalid_client` with
+`WWW-Authenticate: Basic`. Clients are tenant-scoped, revocable immediately and
+included in DSAR export (hash stripped) and tenant purge.
+
 ## Fleet & inventory (read)
 
 | Method | Path | Role | Purpose / response |
@@ -474,6 +486,8 @@ Key provisioning (token discovery, ML-DSA keygen, fingerprint) is done with the 
 | GET/POST/DELETE | `/api/admin/api-tokens` | admin | list metadata / mint scoped `jn_` API token (plaintext shown once; optional `permission_group_id` binds a tenant permission group resolved live on each request, rejected for admin-role tokens or unknown/cross-tenant groups; optional `rate_limit_per_minute` 0–100000 default 0 = global limit only; rotate preserves the binding and quota) / revoke by `?id=` (tenant-scoped) |
 | PATCH | `/api/admin/api-tokens/{token_id}` | admin | update an active token's per-minute rate quota `{rate_limit_per_minute: 0–100000}` (0 disables per-token limiting); returns updated metadata, audits `IAM_API_TOKEN_QUOTA_UPDATE`, `400` invalid, `403` non-admin, `404` missing/revoked/cross-tenant |
 | POST | `/api/admin/api-tokens/{token_id}/rotate` | admin | rotate an active, non-expired `jn_` API token in the caller tenant: replaces hash/prefix in place (preserving name/role/tenant/expiry), returns new plaintext once, immediately invalidates the previous token, audits `IAM_API_TOKEN_ROTATE`; `404` for missing/revoked/expired/cross-tenant tokens |
+| GET/POST/DELETE | `/api/admin/oauth-clients` | admin | tenant OAuth 2.0 client-credentials clients: list metadata (`X-Total-Count`, `secret_hash` never returned) / create `{name, role?, permission_group_id?, token_ttl_seconds?}` (`role` viewer\|operator\|admin, unique name case-insensitive per tenant `409`, admin+permission group rejected `400`, caller-tenant permission group validated `400`, TTL 60–86400 default 3600; returns `client_id` `oc_…` and one-time `client_secret` `jcs_…` with `secret_prefix`; audit `IAM_OAUTH_CLIENT_CREATE`, DSAR export strips `secret_hash`) / revoke `?id=` (tenant-scoped, audit `IAM_OAUTH_CLIENT_REVOKE`) |
+| POST | `/api/oauth2/token` | public (auth rate limit) | OAuth 2.0 `client_credentials` token exchange accepting `application/x-www-form-urlencoded` or JSON body fields or HTTP Basic auth (`grant_type=client_credentials&client_id=&client_secret=`, optional `scope`); validates active tenant client secret hash in constant time, rejects archived tenants (`invalid_grant`), resolves permission-group binding/department live at exchange and issues a short-lived scoped Bearer JWT with exact client `token_ttl_seconds` (no-store headers); optional `scope` space-separated permissions must be a subset of the group's permissions for permission-group-bound clients (`invalid_scope` otherwise); errors are OAuth JSON (`invalid_client` 401 + `WWW-Authenticate`, `unsupported_grant_type`, `invalid_scope`, `invalid_grant`), success `{access_token, token_type: Bearer, expires_in, scope?}`; audits `OAUTH2_TOKEN_ISSUE` |
 | GET/PUT/DELETE | `/api/admin/oidc-config` | admin | per-tenant OIDC provider config (`issuer_url`, `client_id`, masked `client_secret`, `redirect_url`, scopes, allowed domains, group claim/mappings, default role); masked secret echoed back is preserved; audit-logged |
 | GET/PUT/DELETE | `/api/admin/ldap-config` | admin | per-tenant LDAP/AD config (`enabled`, `url` ldaps or localhost/StartTLS ldap, `start_tls`, `bind_dn`, encrypted/masked/preserved `bind_password`, `base_dn`, `user_filter` containing `{username}`, username/email/display/group attributes, `default_role`, `group_role_mappings`); GET returns `{configured:false}` view when absent; audit `LDAP_CONFIG_UPDATE`/`LDAP_CONFIG_DELETE`; includes last sync status/error/counts |
 | POST | `/api/admin/ldap/sync` | admin | list LDAP directory users via configured service account, JIT-upsert LDAP-managed local users/profiles with group-role mapping, skip invalid usernames/local-account collisions, disable absent LDAP users and revoke their sessions, record last sync metadata and audit `LDAP_SYNC`; returns `{status,provider,seen,created,updated,disabled,skipped,synced_at}`; `400` unconfigured/disabled/invalid, `502` directory error |

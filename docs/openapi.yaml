@@ -2619,6 +2619,92 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: host_uuid belongs to another tenant }
         '413': { description: Too many packages (max 5000) or body too large }
+  /api/oauth2/token:
+    post:
+      tags: [Auth]
+      summary: OAuth 2.0 client_credentials token exchange (client_id/client_secret via form, JSON or HTTP Basic auth); returns a short-lived scoped Bearer JWT
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [client_credentials] }
+                client_id: { type: string }
+                client_secret: { type: string }
+                scope: { type: string, description: Optional space-separated permission subset (only for permission-group-bound clients) }
+          application/json:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [client_credentials] }
+                client_id: { type: string }
+                client_secret: { type: string }
+                scope: { type: string }
+      responses:
+        '200':
+          description: Issued access token (Cache-Control no-store)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in]
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string, enum: [Bearer] }
+                  expires_in: { type: integer, description: Token TTL in seconds (60-86400) }
+                  scope: { type: string, description: Granted scopes (permission-group-bound clients) }
+        '400': { description: OAuth error (invalid_request, unsupported_grant_type, invalid_scope, invalid_grant) }
+        '401': { description: OAuth invalid_client (WWW-Authenticate Basic) }
+        '405': { description: Method not allowed }
+  /api/admin/oauth-clients:
+    get:
+      tags: [Admin & governance]
+      summary: List tenant OAuth2 client-credentials clients (admin; metadata only, secret hash never returned)
+      responses:
+        '200':
+          description: Clients (X-Total-Count)
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OAuthClient' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin & governance]
+      summary: Create a tenant OAuth2 client-credentials client (admin; client_secret returned once; audit IAM_OAUTH_CLIENT_CREATE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 128, description: Unique per tenant (case-insensitive) }
+                role: { type: string, enum: [viewer, operator, admin], default: viewer }
+                permission_group_id: { type: string, nullable: true, description: Optional caller-tenant permission group (rejected for admin-role clients) }
+                token_ttl_seconds: { type: integer, minimum: 60, maximum: 86400, default: 3600 }
+      responses:
+        '201':
+          description: Created; includes client_id (oc_...), client_secret (jcs_..., shown once), secret_prefix, role, tenant, permission group and TTL
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: OAuth client name already exists in caller tenant }
+    delete:
+      tags: [Admin & governance]
+      summary: Revoke a tenant OAuth2 client (admin; audit IAM_OAUTH_CLIENT_REVOKE)
+      parameters: [ { name: id, in: query, required: true, schema: { type: string } } ]
+      responses:
+        '200': { description: Revoked }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Active OAuth client not found in caller tenant }
   /api/admin/api-tokens:
     get:
       tags: [Admin & governance]
@@ -6243,6 +6329,20 @@ components:
             agents_reporting: { type: integer }
             last_reported_at: { type: string, format: date-time }
             health: { type: string, enum: [healthy, stale, no_data, disabled] }
+    OAuthClient:
+      type: object
+      properties:
+        client_id: { type: string }
+        tenant_id: { type: string }
+        name: { type: string }
+        secret_prefix: { type: string }
+        role: { type: string, enum: [viewer, operator, admin] }
+        permission_group_id: { type: string, nullable: true }
+        token_ttl_seconds: { type: integer, minimum: 60, maximum: 86400 }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, nullable: true }
     AgentlessCredential:
       type: object
       properties:

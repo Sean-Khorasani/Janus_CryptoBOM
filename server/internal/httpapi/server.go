@@ -143,6 +143,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// Authenticated user changes their own password (AUTH-002).
 	mux.Handle("/api/auth/change-password", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.changePassword)))
 	mux.Handle("/api/auth/step-up", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.authStepUp)))
+	mux.Handle("/api/oauth2/token", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.oauth2Token)))
 	// Local-user TOTP MFA enrollment and management (authenticated + rate limited).
 	mux.Handle("/api/auth/mfa/enroll", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaEnroll)))
 	mux.Handle("/api/auth/mfa/verify", RateLimit(authRateLimitPerMinute, http.HandlerFunc(api.mfaVerify)))
@@ -334,6 +335,7 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	// SCIM 2.0 provisioning (tenant-scoped admin bearer credential).
 	mux.Handle("/scim/v2/", RequireRole([]string{"admin"})(http.HandlerFunc(api.scimDispatch)))
 	mux.Handle("/api/admin/api-tokens", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokens)))
+	mux.Handle("/api/admin/oauth-clients", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOAuthClients)))
 	mux.Handle("/api/admin/api-tokens/", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminAPITokenByID)))
 	mux.Handle("/api/admin/oidc-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminOIDCConfig)))
 	mux.Handle("/api/admin/ldap-config", RequireRole([]string{"admin"})(http.HandlerFunc(api.adminLDAPConfig)))
