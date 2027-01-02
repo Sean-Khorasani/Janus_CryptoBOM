@@ -9,6 +9,7 @@ type UpdatePolicy = {
   maintenance_start?: string;
   maintenance_end?: string;
   target_group_ids?: string[];
+  rollout_rings?: UpdateRolloutRing[];
   updated_by?: string;
   updated_at?: string;
 };
@@ -16,6 +17,12 @@ type UpdatePolicy = {
 type UpdateTargetGroup = {
   group_id: string;
   name: string;
+};
+
+type UpdateRolloutRing = {
+  name: string;
+  target_group_ids: string[];
+  rollout_percent: number;
 };
 
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
@@ -43,6 +50,7 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
   const [maintenanceEnd, setMaintenanceEnd] = useState("");
   const [targetGroups, setTargetGroups] = useState<UpdateTargetGroup[]>([]);
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+  const [rolloutRings, setRolloutRings] = useState<UpdateRolloutRing[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
@@ -71,6 +79,15 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
         setMaintenanceStart(policy.maintenance_start || "");
         setMaintenanceEnd(policy.maintenance_end || "");
         setSelectedGroupIds(Array.isArray(policy.target_group_ids) ? policy.target_group_ids : []);
+        setRolloutRings(
+          Array.isArray(policy.rollout_rings)
+            ? policy.rollout_rings.map(ring => ({
+                name: ring.name || "",
+                target_group_ids: Array.isArray(ring.target_group_ids) ? ring.target_group_ids : [],
+                rollout_percent: typeof ring.rollout_percent === "number" ? ring.rollout_percent : 0,
+              }))
+            : [],
+        );
         setUpdatedBy(policy.updated_by || "");
       })
       .catch(error => {
@@ -94,6 +111,43 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
     );
   };
 
+  const addRing = () => {
+    if (rolloutRings.length >= 10) return;
+    setRolloutRings(prev => [...prev, { name: "", target_group_ids: [], rollout_percent: 0 }]);
+  };
+
+  const updateRing = (index: number, patch: Partial<UpdateRolloutRing>) => {
+    setRolloutRings(prev => prev.map((ring, i) => (i === index ? { ...ring, ...patch } : ring)));
+  };
+
+  const removeRing = (index: number) => {
+    setRolloutRings(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const moveRing = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    setRolloutRings(prev => {
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const toggleRingGroup = (index: number, groupId: string, checked: boolean) => {
+    setRolloutRings(prev =>
+      prev.map((ring, i) => {
+        if (i !== index) return ring;
+        const ids = checked
+          ? ring.target_group_ids.includes(groupId)
+            ? ring.target_group_ids
+            : [...ring.target_group_ids, groupId]
+          : ring.target_group_ids.filter(id => id !== groupId);
+        return { ...ring, target_group_ids: ids };
+      }),
+    );
+  };
+
   const save = async () => {
     setSaving(true);
     setStatus("");
@@ -108,6 +162,7 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
           maintenance_start: maintenanceStart,
           maintenance_end: maintenanceEnd,
           target_group_ids: selectedGroupIds,
+          rollout_rings: rolloutRings,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -118,6 +173,7 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
       setMaintenanceStart(policy.maintenance_start || "");
       setMaintenanceEnd(policy.maintenance_end || "");
       setSelectedGroupIds(Array.isArray(policy.target_group_ids) ? policy.target_group_ids : selectedGroupIds);
+      if (Array.isArray(policy.rollout_rings)) setRolloutRings(policy.rollout_rings);
       setUpdatedBy(policy.updated_by || "");
       setStatus("Update policy saved");
     } catch (error) {
@@ -183,6 +239,108 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
                 ))}
               </div>
             )}
+          </fieldset>
+          <fieldset className="rounded border border-[#dfe5dc] p-2 sm:col-span-2 lg:col-span-4 dark:border-[#2a3a30]">
+            <legend className="px-1 text-xs font-medium">Staged rollout rings (optional)</legend>
+            <p className="text-[11px] text-[#697469] dark:text-[#8fa991]">
+              First matching ring wins; empty group selection is a catch-all ring and must be last. When rings are
+              configured they take precedence over the flat target groups and rollout percent.
+            </p>
+            {rolloutRings.map((ring, index) => (
+              <div
+                key={index}
+                className="mt-2 rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30]"
+                data-testid={`update-ring-${index + 1}`}
+              >
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="flex flex-col gap-1">
+                    <span className="font-medium">Ring {index + 1} name</span>
+                    <input
+                      aria-label={`Ring ${index + 1} name`}
+                      value={ring.name}
+                      disabled={!canManage}
+                      onChange={event => updateRing(index, { name: event.target.value })}
+                      className="h-8 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-medium">Ring {index + 1} percent</span>
+                    <input
+                      aria-label={`Ring ${index + 1} percent`}
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={ring.rollout_percent}
+                      disabled={!canManage}
+                      onChange={event => updateRing(index, { rollout_percent: Number(event.target.value) })}
+                      className="h-8 w-24 rounded border border-[#dfe5dc] px-2 disabled:opacity-60 dark:border-[#2a3a30] dark:bg-[#0d1210]"
+                    />
+                  </label>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      aria-label={`Move ring ${index + 1} up`}
+                      disabled={!canManage || index === 0}
+                      onClick={() => moveRing(index, -1)}
+                      className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Up
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Move ring ${index + 1} down`}
+                      disabled={!canManage || index === rolloutRings.length - 1}
+                      onClick={() => moveRing(index, 1)}
+                      className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] disabled:opacity-50 dark:border-[#2a3a30]"
+                    >
+                      Down
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ring ${index + 1}`}
+                      disabled={!canManage}
+                      onClick={() => removeRing(index)}
+                      className="rounded border border-[#dfe5dc] px-2 py-1 text-[11px] text-red-700 disabled:opacity-50 dark:border-[#2a3a30] dark:text-red-400"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  {targetGroups.length === 0 ? (
+                    <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">
+                      No groups available; this ring is catch-all.
+                    </span>
+                  ) : (
+                    targetGroups.map(group => (
+                      <label key={group.group_id} className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Ring ${index + 1} group ${group.name}`}
+                          checked={ring.target_group_ids.includes(group.group_id)}
+                          disabled={!canManage}
+                          onChange={event => toggleRingGroup(index, group.group_id, event.target.checked)}
+                        />
+                        <span>{group.name}</span>
+                      </label>
+                    ))
+                  )}
+                  <span className="text-[11px] text-[#697469] dark:text-[#8fa991]">
+                    {ring.target_group_ids.length === 0
+                      ? "Catch-all (must be last ring)"
+                      : `${ring.target_group_ids.length} group(s) selected`}
+                  </span>
+                </div>
+              </div>
+            ))}
+            <button
+              type="button"
+              disabled={!canManage || rolloutRings.length >= 10}
+              onClick={addRing}
+              className="mt-2 rounded border border-[#dfe5dc] px-2 py-1 text-[11px] font-medium disabled:opacity-50 dark:border-[#2a3a30]"
+            >
+              Add rollout ring
+            </button>
           </fieldset>
           <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4">
             <button type="button" disabled={!canManage || saving} onClick={() => void save()} className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">Save update policy</button>

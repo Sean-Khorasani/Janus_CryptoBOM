@@ -7,6 +7,12 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Staged rollout rings UI editor (JT-050): Agent Update Rollout panel now
+  loads, edits, reorders, adds and removes ordered rollout rings (name,
+  percent, per-group target checkboxes with catch-all indication) and saves
+  them with `rollout_rings`, preserving the existing flat target-group and
+  policy controls. Added Playwright coverage for ring creation, save payload,
+  reload values and ring removal; GUIDE/CHANGELOG updated.
 - Plugin registry UI catalog (JT-050): Fleet Command adds a Plugin Registry
   panel listing tenant plugin versions with usage health/limits, create/edit/
   delete forms (name/version/description/command/args/timeout/memory/CPU/

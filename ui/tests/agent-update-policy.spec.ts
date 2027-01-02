@@ -21,7 +21,10 @@ const agents = [
 
 test("agent update rollout panel loads, saves and shows version inventory", async ({ page }) => {
   let saved: Record<string, unknown> | null = null;
-  let policy = { tenant_id: "default", channel: "stable", rollout_percent: 100, paused: false, target_group_ids: [] as string[], updated_by: "admin" };
+  let policy = {
+    tenant_id: "default", channel: "stable", rollout_percent: 100, paused: false,
+    target_group_ids: [] as string[], rollout_rings: [] as Array<Record<string, unknown>>, updated_by: "admin",
+  };
   await page.route("**/api/**", route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -68,15 +71,44 @@ test("agent update rollout panel loads, saves and shows version inventory", asyn
   await page.getByLabel("Maintenance end (UTC)").fill("02:00");
   await expect(page.getByLabel("Target group Finance Windows")).toBeVisible();
   await page.getByLabel("Target group Finance Windows").check();
+
+  // Configure ordered staged rings: canary group at 10%, final catch-all at 100%.
+  await page.getByRole("button", { name: "Add rollout ring" }).click();
+  await page.getByLabel("Ring 1 name").fill("canary");
+  await page.getByLabel("Ring 1 percent").fill("10");
+  await page.getByLabel("Ring 1 group Finance Windows").check();
+  await expect(page.getByTestId("update-ring-1")).toContainText("1 group(s) selected");
+  await page.getByRole("button", { name: "Add rollout ring" }).click();
+  await page.getByLabel("Ring 2 name").fill("broad");
+  await page.getByLabel("Ring 2 percent").fill("100");
+  await expect(page.getByTestId("update-ring-2")).toContainText("Catch-all (must be last ring)");
+
   await page.getByRole("button", { name: "Save update policy" }).click();
   await expect(page.getByText("Update policy saved")).toBeVisible();
   expect(saved).toMatchObject({
     channel: "canary", rollout_percent: 25, paused: true,
     maintenance_start: "22:00", maintenance_end: "02:00",
     target_group_ids: ["grp-win"],
+    rollout_rings: [
+      { name: "canary", target_group_ids: ["grp-win"], rollout_percent: 10 },
+      { name: "broad", target_group_ids: [], rollout_percent: 100 },
+    ],
   });
   await expect(page.getByLabel("Update channel")).toHaveValue("canary");
   await expect(page.getByLabel("Rollout percent")).toHaveValue("25");
   await expect(page.getByLabel("Pause agent updates")).toBeChecked();
   await expect(page.getByLabel("Target group Finance Windows")).toBeChecked();
+  await expect(page.getByLabel("Ring 1 name")).toHaveValue("canary");
+  await expect(page.getByLabel("Ring 1 percent")).toHaveValue("10");
+  await expect(page.getByLabel("Ring 1 group Finance Windows")).toBeChecked();
+  await expect(page.getByLabel("Ring 2 name")).toHaveValue("broad");
+
+  // Removing a ring and re-saving persists the reduced ordered ring list.
+  await page.getByRole("button", { name: "Remove ring 2" }).click();
+  await expect(page.getByTestId("update-ring-2")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save update policy" }).click();
+  await expect(page.getByText("Update policy saved")).toBeVisible();
+  expect(saved).toMatchObject({
+    rollout_rings: [{ name: "canary", target_group_ids: ["grp-win"], rollout_percent: 10 }],
+  });
 });
