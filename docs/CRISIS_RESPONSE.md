@@ -304,11 +304,14 @@ Enforcement points:
   are not line-scanned.
 
 Runtime containment now covers local detection findings, command-target refusal,
-diff-change refusal and tenant-configured automatic trigger rules (with an
-optional auto-containment policy switch and background evaluation worker).
-Active traffic blocking/firewall enforcement, broader direct containment
-commands, and event-driven triggers tied to live monitoring alerts remain
-roadmap work.
+diff-change refusal, tenant-configured automatic trigger rules (with an
+optional auto-containment policy switch and background evaluation worker), and
+server-driven agent quarantine: active quarantine state/reason is pushed via
+`/api/agent/config`, causing the agent to skip scans, ignore scan requests,
+skip update/rollback actions and refuse active mutations while still
+heartbeating/config-polling so release is picked up promptly. Active traffic
+blocking/firewall enforcement, broader direct containment commands, and
+event-driven triggers tied to live monitoring alerts remain roadmap work.
 
 ### Signed recipe catalog manifest
 
@@ -649,7 +652,11 @@ Implemented in this slice:
   pushed to agents through `/api/agent/config`, drives local containment
   findings in `janus-agent check`/local reports, and makes the agent mutation
   engine refuse commands whose target algorithms or diff-introduced config
-  lines match denied patterns (safe PQC tokens and exclusions exempt).
+  lines match denied patterns (safe PQC tokens and exclusions exempt). Agent
+  quarantine state/reason is also pushed through `/api/agent/config` for local
+  runtime containment: the daemon skips scans/scan requests, blocks signed
+  update/rollback actions and refuses mutation commands while still
+  heartbeating/config-polling so release takes effect promptly.
 - **Verification and auto-close loop**: explicit and scheduled background
   verification re-checks findings and linked migration states, closes
   remediated actions, blocks failed/rolling-back commands, tracks in-progress
@@ -700,10 +707,11 @@ Next phases (not yet automated):
 
 1. **Runtime containment enforcement expansion:** agent-side local policy
    sync, containment findings, command-target refusal, diff-introduced
-   denied-pattern refusal and tenant automatic trigger rules/worker with live
-   telemetry evaluation are implemented; remaining work is active
-   traffic-blocking/firewall enforcement and broader direct containment
-   commands.
+   denied-pattern refusal, tenant automatic trigger rules/worker with live
+   telemetry evaluation, and server-pushed agent quarantine runtime containment
+   (scan/update/rollback/mutation blocking with heartbeat/config polling) are
+   implemented; remaining work is active traffic-blocking/firewall enforcement
+   and broader direct containment commands.
 2. **Additional deterministic recipe classes:** Windows trust store and
    certificate rotation and broader SSH PQC signature support
    (signed/distributed recipe catalog manifests plus Java security properties

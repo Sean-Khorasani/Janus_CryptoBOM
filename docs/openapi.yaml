@@ -442,7 +442,7 @@ paths:
   /api/agents/{id}/quarantine:
     post:
       tags: [Fleet & inventory]
-      summary: Quarantine a tenant agent so agent/migration command delivery pauses (operator/admin; audit AGENT_QUARANTINE)
+      summary: Quarantine a tenant agent so command delivery pauses and local agent runtime containment is pushed via /api/agent/config (operator/admin; audit AGENT_QUARANTINE)
       parameters: [ { $ref: '#/components/parameters/HostId' } ]
       requestBody:
         required: false
@@ -454,7 +454,7 @@ paths:
                 reason: { type: string, maxLength: 500, description: Optional single-line quarantine reason }
       responses:
         '200':
-          description: Agent quarantined with reason/actor/time
+          description: Agent quarantined with reason/actor/time; active state/reason is included in subsequent /api/agent/config responses so the agent skips scans, updates/rollback actions and active mutations while continuing heartbeat/config polling
           content:
             application/json:
               schema:
@@ -5157,12 +5157,12 @@ paths:
   /api/agent/config:
     get:
       tags: [Agent ingest]
-      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML; always includes active policy_version and denied_algorithms containment list and signed tenant plugin manifests when a command signing key is configured
+      summary: Versioned scan config for an agent (HMAC token + ?host_uuid=); configured=false means use local TOML; always includes active policy_version/denied_algorithms containment and quarantine state plus signed tenant plugin manifests when a command signing key is configured
       security: [ { agentAuth: [] } ]
       parameters: [ { name: host_uuid, in: query, required: true, schema: { type: string } } ]
       responses:
         '200':
-          description: Config with version/applied_version/updated_at plus active tenant containment policy_version and normalized denied_algorithms (independent of configured; empty deny list clears prior local containment), and enabled tenant plugin registry entries as plugin_registry_version + signed plugins[] (manifest_toml, sha256, HMAC-SHA256 signature) that agents verify before applying
+          description: Config with version/applied_version/updated_at plus active tenant containment policy_version and normalized denied_algorithms (independent of configured; empty deny list clears prior local containment), quarantine state quarantined/quarantine_reason for local runtime containment, and enabled tenant plugin registry entries as plugin_registry_version + signed plugins[] (manifest_toml, sha256, HMAC-SHA256 signature) that agents verify before applying
           content:
             application/json:
               schema:
@@ -5176,6 +5176,8 @@ paths:
                     type: array
                     items: { type: string }
                     description: Normalized containment deny patterns (max 64, <=128 chars each)
+                  quarantined: { type: boolean, description: Active server quarantine state; true makes the agent skip scans/updates/rollbacks and refuse active mutations }
+                  quarantine_reason: { type: string, description: Optional active quarantine reason (max 512 chars, no control characters) }
                   plugin_registry_version:
                     type: string
                     description: Deterministic digest of enabled tenant plugin registry entries (plugins-<16 hex>); omitted when no signing key or no enabled plugins

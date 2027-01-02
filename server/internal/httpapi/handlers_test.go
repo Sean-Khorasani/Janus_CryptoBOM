@@ -32,6 +32,10 @@ type handlerMockStore struct {
 	hostTenants map[string]string
 }
 
+func (m *handlerMockStore) ActiveAgentQuarantine(_ context.Context, _ string) (bool, string, error) {
+	return false, "", nil
+}
+
 func (m *handlerMockStore) Findings(_ context.Context, _ int, _ string) ([]store.Finding, error) {
 	return m.findings, nil
 }

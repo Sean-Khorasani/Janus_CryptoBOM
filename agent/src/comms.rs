@@ -47,6 +47,10 @@ pub struct RemoteScanConfig {
     #[serde(default)]
     pub denied_algorithms: Vec<String>,
     #[serde(default)]
+    pub quarantined: bool,
+    #[serde(default)]
+    pub quarantine_reason: String,
+    #[serde(default)]
     pub plugin_registry_version: String,
     #[serde(default)]
     pub plugins: Vec<RemotePluginManifest>,
@@ -240,6 +244,35 @@ pub fn apply_remote_containment(
     let patterns = normalize_denied_algorithms(&remote.denied_algorithms)?;
     candidate.denied_algorithms = patterns;
     candidate.containment_policy_version = version.to_string();
+    Ok(())
+}
+
+pub const MAX_QUARANTINE_REASON_LEN: usize = 512;
+
+/// Apply the server-pushed runtime quarantine (local containment) state.
+/// Quarantine is authoritative when the server responds; reasons are trimmed
+/// and validated so malformed states do not replace the active state.
+pub fn apply_remote_quarantine(
+    candidate: &mut AgentConfig,
+    remote: &RemoteScanConfig,
+) -> std::result::Result<(), String> {
+    let reason = remote.quarantine_reason.trim();
+    if remote.quarantined {
+        if reason.chars().count() > MAX_QUARANTINE_REASON_LEN {
+            return Err(format!(
+                "quarantine reason exceeds {MAX_QUARANTINE_REASON_LEN} characters"
+            ));
+        }
+        if reason.chars().any(|c| c.is_control()) {
+            return Err("quarantine reason contains a control character".to_string());
+        }
+    }
+    candidate.quarantined = remote.quarantined;
+    candidate.quarantine_reason = if remote.quarantined {
+        reason.to_string()
+    } else {
+        String::new()
+    };
     Ok(())
 }
 
@@ -1213,6 +1246,8 @@ mod remote_config_tests {
             enable_active_tls_probing: Some(false),
             policy_version: String::new(),
             denied_algorithms: vec![],
+            quarantined: false,
+            quarantine_reason: String::new(),
             plugin_registry_version: String::new(),
             plugins: vec![],
         };
@@ -1261,6 +1296,8 @@ mod remote_config_tests {
                 "".to_string(),
                 "RSA".to_string(),
             ],
+            quarantined: false,
+            quarantine_reason: String::new(),
             plugin_registry_version: String::new(),
             plugins: vec![],
         };
@@ -1340,6 +1377,8 @@ mod remote_config_tests {
             enable_active_tls_probing: None,
             policy_version: String::new(),
             denied_algorithms: vec![],
+            quarantined: false,
+            quarantine_reason: String::new(),
             plugin_registry_version: String::new(),
             plugins: vec![],
         };
@@ -1493,6 +1532,39 @@ mod remote_config_tests {
         let err =
             apply_remote_plugins(&mut unsigned, &local, &good).expect_err("missing signing key");
         assert!(err.contains("no command signing key"), "{err}");
+    }
+
+    #[test]
+    fn remote_quarantine_state_applies_clears_and_validates() {
+        let mut cfg = AgentConfig::default();
+        let remote: RemoteScanConfig = serde_json::from_str(
+            r#"{"quarantined":true,"quarantine_reason":"  suspicious process activity  "}"#,
+        )
+        .expect("parse quarantine config");
+        apply_remote_quarantine(&mut cfg, &remote).expect("apply quarantine");
+        assert!(cfg.quarantined);
+        assert_eq!(cfg.quarantine_reason, "suspicious process activity");
+
+        let invalid: RemoteScanConfig =
+            serde_json::from_str(r#"{"quarantined":true,"quarantine_reason":"bad\nreason"}"#)
+                .expect("parse invalid quarantine");
+        assert!(apply_remote_quarantine(&mut cfg, &invalid).is_err());
+        assert!(cfg.quarantined);
+        assert_eq!(cfg.quarantine_reason, "suspicious process activity");
+
+        let long: RemoteScanConfig = serde_json::from_str(&format!(
+            r#"{{"quarantined":true,"quarantine_reason":"{}"}}"#,
+            "x".repeat(MAX_QUARANTINE_REASON_LEN + 1)
+        ))
+        .expect("parse long quarantine reason");
+        assert!(apply_remote_quarantine(&mut cfg, &long).is_err());
+
+        let cleared: RemoteScanConfig =
+            serde_json::from_str(r#"{"quarantined":false,"quarantine_reason":"stale"}"#)
+                .expect("parse cleared config");
+        apply_remote_quarantine(&mut cfg, &cleared).expect("clear quarantine");
+        assert!(!cfg.quarantined);
+        assert!(cfg.quarantine_reason.is_empty());
     }
 
     #[test]

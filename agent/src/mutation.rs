@@ -76,6 +76,16 @@ impl MutationEngine {
         if self.cfg.passive() {
             anyhow::bail!("agent is in passive mode; active mutation is disabled");
         }
+        if self.cfg.quarantined {
+            let detail = if self.cfg.quarantine_reason.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", self.cfg.quarantine_reason)
+            };
+            anyhow::bail!(
+                "agent runtime containment is active{detail}; active mutation is disabled"
+            );
+        }
         if cmd.host_uuid.is_empty() {
             anyhow::bail!("migration command has no host_uuid");
         }
@@ -1891,6 +1901,47 @@ mod tests {
             engine.command_too_old(&cmd).is_none(),
             "window disabled accepts anything"
         );
+    }
+
+    #[tokio::test]
+    async fn quarantine_blocks_active_mutations_before_any_change() {
+        let dir = TestDir::new();
+        let config = dir.0.join("service.conf");
+        fs::write(&config, ORIGINAL).expect("write original config");
+        let mut engine = active_engine(&dir, "nginx");
+        engine.cfg.quarantined = true;
+        engine.cfg.quarantine_reason = "suspicious process activity".to_string();
+        let cmd = signed_command(&engine, "nginx", &config);
+
+        let report = engine.execute(cmd).await;
+
+        assert_eq!(report.state, MigrationState::Failed as i32);
+        assert!(
+            report
+                .error_vector
+                .contains("runtime containment is active"),
+            "error = {}",
+            report.error_vector
+        );
+        assert!(
+            report.error_vector.contains("suspicious process activity"),
+            "error = {}",
+            report.error_vector
+        );
+        assert_eq!(fs::read_to_string(&config).expect("read config"), ORIGINAL);
+        assert!(
+            !dir.0.join("backups").exists(),
+            "backup must not be created while quarantined"
+        );
+
+        // Dry-run requests are also refused while contained.
+        let dry = engine
+            .execute(signed_command_with_payload(
+                &engine, "nginx", &config, PATCH, true,
+            ))
+            .await;
+        assert_eq!(dry.state, MigrationState::Failed as i32);
+        assert!(dry.error_vector.contains("runtime containment is active"));
     }
 
     #[cfg(unix)]

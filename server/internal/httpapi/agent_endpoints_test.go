@@ -35,6 +35,15 @@ type agentEndpointsMockStore struct {
 	redeemedLabel    string
 	pluginRegistry   map[string][]store.PluginRegistryEntry
 	enqueuedCommands []*pb.MigrationCommand
+	quarantined      bool
+	quarantineReason string
+}
+
+func (m *agentEndpointsMockStore) ActiveAgentQuarantine(_ context.Context, _ string) (bool, string, error) {
+	if !m.quarantined {
+		return false, "", nil
+	}
+	return true, m.quarantineReason, nil
 }
 
 func (m *agentEndpointsMockStore) EnqueueAgentCommand(_ context.Context, cmd *pb.MigrationCommand) error {
@@ -209,6 +218,35 @@ func TestAgentRemoteConfigIncludesActiveContainmentPolicy(t *testing.T) {
 	cleared := fetch("host-1")
 	if cleared.PolicyVersion != "baseline-1" || len(cleared.DeniedAlgorithms) != 0 {
 		t.Fatalf("cleared containment config = %+v", cleared)
+	}
+}
+
+func TestAgentRemoteConfigPushesQuarantineRuntimeContainment(t *testing.T) {
+	m := &agentEndpointsMockStore{quarantined: true, quarantineReason: "suspicious process activity"}
+	api := newTestAPI(&handlerMockStore{})
+	api.store = m
+	fetch := func() store.AgentScanConfig {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		api.agentRemoteConfig(rr, httptest.NewRequest(http.MethodGet, "/api/agent/config?host_uuid=host-1", nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rr.Code, rr.Body.String())
+		}
+		var cfg store.AgentScanConfig
+		if err := json.NewDecoder(rr.Body).Decode(&cfg); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return cfg
+	}
+	cfg := fetch()
+	if !cfg.Quarantined || cfg.QuarantineReason != "suspicious process activity" {
+		t.Fatalf("quarantined remote config = %+v", cfg)
+	}
+	m.quarantined = false
+	m.quarantineReason = ""
+	cfg = fetch()
+	if cfg.Quarantined || cfg.QuarantineReason != "" {
+		t.Fatalf("released remote config = %+v", cfg)
 	}
 }
 

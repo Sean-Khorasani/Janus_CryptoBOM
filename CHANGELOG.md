@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agent quarantine runtime containment (JT-050/JT-083): active agent quarantine
+  state/reason is now pushed to agents through `GET /api/agent/config`
+  (`quarantined`/`quarantine_reason`) from `ActiveAgentQuarantine` and
+  validated/applied by the agent. While quarantined, the daemon skips
+  scheduled scans, cancels/ignores scan requests, blocks signed update and
+  rollback actions and refuses active mutation commands with an explicit
+  runtime-containment error, while continuing heartbeat/config polling so
+  operators still see the agent and release takes effect promptly. Local
+  `janus-agent.toml` supports `quarantined` for offline containment. Tests:
+  server remote-config quarantine push/clear handler test, live Postgres
+  active quarantine assertions on quarantine/release, Rust remote-quarantine
+  validation/apply/clear and mutation rejection tests (159 Rust tests passed,
+  clippy -D warnings, fmt); docs updated.
 - Crisis portfolio aggregation (JT-083): added tenant-scoped
   `GET /api/crisis/portfolio` returning `janus-crisis-portfolio-v1` computed
   with SQL aggregates over crisis plans/actions: plan counts by status and

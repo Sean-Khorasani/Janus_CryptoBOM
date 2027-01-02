@@ -147,6 +147,7 @@ type Store interface {
 	RollbackAgentBulkOperation(ctx context.Context, tenantID, operationID, actor string, now time.Time) (*AgentBulkOperation, error)
 	QuarantineAgent(ctx context.Context, tenantID, hostUUID, reason, actor string, now time.Time) error
 	ReleaseAgentQuarantine(ctx context.Context, tenantID, hostUUID, actor string, now time.Time) (bool, error)
+	ActiveAgentQuarantine(ctx context.Context, hostUUID string) (bool, string, error)
 	ListAgentHealthForTenant(ctx context.Context, tenantID string, since time.Time) ([]AgentHealthSnapshot, error)
 	ListPluginRegistryForTenant(ctx context.Context, tenantID string) ([]PluginRegistryEntry, error)
 	GetPluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (*PluginRegistryEntry, error)
@@ -982,6 +983,8 @@ type AgentScanConfig struct {
 	UpdatedBy                   string              `json:"updated_by,omitempty"`
 	PolicyVersion               string              `json:"policy_version"`
 	DeniedAlgorithms            []string            `json:"denied_algorithms,omitempty"`
+	Quarantined                 bool                `json:"quarantined"`
+	QuarantineReason            string              `json:"quarantine_reason,omitempty"`
 	PluginRegistryVersion       string              `json:"plugin_registry_version,omitempty"`
 	Plugins                     []AgentRemotePlugin `json:"plugins,omitempty"`
 	ScanRoots                   []string            `json:"scan_roots"`
@@ -10471,6 +10474,25 @@ ON CONFLICT (host_uuid) DO UPDATE SET
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+// ActiveAgentQuarantine returns whether the host currently has an active
+// (unreleased) quarantine and its reason. Missing rows mean not quarantined.
+func (p *Postgres) ActiveAgentQuarantine(ctx context.Context, hostUUID string) (bool, string, error) {
+	hostUUID = strings.TrimSpace(hostUUID)
+	if hostUUID == "" {
+		return false, "", nil
+	}
+	var reason string
+	err := p.pool.QueryRow(ctx, `SELECT reason FROM agent_quarantines
+WHERE host_uuid=$1 AND released_at IS NULL`, hostUUID).Scan(&reason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	return true, reason, nil
 }
 
 // ReleaseAgentQuarantine lifts an active quarantine for a tenant agent.

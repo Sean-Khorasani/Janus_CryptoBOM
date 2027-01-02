@@ -137,6 +137,14 @@ pub struct AgentConfig {
     /// Version of the containment policy currently applied to this agent.
     #[serde(default)]
     pub containment_policy_version: String,
+    /// Server-pushed runtime containment (agent quarantine). When true the
+    /// daemon skips scans/updates and the mutation engine refuses changes while
+    /// still heartbeating and polling config so operators can release it.
+    #[serde(default)]
+    pub quarantined: bool,
+    /// Human-readable reason for the active runtime quarantine state.
+    #[serde(default)]
+    pub quarantine_reason: String,
     /// Version of the signed remote plugin registry applied from
     /// `/api/agent/config` (empty = local `plugin_commands` are authoritative).
     #[serde(default)]
@@ -317,6 +325,8 @@ impl Default for AgentConfig {
             enable_active_tls_probing: false,
             denied_algorithms: vec![],
             containment_policy_version: String::new(),
+            quarantined: false,
+            quarantine_reason: String::new(),
             plugin_registry_version: String::new(),
             plugin_dirs: vec![],
             plugin_commands: vec![],

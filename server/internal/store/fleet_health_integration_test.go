@@ -83,6 +83,12 @@ VALUES ($1,$1,'Linux','1','x86_64',2,$3,true, now() - interval '2 hours'),
 	if err := pg.QuarantineAgent(ctx, tenantA, host1, "malware suspected", "op-a", now); err != nil {
 		t.Fatalf("quarantine: %v", err)
 	}
+	if active, reason, err := pg.ActiveAgentQuarantine(ctx, host1); err != nil || !active || reason != "malware suspected" {
+		t.Fatalf("active quarantine = active:%v reason:%q err=%v", active, reason, err)
+	}
+	if active, reason, err := pg.ActiveAgentQuarantine(ctx, host2); err != nil || active || reason != "" {
+		t.Fatalf("unquarantined host = active:%v reason:%q err=%v", active, reason, err)
+	}
 	snaps, _ = pg.ListAgentHealthForTenant(ctx, tenantA, since)
 	for _, s := range snaps {
 		if s.HostUUID == host1 {
@@ -140,6 +146,9 @@ VALUES ($1,$1,'Linux','1','x86_64',2,$3,true, now() - interval '2 hours'),
 	}
 	if released, err := pg.ReleaseAgentQuarantine(ctx, tenantA, host1, "op-b", now.Add(time.Minute)); err != nil || !released {
 		t.Fatalf("release = %v err=%v", released, err)
+	}
+	if active, reason, err := pg.ActiveAgentQuarantine(ctx, host1); err != nil || active || reason != "" {
+		t.Fatalf("released quarantine = active:%v reason:%q err=%v", active, reason, err)
 	}
 	if released, err := pg.ReleaseAgentQuarantine(ctx, tenantA, host1, "op-b", now.Add(2*time.Minute)); err != nil || released {
 		t.Fatalf("second release = %v err=%v", released, err)

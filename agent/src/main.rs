@@ -425,62 +425,85 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
             ca_cert: cfg.tls_ca_cert.clone(),
         };
         refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
-        if !discovery::status::is_paused() {
-            discovery::status::clear_cancel();
-        }
-        discovery::status::SharedScanState::global()
-            .total_files_scanned
-            .store(0, std::sync::atomic::Ordering::SeqCst);
-        discovery::status::SharedScanState::global()
-            .scan_progress
-            .store(0, std::sync::atomic::Ordering::SeqCst);
-        discovery::status::set_phase("Starting scan");
-        let _ = comms::publish_scan_state(
-            &cfg.http_endpoint(),
-            &reg.host_uuid,
-            &cfg.command_signing_key,
-            cfg.agent_id.as_deref(),
-            cfg.agent_key.as_deref(),
-            cfg.tls_ca_cert.as_deref(),
-        )
-        .await;
-
-        // Daemon scans are incremental: skip files unchanged since the last scan
-        // (scan_state cache). The server retains findings for skipped files (OPS-007).
-        let mut payload = discovery::collect(&cfg, &reg.host_uuid, Some(&db), false)
-            .await
-            .context("collect telemetry")?;
-
-        let total_scanned = discovery::status::SharedScanState::global()
-            .total_files_scanned
-            .load(std::sync::atomic::Ordering::SeqCst);
-        db.set_stat("total_files_scanned", total_scanned).ok();
-        discovery::status::set_scan_complete(total_scanned);
-        let _ = comms::publish_scan_state(
-            &cfg.http_endpoint(),
-            &reg.host_uuid,
-            &cfg.command_signing_key,
-            cfg.agent_id.as_deref(),
-            cfg.agent_key.as_deref(),
-            cfg.tls_ca_cert.as_deref(),
-        )
-        .await;
-
-        // Policy assessment is server-side during upload; only assess locally for check/offline
-        // (assessment runs server-side in StreamTelemetry to avoid duplication)
-        if !cfg.report_path.is_empty() {
-            policy::assess_with_denied(&mut payload, &cfg.denied_algorithms);
-            report::write_html_report(&cfg.report_path, &payload).context("write local report")?;
-        }
-        if !cfg.sarif_path.is_empty() {
-            if payload.findings.is_empty() {
-                policy::assess_with_denied(&mut payload, &cfg.denied_algorithms);
-            }
-            report::write_sarif_report(&cfg.sarif_path, &payload).context("write SARIF report")?;
-        }
-        db.enqueue_payload(&payload).context("queue telemetry")?;
-
         let mut scan_requested = false;
+        if cfg.quarantined {
+            logging::warn(format!(
+                "agent runtime containment active ({}); skipping scans, updates and mutations",
+                if cfg.quarantine_reason.is_empty() {
+                    "quarantined"
+                } else {
+                    cfg.quarantine_reason.as_str()
+                }
+            ));
+            discovery::status::set_phase("Quarantined");
+            let _ = comms::publish_scan_state(
+                &cfg.http_endpoint(),
+                &reg.host_uuid,
+                &cfg.command_signing_key,
+                cfg.agent_id.as_deref(),
+                cfg.agent_key.as_deref(),
+                cfg.tls_ca_cert.as_deref(),
+            )
+            .await;
+        } else {
+            if !discovery::status::is_paused() {
+                discovery::status::clear_cancel();
+            }
+            discovery::status::SharedScanState::global()
+                .total_files_scanned
+                .store(0, std::sync::atomic::Ordering::SeqCst);
+            discovery::status::SharedScanState::global()
+                .scan_progress
+                .store(0, std::sync::atomic::Ordering::SeqCst);
+            discovery::status::set_phase("Starting scan");
+            let _ = comms::publish_scan_state(
+                &cfg.http_endpoint(),
+                &reg.host_uuid,
+                &cfg.command_signing_key,
+                cfg.agent_id.as_deref(),
+                cfg.agent_key.as_deref(),
+                cfg.tls_ca_cert.as_deref(),
+            )
+            .await;
+
+            // Daemon scans are incremental: skip files unchanged since the last scan
+            // (scan_state cache). The server retains findings for skipped files (OPS-007).
+            let mut payload = discovery::collect(&cfg, &reg.host_uuid, Some(&db), false)
+                .await
+                .context("collect telemetry")?;
+
+            let total_scanned = discovery::status::SharedScanState::global()
+                .total_files_scanned
+                .load(std::sync::atomic::Ordering::SeqCst);
+            db.set_stat("total_files_scanned", total_scanned).ok();
+            discovery::status::set_scan_complete(total_scanned);
+            let _ = comms::publish_scan_state(
+                &cfg.http_endpoint(),
+                &reg.host_uuid,
+                &cfg.command_signing_key,
+                cfg.agent_id.as_deref(),
+                cfg.agent_key.as_deref(),
+                cfg.tls_ca_cert.as_deref(),
+            )
+            .await;
+
+            // Policy assessment is server-side during upload; only assess locally for check/offline
+            // (assessment runs server-side in StreamTelemetry to avoid duplication)
+            if !cfg.report_path.is_empty() {
+                policy::assess_with_denied(&mut payload, &cfg.denied_algorithms);
+                report::write_html_report(&cfg.report_path, &payload)
+                    .context("write local report")?;
+            }
+            if !cfg.sarif_path.is_empty() {
+                if payload.findings.is_empty() {
+                    policy::assess_with_denied(&mut payload, &cfg.denied_algorithms);
+                }
+                report::write_sarif_report(&cfg.sarif_path, &payload)
+                    .context("write SARIF report")?;
+            }
+            db.enqueue_payload(&payload).context("queue telemetry")?;
+        }
+
         match comms::sync_once(&cfg, &db, &reg, &active).await {
             Ok(summary) => {
                 scan_requested = summary.scan_requested;
@@ -493,7 +516,11 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
                 logging::warn(format!("sync deferred: {err:#}"));
             }
         }
-        discovery::status::set_phase("Idle");
+        discovery::status::set_phase(if cfg.quarantined {
+            "Quarantined"
+        } else {
+            "Idle"
+        });
         let _ = comms::publish_scan_state(
             &cfg.http_endpoint(),
             &reg.host_uuid,
@@ -510,8 +537,11 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
             break;
         }
         scan_requested = scan_requested || discovery::status::take_scan_request();
-        if scan_requested {
+        if scan_requested && !cfg.quarantined {
             continue;
+        }
+        if scan_requested && cfg.quarantined {
+            logging::warn("scan request ignored while agent runtime containment is active");
         }
         let mut waited = 0u64;
         let mut stop = false;
@@ -521,11 +551,15 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
                 stop = true;
                 break;
             }
-            if !discovery::status::is_paused() {
+            if !discovery::status::is_paused() && !cfg.quarantined {
                 waited += 5;
             }
             if discovery::status::take_scan_request() {
-                break;
+                if cfg.quarantined {
+                    logging::warn("scan request ignored while agent runtime containment is active");
+                } else {
+                    break;
+                }
             }
             let ctx = RemoteConfigContext {
                 http_endpoint: cfg.http_endpoint().to_string(),
@@ -535,12 +569,28 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
                 agent_key: cfg.agent_key.clone(),
                 ca_cert: cfg.tls_ca_cert.clone(),
             };
+            let was_quarantined = cfg.quarantined;
             refresh_remote_config(&mut cfg, &local_cfg, &mut remote_config_version, &ctx).await;
+            if was_quarantined && !cfg.quarantined {
+                break;
+            }
             if discovery::status::take_rollback_request() {
-                perform_rollback_update(&db, args.once);
+                if cfg.quarantined {
+                    logging::warn(
+                        "rollback request ignored while agent runtime containment is active",
+                    );
+                } else {
+                    perform_rollback_update(&db, args.once);
+                }
             }
             let update_requested = discovery::status::take_update_request();
-            if cfg.auto_update {
+            if cfg.quarantined {
+                if update_requested {
+                    logging::warn(
+                        "upgrade request ignored while agent runtime containment is active",
+                    );
+                }
+            } else if cfg.auto_update {
                 let now = unix_now_secs();
                 if update_requested
                     || last_update_check_unix == 0
@@ -554,7 +604,10 @@ pub(crate) async fn run_agent(args: &Args) -> Result<()> {
                     "upgrade command requested but auto_update is disabled; ignoring update trigger",
                 );
             }
-            if waited >= cfg.scan_interval_seconds && !discovery::status::is_paused() {
+            if waited >= cfg.scan_interval_seconds
+                && !discovery::status::is_paused()
+                && !cfg.quarantined
+            {
                 break;
             }
         }
@@ -741,6 +794,27 @@ struct RemoteConfigContext {
     ca_cert: Option<String>,
 }
 
+fn apply_remote_quarantine_state(cfg: &mut AgentConfig, remote: &comms::RemoteScanConfig) {
+    let was_quarantined = cfg.quarantined;
+    match comms::apply_remote_quarantine(cfg, remote) {
+        Ok(()) => {
+            if !was_quarantined && cfg.quarantined {
+                logging::warn(format!(
+                    "agent runtime containment activated: {}",
+                    if cfg.quarantine_reason.is_empty() {
+                        "quarantined"
+                    } else {
+                        cfg.quarantine_reason.as_str()
+                    }
+                ));
+            } else if was_quarantined && !cfg.quarantined {
+                logging::info("agent runtime containment released");
+            }
+        }
+        Err(err) => logging::warn(format!("remote quarantine state rejected: {err}")),
+    }
+}
+
 /// Fetch the server-side scan configuration, validate it against a clone of
 /// the local config, apply it on success, and acknowledge the version/error
 /// back to the controller. If the server config is cleared, restore the local
@@ -774,9 +848,13 @@ async fn refresh_remote_config(
             // containment policy (it is independent of scan config overrides).
             let denied = cfg.denied_algorithms.clone();
             let containment_version = cfg.containment_policy_version.clone();
+            let quarantined = cfg.quarantined;
+            let quarantine_reason = cfg.quarantine_reason.clone();
             *cfg = local_cfg.clone();
             cfg.denied_algorithms = denied;
             cfg.containment_policy_version = containment_version;
+            cfg.quarantined = quarantined;
+            cfg.quarantine_reason = quarantine_reason;
             discovery::status::set_exclusions(cfg.exclude_dirs.clone());
             *applied_version = 0;
             logging::info("remote scan config cleared; restored local configuration");
@@ -784,6 +862,7 @@ async fn refresh_remote_config(
         if let Err(err) = comms::apply_remote_containment(cfg, &remote) {
             logging::warn(format!("remote containment policy rejected: {err}"));
         }
+        apply_remote_quarantine_state(cfg, &remote);
         if let Err(err) = comms::apply_remote_plugins(cfg, &local_cfg.plugin_commands, &remote) {
             logging::warn(format!("remote plugin registry rejected: {err}"));
         }
@@ -793,6 +872,7 @@ async fn refresh_remote_config(
         if let Err(err) = comms::apply_remote_containment(cfg, &remote) {
             logging::warn(format!("remote containment policy rejected: {err}"));
         }
+        apply_remote_quarantine_state(cfg, &remote);
         if let Err(err) = comms::apply_remote_plugins(cfg, &local_cfg.plugin_commands, &remote) {
             logging::warn(format!("remote plugin registry rejected: {err}"));
         }
@@ -806,9 +886,12 @@ async fn refresh_remote_config(
             // response carries a valid replacement.
             candidate.denied_algorithms = cfg.denied_algorithms.clone();
             candidate.containment_policy_version = cfg.containment_policy_version.clone();
+            candidate.quarantined = cfg.quarantined;
+            candidate.quarantine_reason = cfg.quarantine_reason.clone();
             if let Err(err) = comms::apply_remote_containment(&mut candidate, &remote) {
                 logging::warn(format!("remote containment policy rejected: {err}"));
             }
+            apply_remote_quarantine_state(&mut candidate, &remote);
             candidate.plugin_commands = cfg.plugin_commands.clone();
             candidate.plugin_registry_version = cfg.plugin_registry_version.clone();
             if let Err(err) =
