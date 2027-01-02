@@ -2258,7 +2258,7 @@ janus-cbom.json` emits the CycloneDX CBOM. Omit `--output` to print structured
 formats to stdout; text output always prints to stdout and is also written to
 `--output` when provided.
 
-### API automation SDKs (Go and Python)
+### API automation SDKs (Go, Python and TypeScript/JavaScript)
 
 First-party API clients live in the repository:
 
@@ -2267,27 +2267,32 @@ First-party API clients live in the repository:
   `/pkg/janusclient` — run `cd server && go list -m` to print it).
 - **Python 3.9+:** `sdk/python/janus_sdk.py` (`import janus_sdk`; standard
   library `urllib` only, no third-party packages).
+- **TypeScript/JavaScript (Node 18+ / modern browsers):**
+  `sdk/typescript/janus_sdk.mjs` + `janus_sdk.d.ts` (global `fetch` only, no
+  runtime packages).
 
-Both support JWT login (with optional TOTP code) or `jn_` API-token bearer auth,
+All support JWT login (with optional TOTP code) or `jn_` API-token bearer auth,
 MFA step-up tokens (`X-Janus-Step-Up`) for active migrations, the `/api/v1`
-alias (`WithAPIPrefix("/api/v1")` or `api_prefix="/api/v1"`, or a base URL
-ending in `/api/v1`), offset and `X-Next-Cursor` keyset pagination with
+alias (`WithAPIPrefix("/api/v1")`, `api_prefix="/api/v1"` or
+`apiPrefix: "/api/v1"`, or a base URL ending in `/api/v1`), offset and
+`X-Next-Cursor` keyset pagination with
 non-advancing-cursor loop guards, `Idempotency-Key` case creation with safe
 retry rules, SOC case `ETag`/`If-Match`/`If-None-Match` (412 and 304 handling),
 and expose `X-Janus-Approval-Status` on migration enqueue so callers can tell
 an immediate `queued` command from one held for m-of-n approval (`pending`).
 Retries are bounded and honor `Retry-After`: `429` is retried on all methods,
 while `502`/`503`/`504` and transport failures are retried only on GET/HEAD or
-idempotent-key requests (never on non-idempotent POSTs). Python refuses HTTP
-redirects to protect bearer tokens and maps HTTP statuses to typed exceptions;
-Go returns `*janusclient.Error` (inspect via `errors.As` or
-`janusclient.IsStatus`) handling both JSON and plain-text error bodies.
+idempotent-key requests (never on non-idempotent POSTs). Python and
+TypeScript/JavaScript refuse HTTP redirects to protect bearer tokens and map
+HTTP statuses to typed exceptions; Go returns `*janusclient.Error` (inspect via
+`errors.As` or `janusclient.IsStatus`) handling both JSON and plain-text error
+bodies.
 
 Full reference and examples: **[SDKS.md](SDKS.md)** (endpoint contract:
 [API_REFERENCE.md](API_REFERENCE.md)). Run `make test-sdks` from a checkout to
-execute the Go SDK unit tests and Python `unittest` suite; CI also runs both
-SDKs against the real server middleware stack (`sdk_contract_test.go` and
-`sdk/python/tests/smoke_live.py`).
+execute the Go SDK unit tests, Python `unittest` suite and TypeScript
+`node:test` suite; CI also runs the Go and Python SDKs against the real server
+middleware stack (`sdk_contract_test.go` and `sdk/python/tests/smoke_live.py`).
 
 ---
 

@@ -51,12 +51,14 @@ The complete HTTP/REST + WebSocket contract for the control plane
   comma-separated list): a non-matching value returns `412`
   `{code:"precondition_failed"}` with the current `ETag` header and leaves the
   case unchanged. Omitting `If-Match` keeps last-write-wins behavior.
-- **Official API SDKs.** First-party Go (`server/pkg/janusclient`) and Python
-  (`sdk/python/janus_sdk.py`, stdlib-only) clients wrap login/API-token/step-up
-  auth, offset and keyset cursor pagination, `Idempotency-Key` mutation dedup,
-  `ETag`/`If-Match`/`If-None-Match` case concurrency and `X-Janus-Step-Up` /
-  `X-Janus-Approval-Status` migration handling with typed errors and bounded
-  retries. See [SDKS.md](SDKS.md) for usage examples and behavior guarantees.
+- **Official API SDKs.** First-party Go (`server/pkg/janusclient`), Python
+  (`sdk/python/janus_sdk.py`, stdlib-only) and TypeScript/JavaScript
+  (`sdk/typescript/janus_sdk.mjs` + `janus_sdk.d.ts`, fetch-only) clients wrap
+  login/API-token/step-up auth, offset and keyset cursor pagination,
+  `Idempotency-Key` mutation dedup, `ETag`/`If-Match`/`If-None-Match` case
+  concurrency and `X-Janus-Step-Up` / `X-Janus-Approval-Status` migration
+  handling with typed errors and bounded retries. See [SDKS.md](SDKS.md) for
+  usage examples and behavior guarantees.
 
 ## Authentication
 

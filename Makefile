@@ -53,6 +53,7 @@ test-postgres:
 test-sdks:
 	cd server && go test -mod=readonly -count=1 ./pkg/janusclient/...
 	python3 -B -m unittest discover -s sdk/python/tests -v
+	node --test sdk/typescript/tests/*.test.mjs
 
 # Reproducible benchmark harness (server policy benchmark + agent scan
 # throughput) and detection accuracy corpora. Writes dist/benchmarks/<mode>/.

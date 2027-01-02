@@ -1,41 +1,46 @@
-# Janus API SDKs (Go and Python)
+# Janus API SDKs (Go, Python and TypeScript/JavaScript)
 
-Janus ships two official first-party HTTP API clients that wrap the REST contract
-described in [API_REFERENCE.md](API_REFERENCE.md) and
+Janus ships three official first-party HTTP API clients that wrap the REST
+contract described in [API_REFERENCE.md](API_REFERENCE.md) and
 [`openapi.yaml`](openapi.yaml):
 
 | Language | Package source | Runtime dependencies | Auth, pagination, concurrency & retries |
 |---|---|---|---|
 | Go | [`server/pkg/janusclient`](../server/pkg/janusclient/client.go) (package `janusclient`; import path is the module path declared in `server/go.mod` plus `/pkg/janusclient` — print it with `cd server && go list -m`) | Standard library only | Bearer JWT or `jn_` API token, login, MFA step-up, offset + keyset cursor pagination, `Idempotency-Key`, `ETag`/`If-Match`/`If-None-Match`, bounded retries |
 | Python (3.9+) | [`sdk/python/janus_sdk.py`](../sdk/python/janus_sdk.py) (`import janus_sdk`) | Standard library only (`urllib`, `json`) | Same semantics as the Go client, typed exception hierarchy, redirect refusal |
+| TypeScript/JavaScript (Node 18+ / modern browsers) | [`sdk/typescript/janus_sdk.mjs`](../sdk/typescript/janus_sdk.mjs) + [`janus_sdk.d.ts`](../sdk/typescript/janus_sdk.d.ts) | Global `fetch`/`AbortController`/`URL` only; no runtime packages | Same semantics as the Python client, async/await API, typed error classes, `redirect: "manual"` refusal, injectable `fetchImpl`/`sleep` |
 
-TypeScript/JavaScript SDK, Terraform provider and Ansible collection are **not**
-shipped yet and are tracked on the public [ROADMAP.md](../ROADMAP.md).
+Terraform provider and Ansible collection are **not** shipped yet and are
+tracked on the public [ROADMAP.md](../ROADMAP.md).
 
-Both clients are tested against the **real server middleware stack** (auth,
-RBAC/`ScopeEnforce`, tenant status guard, idempotency middleware and `/api/v1`
-alias) in `server/internal/httpapi/sdk_contract_test.go`: the Go client is called
-in-process against `httptest.NewServer(httpapi.New(...))`, and that same live test
-server is exercised over HTTP by `sdk/python/tests/smoke_live.py`. Pure unit tests
-for retry, timeout, redirect and error-mapping edge cases live alongside each
-client.
+The Go and Python clients are tested against the **real server middleware stack**
+(auth, RBAC/`ScopeEnforce`, tenant status guard, idempotency middleware and
+`/api/v1` alias) in `server/internal/httpapi/sdk_contract_test.go`: the Go client
+is called in-process against `httptest.NewServer(httpapi.New(...))`, and that same
+live test server is exercised over HTTP by `sdk/python/tests/smoke_live.py`. The
+TypeScript SDK has a unit suite (`node --test sdk/typescript/tests/*.test.mjs`)
+covering auth, base URLs, pagination, ETags, idempotency, retries, redirect
+refusal and error mapping; a live cross-language smoke test for TypeScript is
+not yet wired. Pure unit tests for retry, timeout, redirect and error-mapping
+edge cases live alongside each client.
 
 ## Authentication and base URLs
 
-Both clients accept `base_url` / `baseURL` in any of these forms:
+All clients accept the base URL in any of these forms:
 
 - Server origin, for example `http://localhost:8080` → uses prefix `/api`.
 - Origin ending in `/api` → uses prefix `/api`.
 - Origin ending in `/api/v1` → uses the versioned alias `/api/v1` (the server
   rewrites `/api/v1/...` to `/api/...` before auth/RBAC/idempotency checks and
   returns `Link` canonical headers plus `X-Janus-API-Version`).
-- Explicit override: `WithAPIPrefix("/api/v1")` (Go) or `api_prefix="/api/v1"`
-  (Python).
+- Explicit override: `WithAPIPrefix("/api/v1")` (Go), `api_prefix="/api/v1"`
+  (Python) or `apiPrefix: "/api/v1"` (TypeScript/JavaScript).
 
 Authentication options:
 
 - **API token (`jn_...`)**: pass `janusclient.WithToken(os.Getenv("JANUS_API_TOKEN"))`
-  (Go) or `JanusClient(base_url, token=os.environ["JANUS_API_TOKEN"])` (Python).
+  (Go), `JanusClient(base_url, token=os.environ["JANUS_API_TOKEN"])` (Python) or
+  `new JanusClient(url, { token: process.env.JANUS_API_TOKEN })` (TypeScript/JavaScript).
   Scoped tokens (bound to a permission group via `POST /api/admin/api-tokens`)
   behave exactly as in interactive sessions: missing permissions return `403`.
 - **Interactive login**: `Login(ctx, username, password, totpCode)` (Go) or
@@ -174,22 +179,59 @@ exercises login, error codes, pagination, finding status, case idempotency and
 ETags, and `/api/v1` against a reachable server (expects operator `op-sdk` and
 viewer `view-sdk` with the seeded fixtures described in the script docstring).
 
+## TypeScript / JavaScript quickstart
+
+Import the single self-contained ES module (copy both files into your project
+for TypeScript types):
+
+```ts
+import {
+  JanusClient, ForbiddenError, PreconditionFailedError, caseFields,
+} from "./janus_sdk.mjs";
+
+const client = new JanusClient(process.env.JANUS_URL!); // or { apiPrefix: "/api/v1" }
+if (process.env.JANUS_API_TOKEN) client.setToken(process.env.JANUS_API_TOKEN);
+else await client.login(process.env.JANUS_USER!, process.env.JANUS_PASSWORD!, process.env.JANUS_TOTP);
+
+const overview = await client.getOverview();
+console.log("assets:", overview.assets, "readiness:", overview.readiness_score);
+
+const created = await client.createCase({
+  title: "Weak TLS on edge proxy",
+  priority: "high",
+  queue: "triage",
+  findingIds: ["finding-id"],
+  idempotencyKey: "ticket-intake-edge-proxy-1",
+});
+try {
+  const fields = caseFields(created, { status: "in_progress" });
+  const updated = await client.updateCase(created.case_id!, fields, { ifMatch: created.etag });
+  console.log("case status:", updated.status);
+} catch (err) {
+  if (err instanceof PreconditionFailedError) {
+    // 412 precondition_failed: another writer updated the case first.
+  } else if (err instanceof ForbiddenError) {
+    // Scoped permission-group tokens or viewer role get 403.
+  }
+}
+```
+
 ## Supported operations
 
-| Operation | Go method | Python method | Endpoint |
-|---|---|---|---|
-| Server health | `Health(ctx)` | `health()` | `GET /api/health` |
-| Login (JWT, optional TOTP) | `Login(ctx, u, pw, totp)` | `login(u, password, totp_code=...)` | `POST /api/auth/login` |
-| MFA step-up token | `StepUp(ctx, pw, totp)` | `step_up(password, totp_code)` | `POST /api/auth/step-up` |
-| Posture overview | `GetOverview(ctx)` | `get_overview()` | `GET /api/overview` |
-| Assets page / iterator | `ListAssets(ctx, filter)` / `IterAssets(ctx, filter, yield)` | `list_assets(...)` / `iter_assets(page_size=..., ...)` | `GET /api/assets` |
-| Findings page | `ListFindings(ctx, filter)` | `list_findings(...)` | `GET /api/findings` |
-| Update finding status | `UpdateFindingStatus(ctx, id, status)` | `update_finding_status(id, status)` | `PUT /api/findings/{id}/status` |
-| List cases | `ListCases(ctx, filter)` | `list_cases(...)` | `GET /api/cases` |
-| Create case | `CreateCase(ctx, input, idempotencyKey)` | `create_case(..., idempotency_key=...)` | `POST /api/cases` |
-| Get case (with ETag check) | `GetCase(ctx, id, ifNoneMatch)` | `get_case(id, if_none_match=...)` | `GET /api/cases/{id}` |
-| Replace case | `UpdateCase(ctx, id, input, ifMatch)` | `update_case(id, fields, if_match=...)` | `PUT /api/cases/{id}` |
-| Enqueue migration | `EnqueueMigration(ctx, req, stepUpToken)` | `enqueue_migration(..., step_up_token=...)` | `POST /api/migrations/enqueue` |
+| Operation | Go method | Python method | TypeScript/JS method | Endpoint |
+|---|---|---|---|---|
+| Server health | `Health(ctx)` | `health()` | `health()` | `GET /api/health` |
+| Login (JWT, optional TOTP) | `Login(ctx, u, pw, totp)` | `login(u, password, totp_code=...)` | `login(u, pw, totpCode?)` | `POST /api/auth/login` |
+| MFA step-up token | `StepUp(ctx, pw, totp)` | `step_up(password, totp_code)` | `stepUp(password, code)` | `POST /api/auth/step-up` |
+| Posture overview | `GetOverview(ctx)` | `get_overview()` | `getOverview()` | `GET /api/overview` |
+| Assets page / iterator | `ListAssets(ctx, filter)` / `IterAssets(ctx, filter, yield)` | `list_assets(...)` / `iter_assets(page_size=..., ...)` | `listAssets(options)` / `iterAssets(options)` (async generator) | `GET /api/assets` |
+| Findings page | `ListFindings(ctx, filter)` | `list_findings(...)` | `listFindings(options)` | `GET /api/findings` |
+| Update finding status | `UpdateFindingStatus(ctx, id, status)` | `update_finding_status(id, status)` | `updateFindingStatus(id, status)` | `PUT /api/findings/{id}/status` |
+| List cases | `ListCases(ctx, filter)` | `list_cases(...)` | `listCases(options)` | `GET /api/cases` |
+| Create case | `CreateCase(ctx, input, idempotencyKey)` | `create_case(..., idempotency_key=...)` | `createCase({ ..., idempotencyKey })` | `POST /api/cases` |
+| Get case (with ETag check) | `GetCase(ctx, id, ifNoneMatch)` | `get_case(id, if_none_match=...)` | `getCase(id, { ifNoneMatch })` | `GET /api/cases/{id}` |
+| Replace case | `UpdateCase(ctx, id, input, ifMatch)` | `update_case(id, fields, if_match=...)` | `updateCase(id, fields, { ifMatch })` | `PUT /api/cases/{id}` |
+| Enqueue migration | `EnqueueMigration(ctx, req, stepUpToken)` | `enqueue_migration(..., step_up_token=...)` | `enqueueMigration({ ..., stepUpToken })` | `POST /api/migrations/enqueue` |
 
 Resource structs and query/filter types mirror the JSON fields in the server
 responses (for example `finding_id`, `host_uuid`, `case_id`, `approval_status`).
@@ -209,15 +251,15 @@ use `Case.Input()` (Go) or `case_fields(case, **overrides)` (Python) after
     items are returned; pass `cursor` with `offset=0` (SDK iterators handle this
     automatically). Custom `sort`/`order` combinations use `offset` and return
     no `X-Next-Cursor`.
-  - `IterAssets` / `iter_assets` follows `next_cursor` when present and falls
-    back to `offset` otherwise. Both clients detect a **non-advancing cursor**
+  - `IterAssets` / `iter_assets` / `iterAssets` follows `next_cursor` when present and falls
+    back to `offset` otherwise. All clients detect a **non-advancing cursor**
     (server repeats the same cursor) and raise an error instead of looping
     forever.
   - Server page-size limits apply: `limit` on findings is capped at 500 by the
     server (SDK default 200); assets default 500 (server max 5000).
 - **Idempotency and optimistic concurrency:**
-  - `Idempotency-Key` is only attached to `CreateCase` / `create_case` when a
-    non-empty key is provided. With a key, the Go/Python clients treat the
+  - `Idempotency-Key` is only attached to `CreateCase` / `create_case` / `createCase` when a
+    non-empty key is provided. With a key, all clients treat the
     request as idempotent for retry purposes; without one, 5xx responses and
     transport errors are never retried on `POST`.
   - In-flight duplicate requests return `409`
@@ -265,6 +307,15 @@ Go methods return `error` values of type `*janusclient.Error` (inspect with
 | `Message` | Parsed `error` field or trimmed plain-text message (handles `http.Error` bodies such as `"forbidden: admin role required"`) |
 | `Body` | Truncated raw response body (at most 4 KiB) for diagnostics |
 
+TypeScript/JavaScript throws subclasses of `JanusError` (all carry `.status`,
+`.code`, `.body`, `.message`, plus `.retryAfter` on `RateLimitError`):
+`AuthenticationError`, `ForbiddenError`, `NotFoundError`, `ConflictError`,
+`PreconditionFailedError`, `UnprocessableEntityError`, `RateLimitError`,
+`ServerError`; transport failures after retries carry `status = 0`. Options
+include `timeoutMs`, `maxRetries`, `userAgent`, `maxResponseBytes`, injectable
+`fetchImpl`/`sleep`, and `token`/`apiPrefix`; invalid base URLs or identifiers
+with slashes/control characters throw `Error` before any network call.
+
 Python raises subclasses of `JanusError` (all carry `.status`, `.code`,
 `.message`, `.body`):
 
@@ -308,6 +359,9 @@ cd server && go test -count=1 ./pkg/janusclient/... && cd ..
 # Python SDK unit tests (standard library unittest, Python 3.9+)
 python3 -B -m unittest discover -s sdk/python/tests -v
 
+# TypeScript/JavaScript SDK unit tests (Node 18+, built-in node:test)
+node --test sdk/typescript/tests/*.test.mjs
+
 # Both SDKs end-to-end against the real Go server stack
 cd server && go test -count=1 -run "SDK" ./internal/httpapi/... && cd ..
 
@@ -317,6 +371,6 @@ make test-sdks
 
 On Windows (or environments without `python3` on PATH), the cross-language test
 locates a working `python`/`python3` interpreter automatically and skips only
-when no working Python 3 runtime exists. CI runs the Python unit suite in the
-`Docs, OpenAPI and proto drift` job and the Go + cross-language contract tests
-in the Go `server` and `Linux Gate` test jobs.
+when no working Python 3 runtime exists. CI runs the Python and TypeScript
+unit suites in the `Docs, OpenAPI and proto drift` job and the Go +
+cross-language contract tests in the Go `server` and `Linux Gate` test jobs.

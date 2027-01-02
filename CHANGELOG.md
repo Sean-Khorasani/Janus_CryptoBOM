@@ -7,6 +7,22 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Official TypeScript/JavaScript API SDK (JT-054): added dependency-free ES
+  module `sdk/typescript/janus_sdk.mjs` with typed declarations
+  `janus_sdk.d.ts`. Supports JWT login (+ optional TOTP), MFA step-up,
+  `jn_` API-token bearer auth, origin/`/api`/`/api/v1` base-URL normalization
+  and `apiPrefix`, offset + keyset cursor pagination with non-advancing cursor
+  guard, `Idempotency-Key` case creation, ETag/`If-Match`/`If-None-Match`
+  optimistic concurrency (304/412), migration enqueue with `X-Janus-Step-Up`
+  and `X-Janus-Approval-Status`, typed error hierarchy, bounded retries
+  honoring `Retry-After` (429 all methods; 502/503/504/transport only on
+  idempotent/GET/HEAD requests), redirect refusal via `redirect: "manual"`,
+  timeout/max-response bounds and injectable `fetchImpl`/`sleep`. Added
+  `sdk/typescript/tests/sdk.test.mjs` (`node:test`, 6 tests) wired into
+  `make test-sdks` and the CI docs job, updated SDKS/GUIDE/API_REFERENCE/
+  README/CHANGELOG. Remaining JT-054: TypeScript live cross-language smoke
+  test, Terraform provider, Ansible collection, per-token rate quotas and
+  OAuth2 client-credentials flow.
 - Crisis-response alert rules and dashboard panels (JT-083): added
   `janus-crisis` Prometheus alert group
   (`JanusCrisisContainmentActive`, `JanusCrisisAutoActionsPending`,
