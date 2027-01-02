@@ -37,7 +37,7 @@ test("fleet inventory uses server query controls and opens agent history", async
   await page.evaluate(() => document.getElementById("tab-fleet")?.click());
 
   await expect(page.getByText("Agent Inventory")).toBeVisible();
-  await expect(page.getByText("Showing 1 of 5000 agents.")).toBeVisible();
+  await expect(page.getByText("Showing 1 of 5,000 agents.")).toBeVisible();
   await expect(page.getByText("finance-linux-01").first()).toBeVisible();
   await page.getByText("finance-linux-01").first().click();
   await expect(page.getByRole("dialog", { name: "Agent details finance-linux-01" })).toBeVisible();

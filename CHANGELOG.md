@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Fleet Command Agent Inventory localization (JT-058): translated
+  `AgentFleetInventory` title/description, search/filter state/severity/date
+  controls and options, bulk selection region/count/export/clear actions,
+  table headers/row checkboxes and pagination buttons, mobile card labels
+  and empty state, bulk export and detail-load status/error messages, agent
+  detail dialog labels/aria, latest findings/empty state, scan history and
+  connection history tables (localized counts/dates/risk labels) with 63 new
+  keys across `en`/`fa`/`zh`/`es` plus typed union. Tests:
+  `ui/tests/i18n-fleet-inventory.spec.ts` covers en/fa/es/zh inventory
+  filters/table/bulk actions/detail drawer, localized counts and Persian axe
+  serious/critical zero; build entry 245.2 KB gzip / all JS 278.1 KB within
+  budgets. Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - Findings remediation blueprint prose localization (JT-058): translated
   `getResolutionDetails` recommendations and step lists for PQC signature,
   RSA key-length, hybrid KEM, legacy hash, AES-256, cleartext/TLS, TLS 1.3

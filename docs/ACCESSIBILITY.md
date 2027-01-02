@@ -20,7 +20,8 @@ workflows.
   status cards/empty state, agent configuration dialog labels/help/status
   messages, finding lifecycle timeline drawer (history, assignment, comments,
   event/status labels and messages), finding remediation blueprint
-  recommendations/steps (code examples remain canonical) and crypto-exposure
+  recommendations/steps (code examples remain canonical), Fleet Command Agent
+  Inventory table/filters/bulk-selection/detail drawer and crypto-exposure
   graph labels/legend/aria and severity badges have component-level
   translations.
   Dates, times, relative times, numbers, percentages, currency and short dates
@@ -53,7 +54,10 @@ workflows.
   `ui/tests/i18n-timeline.spec.ts` covers the localized finding lifecycle
   timeline drawer, assignment/comments controls, event/status labels and
   Persian axe checks; `ui/tests/i18n-findings.spec.ts` also asserts localized
-  remediation recommendations/steps for matched and default rule branches.
+  remediation recommendations/steps for matched and default rule branches;
+  `ui/tests/i18n-fleet-inventory.spec.ts` covers localized Fleet Agent
+  Inventory filters/table/bulk actions/detail drawer across locales with
+  Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live
