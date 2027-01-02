@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Dockerfile container build-config crypto import (JT-051): added
+  operator/admin `POST /api/imports/dockerfile` accepting raw Dockerfile text
+  or JSON `{dockerfile}` (max 1 MiB / 1000 instructions) with tenant-safe
+  `host_uuid` / deterministic `source` (`docker-<hash>`) identity handling.
+  Parses line continuations, `FROM ... AS stage`, `ENV`/`ARG` key-values and
+  `ENTRYPOINT`/`CMD` JSON/shell args into per-stage `container-image`
+  components; detects weak TLS protocols/ciphers, disabled certificate
+  verification and `update-crypto-policies --set LEGACY`, skips sensitive env
+  keys without echoing values, runs active policy assessment and telemetry
+  insert, audits `DOCKERFILE_IMPORT`, and returns stages/components/
+  weak_settings/findings counts. Tests cover sample Dockerfile findings/secret
+  redaction/audit, JSON wrapper, validation/isolation/role guards, dangling
+  continuations, duplicate stages and instruction caps; OpenAPI/API_REFERENCE/
+  GUIDE/ARCHITECTURE updated.
 - OpenSSL config deterministic remediation recipe (JT-048/JT-083): added
   `openssl.config_hardening` v1 to the recipe catalog/matcher (service
   `openssl`; payload `section`/`min_protocol`/`cipher_string`/`ciphersuites`

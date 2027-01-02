@@ -2941,6 +2941,32 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: host_uuid belongs to another tenant }
         '413': { description: Too many certificates (max 200) or body too large }
+  /api/imports/dockerfile:
+    post:
+      tags: [Fleet & inventory]
+      summary: Import a Dockerfile (raw text or JSON {dockerfile}) into a tenant synthetic asset with container build TLS/crypto findings (operator/admin)
+      parameters:
+        - { name: host_uuid, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: source, in: query, schema: { type: string, maxLength: 128 } }
+        - { name: hostname, in: query, schema: { type: string, maxLength: 120 } }
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema: { type: string, description: Dockerfile text (max 1 MiB / 1000 instructions) }
+          application/json:
+            schema:
+              type: object
+              required: [dockerfile]
+              properties:
+                dockerfile: { type: string }
+      responses:
+        '201':
+          description: Imported; returns host_uuid, stages, components, weak_settings and findings counts; audits DOCKERFILE_IMPORT
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: host_uuid belongs to another tenant }
+        '413': { description: Too many instructions (max 1000) or body too large }
   /api/oauth2/token:
     post:
       tags: [Auth]
