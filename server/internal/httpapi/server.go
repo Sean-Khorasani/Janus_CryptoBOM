@@ -59,6 +59,7 @@ type API struct {
 	notifyClient    *http.Client
 	ldapClient      ldapdir.Client
 	smtpSend        notify.SMTPSendFunc
+	agentlessRunner agentlessRunner // overridable SSH runner for tests
 	creds           []config.Credential
 	revoked         *revocationCache // session invalidation on password change (AUTH-002)
 	tracer          *telemetry.Tracer
@@ -243,6 +244,11 @@ func New(store store.Store, orch *orchestrator.Orchestrator, engine *policy.Engi
 	mux.HandleFunc("/api/fleet/health", api.fleetHealth)
 	mux.HandleFunc("/api/fleet/plugins", api.fleetPlugins)
 	mux.HandleFunc("/api/fleet/plugins/", api.fleetPluginByID)
+	mux.HandleFunc("/api/fleet/agentless/credentials", api.fleetAgentlessCredentials)
+	mux.HandleFunc("/api/fleet/agentless/targets", api.fleetAgentlessTargets)
+	mux.HandleFunc("/api/fleet/agentless/schedules", api.fleetAgentlessSchedules)
+	mux.HandleFunc("/api/fleet/agentless/scans", api.fleetAgentlessScans)
+	mux.HandleFunc("/api/fleet/agentless/scans/", api.fleetAgentlessScanByID)
 	mux.Handle("/api/audit-logs", RequireRole([]string{"admin"})(http.HandlerFunc(api.auditLogs)))
 	mux.Handle("/api/audit-pack", RequireRole([]string{"admin"})(http.HandlerFunc(api.auditPack)))
 	// Tamper-evident audit-log verification is admin-only (FEAT-AUDIT-TAMPER).

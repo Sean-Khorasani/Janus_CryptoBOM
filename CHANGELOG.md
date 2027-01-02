@@ -7,6 +7,30 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Agentless SSH scan orchestration (JT-050): migration 130 adds
+  `agentless_credentials`, `agentless_targets`, `agentless_schedules` and
+  `agentless_scan_jobs`. Added tenant-scoped encrypted SSH credential vault
+  (`/api/fleet/agentless/credentials`, password/private-key validation,
+  tenant envelope encryption, secrets never returned), SSH targets with
+  required pinned host key fingerprints and caller-tenant credentials
+  (`/api/fleet/agentless/targets`), interval schedules
+  (`/api/fleet/agentless/schedules`, 5–10080 minutes), run-now and job
+  listing/detail (`/api/fleet/agentless/scans[/{id}]`), and a background
+  worker (`JANUS_AGENTLESS_WORKER_INTERVAL`, default 5s) that enqueues jobs
+  for due schedules and claims/executes queued jobs (`FOR UPDATE SKIP
+  LOCKED`). The SSH executor (`golang.org/x/crypto/ssh`) verifies the pinned
+  host key fingerprint with constant-time comparison, authenticates with
+  the decrypted password or private key/passphrase and runs a fixed
+  read-only inventory probe, capturing bounded 64 KiB output with sanitized
+  single-line failure reasons. Added handler/worker tests
+  (`TestAgentlessCredentialVaultAndTargetValidation`,
+  `TestAgentlessScheduleScanOrchestrationAndWorker`), in-process SSH server
+  tests for password/key auth, fingerprint mismatch, wrong password and
+  output caps (`TestSSHAgentlessRunnerPasswordKeyAndFailures`,
+  `TestCappedBufferTruncatesAndHandlesConcurrentWrites`), and a live
+  Postgres integration test (`TestAgentlessScanOrchestrationLive`); DSAR
+  export (secrets stripped) and tenant purge include the new tables;
+  OpenAPI/API_REFERENCE/GUIDE/ARCHITECTURE updated.
 - Automatic rollout-ring promotion gates (JT-050): added
   `promotion_min_coverage_percent` (0-100, default 0 = disabled) and
   `promotion_max_command_failure_percent` (0-100, default 100) to the tenant

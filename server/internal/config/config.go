@@ -40,6 +40,7 @@ const (
 	DefaultWebhookRetryBase         = 5 * time.Second
 	DefaultReportWorkerInterval     = 60 * time.Second
 	DefaultPolicyScheduleInterval   = 15 * time.Second
+	DefaultAgentlessWorkerInterval  = 5 * time.Second
 	DefaultCaseSLAInterval          = 5 * time.Minute
 	DefaultCaseTicketSyncInterval   = 5 * time.Minute
 	DefaultGRPCMaxRecvBytes         = 32 * 1024 * 1024
@@ -223,6 +224,10 @@ type Config struct {
 	// PolicyScheduleWorkerInterval controls how often due scheduled tenant
 	// policy activations are applied (JANUS_POLICY_SCHEDULE_WORKER_INTERVAL; <=0 disables).
 	PolicyScheduleWorkerInterval time.Duration
+	// AgentlessWorkerInterval controls how often due agentless scan schedules
+	// are enqueued and queued agentless jobs are executed
+	// (JANUS_AGENTLESS_WORKER_INTERVAL; <=0 disables).
+	AgentlessWorkerInterval time.Duration
 	// CaseSLAInterval controls how often overdue open SOC cases are claimed
 	// and escalated through tenant notification routes
 	// (JANUS_CASE_SLA_INTERVAL; <=0 disables).
@@ -483,6 +488,7 @@ func FromEnv() Config {
 		WebhookRetryBase:             durationEnv("JANUS_WEBHOOK_RETRY_BASE", DefaultWebhookRetryBase),
 		ReportWorkerInterval:         durationEnv("JANUS_REPORT_WORKER_INTERVAL", DefaultReportWorkerInterval),
 		PolicyScheduleWorkerInterval: durationEnv("JANUS_POLICY_SCHEDULE_WORKER_INTERVAL", DefaultPolicyScheduleInterval),
+		AgentlessWorkerInterval:      durationEnv("JANUS_AGENTLESS_WORKER_INTERVAL", DefaultAgentlessWorkerInterval),
 		CaseSLAInterval:              durationEnv("JANUS_CASE_SLA_INTERVAL", DefaultCaseSLAInterval),
 		CaseTicketSyncInterval:       durationEnv("JANUS_CASE_TICKET_SYNC_INTERVAL", DefaultCaseTicketSyncInterval),
 		AgentUpdateDir:               getStr("JANUS_AGENT_UPDATE_DIR"),

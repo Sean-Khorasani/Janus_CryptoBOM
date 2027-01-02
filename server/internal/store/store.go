@@ -135,6 +135,24 @@ type Store interface {
 	GetPluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (*PluginRegistryEntry, error)
 	UpsertPluginRegistryEntryForTenant(ctx context.Context, tenantID string, e *PluginRegistryEntry) error
 	DeletePluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (bool, error)
+	ListAgentlessCredentialsForTenant(ctx context.Context, tenantID string) ([]AgentlessCredential, error)
+	GetAgentlessCredentialForTenant(ctx context.Context, tenantID, credentialID string) (*AgentlessCredential, error)
+	UpsertAgentlessCredentialForTenant(ctx context.Context, tenantID string, c *AgentlessCredential) error
+	DeleteAgentlessCredentialForTenant(ctx context.Context, tenantID, credentialID string) (bool, error)
+	ListAgentlessTargetsForTenant(ctx context.Context, tenantID string) ([]AgentlessTarget, error)
+	GetAgentlessTargetForTenant(ctx context.Context, tenantID, targetID string) (*AgentlessTarget, error)
+	UpsertAgentlessTargetForTenant(ctx context.Context, tenantID string, t *AgentlessTarget) error
+	DeleteAgentlessTargetForTenant(ctx context.Context, tenantID, targetID string) (bool, error)
+	ListAgentlessSchedulesForTenant(ctx context.Context, tenantID string) ([]AgentlessSchedule, error)
+	GetAgentlessScheduleForTenant(ctx context.Context, tenantID, scheduleID string) (*AgentlessSchedule, error)
+	UpsertAgentlessScheduleForTenant(ctx context.Context, tenantID string, s *AgentlessSchedule) error
+	DeleteAgentlessScheduleForTenant(ctx context.Context, tenantID, scheduleID string) (bool, error)
+	CreateAgentlessScanJob(ctx context.Context, tenantID string, j *AgentlessScanJob) error
+	ListAgentlessScanJobsForTenant(ctx context.Context, tenantID string, limit int) ([]AgentlessScanJob, error)
+	GetAgentlessScanJobForTenant(ctx context.Context, tenantID, jobID string) (*AgentlessScanJob, error)
+	RunDueAgentlessSchedules(ctx context.Context, now time.Time) (int, error)
+	ClaimNextAgentlessJob(ctx context.Context) (*AgentlessScanJob, error)
+	FinishAgentlessJob(ctx context.Context, jobID, status, output, errMsg string) error
 	AgentGroupIDsForHost(ctx context.Context, tenantID, hostUUID string) ([]string, error)
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error)
@@ -3199,6 +3217,70 @@ ALTER TABLE agent_update_policies
 ALTER TABLE agent_update_policies
   ADD COLUMN IF NOT EXISTS promotion_min_coverage_percent INTEGER NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS promotion_max_command_failure_percent INTEGER NOT NULL DEFAULT 100;
+`},
+	{130, "Agentless scan credentials, targets, schedules and jobs", `
+CREATE TABLE IF NOT EXISTS agentless_credentials (
+  credential_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  auth_type TEXT NOT NULL,
+  username TEXT NOT NULL,
+  secret_ciphertext TEXT NOT NULL,
+  passphrase_ciphertext TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, name)
+);
+CREATE TABLE IF NOT EXISTS agentless_targets (
+  target_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  address TEXT NOT NULL,
+  port INTEGER NOT NULL DEFAULT 22,
+  protocol TEXT NOT NULL DEFAULT 'ssh',
+  credential_id UUID REFERENCES agentless_credentials(credential_id) ON DELETE SET NULL,
+  host_key_fingerprint TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, name)
+);
+CREATE TABLE IF NOT EXISTS agentless_schedules (
+  schedule_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  target_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  interval_minutes INTEGER NOT NULL DEFAULT 1440,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  last_run_at TIMESTAMPTZ,
+  next_run_at TIMESTAMPTZ,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, name)
+);
+CREATE TABLE IF NOT EXISTS agentless_scan_jobs (
+  job_id UUID PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  schedule_id UUID,
+  target_id UUID NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  command TEXT NOT NULL DEFAULT '',
+  requested_by TEXT NOT NULL DEFAULT '',
+  output TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_agentless_jobs_queue
+  ON agentless_scan_jobs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_agentless_jobs_tenant
+  ON agentless_scan_jobs(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agentless_schedules_due
+  ON agentless_schedules(enabled, next_run_at);
 `},
 }
 
@@ -8059,6 +8141,10 @@ type TenantDataExport struct {
 	AgentBulkOperationItems   json.RawMessage `json:"agent_bulk_operation_items"`
 	AgentQuarantines          json.RawMessage `json:"agent_quarantines"`
 	PluginRegistry            json.RawMessage `json:"plugin_registry"`
+	AgentlessCredentials      json.RawMessage `json:"agentless_credentials"`
+	AgentlessTargets          json.RawMessage `json:"agentless_targets"`
+	AgentlessSchedules        json.RawMessage `json:"agentless_schedules"`
+	AgentlessScanJobs         json.RawMessage `json:"agentless_scan_jobs"`
 	RetentionPolicies         json.RawMessage `json:"fleet_retention_policies"`
 	ComplianceExceptions      json.RawMessage `json:"compliance_exceptions"`
 	WavePlans                 json.RawMessage `json:"wave_plans"`
@@ -8187,6 +8273,10 @@ ORDER BY username, tenant_id`, nil},
 		{&out.AgentBulkOperationItems, `SELECT * FROM agent_bulk_operation_items WHERE tenant_id=$1 ORDER BY operation_id, item_id`, nil},
 		{&out.AgentQuarantines, `SELECT * FROM agent_quarantines WHERE tenant_id=$1 ORDER BY quarantined_at DESC, host_uuid`, nil},
 		{&out.PluginRegistry, `SELECT * FROM plugin_registry WHERE tenant_id=$1 ORDER BY name, version DESC`, nil},
+		{&out.AgentlessCredentials, `SELECT * FROM agentless_credentials WHERE tenant_id=$1 ORDER BY name, credential_id`, []string{"secret_ciphertext", "passphrase_ciphertext"}},
+		{&out.AgentlessTargets, `SELECT * FROM agentless_targets WHERE tenant_id=$1 ORDER BY name, target_id`, nil},
+		{&out.AgentlessSchedules, `SELECT * FROM agentless_schedules WHERE tenant_id=$1 ORDER BY name, schedule_id`, nil},
+		{&out.AgentlessScanJobs, `SELECT * FROM agentless_scan_jobs WHERE tenant_id=$1 ORDER BY created_at DESC, job_id`, nil},
 		{&out.RetentionPolicies, `SELECT * FROM fleet_retention_policies WHERE tenant_id=$1`, nil},
 		{&out.ComplianceExceptions, `SELECT * FROM compliance_exceptions WHERE tenant_id=$1 ORDER BY created_at`, nil},
 		{&out.WavePlans, `SELECT * FROM wave_plans WHERE tenant_id=$1 ORDER BY created_at`, nil},
@@ -8287,6 +8377,10 @@ func (p *Postgres) PurgeTenantData(ctx context.Context, tenantID string) (map[st
 		{"agent_quarantines", `DELETE FROM agent_quarantines WHERE tenant_id=$1`},
 		{"plugin_registry", `DELETE FROM plugin_registry WHERE tenant_id=$1`},
 		{"agent_bulk_operation_items", `DELETE FROM agent_bulk_operation_items WHERE tenant_id=$1`},
+		{"agentless_scan_jobs", `DELETE FROM agentless_scan_jobs WHERE tenant_id=$1`},
+		{"agentless_schedules", `DELETE FROM agentless_schedules WHERE tenant_id=$1`},
+		{"agentless_targets", `DELETE FROM agentless_targets WHERE tenant_id=$1`},
+		{"agentless_credentials", `DELETE FROM agentless_credentials WHERE tenant_id=$1`},
 		{"agent_bulk_operations", `DELETE FROM agent_bulk_operations WHERE tenant_id=$1`},
 		{"agent_groups", `DELETE FROM agent_groups WHERE tenant_id=$1`},
 		{"config_profiles", `DELETE FROM config_profiles WHERE tenant_id=$1`},
