@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -391,5 +392,52 @@ func TestPythonSDKAgainstRealServerStack(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "PY_SDK_SMOKE_OK") {
 		t.Fatalf("Python SDK smoke did not report success: %s", string(out))
+	}
+}
+
+func findWorkingNode(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("node")
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	out, err := exec.CommandContext(ctx, path, "-e", "process.stdout.write(process.versions.node.split('.')[0])").CombinedOutput()
+	cancel()
+	if err != nil {
+		return ""
+	}
+	major, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || major < 18 {
+		return ""
+	}
+	return path
+}
+
+func TestTypeScriptSDKAgainstRealServerStack(t *testing.T) {
+	node := findWorkingNode(t)
+	if node == "" {
+		t.Skip("working Node 18+ interpreter not available on PATH; skipping TypeScript SDK live smoke")
+	}
+	srv, _, _ := newSDKContractServer(t)
+	dir, err := filepath.Abs(filepath.Join("..", "..", "..", "sdk", "typescript", "tests"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "smoke_live.mjs")
+	if _, err := os.Stat(script); err != nil {
+		t.Fatalf("smoke script missing: %v", err)
+	}
+	cmd := exec.Command(node, script, srv.URL)
+	cmd.Env = append(os.Environ(),
+		"JANUS_SMOKE_OP_PASS=operator-pass-123",
+		"JANUS_SMOKE_VIEW_PASS=viewer-pass-123",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("TypeScript SDK live smoke failed: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "TS_SDK_SMOKE_OK") {
+		t.Fatalf("TypeScript SDK smoke did not report success: %s", string(out))
 	}
 }

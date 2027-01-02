@@ -13,16 +13,17 @@ contract described in [API_REFERENCE.md](API_REFERENCE.md) and
 Terraform provider and Ansible collection are **not** shipped yet and are
 tracked on the public [ROADMAP.md](../ROADMAP.md).
 
-The Go and Python clients are tested against the **real server middleware stack**
+All three clients are tested against the **real server middleware stack**
 (auth, RBAC/`ScopeEnforce`, tenant status guard, idempotency middleware and
 `/api/v1` alias) in `server/internal/httpapi/sdk_contract_test.go`: the Go client
 is called in-process against `httptest.NewServer(httpapi.New(...))`, and that same
-live test server is exercised over HTTP by `sdk/python/tests/smoke_live.py`. The
-TypeScript SDK has a unit suite (`node --test sdk/typescript/tests/*.test.mjs`)
-covering auth, base URLs, pagination, ETags, idempotency, retries, redirect
-refusal and error mapping; a live cross-language smoke test for TypeScript is
-not yet wired. Pure unit tests for retry, timeout, redirect and error-mapping
-edge cases live alongside each client.
+live test server is exercised over HTTP by `sdk/python/tests/smoke_live.py`
+(pytest-style `unittest` not required; Python 3 stdlib) and
+`sdk/typescript/tests/smoke_live.mjs` (Node 18+). The TypeScript SDK also has a
+unit suite (`node --test sdk/typescript/tests/*.test.mjs`) covering auth, base
+URLs, pagination, ETags, idempotency, retries, redirect refusal and error
+mapping. Pure unit tests for retry, timeout, redirect and error-mapping edge
+cases live alongside each client.
 
 ## Authentication and base URLs
 
@@ -178,6 +179,9 @@ except ForbiddenError as exc:
 exercises login, error codes, pagination, finding status, case idempotency and
 ETags, and `/api/v1` against a reachable server (expects operator `op-sdk` and
 viewer `view-sdk` with the seeded fixtures described in the script docstring).
+`sdk/typescript/tests/smoke_live.mjs` is the equivalent live smoke script for
+the TypeScript/JavaScript client (run with Node 18+; same operator/viewer
+fixtures and environment variables).
 
 ## TypeScript / JavaScript quickstart
 
@@ -362,15 +366,17 @@ python3 -B -m unittest discover -s sdk/python/tests -v
 # TypeScript/JavaScript SDK unit tests (Node 18+, built-in node:test)
 node --test sdk/typescript/tests/*.test.mjs
 
-# Both SDKs end-to-end against the real Go server stack
+# All three SDKs end-to-end against the real Go server stack
+# (Python and TypeScript live smoke steps run when their runtimes are on PATH)
 cd server && go test -count=1 -run "SDK" ./internal/httpapi/... && cd ..
 
 # Or via the Makefile convenience target
 make test-sdks
 ```
 
-On Windows (or environments without `python3` on PATH), the cross-language test
-locates a working `python`/`python3` interpreter automatically and skips only
-when no working Python 3 runtime exists. CI runs the Python and TypeScript
-unit suites in the `Docs, OpenAPI and proto drift` job and the Go +
-cross-language contract tests in the Go `server` and `Linux Gate` test jobs.
+On Windows (or environments without `python3`/`node` on PATH), the cross-language
+tests locate a working `python`/`python3` (3.x) or Node 18+ runtime
+automatically and skip only when no working runtime exists. CI runs the Python
+and TypeScript unit suites in the `Docs, OpenAPI and proto drift` job and the
+Go + cross-language contract tests (including the Python and TypeScript live
+smoke scripts) in the Go `server` and `Linux Gate` test jobs.

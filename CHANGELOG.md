@@ -7,6 +7,13 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- TypeScript SDK live contract smoke (JT-054): added
+  `sdk/typescript/tests/smoke_live.mjs` exercising the real server middleware
+  stack through the JS SDK (health/auth errors/login, pagination + async asset
+  iterator, findings, viewer RBAC, idempotent case creation, ETag 304/412,
+  migration enqueue dry-run/step-up, `/api/v1`) and Go test
+  `TestTypeScriptSDKAgainstRealServerStack` which locates Node 18+ and skips
+  only when unavailable. Updated SDKS/GUIDE/CHANGELOG.
 - OAuth 2.0 client-credentials flow (JT-054): migration 132 adds
   `oauth_clients` (hashed client secret, role, optional permission-group
   binding, token TTL, revocation, last-used). Added admin
