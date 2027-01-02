@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Compliance tab localization and lazy-loaded locale bundles (JT-058):
+  added `tf(key, vars)` `{name}` interpolation helper to i18n and translated
+  the Compliance matrix, compliance exceptions and finding-baselines panels
+  with 84 new keys across `en`/`fa`/`zh`/`es` plus updated status labels,
+  action buttons/aria labels, validation/status messages, table headers and
+  empty states (English output preserved). Non-English locale catalogs (`fa`,
+  `zh`, `es`) now load as separate Vite chunks on demand with English fallback
+  during load, keeping the entry JS bundle under its 245 KB gzip budget
+  (239.2 KB entry / 249.0 KB all JS). Tests: `ui/tests/i18n-compliance.spec.ts`
+  covers en/fa/es/zh Compliance rendering, localized action aria labels,
+  interpolated status messages, RTL and Persian axe serious/critical zero;
+  existing i18n/accessibility/compliance/baseline Playwright specs pass; docs
+  ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/CHANGELOG updated.
 - macOS pf firewall backend for crisis traffic blocking (JT-083): added
   `plan_macos_pf` rendering deterministic inbound/outbound `block drop ...
   quick` rules (`inet`/`inet6`, optional `proto tcp|udp`, source/destination

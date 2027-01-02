@@ -14,10 +14,13 @@ checked by [`scripts/check-web-budgets.py`](../scripts/check-web-budgets.py).
 | All dist files (gzip) | 320,000 bytes | `total_dist_gzip_bytes` |
 | All dist files (raw) | 1,400,000 bytes | `total_dist_raw_bytes` |
 
-At the time of writing the single-file dashboard bundle is roughly 205 KB gzip
-for JS and 11 KB gzip for CSS (~68% of the total gzip budget), leaving headroom
-for new features while catching accidental bundle growth (for example pulling a
-large dependency into the main chunk without code-splitting).
+The entry dashboard bundle sits close to its gzip budget for JS (roughly
+240 KB) with roughly 12 KB gzip for CSS; non-English locale catalogs (`fa`,
+`zh`, `es`) are loaded on demand as separate chunks. The entry JS budget covers
+`assets/index-*.js` only, while the all-JS-assets budget covers the locale
+chunks as well. This keeps room for new features while catching accidental
+growth (for example pulling a large dependency into the main chunk without
+code-splitting).
 
 ## How it runs
 

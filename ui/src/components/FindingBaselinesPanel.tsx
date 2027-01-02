@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { useFormat } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 
 type FindingBaseline = {
   baseline_id: string;
@@ -32,6 +32,7 @@ function statusClass(status: string) {
 
 export function FindingBaselinesPanel() {
   const { formatDateTime } = useFormat();
+  const { t, tf } = useI18n();
   const [baselines, setBaselines] = useState<FindingBaseline[]>([]);
   const [assetRef, setAssetRef] = useState("");
   const [ruleId, setRuleId] = useState("");
@@ -84,11 +85,11 @@ export function FindingBaselinesPanel() {
           const body = await response.json() as { error?: string };
           if (body?.error) detail = body.error;
         } catch { /* keep HTTP status */ }
-        setStatus(`Baseline save failed: ${detail}`);
+        setStatus(tf("baselines.save_failed", { detail }));
         return;
       }
       const saved = await response.json() as FindingBaseline;
-      setStatus(`Baseline registered for ${saved.asset_ref} (${saved.policy_rule_id}).`);
+      setStatus(tf("baselines.registered", { asset_ref: saved.asset_ref, rule: saved.policy_rule_id }));
       setAssetRef("");
       setRuleId("");
       setAlgorithm("");
@@ -96,7 +97,7 @@ export function FindingBaselinesPanel() {
       setTtlHours(0);
       await load();
     } catch (err) {
-      setStatus(`Baseline save failed: ${err instanceof Error ? err.message : "request failed"}`);
+      setStatus(tf("baselines.save_failed", { detail: err instanceof Error ? err.message : t("baselines.request_failed") }));
     } finally {
       setSubmitting(false);
     }
@@ -116,13 +117,13 @@ export function FindingBaselinesPanel() {
           const body = await response.json() as { error?: string };
           if (body?.error) detail = body.error;
         } catch { /* keep HTTP status */ }
-        setStatus(`Revoke failed: ${detail}`);
+        setStatus(tf("baselines.revoke_failed", { detail }));
         return;
       }
-      setStatus(`Baseline revoked for ${baseline.asset_ref} (${baseline.policy_rule_id}).`);
+      setStatus(tf("baselines.revoked", { asset_ref: baseline.asset_ref, rule: baseline.policy_rule_id }));
       await load();
     } catch (err) {
-      setStatus(`Revoke failed: ${err instanceof Error ? err.message : "request failed"}`);
+      setStatus(tf("baselines.revoke_failed", { detail: err instanceof Error ? err.message : t("baselines.request_failed") }));
     } finally {
       setPendingRevoke("");
     }
@@ -135,18 +136,18 @@ export function FindingBaselinesPanel() {
       data-testid="finding-baselines"
     >
       <div className="mb-4">
-        <h2 id="finding-baselines-title" className="text-base font-semibold dark:text-[#e8ede9]">Finding Baselines &amp; Suppression</h2>
+        <h2 id="finding-baselines-title" className="text-base font-semibold dark:text-[#e8ede9]">{t("baselines.title")}</h2>
         <p className="mt-1 text-xs text-[#697469] dark:text-[#8fa991]">
-          Active tenant baselines suppress matching findings and Overview scoring until they expire or are revoked. Every change is audited.
+          {t("baselines.description")}
         </p>
       </div>
 
       {canManage ? (
         <form onSubmit={(event) => void createBaseline(event)} className="mb-4 grid gap-3 rounded border border-[#edf1ea] p-3 text-xs dark:border-[#2a3a30] md:grid-cols-5">
           <label>
-            Asset ref
+            {t("baselines.asset_ref")}
             <input
-              aria-label="Baseline asset ref"
+              aria-label={t("baselines.asset_ref_aria")}
               required
               value={assetRef}
               onChange={event => setAssetRef(event.target.value)}
@@ -155,9 +156,9 @@ export function FindingBaselinesPanel() {
             />
           </label>
           <label>
-            Policy rule
+            {t("baselines.policy_rule")}
             <input
-              aria-label="Baseline policy rule"
+              aria-label={t("baselines.policy_rule_aria")}
               required
               value={ruleId}
               onChange={event => setRuleId(event.target.value)}
@@ -166,9 +167,9 @@ export function FindingBaselinesPanel() {
             />
           </label>
           <label>
-            Algorithm
+            {t("baselines.algorithm")}
             <input
-              aria-label="Baseline algorithm"
+              aria-label={t("baselines.algorithm_aria")}
               required
               value={algorithm}
               onChange={event => setAlgorithm(event.target.value)}
@@ -177,9 +178,9 @@ export function FindingBaselinesPanel() {
             />
           </label>
           <label>
-            TTL hours (0 = no expiry)
+            {t("baselines.ttl_hours")}
             <input
-              aria-label="Baseline TTL hours"
+              aria-label={t("baselines.ttl_hours_aria")}
               type="number"
               min={0}
               max={8760}
@@ -189,26 +190,26 @@ export function FindingBaselinesPanel() {
             />
           </label>
           <label>
-            Reason
+            {t("baselines.reason")}
             <input
-              aria-label="Baseline reason"
+              aria-label={t("baselines.reason_aria")}
               required
               value={reason}
               onChange={event => setReason(event.target.value)}
-              placeholder="Accepted legacy exposure"
+              placeholder={t("baselines.reason_placeholder")}
               className="mt-1 w-full rounded border border-[#dfe5dc] p-2 dark:border-[#2a3a30] dark:bg-[#0d1210]"
             />
           </label>
           <div className="flex items-center gap-3 md:col-span-5">
             <button type="submit" disabled={submitting} className="rounded bg-[#17211c] px-3 py-2 font-semibold text-white disabled:opacity-50 dark:bg-[#2a3a32]">
-              {submitting ? "Saving..." : "Add baseline"}
+              {submitting ? t("baselines.saving") : t("baselines.add")}
             </button>
             {status && <span role="status" className="text-[#4d594f] dark:text-[#8fa991]">{status}</span>}
           </div>
         </form>
       ) : (
         <p className="mb-4 rounded border border-[#edf1ea] p-3 text-xs text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">
-          Operator or admin role is required to add or revoke finding baselines.
+          {t("baselines.role_required")}
           {status && <span role="status" className="ml-2">{status}</span>}
         </p>
       )}
@@ -217,19 +218,19 @@ export function FindingBaselinesPanel() {
         <table className="w-full min-w-[860px] text-left text-xs">
           <thead>
             <tr className="border-b border-[#dfe5dc] dark:border-[#2a3a30]">
-              <th className="p-2">Scope</th>
-              <th className="p-2">Reason</th>
-              <th className="p-2">Status</th>
-              <th className="p-2">Expires</th>
-              <th className="p-2">Created by</th>
-              {canManage && <th className="p-2">Actions</th>}
+              <th className="p-2">{t("baselines.table_scope")}</th>
+              <th className="p-2">{t("baselines.table_reason")}</th>
+              <th className="p-2">{t("label.status")}</th>
+              <th className="p-2">{t("baselines.table_expires")}</th>
+              <th className="p-2">{t("baselines.table_created_by")}</th>
+              {canManage && <th className="p-2">{t("baselines.table_actions")}</th>}
             </tr>
           </thead>
           <tbody>
             {baselines.length === 0 ? (
               <tr>
                 <td colSpan={canManage ? 6 : 5} className="p-3 text-center text-[#697469] dark:text-[#8fa991]">
-                  {loading ? "Loading baselines..." : "No finding baselines registered."}
+                  {loading ? t("baselines.loading") : t("baselines.empty")}
                 </td>
               </tr>
             ) : baselines.map(baseline => (
@@ -240,10 +241,10 @@ export function FindingBaselinesPanel() {
                 </td>
                 <td className="p-2 max-w-64">{baseline.reason}</td>
                 <td className="p-2 font-semibold">
-                  <span className={statusClass(baseline.status)}>{baseline.status}</span>
+                  <span className={statusClass(baseline.status)}>{t(`status.${baseline.status}`, baseline.status)}</span>
                 </td>
                 <td className="p-2 whitespace-nowrap">
-                  {formatDateTime(baseline.expires_at, "Never")}
+                  {formatDateTime(baseline.expires_at, t("common.never"))}
                 </td>
                 <td className="p-2">{baseline.created_by || "-"}</td>
                 {canManage && (
@@ -254,9 +255,9 @@ export function FindingBaselinesPanel() {
                         disabled={pendingRevoke === baseline.baseline_id}
                         onClick={() => void revokeBaseline(baseline)}
                         className="rounded border border-[#dfe5dc] px-2 py-1 text-[#b42318] disabled:opacity-50 dark:border-[#2a3a30] dark:text-[#f87171]"
-                        aria-label={`Revoke baseline ${baseline.asset_ref} ${baseline.policy_rule_id}`}
+                        aria-label={tf("baselines.revoke_aria", { asset_ref: baseline.asset_ref, rule: baseline.policy_rule_id })}
                       >
-                        {pendingRevoke === baseline.baseline_id ? "Revoking..." : "Revoke"}
+                        {pendingRevoke === baseline.baseline_id ? t("baselines.revoking") : t("baselines.revoke")}
                       </button>
                     )}
                   </td>

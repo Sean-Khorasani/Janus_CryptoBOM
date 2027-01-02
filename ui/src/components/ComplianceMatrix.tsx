@@ -1,4 +1,4 @@
-import { useFormat } from "../i18n";
+import { useFormat, useI18n } from "../i18n";
 import { Asset, Finding } from "../hooks/useApi";
 
 interface ComplianceMatrixProps {
@@ -9,6 +9,7 @@ interface ComplianceMatrixProps {
 
 export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatrixProps) {
   const { formatPercentValue } = useFormat();
+  const { t } = useI18n();
   const categories = ["JANUS-PQC", "JANUS-NET", "JANUS-CLASSICAL"];
 
   // Returns "pass" | "fail" | "unknown"
@@ -51,9 +52,9 @@ export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatri
   return (
     <div className="rounded-md border border-[#dfe5dc] bg-white p-4 dark:border-[#2a3a30] dark:bg-[#1a2620]">
       <div className="mb-4">
-        <h2 className="text-base font-semibold dark:text-[#e8ede9]">Compliance Posture Matrix</h2>
+        <h2 className="text-base font-semibold dark:text-[#e8ede9]">{t("compliance.matrix_title")}</h2>
         <p className="text-xs text-[#697469] mt-0.5 dark:text-[#8fa991]">
-          Real-time compliance validation per policy category across registered assets.
+          {t("compliance.matrix_description")}
         </p>
       </div>
       <div className="overflow-auto">
@@ -64,11 +65,11 @@ export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatri
         >
           <thead className="border-b border-[#dfe5dc] text-xs uppercase text-[#697469] dark:border-[#2a3a30] dark:text-[#8fa991]">
             <tr>
-              <th className="py-2 pr-3">Host</th>
+              <th className="py-2 pr-3">{t("coverage.host")}</th>
               {categories.map((cat) => (
                 <th key={cat} className="py-2 pr-3">{cat}</th>
               ))}
-              <th className="py-2 pr-3">Overall Compliance</th>
+              <th className="py-2 pr-3">{t("compliance.overall")}</th>
             </tr>
           </thead>
           <tbody>
@@ -91,6 +92,7 @@ export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatri
                           "cell-unknown text-[#697469] dark:text-[#8fa991]"
                         }`}
                         data-status={st}
+                        aria-label={st === "pass" ? t("compliance.pass") : st === "fail" ? t("compliance.fail") : t("compliance.unknown")}
                       >
                         {st === "pass" ? "✓" : st === "fail" ? "✗" : "—"}
                       </td>
@@ -108,7 +110,7 @@ export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatri
 
             {assets.length > 0 && (
               <tr className="font-semibold bg-[#f7f8f5] dark:bg-[#0d1210]">
-                <td className="py-2 pr-3 dark:text-[#e8ede9]">Fleet Summary</td>
+                <td className="py-2 pr-3 dark:text-[#e8ede9]">{t("compliance.fleet_summary")}</td>
                 {fleetRates.map((rate, idx) => (
                   <td key={idx} className="py-2 pr-3 text-xs uppercase tracking-wider text-[#4d594f] dark:text-[#6b7e6f]">
                     {rate !== null ? formatPercentValue(rate, { maximumFractionDigits: 0 }) : "—"}
@@ -122,7 +124,7 @@ export function ComplianceMatrix({ assets, findings, statuses }: ComplianceMatri
           </tbody>
         </table>
         {assets.length === 0 && (
-          <div className="py-8 text-center text-sm text-[#697469] dark:text-[#8fa991]">No assets found</div>
+          <div className="py-8 text-center text-sm text-[#697469] dark:text-[#8fa991]">{t("compliance.no_assets")}</div>
         )}
       </div>
     </div>
