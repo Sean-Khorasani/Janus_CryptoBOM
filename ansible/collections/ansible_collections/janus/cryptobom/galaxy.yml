@@ -1,0 +1,18 @@
+namespace: janus
+name: cryptobom
+version: 1.0.0
+readme: README.md
+authors:
+  - Janus CryptoBOM
+description: Ansible modules for Janus CryptoBOM posture, findings, fleet plugins and agent groups.
+license_file: LICENSE
+tags:
+  - security
+  - cryptography
+  - cbom
+  - post_quantum
+  - fleet
+dependencies: {}
+repository: https://github.com/Sean-Khorasani/Janus_CryptoBOM
+documentation: https://github.com/Sean-Khorasani/Janus_CryptoBOM/tree/main/docs
+issues: https://github.com/Sean-Khorasani/Janus_CryptoBOM/issues

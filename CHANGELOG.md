@@ -7,6 +7,18 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Ansible collection `janus.cryptobom` (JT-054): added
+  `ansible/collections/ansible_collections/janus/cryptobom` with a
+  stdlib-only `plugins/module_utils/janus_api.py` client (base URL
+  normalization, bearer/login auth, typed API errors, redirect refusal,
+  findings/cases/ETag/idempotency/fleet plugin/group operations and resource
+  diff helpers) and four modules: `janus_overview` (with optional
+  `fail_below_readiness` gate), `janus_finding_status`, idempotent
+  `janus_plugin` and idempotent `janus_agent_group` (both `state: present/absent`
+  and check mode), plus collection metadata/docs. Added a pure-stdlib unittest
+  suite against a local HTTP server (6 tests) wired into `make test-sdks` and
+  the CI docs job with module syntax checks (no Ansible installation required);
+  SDKS/GUIDE/CHANGELOG updated.
 - TypeScript SDK live contract smoke (JT-054): added
   `sdk/typescript/tests/smoke_live.mjs` exercising the real server middleware
   stack through the JS SDK (health/auth errors/login, pagination + async asset

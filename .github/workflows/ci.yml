@@ -183,3 +183,7 @@ jobs:
           node-version: "20"
       - name: Test TypeScript SDK unit suite
         run: node --test sdk/typescript/tests/*.test.mjs
+      - name: Test Ansible collection unit suite
+        run: |
+          python3 -B -m unittest discover -s ansible/collections/ansible_collections/janus/cryptobom/tests/unit -v
+          python3 -B -c "import ast, glob; [ast.parse(open(p, encoding='utf-8').read(), filename=p) for p in glob.glob('ansible/collections/ansible_collections/janus/cryptobom/plugins/**/*.py', recursive=True)]"

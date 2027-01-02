@@ -10,8 +10,10 @@ contract described in [API_REFERENCE.md](API_REFERENCE.md) and
 | Python (3.9+) | [`sdk/python/janus_sdk.py`](../sdk/python/janus_sdk.py) (`import janus_sdk`) | Standard library only (`urllib`, `json`) | Same semantics as the Go client, typed exception hierarchy, redirect refusal |
 | TypeScript/JavaScript (Node 18+ / modern browsers) | [`sdk/typescript/janus_sdk.mjs`](../sdk/typescript/janus_sdk.mjs) + [`janus_sdk.d.ts`](../sdk/typescript/janus_sdk.d.ts) | Global `fetch`/`AbortController`/`URL` only; no runtime packages | Same semantics as the Python client, async/await API, typed error classes, `redirect: "manual"` refusal, injectable `fetchImpl`/`sleep` |
 
-Terraform provider and Ansible collection are **not** shipped yet and are
-tracked on the public [ROADMAP.md](../ROADMAP.md).
+The Ansible collection ships at
+[`ansible/collections/ansible_collections/janus/cryptobom`](../ansible/collections/ansible_collections/janus/cryptobom/README.md)
+(see [Ansible collection](#ansible-collection) below). A Terraform provider is
+**not** shipped yet and is tracked on the public [ROADMAP.md](../ROADMAP.md).
 
 All three clients are tested against the **real server middleware stack**
 (auth, RBAC/`ScopeEnforce`, tenant status guard, idempotency middleware and
@@ -182,6 +184,31 @@ viewer `view-sdk` with the seeded fixtures described in the script docstring).
 `sdk/typescript/tests/smoke_live.mjs` is the equivalent live smoke script for
 the TypeScript/JavaScript client (run with Node 18+; same operator/viewer
 fixtures and environment variables).
+
+## Ansible collection
+
+The `janus.cryptobom` collection provides stdlib-only Ansible modules that use
+the same HTTP API contract:
+
+| Module | Purpose |
+|---|---|
+| `janus.cryptobom.janus_overview` | Read `/api/health` + `/api/overview`; optional `fail_below_readiness` gate. |
+| `janus.cryptobom.janus_finding_status` | `PUT /api/findings/{id}/status` (check mode reports planned update). |
+| `janus.cryptobom.janus_plugin` | Idempotent plugin registry management (`/api/fleet/plugins`), match by `plugin_id` or `name`/`version`, `state: present/absent`, check mode. |
+| `janus.cryptobom.janus_agent_group` | Idempotent agent group management (`/api/fleet/groups`) with static/dynamic selectors, priority and profile; `state: present/absent`, check mode. |
+
+Connection arguments are `url` (or `JANUS_URL`), `token` (or `JANUS_TOKEN`), or
+`username`/`password` (+ optional `totp_code`) for login, plus optional
+`api_prefix` and `timeout`. Install with
+`ansible-galaxy collection install ./ansible/collections` or point
+`ANSIBLE_COLLECTIONS_PATH` at `ansible/collections`.
+
+The collection's unit suite exercises the stdlib API client and resource
+helpers against a local HTTP server and runs without Ansible installed:
+
+```bash
+python3 -B -m unittest discover -s ansible/collections/ansible_collections/janus/cryptobom/tests/unit -v
+```
 
 ## TypeScript / JavaScript quickstart
 
@@ -365,6 +392,9 @@ python3 -B -m unittest discover -s sdk/python/tests -v
 
 # TypeScript/JavaScript SDK unit tests (Node 18+, built-in node:test)
 node --test sdk/typescript/tests/*.test.mjs
+
+# Ansible collection unit tests (stdlib only; no Ansible required)
+python3 -B -m unittest discover -s ansible/collections/ansible_collections/janus/cryptobom/tests/unit -v
 
 # All three SDKs end-to-end against the real Go server stack
 # (Python and TypeScript live smoke steps run when their runtimes are on PATH)
