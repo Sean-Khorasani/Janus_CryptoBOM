@@ -8,8 +8,14 @@ type UpdatePolicy = {
   paused: boolean;
   maintenance_start?: string;
   maintenance_end?: string;
+  target_group_ids?: string[];
   updated_by?: string;
   updated_at?: string;
+};
+
+type UpdateTargetGroup = {
+  group_id: string;
+  name: string;
 };
 
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
@@ -35,6 +41,8 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
   const [paused, setPaused] = useState(false);
   const [maintenanceStart, setMaintenanceStart] = useState("");
   const [maintenanceEnd, setMaintenanceEnd] = useState("");
+  const [targetGroups, setTargetGroups] = useState<UpdateTargetGroup[]>([]);
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
@@ -62,6 +70,7 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
         setPaused(Boolean(policy.paused));
         setMaintenanceStart(policy.maintenance_start || "");
         setMaintenanceEnd(policy.maintenance_end || "");
+        setSelectedGroupIds(Array.isArray(policy.target_group_ids) ? policy.target_group_ids : []);
         setUpdatedBy(policy.updated_by || "");
       })
       .catch(error => {
@@ -70,8 +79,20 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+    fetch("/api/fleet/groups", { headers: authHeaders() })
+      .then(response => (response.ok ? response.json() : []))
+      .then(data => {
+        if (!cancelled) setTargetGroups(Array.isArray(data) ? (data as UpdateTargetGroup[]) : []);
+      })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, []);
+
+  const toggleTargetGroup = (groupId: string, checked: boolean) => {
+    setSelectedGroupIds(prev =>
+      checked ? (prev.includes(groupId) ? prev : [...prev, groupId]) : prev.filter(id => id !== groupId),
+    );
+  };
 
   const save = async () => {
     setSaving(true);
@@ -86,6 +107,7 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
           paused,
           maintenance_start: maintenanceStart,
           maintenance_end: maintenanceEnd,
+          target_group_ids: selectedGroupIds,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -95,6 +117,7 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
       setPaused(Boolean(policy.paused));
       setMaintenanceStart(policy.maintenance_start || "");
       setMaintenanceEnd(policy.maintenance_end || "");
+      setSelectedGroupIds(Array.isArray(policy.target_group_ids) ? policy.target_group_ids : selectedGroupIds);
       setUpdatedBy(policy.updated_by || "");
       setStatus("Update policy saved");
     } catch (error) {
@@ -140,6 +163,27 @@ export function AgentUpdatePolicyPanel({ assets }: { assets: Asset[] }) {
             <input aria-label="Pause agent updates" type="checkbox" checked={paused} disabled={!canManage} onChange={event => setPaused(event.target.checked)} />
             <span>Pause agent updates (withholds all rollout artifacts)</span>
           </label>
+          <fieldset className="sm:col-span-2 lg:col-span-4">
+            <legend className="mb-1 text-xs font-medium">Target agent groups (none selected = all agents)</legend>
+            {targetGroups.length === 0 ? (
+              <p className="text-[11px] text-[#697469] dark:text-[#8fa991]">No agent groups configured; rollout applies to all agents.</p>
+            ) : (
+              <div className="flex flex-wrap gap-3">
+                {targetGroups.map(group => (
+                  <label key={group.group_id} className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      aria-label={`Target group ${group.name}`}
+                      checked={selectedGroupIds.includes(group.group_id)}
+                      disabled={!canManage}
+                      onChange={event => toggleTargetGroup(group.group_id, event.target.checked)}
+                    />
+                    <span>{group.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
           <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4">
             <button type="button" disabled={!canManage || saving} onClick={() => void save()} className="rounded bg-[#17211c] px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-[#2a3a32]">Save update policy</button>
             {!canManage && <span className="text-[#697469] dark:text-[#8fa991]">Admin role required to change the policy.</span>}

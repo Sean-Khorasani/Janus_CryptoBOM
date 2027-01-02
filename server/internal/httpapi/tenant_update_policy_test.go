@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,15 +18,27 @@ import (
 
 type updatePolicyMockStore struct {
 	*handlerMockStore
-	policies map[string]*store.AgentUpdatePolicy
-	audits   []store.AuditLog
+	policies     map[string]*store.AgentUpdatePolicy
+	groups       map[string][]store.AgentGroup
+	groupsByHost map[string][]string
+	audits       []store.AuditLog
 }
 
 func newUpdatePolicyMockStore() *updatePolicyMockStore {
 	return &updatePolicyMockStore{
 		handlerMockStore: &handlerMockStore{hostTenants: map[string]string{}},
 		policies:         map[string]*store.AgentUpdatePolicy{},
+		groups:           map[string][]store.AgentGroup{},
+		groupsByHost:     map[string][]string{},
 	}
+}
+
+func (m *updatePolicyMockStore) ListAgentGroupsForTenant(_ context.Context, tenantID string) ([]store.AgentGroup, error) {
+	return append([]store.AgentGroup(nil), m.groups[tenantID]...), nil
+}
+
+func (m *updatePolicyMockStore) AgentGroupIDsForHost(_ context.Context, tenantID, hostUUID string) ([]string, error) {
+	return append([]string(nil), m.groupsByHost[tenantID+"|"+hostUUID]...), nil
 }
 
 func (m *updatePolicyMockStore) GetAgentUpdatePolicy(_ context.Context, tenantID string) (*store.AgentUpdatePolicy, error) {
@@ -37,6 +51,9 @@ func (m *updatePolicyMockStore) GetAgentUpdatePolicy(_ context.Context, tenantID
 
 func (m *updatePolicyMockStore) UpsertAgentUpdatePolicy(_ context.Context, tenantID string, p *store.AgentUpdatePolicy, updatedBy string) error {
 	c := *p
+	if p.TargetGroupIDs != nil {
+		c.TargetGroupIDs = append([]string(nil), p.TargetGroupIDs...)
+	}
 	c.TenantID = tenantID
 	c.UpdatedBy = updatedBy
 	m.policies[tenantID] = &c
@@ -370,5 +387,144 @@ func TestAgentUpgradeRespectsTenantRolloutPolicyAndAudit(t *testing.T) {
 	}
 	if len(st.audits) == 0 || st.audits[len(st.audits)-1].Action != "AGENT_UPDATE_POLICY_UPDATE" {
 		t.Fatalf("policy update audit missing: %+v", st.audits)
+	}
+}
+
+func TestTenantUpdatePolicyGroupTargetingAndEligibility(t *testing.T) {
+	st := newUpdatePolicyMockStore()
+	st.groups["tenant-a"] = []store.AgentGroup{
+		{GroupID: "g1", TenantID: "tenant-a", Name: "Finance Windows", Priority: 10, Enabled: true},
+		{GroupID: "g2", TenantID: "tenant-a", Name: "Engineering", Priority: 20, Enabled: true},
+	}
+	st.groups["tenant-b"] = []store.AgentGroup{
+		{GroupID: "g3", TenantID: "tenant-b", Name: "Other tenant", Priority: 10, Enabled: true},
+	}
+	api := &API{store: st, revoked: newRevocationCache()}
+	callPolicy := func(method, body, role, tenant string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.tenantUpdatePolicy(rec, iamCtxRequest(method, "/api/tenant/update-policy", body, "admin-a", role, tenant))
+		return rec
+	}
+
+	// Default response includes an empty target group list.
+	rec := callPolicy(http.MethodGet, "", "viewer", "tenant-a")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"target_group_ids":[]`) {
+		t.Fatalf("default policy = %d %s", rec.Code, rec.Body.String())
+	}
+	// Viewer cannot set target groups.
+	if rec := callPolicy(http.MethodPut, `{"target_group_ids":["g1"]}`, "operator", "tenant-a"); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin target groups = %d", rec.Code)
+	}
+	// Invalid entries, caps, and unknown/cross-tenant group IDs are rejected.
+	for _, tc := range []struct {
+		body string
+		msg  string
+	}{
+		{`{"target_group_ids":[""]}`, "target_group_ids entries"},
+		{`{"target_group_ids":["bad\u0007id"]}`, "target_group_ids entries"},
+		{`{"target_group_ids":["` + strings.Repeat("x", 129) + `"]}`, "target_group_ids entries"},
+		{`{"target_group_ids":["g3"]}`, "unknown target_group_ids entry: g3"},
+		{`{"target_group_ids":["missing"]}`, "unknown target_group_ids entry: missing"},
+	} {
+		if rec := callPolicy(http.MethodPut, tc.body, "admin", "tenant-a"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.msg) {
+			t.Fatalf("bad target groups %s = %d %s", tc.body, rec.Code, rec.Body.String())
+		}
+	}
+	many := make([]string, 51)
+	for i := range many {
+		many[i] = fmt.Sprintf("g-%d", i)
+	}
+	manyBody, _ := json.Marshal(map[string]any{"target_group_ids": many})
+	if rec := callPolicy(http.MethodPut, string(manyBody), "admin", "tenant-a"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "at most 50") {
+		t.Fatalf("too many target groups = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Set target groups with whitespace/dedupe; audit records target groups.
+	rec = callPolicy(http.MethodPut, `{"target_group_ids":[" g1 ","g1","g2"],"rollout_percent":25}`, "admin", "tenant-a")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set target groups = %d %s", rec.Code, rec.Body.String())
+	}
+	var saved store.AgentUpdatePolicy
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(saved.TargetGroupIDs, ",") != "g1,g2" || saved.RolloutPercent != 25 {
+		t.Fatalf("saved targeted policy = %+v", saved)
+	}
+	lastAudit := st.audits[len(st.audits)-1]
+	if lastAudit.Action != "AGENT_UPDATE_POLICY_UPDATE" ||
+		!strings.Contains(lastAudit.Details, "rollout_percent=25") ||
+		!strings.HasSuffix(lastAudit.Details, "target_groups=g1,g2") {
+		t.Fatalf("targeted policy audit = %+v", lastAudit)
+	}
+
+	// Omitted target_group_ids preserves existing selection; explicit [] clears to all.
+	rec = callPolicy(http.MethodPut, `{"rollout_percent":50}`, "admin", "tenant-a")
+	var preserved store.AgentUpdatePolicy
+	_ = json.Unmarshal(rec.Body.Bytes(), &preserved)
+	if rec.Code != http.StatusOK || strings.Join(preserved.TargetGroupIDs, ",") != "g1,g2" {
+		t.Fatalf("preserved target groups = %d %+v", rec.Code, preserved.TargetGroupIDs)
+	}
+	rec = callPolicy(http.MethodPut, `{"target_group_ids":[]}`, "admin", "tenant-a")
+	var cleared store.AgentUpdatePolicy
+	_ = json.Unmarshal(rec.Body.Bytes(), &cleared)
+	if rec.Code != http.StatusOK || len(cleared.TargetGroupIDs) != 0 || !strings.HasSuffix(st.audits[len(st.audits)-1].Details, "target_groups=all") {
+		t.Fatalf("cleared target groups = %d %+v audit=%+v", rec.Code, cleared.TargetGroupIDs, st.audits[len(st.audits)-1])
+	}
+
+	// Pure eligibility helper: group mismatch withholds even at 100%.
+	pol := &store.AgentUpdatePolicy{TenantID: "tenant-a", Channel: "stable", RolloutPercent: 100, TargetGroupIDs: []string{"g1", "g2"}}
+	now := time.Now().UTC()
+	if !agentUpdateRolloutEligibleWithGroups(pol, "host-1", "stable", "9.9.9", now, []string{"g1"}) {
+		t.Fatal("host in target group should be eligible")
+	}
+	if agentUpdateRolloutEligibleWithGroups(pol, "host-2", "stable", "9.9.9", now, []string{"g3"}) {
+		t.Fatal("host outside target groups must be ineligible")
+	}
+	if agentUpdateRolloutEligibleWithGroups(pol, "host-3", "stable", "9.9.9", now, nil) {
+		t.Fatal("host with no groups must be ineligible when target groups set")
+	}
+	if agentUpdateRolloutEligibleAt(pol, "host-1", "stable", "9.9.9", now) {
+		t.Fatal("legacy helper without group IDs must fail closed when target groups set")
+	}
+
+	// Agent upgrade manifest enforces target group membership per host.
+	st.policies["tenant-a"] = &store.AgentUpdatePolicy{
+		TenantID: "tenant-a", Channel: "stable", RolloutPercent: 100,
+		TargetGroupIDs: []string{"g1"},
+	}
+	st.groupsByHost["tenant-a|host-1"] = []string{"g1", "other"}
+	st.groupsByHost["tenant-a|host-2"] = []string{"g2"}
+	api.cfg = config.Config{AgentUpdateVersion: "9.9.9", CommandSigningKey: []byte("update-signing-key-0123456789abcdef")}
+	fetch := func(query string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.agentUpgradeInfo(rec, iamCtxRequest(http.MethodGet, "/api/agent/upgrade?"+query, "", "viewer-a", "viewer", "tenant-a"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("upgrade info %s = %d %s", query, rec.Code, rec.Body.String())
+		}
+		return decodeJSONMap(t, rec)
+	}
+	host1 := fetch("host_uuid=host-1&channel=stable")
+	rp1, _ := host1["rollout_policy"].(map[string]any)
+	if rp1["eligible"] != true || host1["recommended_version"] != "9.9.9" {
+		t.Fatalf("host-1 rollout = %+v", host1)
+	}
+	if groups, ok := rp1["target_group_ids"].([]any); !ok || len(groups) != 1 || groups[0] != "g1" {
+		t.Fatalf("host-1 rollout target groups = %+v", rp1)
+	}
+	host2 := fetch("host_uuid=host-2&channel=stable")
+	rp2, _ := host2["rollout_policy"].(map[string]any)
+	if rp2["eligible"] != false || host2["auto_upgrade_available"] != false || !strings.Contains(host2["note"].(string), "withheld") {
+		t.Fatalf("host-2 rollout = %+v", host2)
+	}
+	host3 := fetch("host_uuid=host-3&channel=stable")
+	if rp3, _ := host3["rollout_policy"].(map[string]any); rp3["eligible"] != false {
+		t.Fatalf("host-3 rollout = %+v", host3)
+	}
+	// Dashboard requests without host_uuid are not rollout-gated.
+	dash := fetch("")
+	if rp, _ := dash["rollout_policy"].(map[string]any); rp["eligible"] != true {
+		t.Fatalf("dashboard rollout = %+v", dash)
 	}
 }

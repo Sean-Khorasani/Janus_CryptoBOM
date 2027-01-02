@@ -21,7 +21,7 @@ const agents = [
 
 test("agent update rollout panel loads, saves and shows version inventory", async ({ page }) => {
   let saved: Record<string, unknown> | null = null;
-  let policy = { tenant_id: "default", channel: "stable", rollout_percent: 100, paused: false, updated_by: "admin" };
+  let policy = { tenant_id: "default", channel: "stable", rollout_percent: 100, paused: false, target_group_ids: [] as string[], updated_by: "admin" };
   await page.route("**/api/**", route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -38,6 +38,15 @@ test("agent update rollout panel loads, saves and shows version inventory", asyn
       saved = request.postDataJSON() as Record<string, unknown>;
       policy = { ...policy, ...(saved as typeof policy), updated_by: "admin" };
       return route.fulfill({ status: 200, json: policy });
+    }
+    if (path === "/api/fleet/groups") {
+      return route.fulfill({
+        status: 200,
+        json: [{
+          group_id: "grp-win", name: "Finance Windows", priority: 10, enabled: true,
+          match_tags: [], match_business_services: [], match_criticalities: [], match_os: [], static_host_uuids: [],
+        }],
+      });
     }
     if (path === "/api/fleet/config") return route.fulfill({ status: 200, json: { exclude_dirs: "", min_key_size: 2048, scan_schedule: "daily" } });
     if (path === "/api/retention") return route.fulfill({ status: 200, json: { retention_days: 90, auto_purge: true } });
@@ -57,13 +66,17 @@ test("agent update rollout panel loads, saves and shows version inventory", asyn
   await page.getByLabel("Pause agent updates").check();
   await page.getByLabel("Maintenance start (UTC)").fill("22:00");
   await page.getByLabel("Maintenance end (UTC)").fill("02:00");
+  await expect(page.getByLabel("Target group Finance Windows")).toBeVisible();
+  await page.getByLabel("Target group Finance Windows").check();
   await page.getByRole("button", { name: "Save update policy" }).click();
   await expect(page.getByText("Update policy saved")).toBeVisible();
   expect(saved).toMatchObject({
     channel: "canary", rollout_percent: 25, paused: true,
     maintenance_start: "22:00", maintenance_end: "02:00",
+    target_group_ids: ["grp-win"],
   });
   await expect(page.getByLabel("Update channel")).toHaveValue("canary");
   await expect(page.getByLabel("Rollout percent")).toHaveValue("25");
   await expect(page.getByLabel("Pause agent updates")).toBeChecked();
+  await expect(page.getByLabel("Target group Finance Windows")).toBeChecked();
 });

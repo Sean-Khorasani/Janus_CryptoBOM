@@ -7,6 +7,19 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Group-targeted agent update rollouts (JT-050): migration 127 adds
+  `target_group_ids` to `agent_update_policies`. `GET/PUT
+  /api/tenant/update-policy` accepts optional `target_group_ids` (≤50
+  caller-tenant agent group IDs, trimmed/deduped, empty clears to all agents,
+  omitted preserves existing selection; unknown/cross-tenant IDs `400`), audits
+  `target_groups` in `AGENT_UPDATE_POLICY_UPDATE`, and stores the selection.
+  `GET /api/agent/upgrade?host_uuid=` resolves the host's enabled matching
+  groups and withholds artifacts/eligibility when targeted groups are set and
+  the host is outside them (existing channel/pause/rollout-percent/maintenance
+  gates still apply); `rollout_policy` includes `target_group_ids`. Agent
+  Update Rollout panel adds target-group checkboxes and persists the selection.
+  Added handler/eligibility and live Postgres tests plus OpenAPI/API
+  reference/GUIDE/CHANGELOG updates.
 - Tenant plugin registry with signed versioned manifests and usage health
   (JT-050): migration 126 adds `plugin_registry` (tenant-scoped name/version
   uniqueness, command/args, timeout/memory/CPU limits, enabled flag, created

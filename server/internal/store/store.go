@@ -134,6 +134,7 @@ type Store interface {
 	GetPluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (*PluginRegistryEntry, error)
 	UpsertPluginRegistryEntryForTenant(ctx context.Context, tenantID string, e *PluginRegistryEntry) error
 	DeletePluginRegistryEntryForTenant(ctx context.Context, tenantID, pluginID string) (bool, error)
+	AgentGroupIDsForHost(ctx context.Context, tenantID, hostUUID string) ([]string, error)
 	GetAuditLogs(ctx context.Context) ([]AuditLog, error)
 	ListAuditLogsByTenant(ctx context.Context, tenantID string, limit int) ([]AuditLog, error)
 	InsertAuditLog(ctx context.Context, al *AuditLog) error
@@ -3159,6 +3160,10 @@ CREATE TABLE IF NOT EXISTS plugin_registry (
 );
 CREATE INDEX IF NOT EXISTS idx_plugin_registry_tenant
   ON plugin_registry(tenant_id, name, version DESC);
+`},
+	{127, "Group-targeted agent update policy", `
+ALTER TABLE agent_update_policies
+  ADD COLUMN IF NOT EXISTS target_group_ids TEXT[] NOT NULL DEFAULT '{}';
 `},
 }
 
@@ -7833,6 +7838,7 @@ type AgentUpdatePolicy struct {
 	Paused           bool      `json:"paused"`
 	MaintenanceStart string    `json:"maintenance_start,omitempty"`
 	MaintenanceEnd   string    `json:"maintenance_end,omitempty"`
+	TargetGroupIDs   []string  `json:"target_group_ids"`
 	UpdatedBy        string    `json:"updated_by,omitempty"`
 	UpdatedAt        time.Time `json:"updated_at,omitempty"`
 }
@@ -7842,7 +7848,7 @@ func DefaultAgentUpdatePolicy(tenantID string) *AgentUpdatePolicy {
 	if tenantID == "" {
 		tenantID = "default"
 	}
-	return &AgentUpdatePolicy{TenantID: tenantID, Channel: "stable", RolloutPercent: 100}
+	return &AgentUpdatePolicy{TenantID: tenantID, Channel: "stable", RolloutPercent: 100, TargetGroupIDs: []string{}}
 }
 
 // GetAgentUpdatePolicy returns a tenant's update rollout policy with defaults
@@ -7854,14 +7860,17 @@ func (p *Postgres) GetAgentUpdatePolicy(ctx context.Context, tenantID string) (*
 	pol := DefaultAgentUpdatePolicy(tenantID)
 	var updatedBy string
 	var updatedAt time.Time
-	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, maintenance_start, maintenance_end, updated_by, updated_at
+	err := p.pool.QueryRow(ctx, `SELECT channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, updated_by, updated_at
 FROM agent_update_policies WHERE tenant_id=$1`, tenantID).Scan(&pol.Channel, &pol.RolloutPercent, &pol.Paused,
-		&pol.MaintenanceStart, &pol.MaintenanceEnd, &updatedBy, &updatedAt)
+		&pol.MaintenanceStart, &pol.MaintenanceEnd, &pol.TargetGroupIDs, &updatedBy, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pol, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if pol.TargetGroupIDs == nil {
+		pol.TargetGroupIDs = []string{}
 	}
 	pol.UpdatedBy = updatedBy
 	pol.UpdatedAt = updatedAt
@@ -7876,19 +7885,23 @@ func (p *Postgres) UpsertAgentUpdatePolicy(ctx context.Context, tenantID string,
 	if pol.Channel == "" {
 		pol.Channel = "stable"
 	}
+	if pol.TargetGroupIDs == nil {
+		pol.TargetGroupIDs = []string{}
+	}
 	err := p.pool.QueryRow(ctx, `INSERT INTO agent_update_policies
-(tenant_id, channel, rollout_percent, paused, maintenance_start, maintenance_end, updated_by, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,now())
+(tenant_id, channel, rollout_percent, paused, maintenance_start, maintenance_end, target_group_ids, updated_by, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
 ON CONFLICT (tenant_id) DO UPDATE SET
   channel=EXCLUDED.channel,
   rollout_percent=EXCLUDED.rollout_percent,
   paused=EXCLUDED.paused,
   maintenance_start=EXCLUDED.maintenance_start,
   maintenance_end=EXCLUDED.maintenance_end,
+  target_group_ids=EXCLUDED.target_group_ids,
   updated_by=EXCLUDED.updated_by,
   updated_at=now()
 RETURNING updated_at`, tenantID, pol.Channel, pol.RolloutPercent, pol.Paused,
-		pol.MaintenanceStart, pol.MaintenanceEnd, updatedBy).Scan(&pol.UpdatedAt)
+		pol.MaintenanceStart, pol.MaintenanceEnd, pol.TargetGroupIDs, updatedBy).Scan(&pol.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -9701,6 +9714,41 @@ ORDER BY a.hostname, a.host_uuid`, tenantID)
 		}
 	}
 	return out, rows.Err()
+}
+
+// AgentGroupIDsForHost returns enabled tenant agent groups whose static or
+// dynamic selectors currently match hostUUID.
+func (p *Postgres) AgentGroupIDsForHost(ctx context.Context, tenantID, hostUUID string) ([]string, error) {
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	var osName string
+	err := p.pool.QueryRow(ctx, `SELECT COALESCE(os_name,'') FROM assets WHERE host_uuid=$1 AND tenant_id=$2`, hostUUID, tenantID).Scan(&osName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	meta, err := p.GetAssetMetadata(ctx, hostUUID)
+	if err != nil {
+		return nil, err
+	}
+	matchCtx := agentMatchContext{
+		hostUUID: hostUUID, osName: osName,
+		businessService: meta.BusinessService, criticality: meta.Criticality, tags: meta.Tags,
+	}
+	groups, err := p.ListAgentGroupsForTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, g := range groups {
+		if g.Enabled && agentGroupMatches(g, matchCtx) {
+			out = append(out, g.GroupID)
+		}
+	}
+	return out, nil
 }
 
 const agentBulkOperationColumns = `operation_id::text, tenant_id, group_id, group_name, action, profile_id, status, actor,

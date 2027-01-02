@@ -36,6 +36,9 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		if pol.Channel == "" {
 			pol.Channel = "stable"
 		}
+		if pol.TargetGroupIDs == nil {
+			pol.TargetGroupIDs = []string{}
+		}
 		pol.TenantID = tenant
 		writeJSON(w, http.StatusOK, pol)
 	case http.MethodPut:
@@ -54,12 +57,16 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		if current.Channel == "" {
 			current.Channel = "stable"
 		}
+		if current.TargetGroupIDs == nil {
+			current.TargetGroupIDs = []string{}
+		}
 		var body struct {
-			Channel          *string `json:"channel"`
-			RolloutPercent   *int    `json:"rollout_percent"`
-			Paused           *bool   `json:"paused"`
-			MaintenanceStart *string `json:"maintenance_start"`
-			MaintenanceEnd   *string `json:"maintenance_end"`
+			Channel          *string   `json:"channel"`
+			RolloutPercent   *int      `json:"rollout_percent"`
+			Paused           *bool     `json:"paused"`
+			MaintenanceStart *string   `json:"maintenance_start"`
+			MaintenanceEnd   *string   `json:"maintenance_end"`
+			TargetGroupIDs   *[]string `json:"target_group_ids"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -104,19 +111,59 @@ func (a *API) tenantUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if body.TargetGroupIDs != nil {
+			if len(*body.TargetGroupIDs) > 50 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "target_group_ids must contain at most 50 entries"})
+				return
+			}
+			ids := []string{}
+			seen := map[string]bool{}
+			for _, raw := range *body.TargetGroupIDs {
+				id := strings.TrimSpace(raw)
+				if id == "" || len(id) > 128 || hasControlRune(id) {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "target_group_ids entries must be 1-128 characters without control characters"})
+					return
+				}
+				if !seen[id] {
+					seen[id] = true
+					ids = append(ids, id)
+				}
+			}
+			groups, gerr := a.store.ListAgentGroupsForTenant(ctx, tenant)
+			if gerr != nil {
+				writeError(w, gerr)
+				return
+			}
+			known := map[string]bool{}
+			for _, g := range groups {
+				known[g.GroupID] = true
+			}
+			for _, id := range ids {
+				if !known[id] {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown target_group_ids entry: " + id})
+					return
+				}
+			}
+			current.TargetGroupIDs = ids
+		}
 		if err := a.store.UpsertAgentUpdatePolicy(ctx, tenant, current, actor); err != nil {
 			writeError(w, err)
 			return
 		}
 		current.TenantID = tenant
 		current.UpdatedBy = actor
+		targetGroups := "all"
+		if len(current.TargetGroupIDs) > 0 {
+			targetGroups = strings.Join(current.TargetGroupIDs, ",")
+		}
 		a.insertAudit(r, &store.AuditLog{
 			Username: actor,
 			Action:   "AGENT_UPDATE_POLICY_UPDATE",
 			Details: "tenant=" + tenant + " channel=" + current.Channel +
 				" rollout_percent=" + intStr(int64(current.RolloutPercent)) +
 				" paused=" + boolStr(current.Paused) +
-				" maintenance=" + current.MaintenanceStart + "-" + current.MaintenanceEnd,
+				" maintenance=" + current.MaintenanceStart + "-" + current.MaintenanceEnd +
+				" target_groups=" + targetGroups,
 		})
 		writeJSON(w, http.StatusOK, current)
 	default:
@@ -153,6 +200,9 @@ func (a *API) agentUpdatePolicyForRequest(r *http.Request) *store.AgentUpdatePol
 	}
 	if pol.Channel == "" {
 		pol.Channel = "stable"
+	}
+	if pol.TargetGroupIDs == nil {
+		pol.TargetGroupIDs = []string{}
 	}
 	pol.TenantID = tenant
 	return pol
@@ -193,6 +243,10 @@ func agentMaintenanceWindowOpen(pol *store.AgentUpdatePolicy, nowUTC time.Time) 
 }
 
 func agentUpdateRolloutEligibleAt(pol *store.AgentUpdatePolicy, hostUUID, requestedChannel, recommendedVersion string, nowUTC time.Time) bool {
+	return agentUpdateRolloutEligibleWithGroups(pol, hostUUID, requestedChannel, recommendedVersion, nowUTC, nil)
+}
+
+func agentUpdateRolloutEligibleWithGroups(pol *store.AgentUpdatePolicy, hostUUID, requestedChannel, recommendedVersion string, nowUTC time.Time, hostGroupIDs []string) bool {
 	if pol == nil {
 		return true
 	}
@@ -208,6 +262,23 @@ func agentUpdateRolloutEligibleAt(pol *store.AgentUpdatePolicy, hostUUID, reques
 	}
 	if pol.Channel != "" && !strings.EqualFold(channel, pol.Channel) {
 		return false
+	}
+	if len(pol.TargetGroupIDs) > 0 {
+		matched := false
+		for _, want := range pol.TargetGroupIDs {
+			for _, have := range hostGroupIDs {
+				if have == want {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
 	}
 	if pol.RolloutPercent <= 0 {
 		return false

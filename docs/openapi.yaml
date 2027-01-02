@@ -2967,7 +2967,7 @@ paths:
   /api/tenant/update-policy:
     get:
       tags: [Tenants]
-      summary: Get caller-tenant agent update rollout policy (channel, rollout_percent, paused, maintenance window)
+      summary: Get caller-tenant agent update rollout policy (channel, rollout_percent, paused, maintenance window, target agent groups)
       responses:
         '200':
           description: Agent update policy (defaults stable/100/false when unset)
@@ -6656,6 +6656,11 @@ components:
         paused: { type: boolean, default: false }
         maintenance_start: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: UTC HH:MM start; set with maintenance_end }
         maintenance_end: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: UTC HH:MM end; may wrap midnight }
+        target_group_ids:
+          type: array
+          maxItems: 50
+          items: { type: string }
+          description: Optional caller-tenant agent group IDs eligible for auto-update; empty allows all agents. Omitted on partial update preserves existing selection.
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
     TenantDataExport:
