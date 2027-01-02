@@ -491,6 +491,7 @@ class JanusClient:
         seg = _segment(finding_id, "finding_id")
         _, _, out = self._request(
             "PUT", f"/findings/{seg}/status", body={"status": status}, expected=(200,),
+            idempotent=True,
         )
         return out
 

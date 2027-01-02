@@ -374,9 +374,18 @@ func TestEnqueueMigrationApprovalHeader(t *testing.T) {
 
 func TestRetriesAndErrorParsing(t *testing.T) {
 	var attempts atomic.Int32
+	var findingAttempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := attempts.Add(1)
 		switch r.URL.Path {
+		case "/api/findings/f-retry/status":
+			if findingAttempts.Add(1) == 1 {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"error":"try later"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"finding_id": "f-retry", "status": "open"})
 		case "/api/overview":
 			if n < 3 {
 				w.Header().Set("Retry-After", "0")
@@ -404,6 +413,10 @@ func TestRetriesAndErrorParsing(t *testing.T) {
 	ov, err := c.GetOverview(ctx)
 	if err != nil || ov.Assets != 1 || attempts.Load() != 3 {
 		t.Fatalf("GET retry = %+v attempts=%d err=%v", ov, attempts.Load(), err)
+	}
+	updatedFinding, err := c.UpdateFindingStatus(ctx, "f-retry", "open")
+	if err != nil || updatedFinding.FindingID != "f-retry" || updatedFinding.Status != "open" || findingAttempts.Load() != 2 {
+		t.Fatalf("idempotent finding status retry = %+v attempts=%d err=%v", updatedFinding, findingAttempts.Load(), err)
 	}
 	before := attempts.Load()
 	_, err = c.CreateCase(ctx, janusclient.CaseInput{Title: "x"}, "")

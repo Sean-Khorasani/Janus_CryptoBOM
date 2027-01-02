@@ -344,7 +344,7 @@ export class JanusClient {
 
   async updateFindingStatus(findingId, status) {
     const seg = segment(findingId, "finding_id");
-    return (await this._request("PUT", `/findings/${seg}/status`, { body: { status }, expected: [200] })).data;
+    return (await this._request("PUT", `/findings/${seg}/status`, { body: { status }, expected: [200], idempotent: true })).data;
   }
 
   async listCases(options = {}) {

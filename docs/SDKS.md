@@ -413,7 +413,8 @@ Shared retry and safety rules:
   - `429 Too Many Requests` is retried for all methods.
   - `502`, `503`, `504` and transient connection/timeout errors are retried only
     for `GET`/`HEAD` or requests explicitly marked idempotent (calls carrying an
-    `Idempotency-Key`, plus read-only iterators).
+    `Idempotency-Key`, read-only iterators, and HTTP-idempotent finding status
+    `PUT` updates).
 - Backoff: honors `Retry-After` (seconds or HTTP date, clamped to `[0, 10s]`),
   otherwise exponential backoff `0.2s * 2^attempt` capped at `2s`. Context
   cancellation/deadline aborts retry sleeps immediately in Go; Python callers

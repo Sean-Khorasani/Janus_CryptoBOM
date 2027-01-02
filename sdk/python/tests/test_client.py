@@ -243,6 +243,23 @@ class TestPaginationAndFindings(ClientTestCase):
         with self.assertRaises(ValueError):
             c.update_finding_status("a/b", "open")
 
+    def test_finding_status_update_retries_transient_errors(self):
+        counts = {"calls": 0}
+
+        def handler(rec):
+            if rec["path"] == "/api/findings/f-retry/status":
+                counts["calls"] += 1
+                if counts["calls"] == 1:
+                    return 503, {"Retry-After": "0"}, {"error": "unavailable"}
+                return 200, {}, {"finding_id": "f-retry", "status": "remediated"}
+            return 404, {}, {}
+
+        self.server.state["handler"] = handler
+        c = self.client(max_retries=1)
+        out = c.update_finding_status("f-retry", "remediated")
+        self.assertEqual(out["status"], "remediated")
+        self.assertEqual(counts["calls"], 2)
+
 
 class TestCasesETagIdempotencyAndMigrations(ClientTestCase):
     def test_case_etag_and_idempotency_workflow(self):

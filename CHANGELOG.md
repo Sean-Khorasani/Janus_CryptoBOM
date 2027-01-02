@@ -7,6 +7,11 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- SDK retry hardening: finding status `PUT` updates are treated as
+  HTTP-idempotent for bounded retry purposes in the Go, Python and TypeScript
+  SDKs, so transient 502/503/504 or connection-reset errors are retried safely
+  instead of surfacing as status-0 transport failures (Python/TS/Go unit tests
+  added; docs/SDKS retry rules updated).
 - SOC case server-side pagination (JT-054/JT-053): `GET /api/cases` now
   supports `limit` (1-200, default 50) and `offset` (>=0) with filtered
   `X-Total-Count`, `X-Limit`, `X-Offset` and `X-Next-Offset` headers while

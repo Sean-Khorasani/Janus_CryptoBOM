@@ -697,7 +697,7 @@ func (c *Client) UpdateFindingStatus(ctx context.Context, findingID, status stri
 	}
 	var out FindingStatusResult
 	payload := map[string]string{"status": status}
-	if _, _, err := c.call(ctx, http.MethodPut, "/findings/"+seg+"/status", nil, payload, nil, false, &out); err != nil {
+	if _, _, err := c.call(ctx, http.MethodPut, "/findings/"+seg+"/status", nil, payload, nil, true, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

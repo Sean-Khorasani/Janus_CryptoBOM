@@ -198,6 +198,7 @@ test("findings, cases, ETags, optimistic concurrency and idempotency", async () 
 test("errors, retries, Retry-After and redirect refusal", async () => {
   let calls = 0;
   let failPost = 0;
+  let findingStatusCalls = 0;
   const srv = await startServer(rec => {
     if (rec.path === "/api/health") return { status: 200, body: { ok: true } };
     if (rec.path === "/api/overview") {
@@ -210,6 +211,11 @@ test("errors, retries, Retry-After and redirect refusal", async () => {
     }
     if (rec.path === "/api/findings/f1/status") {
       return { status: 429, headers: { "Retry-After": "1" }, body: { error: "slow down", code: "rate_limited" } };
+    }
+    if (rec.path === "/api/findings/f2/status") {
+      findingStatusCalls++;
+      if (findingStatusCalls === 1) return { status: 503, body: "busy" };
+      return { status: 200, body: { finding_id: "f2", status: "open" } };
     }
     if (rec.path === "/api/cases" && rec.method === "POST") {
       failPost++;
@@ -230,6 +236,10 @@ test("errors, retries, Retry-After and redirect refusal", async () => {
       const c2 = new JanusClient(srv.url, { sleep: async ms => sleeps.push(ms), maxRetries: 1 });
       await c2.updateFindingStatus("f1", "open");
     }, err => err instanceof RateLimitError && err.status === 429 && err.code === "rate_limited" && err.retryAfter === 1);
+    // Idempotent PUT finding-status updates retry transient 503 responses.
+    const findingUpdated = await client.updateFindingStatus("f2", "open");
+    assert.equal(findingUpdated.finding_id, "f2");
+    assert.equal(findingStatusCalls, 2);
     // POST without idempotency is not retried on 503.
     await assert.rejects(() => client.createCase({ title: "x" }), ServerError);
     const before = failPost;
