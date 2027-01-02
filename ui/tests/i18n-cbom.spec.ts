@@ -104,7 +104,7 @@ test("CBOM viewer labels, table headers and pagination follow the selected local
   await expect(page.getByTestId("remediation-progress").first()).toHaveText("۰/۱ یافته اصلاح‌شده");
   await expect(page.getByLabel("جستجوی مؤلفه‌های CBOM")).toHaveAttribute("placeholder", "جستجوی مؤلفه‌ها...");
   await expect(page.getByRole("button", { name: "صفحه بعدی مؤلفه‌ها" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "قبلی" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "صفحه قبلی مؤلفه‌ها" })).toBeVisible();
   await expect(page.getByTestId("components-pagination-summary")).toHaveText("نمایش ۱۳ تا ۱۳ از ۱۳ مؤلفه");
 
   const axeFa = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -122,7 +122,7 @@ test("CBOM viewer labels, table headers and pagination follow the selected local
   await expect(page.getByLabel("Buscar componentes CBOM")).toHaveAttribute("placeholder", "Buscar componentes...");
   await expect(page.getByTestId("components-pagination-summary")).toContainText("Mostrando");
   await expect(page.getByRole("button", { name: "Página siguiente de componentes" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Siguiente" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Página anterior de componentes" })).toBeVisible();
 
   await page.getByTestId("locale-select").selectOption("zh");
   await expect(page.getByRole("heading", { name: "资产清单" })).toBeVisible();
@@ -131,7 +131,7 @@ test("CBOM viewer labels, table headers and pagination follow the selected local
   await expect(page.getByLabel("搜索 CBOM 组件")).toHaveAttribute("placeholder", "搜索组件...");
   await expect(page.getByTestId("components-pagination-summary")).toContainText("显示第");
   await expect(page.getByRole("button", { name: "组件下一页" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "下一页" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "组件上一页" })).toBeVisible();
 });
 
 test("CBOM empty states are localized", async ({ page }) => {

@@ -7,6 +7,20 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Shared findings table and drawer localization (JT-058): translated
+  `FindingsGrid` toolbar, confidence/SLA controls, CSV/CBOM/report actions,
+  saved-views controls and localized saved/applied/deleted/restore messages,
+  bulk triage actions/messages, table headers/status badges/row and history
+  aria labels, usage/AI-verdict badges, pagination summary/controls, empty and
+  error states, and finding-drawer provenance/confidence/section labels and
+  action buttons with 116 new keys across `en`/`fa`/`zh`/`es` plus typed union
+  (using `tf()` interpolation and locale-aware numbers); remediation-blueprint
+  guidance prose remains English. Tests: `ui/tests/i18n-findings.spec.ts`
+  covers en/fa/es/zh toolbar/table/saved-view/drawer rendering, localized
+  saved-view status interpolation, RTL and Persian axe serious/critical zero;
+  existing finding-lifecycle/saved-views/undo/server-pagination specs pass;
+  entry JS 241.3 KB gzip (budget 245 KB) and all JS 257.3 KB (budget 265 KB).
+  Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/CHANGELOG updated.
 - CBOM viewer localization (JT-058): translated the CBOM tab's asset
   inventory and component findings matrix headings, asset mode/date/remediation
   labels, search placeholder/aria label, sortable table headers, empty states,

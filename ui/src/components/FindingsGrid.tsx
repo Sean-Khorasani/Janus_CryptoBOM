@@ -32,14 +32,15 @@ export function SeverityBadge({ severity }: { severity: number }) {
 }
 
 export function UsageContextBadge({ description }: { description: string }) {
+  const { t } = useI18n();
   const desc = (description || "").toLowerCase();
   let label = "";
   let color = "";
   if (desc.includes("usage context: verify") || desc.includes("usage context: parse")) {
-    label = "Verify-Only";
+    label = t("findings.usage_verify_only");
     color = "bg-sky-100 text-sky-800 dark:bg-[#152238] dark:text-[#60a5fa]";
   } else if (desc.includes("usage context: negotiate")) {
-    label = "Negotiation";
+    label = t("findings.usage_negotiation");
     color = "bg-violet-100 text-violet-800 dark:bg-[#1e1338] dark:text-[#a78bfa]";
   }
   if (!label) return null;
@@ -65,21 +66,22 @@ function llmHeaders(): Record<string, string> {
 
 export function VerdictBadge({ v }: { v: FindingVerdict }) {
   const { formatPercent } = useFormat();
+  const { t, tf } = useI18n();
   const key = (v.verdict || "").toLowerCase();
   const styles: Record<string, [string, string]> = {
-    real: ["AI: Real", "bg-[#d33f49] text-white"],
-    confirmed: ["AI: Real", "bg-[#d33f49] text-white"],
-    true_positive: ["AI: Real", "bg-[#d33f49] text-white"],
-    false_positive: ["AI: False-positive", "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]"],
-    "false-positive": ["AI: False-positive", "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]"],
-    abstain: ["AI: Abstain", "bg-[#fef3c7] text-[#78350f] dark:bg-[#2d2010] dark:text-[#fbbf24]"],
+    real: [t("findings.verdict_real"), "bg-[#d33f49] text-white"],
+    confirmed: [t("findings.verdict_real"), "bg-[#d33f49] text-white"],
+    true_positive: [t("findings.verdict_real"), "bg-[#d33f49] text-white"],
+    false_positive: [t("findings.verdict_false_positive"), "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]"],
+    "false-positive": [t("findings.verdict_false_positive"), "bg-[#edf1ea] text-[#4d594f] dark:bg-[#22302a] dark:text-[#6b7e6f]"],
+    abstain: [t("findings.verdict_abstain"), "bg-[#fef3c7] text-[#78350f] dark:bg-[#2d2010] dark:text-[#fbbf24]"],
   };
-  const [label, color] = styles[key] || [`AI: ${v.verdict}`, "bg-sky-100 text-sky-800 dark:bg-[#152238] dark:text-[#60a5fa]"];
+  const [label, color] = styles[key] || [tf("findings.verdict_other", { verdict: v.verdict }), "bg-sky-100 text-sky-800 dark:bg-[#152238] dark:text-[#60a5fa]"];
   const pct = typeof v.confidence === "number" ? ` ${formatPercent(v.confidence, { maximumFractionDigits: 0 })}` : "";
   return (
     <span
       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${color}`}
-      title={v.reasoning ? `${v.reasoning}${v.adjusted_severity ? ` (proposed severity ${v.adjusted_severity})` : ""}` : "LLM verdict (advisory; does not change status)"}
+      title={v.reasoning ? (v.adjusted_severity ? tf("findings.verdict_reason", { reasoning: v.reasoning, severity: v.adjusted_severity }) : v.reasoning) : t("findings.verdict_title")}
     >
       {label}{pct}
     </span>
@@ -281,7 +283,11 @@ interface FindingTableProps {
 }
 
 export function FindingTable({ findings, components, assets = [], statuses, updateStatus, serverPaginated = true }: FindingTableProps) {
-  const { formatDate, formatPercent } = useFormat();
+  const { formatDate, formatNumber, formatPercent } = useFormat();
+  const { t, tf } = useI18n();
+  const findingWord = (count: number) => t(count === 1 ? "findings.finding_singular" : "findings.finding_plural");
+  const statusLabel = (status: string) => t(`status.${status}`, status.replace(/_/g, " "));
+  const requestFailed = t("common.request_failed");
   const [selected, setSelected] = useState<Finding | null>(null);
   const [timelineFindingId, setTimelineFindingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -370,7 +376,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
         .catch((err) => {
           if (cancelled) return;
           if (err instanceof DOMException && err.name === "AbortError") return;
-          setServerError(err instanceof Error ? `Server pagination unavailable: ${err.message}` : "Server pagination unavailable");
+          setServerError(err instanceof Error ? tf("findings.server_pagination_unavailable_detail", { detail: err.message }) : t("findings.server_pagination_unavailable"));
         })
         .finally(() => {
           if (!cancelled) setServerLoading(false);
@@ -463,13 +469,13 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     persistSavedViews(next);
     setSelectedViewId(view.id);
     setViewName("");
-    setViewMsg(existing ? `Updated saved view "${view.name}"` : `Saved view "${view.name}"`);
+    setViewMsg(existing ? tf("findings.view_updated", { name: view.name }) : tf("findings.view_saved", { name: view.name }));
   };
 
   const saveCurrentView = async () => {
     const name = viewName.trim();
     if (!name) {
-      setViewMsg("Enter a view name before saving");
+      setViewMsg(t("findings.view_name_required"));
       return;
     }
     const existing = savedViews.find(v => v.name.toLowerCase() === name.toLowerCase());
@@ -503,21 +509,21 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
           const body = await res.json() as { error?: string };
           if (body?.error) detail = body.error;
         } catch { /* keep status */ }
-        setViewMsg(`Save failed: ${detail}`);
+        setViewMsg(tf("findings.save_failed", { detail }));
         return;
       }
       const saved = parseServerSavedViews([await res.json()])?.[0];
       if (!saved) {
-        setViewMsg("Save failed: invalid server response");
+        setViewMsg(t("findings.save_failed_invalid_response"));
         return;
       }
       const next = [...savedViews.filter(v => v.id !== saved.id && v.name.toLowerCase() !== saved.name.toLowerCase()), saved];
       persistSavedViews(next);
       setSelectedViewId(saved.id);
       setViewName("");
-      setViewMsg(existing ? `Updated saved view "${saved.name}"` : `Saved view "${saved.name}"`);
+      setViewMsg(existing ? tf("findings.view_updated", { name: saved.name }) : tf("findings.view_saved", { name: saved.name }));
     } catch (err) {
-      setViewMsg(`Save failed: ${err instanceof Error ? err.message : "request failed"}`);
+      setViewMsg(tf("findings.save_failed", { detail: err instanceof Error ? err.message : requestFailed }));
     }
   };
 
@@ -531,7 +537,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     setSortCol(view.sortCol);
     setSortDir(view.sortDir);
     setPage(1);
-    setViewMsg(`Applied saved view "${view.name}"`);
+    setViewMsg(tf("findings.view_applied", { name: view.name }));
   };
 
   const deleteSavedView = async () => {
@@ -551,25 +557,25 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             const body = await res.json() as { error?: string };
             if (body?.error) detail = body.error;
           } catch { /* keep status */ }
-          setViewMsg(`Delete failed: ${detail}`);
+          setViewMsg(tf("findings.delete_failed", { detail }));
           return;
         }
       } catch (err) {
-        setViewMsg(`Delete failed: ${err instanceof Error ? err.message : "request failed"}`);
+        setViewMsg(tf("findings.delete_failed", { detail: err instanceof Error ? err.message : requestFailed }));
         return;
       }
     }
     persistSavedViews(savedViews.filter(v => v.id !== view.id));
     setSelectedViewId("");
-    setViewMsg(`Deleted saved view "${view.name}"`);
+    setViewMsg(tf("findings.view_deleted", { name: view.name }));
   };
 
   const recordUndo = (entries: UndoEntry[], bulk: boolean) => {
     if (entries.length === 0) return;
     setUndoState({
       label: bulk
-        ? `Updated ${entries.length} finding${entries.length === 1 ? "" : "s"}`
-        : `Updated "${entries[0].title}"`,
+        ? tf("findings.updated_bulk_label", { count: formatNumber(entries.length), findings: findingWord(entries.length) })
+        : tf("findings.updated_single_label", { title: entries[0].title }),
       bulk,
       entries,
     });
@@ -596,16 +602,16 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
           body: JSON.stringify(state.entries.map(e => ({ finding_id: e.findingId, status: e.previous }))),
         });
         if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
-        setBulkMsg(`Restored previous status for ${state.entries.length} finding${state.entries.length === 1 ? "" : "s"}.`);
+        setBulkMsg(tf("findings.restored_bulk", { count: formatNumber(state.entries.length), findings: findingWord(state.entries.length) }));
         setServerReload(v => v + 1);
       } catch (e) {
-        setBulkMsg(`Undo failed: ${e instanceof Error ? e.message : "request failed"}`);
+        setBulkMsg(tf("findings.undo_failed", { detail: e instanceof Error ? e.message : requestFailed }));
       }
       return;
     }
     const entry = state.entries[0];
     updateStatus(entry.findingId, entry.previous);
-    setViewMsg(`Restored "${entry.title}" to ${entry.previous.replace(/_/g, " ")}`);
+    setViewMsg(tf("findings.view_restored", { title: entry.title, status: statusLabel(entry.previous) }));
   };
 
   const currentSelected = useMemo(() => {
@@ -728,7 +734,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
       };
     });
     setBulkBusy(true);
-    setBulkMsg(`Applying “${status.replace("-", " ")}” to ${ids.length} finding${ids.length === 1 ? "" : "s"}…`);
+    setBulkMsg(tf("findings.applying_bulk", { status: statusLabel(status), count: formatNumber(ids.length), findings: findingWord(ids.length) }));
     try {
       const res = await fetch("/api/findings/bulk-update", {
         method: "POST",
@@ -740,12 +746,12 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
       const out = await res.json() as { updated: number; failed: number };
       // The endpoint persists + broadcasts a finding_status WS event per item;
       // the dashboard reconciles from that / the next poll (no double write here).
-      setBulkMsg(`Updated ${out.updated} finding${out.updated === 1 ? "" : "s"}${out.failed ? `, ${out.failed} failed` : ""}.`);
+      setBulkMsg(tf("findings.updated_result", { count: formatNumber(out.updated), findings: findingWord(out.updated), failed: out.failed ? tf("findings.failed_suffix", { count: formatNumber(out.failed) }) : "" }));
       if (out.updated > 0) recordUndo(previousEntries, true);
       setServerReload(v => v + 1);
       setSelectedIds(new Set());
     } catch (e) {
-      setBulkMsg(`Bulk update failed: ${e instanceof Error ? e.message : "request failed"}`);
+      setBulkMsg(tf("findings.bulk_failed", { detail: e instanceof Error ? e.message : requestFailed }));
     } finally {
       setBulkBusy(false);
     }
@@ -755,7 +761,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
     const ids = Array.from(selectedIds);
     if (ids.length === 0 || analyzing) return;
     setAnalyzing(true);
-    setAnalyzeMsg(`Submitting ${ids.length} finding${ids.length === 1 ? "" : "s"} for AI analysis…`);
+    setAnalyzeMsg(tf("findings.submitting_ai", { count: formatNumber(ids.length), findings: findingWord(ids.length) }));
     try {
       const res = await fetch("/api/llm/analyze/batch", { method: "POST", headers: llmHeaders(), body: JSON.stringify({ finding_ids: ids }) });
       if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
@@ -765,14 +771,14 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
         const s = await fetch(`/api/llm/batches/${batch_id}`, { headers: llmHeaders() });
         if (!s.ok) break;
         const st = await s.json();
-        setAnalyzeMsg(`Analyzing… ${st.completed}/${st.total} done${st.failed ? `, ${st.failed} failed` : ""}${st.skipped ? `, ${st.skipped} already analyzed` : ""}`);
+        setAnalyzeMsg(tf("findings.analyzing_progress", { completed: st.completed, total: st.total, failed: st.failed ? tf("findings.failed_suffix", { count: st.failed }) : "", skipped: st.skipped ? tf("findings.skipped_suffix", { count: st.skipped }) : "" }));
         if (st.done) break;
       }
       await Promise.all(ids.map(fetchVerdict));
-      setAnalyzeMsg(`AI analysis complete for ${ids.length} finding${ids.length === 1 ? "" : "s"}. Verdicts are advisory — they never change status automatically.`);
+      setAnalyzeMsg(tf("findings.ai_complete", { count: formatNumber(ids.length), findings: findingWord(ids.length) }));
       setSelectedIds(new Set());
     } catch (e) {
-      setAnalyzeMsg(`AI analysis failed: ${e instanceof Error ? e.message : "request failed"}`);
+      setAnalyzeMsg(tf("findings.ai_failed", { detail: e instanceof Error ? e.message : requestFailed }));
     } finally {
       setAnalyzing(false);
     }
@@ -788,7 +794,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
         const data = await res.json();
         exportFindings = Array.isArray(data) ? data : [];
       } catch (err) {
-        setServerError(err instanceof Error ? `CSV export failed: ${err.message}` : "CSV export failed");
+        setServerError(err instanceof Error ? tf("findings.csv_failed_detail", { detail: err.message }) : t("findings.csv_failed"));
         return;
       }
     }
@@ -843,25 +849,25 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
           <input
             type="text"
             className="search-bar w-80 rounded-md border border-[#dfe5dc] px-3 py-1.5 text-sm placeholder-[#697469] focus:border-[#2f6fed] focus:outline-none dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9] dark:placeholder-[#6b7e6f]"
-            placeholder="Search findings..."
+            placeholder={t("findings.search_placeholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             data-testid="search-input"
-            aria-label="Search findings"
+            aria-label={t("findings.search_aria")}
           />
         </div>
 
         <div className="flex items-center gap-2">
           {/* UX-003 SLA-breach filter */}
           <label className="flex items-center gap-1 text-xs text-[#4d594f] dark:text-[#8fa991]">
-            Min confidence
+            {t("findings.min_confidence")}
             <select
-              aria-label="Minimum finding confidence"
+              aria-label={t("findings.min_confidence_aria")}
               value={minConfidence}
               onChange={event => setMinConfidence(Number(event.target.value) || 0)}
               className="h-9 rounded border border-[#dfe5dc] bg-white px-2 text-xs text-[#4d594f] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f]"
             >
-              <option value={0}>Any</option>
+              <option value={0}>{t("findings.any")}</option>
               <option value={0.5}>50%</option>
               <option value={0.7}>70%</option>
               <option value={0.85}>85%</option>
@@ -872,14 +878,14 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             onClick={() => setSlaOnly((v) => !v)}
             disabled={!slaOnly && slaBreachIds.size === 0}
             aria-pressed={slaOnly}
-            title={slaBreachIds.size === 0 ? "No SLA-breached findings" : "Show only findings past their remediation due date"}
+            title={slaBreachIds.size === 0 ? t("findings.no_sla_breached") : t("findings.sla_filter_title")}
             className={`h-9 px-3 rounded border text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed ${
               slaOnly
                 ? "border-[#efb7a5] bg-[#fff4ee] text-[#8b2d16] dark:border-[#f87171] dark:bg-[#2d1518] dark:text-[#f87171]"
                 : "border-[#dfe5dc] bg-white text-[#4d594f] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
             }`}
           >
-            SLA breached{slaBreachIds.size > 0 ? ` (${slaBreachIds.size})` : ""}
+            {t("findings.sla_breached")}{slaBreachIds.size > 0 ? tf("findings.count_suffix", { count: formatNumber(slaBreachIds.size) }) : ""}
           </button>
           <button
             onClick={() => void downloadCSV()}
@@ -887,9 +893,9 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             disabled={totalCount === 0}
             className="h-9 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
             type="button"
-            aria-label="Download Findings CSV"
+            aria-label={t("findings.download_csv")}
           >
-            Download Findings CSV
+            {t("findings.download_csv")}
           </button>
           <button
             onClick={downloadJSON}
@@ -897,17 +903,17 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             disabled={!components || components.length === 0}
             className="h-9 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
             type="button"
-            aria-label="Download CBOM JSON"
+            aria-label={t("findings.download_json")}
           >
-            Download CBOM JSON
+            {t("findings.download_json")}
           </button>
           <button
             type="button"
             onClick={() => void openAuthenticatedResource("/api/report.html", "text/html")}
             className="flex h-9 items-center justify-center px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
-            aria-label="Open HTML Report (opens in new tab)"
+            aria-label={t("findings.open_html_report_aria")}
           >
-            Open HTML Report
+            {t("findings.open_html_report")}
           </button>
         </div>
       </div>
@@ -915,17 +921,17 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
       <div
         className="flex flex-wrap items-center gap-2 rounded-md border border-[#dfe5dc] bg-white px-3 py-2 text-xs dark:border-[#2a3a30] dark:bg-[#1a2620]"
         role="region"
-        aria-label="Saved finding views"
+        aria-label={t("findings.saved_views_region")}
       >
-        <label className="font-medium" htmlFor="saved-view-select">Saved views</label>
+        <label className="font-medium" htmlFor="saved-view-select">{t("findings.saved_views")}</label>
         <select
           id="saved-view-select"
-          aria-label="Saved views"
+          aria-label={t("findings.saved_views")}
           value={selectedViewId}
           onChange={event => applySavedView(event.target.value)}
           className="h-8 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
         >
-          <option value="">Select a saved view...</option>
+          <option value="">{t("findings.select_saved_view")}</option>
           {savedViews.map(view => (
             <option key={view.id} value={view.id}>{view.name}</option>
           ))}
@@ -934,28 +940,28 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
           type="button"
           onClick={() => void deleteSavedView()}
           disabled={!selectedViewId || !canManage}
-          title={!canManage ? "Operator or admin role required to delete shared views" : undefined}
+          title={!canManage ? t("findings.delete_view_permission") : undefined}
           className="h-8 rounded border border-[#dfe5dc] bg-white px-2 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]"
         >
-          Delete view
+          {t("findings.delete_view")}
         </button>
         <span className="mx-1 h-4 w-px bg-[#dfe5dc] dark:bg-[#2a3a30]" aria-hidden="true" />
         <input
-          aria-label="Saved view name"
+          aria-label={t("findings.saved_view_name_aria")}
           value={viewName}
           maxLength={64}
           onChange={event => setViewName(event.target.value)}
-          placeholder="View name"
+          placeholder={t("findings.view_name_placeholder")}
           className="h-8 w-40 rounded border border-[#dfe5dc] bg-white px-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210] dark:text-[#e8ede9]"
         />
         <button
           type="button"
           onClick={() => void saveCurrentView()}
           disabled={!canManage}
-          title={!canManage ? "Operator or admin role required to save shared views" : undefined}
+          title={!canManage ? t("findings.save_view_permission") : undefined}
           className="h-8 rounded border border-[#dfe5dc] bg-white px-2 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]"
         >
-          Save current view
+          {t("findings.save_current_view")}
         </button>
         {viewMsg && <span role="status" className="text-[#4d594f] dark:text-[#8fa991]">{viewMsg}</span>}
       </div>
@@ -963,17 +969,17 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
       {/* Bulk triage toolbar. Selection + status actions are available to
           operator/admin (UX-002); the AI button additionally requires LLM enabled (LLM-022). */}
       {canManage && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-[#dfe5dc] bg-[#f7f8f5] px-3 py-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]" role="region" aria-label="Bulk actions on findings">
-          <span className="font-semibold">{selectedIds.size} selected</span>
-          <button type="button" onClick={selectAllCritical} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">Select all critical</button>
-          <button type="button" onClick={selectAllVisible} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">Select page</button>
-          <button type="button" onClick={() => setSelectedIds(new Set())} disabled={selectedIds.size === 0} className="rounded px-2 py-1 font-medium text-[#697469] hover:underline disabled:opacity-40 dark:text-[#8fa991]">Clear</button>
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-[#dfe5dc] bg-[#f7f8f5] px-3 py-2 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]" role="region" aria-label={t("findings.bulk_region")}>
+          <span className="font-semibold">{tf("findings.selected_count", { count: formatNumber(selectedIds.size) })}</span>
+          <button type="button" onClick={selectAllCritical} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">{t("findings.select_all_critical")}</button>
+          <button type="button" onClick={selectAllVisible} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">{t("findings.select_page")}</button>
+          <button type="button" onClick={() => setSelectedIds(new Set())} disabled={selectedIds.size === 0} className="rounded px-2 py-1 font-medium text-[#697469] hover:underline disabled:opacity-40 dark:text-[#8fa991]">{t("findings.clear")}</button>
 
           <span className="mx-1 h-4 w-px bg-[#dfe5dc] dark:bg-[#2a3a30]" aria-hidden="true" />
-          <span className="text-[#697469] dark:text-[#8fa991]">Apply to selected:</span>
-          <button type="button" onClick={() => void bulkSetStatus("accepted_risk")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">Accept risk</button>
-          <button type="button" onClick={() => void bulkSetStatus("remediated")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">Mark remediated</button>
-          <button type="button" onClick={() => void bulkSetStatus("false_positive")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">False positive</button>
+          <span className="text-[#697469] dark:text-[#8fa991]">{t("findings.apply_to_selected")}</span>
+          <button type="button" onClick={() => void bulkSetStatus("accepted_risk")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">{t("findings.accept_risk")}</button>
+          <button type="button" onClick={() => void bulkSetStatus("remediated")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">{t("findings.mark_remediated")}</button>
+          <button type="button" onClick={() => void bulkSetStatus("false_positive")} disabled={selectedIds.size === 0 || bulkBusy} className="rounded border border-[#dfe5dc] bg-white px-2 py-1 font-medium hover:bg-[#edf1ea] disabled:opacity-40 dark:border-[#2a3a30] dark:bg-[#1a2620] dark:hover:bg-[#22302a]">{t("findings.false_positive")}</button>
           {bulkMsg && <span className="text-[#4d594f] dark:text-[#8fa991]" role="status">{bulkMsg}</span>}
 
           {canAnalyze && (
@@ -985,7 +991,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                 disabled={selectedIds.size === 0 || analyzing}
                 className="rounded bg-[#2f6fed] px-3 py-1 font-semibold text-white hover:bg-[#2560d0] disabled:opacity-50"
               >
-                {analyzing ? "Analyzing…" : `Analyze selected with AI${selectedIds.size ? ` (${selectedIds.size})` : ""}`}
+                {analyzing ? t("findings.analyzing") : `${t("findings.analyze_selected")}${selectedIds.size ? tf("findings.count_suffix", { count: formatNumber(selectedIds.size) }) : ""}`}
               </button>
               {analyzeMsg && <span className="text-[#4d594f] dark:text-[#8fa991]" role="status">{analyzeMsg}</span>}
             </>
@@ -1007,7 +1013,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                 <th className="py-2 pr-2" scope="col">
                   <input
                     type="checkbox"
-                    aria-label="Select all visible findings"
+                    aria-label={t("findings.select_all_visible_aria")}
                     checked={paginatedFindings.length > 0 && paginatedFindings.every(f => selectedIds.has(f.finding_id))}
                     onChange={e => e.target.checked ? selectAllVisible() : setSelectedIds(new Set())}
                   />
@@ -1024,10 +1030,10 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                 scope="col"
                 aria-sort={sortCol === "severity" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
               >
-                Severity {sortCol === "severity" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
+                {t("label.severity")} {sortCol === "severity" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
               </th>
-              <th className="py-2 pr-3" scope="col">Finding</th>
-              <th className="py-2 pr-3" scope="col">Asset</th>
+              <th className="py-2 pr-3" scope="col">{t("findings.column_finding")}</th>
+              <th className="py-2 pr-3" scope="col">{t("findings.column_asset")}</th>
               <th
                 onClick={() => handleSort("algorithm")}
                 className={`py-2 pr-3 cursor-pointer select-none hover:text-[#17211c] dark:hover:text-[#e8ede9] ${
@@ -1039,10 +1045,10 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                 scope="col"
                 aria-sort={sortCol === "algorithm" ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
               >
-                Algorithm {sortCol === "algorithm" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
+                {t("label.algorithm")} {sortCol === "algorithm" ? (sortDir === "asc" ? <ChevronUp size={12} className="inline" /> : <ChevronDown size={12} className="inline" />) : null}
               </th>
-              <th className="py-2 pr-3" scope="col">Rule</th>
-              <th className="py-2" scope="col"><span className="sr-only">History</span></th>
+              <th className="py-2 pr-3" scope="col">{t("findings.column_rule")}</th>
+              <th className="py-2" scope="col"><span className="sr-only">{t("findings.column_history")}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -1070,7 +1076,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                     <td className="py-2 pr-2" onClick={e => e.stopPropagation()}>
                       <input
                         type="checkbox"
-                        aria-label={`Select ${finding.title}`}
+                        aria-label={tf("findings.select_finding_aria", { title: finding.title })}
                         checked={selectedIds.has(finding.finding_id)}
                         onChange={() => toggleSelect(finding.finding_id)}
                       />
@@ -1086,15 +1092,15 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                           setSelected(finding);
                         }}
                         className="text-left font-medium hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[#17211c] dark:text-[#e8ede9]"
-                        aria-label={`Open finding ${finding.title}, severity ${finding.severity}`}
+                        aria-label={tf("findings.open_finding_aria", { title: finding.title, severity: finding.severity })}
                       >
                         {finding.title}
                       </button>
                       <UsageContextBadge description={finding.description} />
                       {verdicts[finding.finding_id] && <VerdictBadge v={verdicts[finding.finding_id]} />}
-                      {status === "accepted_risk" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">Accepted</span>}
-                      {status === "false_positive" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">False Positive</span>}
-                      {status === "remediated" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">Remediated</span>}
+                      {status === "accepted_risk" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">{t("findings.badge_accepted")}</span>}
+                      {status === "false_positive" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">{t("action.false_positive")}</span>}
+                      {status === "remediated" && <span className="badge bg-[#edf1ea] text-[#4d594f] text-xs px-2 py-0.5 rounded font-medium dark:bg-[#22302a] dark:text-[#6b7e6f]">{t("action.remediated")}</span>}
                     </div>
                     <div className="max-w-[420px] truncate text-xs text-[#697469] dark:text-[#8fa991]">{finding.description}</div>
                     {filePath && (
@@ -1104,7 +1110,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                     )}
                   </td>
                   <td className="py-2 pr-3 max-w-[240px] truncate dark:text-[#8fa991]">{finding.asset_ref}</td>
-                  <td className="py-2 pr-3 dark:text-[#e8ede9]">{finding.algorithm || "unknown"}</td>
+                  <td className="py-2 pr-3 dark:text-[#e8ede9]">{finding.algorithm || t("findings.unknown")}</td>
                   <td className="py-2 pr-3 font-mono text-xs dark:text-[#8fa991]">{finding.policy_rule_id}</td>
                   <td className="py-2">
                     <button
@@ -1114,8 +1120,8 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                         setTimelineFindingId(finding.finding_id);
                       }}
                       className="flex h-7 w-7 items-center justify-center rounded border border-[#dfe5dc] bg-white text-[#697469] hover:bg-[#edf1ea] hover:text-[#17211c] dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a] dark:hover:text-[#e8ede9]"
-                      aria-label={`View history for finding ${finding.title}`}
-                      title="View history"
+                      aria-label={tf("findings.view_history_aria", { title: finding.title })}
+                      title={t("findings.view_history_title")}
                     >
                       <Clock size={13} aria-hidden="true" />
                     </button>
@@ -1126,13 +1132,13 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
           </tbody>
         </table>
       </div>
-      {totalCount === 0 && <Empty label="No findings found" />}
+      {totalCount === 0 && <Empty label={t("findings.no_findings")} />}
 
       {totalCount > 0 && (
         <div className="flex items-center justify-between border-t border-[#dfe5dc] pt-4 mt-4 dark:border-[#2a3a30]">
           <span className="text-xs text-[#697469] dark:text-[#8fa991]" data-testid="findings-pagination-summary">
-            Showing {shownStart} to {shownEnd} of {totalCount} findings
-            {serverMode && serverLoading ? " (loading…)" : ""}
+            {tf("findings.pagination_summary", { start: formatNumber(shownStart), end: formatNumber(shownEnd), total: formatNumber(totalCount) })}
+            {serverMode && serverLoading ? t("cbom.loading_suffix") : ""}
           </span>
           <div className="flex gap-2">
             <button
@@ -1141,9 +1147,9 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
               data-action="prev-page"
               className="h-8 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
               type="button"
-              aria-label="Previous page"
+              aria-label={t("findings.previous_page_aria")}
             >
-              Previous
+              {t("cbom.previous")}
             </button>
             <button
               onClick={() => setPage(p => Math.min(totalPages, p + 1))}
@@ -1151,9 +1157,9 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
               data-action="next-page"
               className="h-8 px-3 rounded border border-[#dfe5dc] bg-white text-xs font-medium text-[#4d594f] hover:bg-[#edf1ea] disabled:opacity-50 disabled:cursor-not-allowed dark:border-[#2a3a30] dark:bg-[#1a2620] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
               type="button"
-              aria-label="Next page"
+              aria-label={t("findings.next_page_aria")}
             >
-              Next
+              {t("cbom.next")}
             </button>
           </div>
         </div>
@@ -1182,7 +1188,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                   onClick={() => setSelected(null)}
                   className="p-1 rounded-md text-[#4d594f] hover:bg-[#edf1ea] dark:text-[#6b7e6f] dark:hover:bg-[#22302a]"
                   type="button"
-                  aria-label="Close finding drawer"
+                  aria-label={t("findings.drawer_close_aria")}
                 >
                   <X size={20} aria-hidden="true" />
                 </button>
@@ -1190,50 +1196,50 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
 
               <div className="space-y-4 flex-1">
                 <div className="rounded border border-[#dfe5dc] bg-[#f7f8f5] p-3 text-xs dark:border-[#2a3a30] dark:bg-[#0d1210]">
-                  <div className="mb-2 font-semibold uppercase tracking-wider text-[#697469] dark:text-[#8fa991]">Scan Provenance</div>
+                  <div className="mb-2 font-semibold uppercase tracking-wider text-[#697469] dark:text-[#8fa991]">{t("findings.scan_provenance")}</div>
                   <div className="grid grid-cols-2 gap-2">
-                    <div><strong>Agent:</strong> {currentSelectedAgent?.hostname || currentSelected.hostname || currentSelected.host_uuid}</div>
-                    <div><strong>Agent version:</strong> {currentSelectedAgent?.agent_version || currentSelected.agent_version || "unknown"}</div>
-                    <div><strong>OS:</strong> {currentSelectedAgent ? `${currentSelectedAgent.os_name} ${currentSelectedAgent.os_version}` : "unknown"}</div>
-                    <div><strong>IP / DNS:</strong> {currentSelectedAgent?.observed_ip || "unknown"} / {currentSelectedAgent?.dns_name || "unknown"}</div>
-                    <div><strong>Scan ID:</strong> <span className="font-mono">{currentSelected.telemetry_id || currentSelectedAgent?.last_scan_id || "unknown"}</span></div>
-                    <div><strong>Observed:</strong> {formatDate(currentSelected.scan_finished || currentSelected.created_at, "n/a")}</div>
+                    <div><strong>{t("findings.provenance_agent")}</strong> {currentSelectedAgent?.hostname || currentSelected.hostname || currentSelected.host_uuid}</div>
+                    <div><strong>{t("findings.provenance_agent_version")}</strong> {currentSelectedAgent?.agent_version || currentSelected.agent_version || t("findings.unknown")}</div>
+                    <div><strong>{t("findings.provenance_os")}</strong> {currentSelectedAgent ? `${currentSelectedAgent.os_name} ${currentSelectedAgent.os_version}` : t("findings.unknown")}</div>
+                    <div><strong>{t("findings.provenance_ip_dns")}</strong> {currentSelectedAgent?.observed_ip || t("findings.unknown")} / {currentSelectedAgent?.dns_name || t("findings.unknown")}</div>
+                    <div><strong>{t("findings.provenance_scan_id")}</strong> <span className="font-mono">{currentSelected.telemetry_id || currentSelectedAgent?.last_scan_id || t("findings.unknown")}</span></div>
+                    <div><strong>{t("findings.provenance_observed")}</strong> {formatDate(currentSelected.scan_finished || currentSelected.created_at, "n/a")}</div>
                   </div>
                 </div>
                 <div>
-                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">Impacted Asset</span>
+                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">{t("findings.impacted_asset")}</span>
                   <span className="font-mono text-sm block bg-[#f7f8f5] p-2 rounded border border-[#dfe5dc] max-w-full overflow-x-auto dark:bg-[#0d1210] dark:border-[#2a3a30] dark:text-[#e8ede9]">{currentSelected.asset_ref}</span>
                 </div>
 
                 {currentSelectedFilePath && (
                   <div>
-                    <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">Source File Path</span>
+                    <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">{t("findings.source_file_path")}</span>
                     <span className="font-mono text-sm block bg-[#f7f8f5] p-2 rounded border border-[#dfe5dc] max-w-full overflow-x-auto text-[#11845b] dark:bg-[#0d1210] dark:border-[#2a3a30] dark:text-[#3da06a]">{currentSelectedFilePath}</span>
                   </div>
                 )}
 
                 <div>
-                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">Algorithm Observed</span>
-                  <span className="font-medium text-sm dark:text-[#e8ede9]">{currentSelected.algorithm || "unknown"}</span>
+                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">{t("findings.algorithm_observed")}</span>
+                  <span className="font-medium text-sm dark:text-[#e8ede9]">{currentSelected.algorithm || t("findings.unknown")}</span>
                 </div>
 
                 <div>
-                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">Scanner Confidence Rating</span>
+                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">{t("findings.scanner_confidence")}</span>
                   <div className="flex items-center gap-2">
                     <span className="font-medium text-sm dark:text-[#e8ede9]" data-testid="confidence-rating">
                       {formatPercent(currentSelected.confidence || 0.82, { maximumFractionDigits: 0 })}
                     </span>
                     {currentSelected.confidence && currentSelected.confidence >= 0.85 ? (
                       <span className="inline-block rounded bg-green-100 text-green-800 text-[10px] px-1.5 py-0.5 font-semibold dark:bg-[#0f2a1a] dark:text-[#4ade80]">
-                        AST-Aware (High Confidence)
+                        {t("findings.confidence_high")}
                       </span>
                     ) : currentSelected.confidence && currentSelected.confidence >= 0.5 ? (
                       <span className="inline-block rounded bg-sky-100 text-sky-800 text-[10px] px-1.5 py-0.5 font-semibold dark:bg-[#152238] dark:text-[#60a5fa]">
-                        Context-Adjusted (Medium Confidence)
+                        {t("findings.confidence_medium")}
                       </span>
                     ) : (
                       <span className="inline-block rounded bg-amber-100 text-amber-800 text-[10px] px-1.5 py-0.5 font-semibold dark:bg-[#2d2010] dark:text-[#fbbf24]">
-                        Regex/Pattern (Low Confidence)
+                        {t("findings.confidence_low")}
                       </span>
                     )}
                   </div>
@@ -1241,16 +1247,16 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                 </div>
 
                 <div>
-                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">Telemetry Context</span>
+                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-1 dark:text-[#8fa991]">{t("findings.telemetry_context")}</span>
                   <p className="text-sm text-[#4d594f] mt-1 dark:text-[#6b7e6f]">{currentSelected.description}</p>
                 </div>
 
                 <div className="border-t border-[#dfe5dc] pt-4 dark:border-[#2a3a30]">
-                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-2 dark:text-[#8fa991]">Remediation Blueprint</span>
+                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-2 dark:text-[#8fa991]">{t("findings.remediation_blueprint")}</span>
                   <div className="bg-[#eef2ec] border border-[#cbd5c7] rounded-md p-3 text-sm font-medium mb-3 text-[#17211c] dark:bg-[#22302a] dark:border-[#2a3a30] dark:text-[#e8ede9]">
                     {resolution.recommendation}
                   </div>
-                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-2 dark:text-[#8fa991]">Resolution Steps</span>
+                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-2 dark:text-[#8fa991]">{t("findings.resolution_steps")}</span>
                   <ul className="list-disc pl-5 text-sm text-[#4d594f] space-y-2 dark:text-[#6b7e6f]">
                     {resolution.steps.map((step, idx) => (
                       <li key={idx}>{step}</li>
@@ -1259,7 +1265,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                 </div>
 
                 <div>
-                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-2 dark:text-[#8fa991]">Remediation Example</span>
+                  <span className="block text-xs font-semibold text-[#697469] uppercase tracking-wider mb-2 dark:text-[#8fa991]">{t("findings.remediation_example")}</span>
                   <pre className="bg-[#17211c] text-white p-3 rounded-md font-mono text-xs overflow-x-auto leading-relaxed dark:bg-[#0d1210]">
                     <code>{resolution.code}</code>
                   </pre>
@@ -1273,36 +1279,36 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
                     data-action="accept-risk"
                     className="h-9 px-3 rounded bg-amber-500 text-white text-xs font-medium hover:bg-amber-600"
                     type="button"
-                    aria-label="Accept risk for this finding"
+                    aria-label={t("findings.accept_risk_aria")}
                   >
-                    Accept Risk
+                    {t("action.accept_risk")}
                   </button>
                   <button
                     onClick={() => applyStatus(currentSelected, "false_positive")}
                     data-action="false-positive"
                     className="h-9 px-3 rounded bg-blue-500 text-white text-xs font-medium hover:bg-blue-600"
                     type="button"
-                    aria-label="Mark finding as false positive"
+                    aria-label={t("findings.mark_false_positive_aria")}
                   >
-                    Mark False Positive
+                    {t("findings.mark_false_positive")}
                   </button>
                   <button
                     onClick={() => applyStatus(currentSelected, "remediated")}
                     data-action="remediated"
                     className="h-9 px-3 rounded bg-[#11845b] text-white text-xs font-medium hover:bg-[#159a6b] dark:bg-[#0e6b4a] dark:hover:bg-[#0d8055]"
                     type="button"
-                    aria-label="Mark finding as remediated"
+                    aria-label={t("findings.mark_remediated_aria")}
                   >
-                    Mark Remediated
+                    {t("findings.mark_remediated_button")}
                   </button>
                 </div>
                 <button
                   onClick={() => setSelected(null)}
                   className="h-9 px-4 rounded bg-[#17211c] text-white text-sm font-medium hover:bg-[#25322b] dark:bg-[#2a3a32] dark:hover:bg-[#3a4a42]"
                   type="button"
-                  aria-label="Close blueprint"
+                  aria-label={t("findings.close_blueprint_aria")}
                 >
-                  Close Blueprint
+                  {t("findings.close_blueprint")}
                 </button>
               </div>
             </div>
@@ -1323,7 +1329,7 @@ export function FindingTable({ findings, components, assets = [], statuses, upda
             data-action="undo-last-triage"
             className="rounded border border-[#dfe5dc] bg-[#f7f8f5] px-2 py-1 font-semibold hover:bg-[#edf1ea] dark:border-[#2a3a30] dark:bg-[#0d1210] dark:hover:bg-[#22302a]"
           >
-            Undo
+            {t("findings.undo")}
           </button>
         </div>
       )}
