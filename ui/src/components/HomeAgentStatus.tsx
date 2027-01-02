@@ -127,13 +127,13 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
     setConfig(editable);
     setSavedConfig(structuredClone(editable));
     setConfigSchema(schema);
-    setConfigStatus(configResponse.ok && schema ? "" : "Configuration metadata could not be loaded; Apply is unavailable.");
+    setConfigStatus(configResponse.ok && schema ? "" : t("config.metadata_unavailable"));
     if (policyResponse.ok) setPolicies((await policyResponse.json()).available || []);
   };
 
   const saveConfig = async () => {
     if (!configAgent || !config || !configSchema) {
-      setConfigStatus("Configuration cannot be applied until server validation metadata is available.");
+      setConfigStatus(t("config.validation_unavailable"));
       return;
     }
     const list = (value: string) => value.split(",").map(item => item.trim()).filter(Boolean);
@@ -144,10 +144,10 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
     const intervalLimits = configSchema.limits.scan_interval_seconds;
     const byteLimits = configSchema.limits.scan_bytes;
     if (scanRoots.length === 0 || interval < intervalLimits.min || interval > intervalLimits.max || sourceBytes < byteLimits.min || sourceBytes > byteLimits.max || binaryBytes < byteLimits.min || binaryBytes > byteLimits.max) {
-      setConfigStatus(`Validation failed: provide scan roots; interval ${intervalLimits.min}-${intervalLimits.max} seconds; size limits ${byteLimits.min}-${byteLimits.max} bytes.`);
+      setConfigStatus(tf("config.validation_failed", { minInterval: formatNumber(intervalLimits.min), maxInterval: formatNumber(intervalLimits.max), minBytes: formatNumber(byteLimits.min), maxBytes: formatNumber(byteLimits.max) }));
       return;
     }
-    setConfigStatus("Applying configuration...");
+    setConfigStatus(t("config.applying"));
     const response = await fetch(`/api/agents/${encodeURIComponent(configAgent.host_uuid)}/config`, {
       method: "PUT",
       headers: authHeaders({ "content-type": "application/json" }),
@@ -163,7 +163,7 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
       })
     });
     if (!response.ok) {
-      setConfigStatus(`Configuration failed: ${response.status} ${await response.text()}`);
+      setConfigStatus(tf("config.failed", { status: response.status, body: await response.text() }));
       return;
     }
     const stored = await response.json().catch(() => null);
@@ -178,24 +178,24 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
     setConfig((previous: any) => ({ ...previous, ...metadata }));
     setSavedConfig((previous: any) => previous ? { ...previous, ...metadata } : previous);
     setConfigStatus(stored?.version
-      ? `Configuration version ${stored.version} applied; waiting for agent acknowledgement.`
-      : "Configuration applied successfully; the agent will use it before the next scan.");
-    setCommandState(previous => ({ ...previous, [configAgent.host_uuid]: "Configuration applied; effective before the next scan" }));
+      ? tf("config.version_applied_pending", { version: formatNumber(stored.version) })
+      : t("config.applied_success"));
+    setCommandState(previous => ({ ...previous, [configAgent.host_uuid]: t("config.applied_effective") }));
   };
 
   const rollbackConfig = async () => {
     if (!configAgent) return;
-    setConfigStatus("Rolling back to local agent configuration...");
+    setConfigStatus(t("config.rolling_back"));
     const response = await fetch(`/api/agents/${encodeURIComponent(configAgent.host_uuid)}/config`, {
       method: "DELETE",
       headers: authHeaders()
     });
     if (!response.ok) {
-      setConfigStatus(`Rollback failed: ${response.status} ${await response.text()}`);
+      setConfigStatus(tf("config.rollback_failed", { status: response.status, body: await response.text() }));
       return;
     }
-    setConfigStatus("Server override cleared. The agent restores its local janus-agent.toml on the next config poll.");
-    setCommandState(previous => ({ ...previous, [configAgent.host_uuid]: "Rolled back to local agent configuration" }));
+    setConfigStatus(t("config.override_cleared"));
+    setCommandState(previous => ({ ...previous, [configAgent.host_uuid]: t("config.rolled_back_local") }));
   };
 
   // While a saved config version is ahead of the version the agent last
@@ -225,8 +225,8 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
           setSavedConfig((previous: any) => previous ? { ...previous, ...metadata } : previous);
           if ((latest.applied_version || 0) >= (latest.version || 0)) {
             setConfigStatus(latest.last_error
-              ? `Agent rejected version ${latest.version}: ${latest.last_error}`
-              : `Agent acknowledged configuration version ${latest.version}.`);
+              ? tf("config.rejected", { version: formatNumber(latest.version), error: latest.last_error })
+              : tf("config.acknowledged", { version: formatNumber(latest.version) }));
             return;
           }
         }
@@ -235,7 +235,7 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
       }
       if (cancelled) return;
       if (attempts >= 20) {
-        setConfigStatus(`Configuration version ${configVersion} saved; agent has not acknowledged it yet.`);
+        setConfigStatus(tf("config.not_acknowledged", { version: formatNumber(configVersion) }));
         return;
       }
       window.setTimeout(poll, 3000);
@@ -247,7 +247,7 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
   const restoreConfig = () => {
     if (!savedConfig) return;
     setConfig(structuredClone(savedConfig));
-    setConfigStatus("Configuration restored to last saved values.");
+    setConfigStatus(t("config.restored"));
   };
 
   const downloadReport = async (asset: Asset) => {
@@ -367,42 +367,42 @@ export function HomeAgentStatus({ assets, onOpenFleet }: HomeAgentStatusProps) {
       )}
       {configAgent && config && (
         <FocusTrap active onEscape={() => setConfigAgent(null)}>
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={`Configure ${configAgent.hostname}`}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label={tf("config.configure", { host: configAgent.hostname })}>
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded bg-white p-5 shadow-xl dark:bg-[#1a2620]">
-            <div className="mb-4 flex justify-between"><div><h2 className="font-semibold">Configure {configAgent.hostname}</h2><p className="text-xs text-[#697469]">Apply saves server-side values (incrementing the version); Restore discards edits and reloads the last saved values; Roll back to local clears the server override.</p></div><button onClick={() => setConfigAgent(null)} aria-label="Close configuration" title="Close without applying unsaved changes"><X /></button></div>
+            <div className="mb-4 flex justify-between"><div><h2 className="font-semibold">{tf("config.configure", { host: configAgent.hostname })}</h2><p className="text-xs text-[#697469]">{t("config.description")}</p></div><button onClick={() => setConfigAgent(null)} aria-label={t("config.close_aria")} title={t("config.close_title")}><X /></button></div>
             <div className="mb-3 rounded border border-[#dfe5dc] bg-[#f7f8f5] p-2 text-[11px] dark:border-[#2a3a30] dark:bg-[#0d1210]" data-testid="agent-config-version" role="status">
-              <span className="font-semibold">Server config:</span>{" "}
-              {config.configured ? `version ${config.version || 0}` : "not configured (local TOML active)"}
+              <span className="font-semibold">{t("config.server_config")}</span>{" "}
+              {config.configured ? tf("config.version_value", { version: formatNumber(config.version || 0) }) : t("config.not_configured")}
               {" · "}
               <span>
-                Agent applied: {config.applied_version ? `version ${config.applied_version}` : "not yet"}
-                {config.applied_at ? ` at ${formatDate(config.applied_at)}` : ""}
+                {t("config.agent_applied")} {config.applied_version ? tf("config.version_value", { version: formatNumber(config.applied_version) }) : t("config.not_yet")}
+                {config.applied_at ? tf("config.applied_at", { date: formatDate(config.applied_at) }) : ""}
               </span>
-              {config.updated_by ? <span>{" · "}Updated by {config.updated_by}</span> : null}
-              {configDriftPending && <span className="ml-2 font-semibold text-[#a15c00]">Pending acknowledgement of version {config.version}</span>}
-              {config.last_error && <div className="mt-1 text-[#b42318]" role="alert">Agent error: {config.last_error}</div>}
+              {config.updated_by ? <span>{" · "}{tf("config.updated_by", { user: config.updated_by })}</span> : null}
+              {configDriftPending && <span className="ml-2 font-semibold text-[#a15c00]">{tf("config.pending_ack", { version: formatNumber(config.version) })}</span>}
+              {config.last_error && <div className="mt-1 text-[#b42318]" role="alert">{tf("config.agent_error", { error: config.last_error })}</div>}
             </div>
             <div className="grid gap-3 md:grid-cols-2">
-              <label className="text-xs">Assessment policy <FieldHelp text="Policy used by the server to assess this agent's future scans. Blank uses the globally active policy." /><select title="Select a known policy version or use the global active policy" value={config.policy_version || ""} onChange={event => setConfig({...config, policy_version:event.target.value})} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]"><option value="">Global active policy</option>{policies.map(policy => <option key={policy.version} value={policy.version}>{policy.version}</option>)}</select></label>
-              <label className="text-xs">Scan interval <FieldHelp text={configSchema ? `Automatic scan interval in seconds. Accepted range: ${configSchema.limits.scan_interval_seconds.min} to ${configSchema.limits.scan_interval_seconds.max}.` : "Automatic scan interval in seconds."} /><div className="mt-1 flex items-center gap-2"><input title={configSchema ? `${configSchema.limits.scan_interval_seconds.min} to ${configSchema.limits.scan_interval_seconds.max} seconds` : "Scan interval in seconds"} type="number" min={configSchema?.limits.scan_interval_seconds.min} max={configSchema?.limits.scan_interval_seconds.max} value={config.scan_interval_seconds ?? ""} onChange={event => setConfig({...config, scan_interval_seconds:event.target.value})} className="w-full rounded border p-2 dark:bg-[#0d1210]" /><span className="text-xs text-[#697469] dark:text-[#8fa991]">seconds</span></div></label>
-              <label className="text-xs md:col-span-2">Scan roots <FieldHelp text="Absolute paths are recommended. Relative paths resolve from the agent process working directory, not from the filesystem root. Comma-separated; at least one root is required." /><input title="Use absolute paths such as /srv/apps. A value such as ./ scans only the agent working directory." value={config.scan_roots} onChange={event => setConfig({...config, scan_roots:event.target.value})} placeholder="/srv/apps, /etc/nginx" className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" /><span className="mt-1 block text-[10px] text-[#a15c00]">Use absolute paths for managed hosts. `./` scans the agent working directory; Linux filesystem root is `/`.</span></label>
-              <label className="text-xs md:col-span-2">Excluded directories <FieldHelp text="Directory names or paths skipped during traversal. Comma-separated; examples: .git, node_modules, target." /><input title="Comma-separated directory names or paths to skip" value={config.exclude_dirs} onChange={event => setConfig({...config, exclude_dirs:event.target.value})} placeholder=".git, node_modules, target" className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" /></label>
-              <label className="text-xs md:col-span-2">Source extensions <FieldHelp text="Optional comma-separated extension allowlist without leading dots. Blank uses all built-in supported source types." /><input title="Examples: rs, go, java, cs, py, js, ts; blank uses built-in types" value={config.include_extensions} onChange={event => setConfig({...config, include_extensions:event.target.value})} placeholder="rs, go, java, cs, py, js, ts" className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" /></label>
-              <label className="text-xs">Maximum source/manifest size <FieldHelp text="Files larger than this limit are skipped. Accepted converted range: 1 KB to 10 GB." /><div className="mt-1 flex"><input title="Numeric size from 1 KB through 10 GB" type="number" min="1" value={config.source_size_value} onChange={event => setConfig({...config, source_size_value:event.target.value})} className="w-full rounded-l border p-2 dark:bg-[#0d1210]" /><select title="Size unit" value={config.source_size_unit} onChange={event => setConfig({...config, source_size_unit:event.target.value})} className="rounded-r border border-l-0 p-2 dark:bg-[#0d1210]">{Object.keys(sizeUnits).map(unit => <option key={unit}>{unit}</option>)}</select></div></label>
-              <label className="text-xs">Maximum binary size <FieldHelp text="Binaries larger than this limit are skipped to bound memory and scan time. Accepted converted range: 1 KB to 10 GB." /><div className="mt-1 flex"><input title="Numeric size from 1 KB through 10 GB" type="number" min="1" value={config.binary_size_value} onChange={event => setConfig({...config, binary_size_value:event.target.value})} className="w-full rounded-l border p-2 dark:bg-[#0d1210]" /><select title="Size unit" value={config.binary_size_unit} onChange={event => setConfig({...config, binary_size_unit:event.target.value})} className="rounded-r border border-l-0 p-2 dark:bg-[#0d1210]">{Object.keys(sizeUnits).map(unit => <option key={unit}>{unit}</option>)}</select></div></label>
-              <label className="text-xs md:col-span-2">TLS/network targets <FieldHelp text="Comma-separated host:port targets used only when Active TLS probing is enabled. Use approved in-scope endpoints." /><input title="Comma-separated host:port values; requires Active TLS probing" value={config.network_targets} onChange={event => setConfig({...config, network_targets:event.target.value})} placeholder="example.org:443, internal.service:8443" className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" /></label>
+              <label className="text-xs">{t("config.assessment_policy")} <FieldHelp text={t("config.assessment_policy_help")} /><select title={t("config.assessment_policy_title")} value={config.policy_version || ""} onChange={event => setConfig({...config, policy_version:event.target.value})} className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]"><option value="">{t("config.global_active_policy")}</option>{policies.map(policy => <option key={policy.version} value={policy.version}>{policy.version}</option>)}</select></label>
+              <label className="text-xs">{t("config.scan_interval")} <FieldHelp text={configSchema ? tf("config.scan_interval_help", { min: formatNumber(configSchema.limits.scan_interval_seconds.min), max: formatNumber(configSchema.limits.scan_interval_seconds.max) }) : t("config.scan_interval_help_plain")} /><div className="mt-1 flex items-center gap-2"><input title={configSchema ? tf("config.scan_interval_title_range", { min: formatNumber(configSchema.limits.scan_interval_seconds.min), max: formatNumber(configSchema.limits.scan_interval_seconds.max) }) : t("config.scan_interval_title")} type="number" min={configSchema?.limits.scan_interval_seconds.min} max={configSchema?.limits.scan_interval_seconds.max} value={config.scan_interval_seconds ?? ""} onChange={event => setConfig({...config, scan_interval_seconds:event.target.value})} className="w-full rounded border p-2 dark:bg-[#0d1210]" /><span className="text-xs text-[#697469] dark:text-[#8fa991]">{t("config.seconds")}</span></div></label>
+              <label className="text-xs md:col-span-2">{t("config.scan_roots")} <FieldHelp text={t("config.scan_roots_help")} /><input title={t("config.scan_roots_title")} value={config.scan_roots} onChange={event => setConfig({...config, scan_roots:event.target.value})} placeholder="/srv/apps, /etc/nginx" className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" /><span className="mt-1 block text-[10px] text-[#a15c00]">{t("config.scan_roots_warning")}</span></label>
+              <label className="text-xs md:col-span-2">{t("config.excluded_dirs")} <FieldHelp text={t("config.excluded_dirs_help")} /><input title={t("config.excluded_dirs_title")} value={config.exclude_dirs} onChange={event => setConfig({...config, exclude_dirs:event.target.value})} placeholder=".git, node_modules, target" className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" /></label>
+              <label className="text-xs md:col-span-2">{t("config.source_extensions")} <FieldHelp text={t("config.source_extensions_help")} /><input title={t("config.source_extensions_title")} value={config.include_extensions} onChange={event => setConfig({...config, include_extensions:event.target.value})} placeholder="rs, go, java, cs, py, js, ts" className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" /></label>
+              <label className="text-xs">{t("config.max_source")} <FieldHelp text={t("config.max_source_help")} /><div className="mt-1 flex"><input title={t("config.size_title")} type="number" min="1" value={config.source_size_value} onChange={event => setConfig({...config, source_size_value:event.target.value})} className="w-full rounded-l border p-2 dark:bg-[#0d1210]" /><select title={t("config.size_unit")} value={config.source_size_unit} onChange={event => setConfig({...config, source_size_unit:event.target.value})} className="rounded-r border border-l-0 p-2 dark:bg-[#0d1210]">{Object.keys(sizeUnits).map(unit => <option key={unit}>{unit}</option>)}</select></div></label>
+              <label className="text-xs">{t("config.max_binary")} <FieldHelp text={t("config.max_binary_help")} /><div className="mt-1 flex"><input title={t("config.size_title")} type="number" min="1" value={config.binary_size_value} onChange={event => setConfig({...config, binary_size_value:event.target.value})} className="w-full rounded-l border p-2 dark:bg-[#0d1210]" /><select title={t("config.size_unit")} value={config.binary_size_unit} onChange={event => setConfig({...config, binary_size_unit:event.target.value})} className="rounded-r border border-l-0 p-2 dark:bg-[#0d1210]">{Object.keys(sizeUnits).map(unit => <option key={unit}>{unit}</option>)}</select></div></label>
+              <label className="text-xs md:col-span-2">{t("config.tls_targets")} <FieldHelp text={t("config.tls_targets_help")} /><input title={t("config.tls_targets_title")} value={config.network_targets} onChange={event => setConfig({...config, network_targets:event.target.value})} placeholder="example.org:443, internal.service:8443" className="mt-1 w-full rounded border p-2 dark:bg-[#0d1210]" /></label>
             </div>
             <div className="mt-4 grid gap-2 text-xs md:grid-cols-2">
               {[
-                ["enable_binary_analysis","Binary analysis","Inspects PE/ELF/Mach-O binaries for cryptographic usage; disable to skip binary parsing."],
-                ["enable_runtime_discovery","Runtime process/service discovery","Reads process and service metadata; may require additional OS permissions."],
-                ["enable_process_memory_scraping","Process-memory scraping","High-sensitivity opt-in; requires runtime discovery and elevated permissions."],
-                ["enable_plugin_discovery","Approved plugin discovery","Runs only locally configured, approved discovery plugins under their resource limits."],
-                ["enable_active_tls_probing","Active TLS probing","Connects to configured network targets; enable only for approved in-scope endpoints."]
+                ["enable_binary_analysis", t("config.opt_binary_label"), t("config.opt_binary_help")],
+                ["enable_runtime_discovery", t("config.opt_runtime_label"), t("config.opt_runtime_help")],
+                ["enable_process_memory_scraping", t("config.opt_memory_label"), t("config.opt_memory_help")],
+                ["enable_plugin_discovery", t("config.opt_plugins_label"), t("config.opt_plugins_help")],
+                ["enable_active_tls_probing", t("config.opt_tls_label"), t("config.opt_tls_help")]
               ].map(([field,label,help]) => <label key={field} title={help} className="flex items-center gap-2"><input type="checkbox" checked={Boolean(config[field])} onChange={event => setConfig({...config,[field]:event.target.checked})} />{label}<FieldHelp text={help} /></label>)}
             </div>
             {configStatus && <div className="mt-4 rounded bg-[#edf1ea] p-3 text-xs dark:bg-[#22302a]" role="status">{configStatus}</div>}
-            <div className="mt-5 flex flex-wrap justify-end gap-2"><button onClick={() => setConfigAgent(null)} className="rounded border px-3 py-2 text-xs">Close</button><button onClick={rollbackConfig} disabled={!config.configured} title="Clear the server-side override so the agent restores its local janus-agent.toml" className="rounded border px-3 py-2 text-xs text-[#8b2d16] disabled:cursor-not-allowed disabled:opacity-40">Roll back to local</button><button onClick={restoreConfig} className="inline-flex items-center gap-1 rounded border px-3 py-2 text-xs"><RotateCcw size={12} />Restore</button><button onClick={saveConfig} disabled={!configSchema} className="rounded bg-[#17211c] px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Apply</button></div>
+            <div className="mt-5 flex flex-wrap justify-end gap-2"><button onClick={() => setConfigAgent(null)} className="rounded border px-3 py-2 text-xs">{t("config.close")}</button><button onClick={rollbackConfig} disabled={!config.configured} title={t("config.rollback_title")} className="rounded border px-3 py-2 text-xs text-[#8b2d16] disabled:cursor-not-allowed disabled:opacity-40">{t("config.rollback")}</button><button onClick={restoreConfig} className="inline-flex items-center gap-1 rounded border px-3 py-2 text-xs"><RotateCcw size={12} />{t("config.restore")}</button><button onClick={saveConfig} disabled={!configSchema} className="rounded bg-[#17211c] px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{t("config.apply")}</button></div>
           </div>
         </div>
         </FocusTrap>

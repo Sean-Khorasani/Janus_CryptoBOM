@@ -7,6 +7,23 @@ version lives in `VERSION.env`.
 
 ### Added
 
+- Overview agent configuration dialog localization (JT-058): translated
+  `HomeAgentStatus` agent config dialog title/description/close aria, server
+  and applied version metadata, localized version/warning/error/status
+  messages, assessment policy/interval/scan roots/excluded directories/source
+  extensions/size limits/TLS target labels, field help texts, titles and
+  placeholders, all five discovery capability options and footer
+  close/rollback/restore/apply buttons with 73 new keys across
+  `en`/`fa`/`zh`/`es` plus typed union and locale-formatted config numbers;
+  remediation-blueprint guidance prose remains English. Tests:
+  `ui/tests/i18n-overview.spec.ts` now exercises the localized fa/es/zh
+  configuration dialog labels, metadata/status, restore message and
+  buttons; existing agent-fleet spec passes. JS performance budgets in
+  `ui/performance-budget.json` were intentionally raised (entry 245→255 KB,
+  all JS 265→285 KB gzip) for the lazy-loaded translation catalogs with the
+  rationale recorded in `docs/PERFORMANCE.md`; current build is 243.9 KB
+  entry / 269.6 KB all JS. Docs ACCESSIBILITY/ARCHITECTURE/GUIDE/PERFORMANCE/
+  CHANGELOG updated.
 - PII/log redaction corpus expansion (JT-055): expanded the agent
   diagnostic-bundle redactor (`redactDiagnosticText`) to also redact
   passphrase/credential/cookie/session/access/refresh-token key-value pairs,

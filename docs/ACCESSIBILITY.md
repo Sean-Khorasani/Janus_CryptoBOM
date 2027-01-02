@@ -17,10 +17,10 @@ workflows.
   table (toolbar, saved views, bulk actions, table headers/status labels,
   pagination, usage/verdict badges and finding-drawer labels/actions),
   Organization tab department hierarchy/form/rollup table, Overview agent
-  status cards/empty state and crypto-exposure graph labels/legend/aria and
-  severity badges have component-level translations; remediation-blueprint
-  guidance prose and the agent configuration dialog prose remain English as
-  part of the remaining coverage.
+  status cards/empty state, agent configuration dialog labels/help/status
+  messages and crypto-exposure graph labels/legend/aria and severity badges
+  have component-level translations; remediation-blueprint guidance prose
+  remains English as part of the remaining coverage.
   Dates, times, relative times, numbers, percentages, currency and short dates
   use locale-aware `Intl` formatters (`ui/src/i18n/format.ts`, `useFormat()`),
   including Persian digits and the Persian calendar. Messages with placeholders
@@ -45,8 +45,9 @@ workflows.
   covers the localized Organization hierarchy, department form, rollups,
   created-status interpolation, RTL and Persian axe checks;
   `ui/tests/i18n-overview.spec.ts` covers the localized Overview agent status
-  cards, rescan status, empty state and crypto graph across locales with
-  Persian axe checks.
+  cards, rescan status, empty state, agent configuration dialog (labels,
+  help text, version/error status with localized numbers, restore status and
+  buttons) and crypto graph across locales with Persian axe checks.
 - A header **Contrast** toggle switches between standard and high-contrast
   palettes (`html[data-contrast="high"]`), persists the explicit choice in
   localStorage, and honors `prefers-contrast: more` initially (including live

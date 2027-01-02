@@ -62,6 +62,28 @@ async function mockApi(page: Page, empty = false) {
     if (path === "/api/agents/agent-1/commands/cmd-1") {
       return route.fulfill({ status: 200, json: { status: "completed" } });
     }
+    if (path === "/api/agents/agent-1/config" && method === "GET") {
+      return route.fulfill({
+        status: 200,
+        json: {
+          configured: true, version: 3, applied_version: 2, applied_at: "2027-01-02T14:00:00Z",
+          updated_by: "admin", last_error: "scan_roots must contain at least one valid path",
+          policy_version: "", scan_roots: ["/srv/app"], exclude_dirs: [".git"], include_extensions: ["rs"],
+          scan_interval_seconds: 300, max_file_bytes: 2097152, max_binary_bytes: 16777216,
+          network_targets: [], enable_binary_analysis: true, enable_runtime_discovery: false,
+          enable_process_memory_scraping: false, enable_plugin_discovery: false, enable_active_tls_probing: false,
+        },
+      });
+    }
+    if (path === "/api/scan-config/schema") {
+      return route.fulfill({
+        status: 200,
+        json: {
+          defaults: { scan_interval_seconds: 900, max_file_bytes: 2097152, max_binary_bytes: 16777216 },
+          limits: { scan_interval_seconds: { min: 10, max: 604800 }, scan_bytes: { min: 1024, max: 10737418240 } },
+        },
+      });
+    }
     if (path === "/api/policies") return route.fulfill({ status: 200, json: { active: "", available: [] } });
     if (path === "/api/migrations") return route.fulfill({ status: 200, json: [] });
     if (path === "/api/sla/metrics") return route.fulfill({ status: 200, json: {} });
@@ -118,6 +140,23 @@ test("Overview agent status card and crypto graph follow the selected locale", a
   await row.getByRole("button", { name: "اسکن مجدد" }).click();
   await expect(row.getByText("اسکن کامل شد", { exact: true })).toBeVisible();
 
+  await row.getByRole("button", { name: "پیکربندی" }).click();
+  const faDialog = page.getByRole("dialog", { name: "پیکربندی finance-linux-01" });
+  await expect(faDialog).toBeVisible();
+  await expect(faDialog.getByTestId("agent-config-version")).toContainText("پیکربندی سرور: نسخه ۳");
+  await expect(faDialog.getByTestId("agent-config-version")).toContainText("اعمال‌شده توسط عامل: نسخه ۲");
+  await expect(faDialog.getByTestId("agent-config-version")).toContainText("در انتظار تأیید نسخه ۳");
+  await expect(faDialog.getByTestId("agent-config-version")).toContainText("خطای عامل: scan_roots must contain at least one valid path");
+  await expect(faDialog.getByRole("combobox", { name: /ارزیابی/ })).toBeVisible();
+  await expect(faDialog.getByRole("spinbutton", { name: /بازه اسکن/ }).first()).toBeVisible();
+  await expect(faDialog.getByRole("textbox", { name: /ریشه‌های اسکن/ })).toBeVisible();
+  await expect(faDialog.getByRole("checkbox", { name: /تحلیل باینری/ })).toBeVisible();
+  await expect(faDialog.getByRole("button", { name: "بازگشت به محلی" })).toBeVisible();
+  await faDialog.getByRole("button", { name: "بازگردانی" }).click();
+  await expect(faDialog.getByText("پیکربندی به آخرین مقادیر ذخیره‌شده بازگردانده شد.", { exact: true })).toBeVisible();
+  await faDialog.getByRole("button", { name: "بستن پیکربندی" }).click();
+  await expect(faDialog).toHaveCount(0);
+
   const axeFa = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   const seriousFa = axeFa.violations.filter(v => v.impact === "serious" || v.impact === "critical");
   expect(seriousFa.map(v => v.id)).toEqual([]);
@@ -128,6 +167,12 @@ test("Overview agent status card and crypto graph follow the selected locale", a
   await expect(row.getByRole("button", { name: "Reescanear" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Gráfico interactivo de exposición criptográfica" })).toBeVisible();
   await expect(graph.getByText("Conforme", { exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Configurar" }).click();
+  const esDialog = page.getByRole("dialog", { name: "Configurar finance-linux-01" });
+  await expect(esDialog).toBeVisible();
+  await expect(esDialog.getByRole("button", { name: "Aplicar" })).toBeVisible();
+  await expect(esDialog.getByRole("button", { name: "Cerrar", exact: true })).toBeVisible();
+  await esDialog.getByRole("button", { name: "Cerrar configuración" }).click();
 
   await page.getByTestId("locale-select").selectOption("zh");
   await expect(page.getByRole("heading", { name: "代理状态" })).toBeVisible();
@@ -135,6 +180,12 @@ test("Overview agent status card and crypto graph follow the selected locale", a
   await expect(row.getByRole("button", { name: "重新扫描" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "交互式密码暴露图谱" })).toBeVisible();
   await expect(page.locator("#crypto-graph")).toHaveAttribute("aria-label", /交互式密码暴露图谱/);
+  await row.getByRole("button", { name: "配置" }).click();
+  const zhDialog = page.getByRole("dialog", { name: "配置 finance-linux-01" });
+  await expect(zhDialog).toBeVisible();
+  await expect(zhDialog.getByRole("button", { name: "应用" })).toBeVisible();
+  await expect(zhDialog.getByRole("button", { name: "回退到本地" })).toBeVisible();
+  await zhDialog.getByRole("button", { name: "关闭配置" }).click();
 });
 
 test("Overview agent status empty state is localized", async ({ page }) => {
